@@ -60,7 +60,8 @@
 #
 # Per-provider custom body parameters. `params` is merged into the request
 # body verbatim; `tasks` scopes the rule (omit = every task on this
-# provider). Later rules win; params win over engine fields.
+# provider), and so do `tones` and `models` (below): all that are given must
+# match. Later rules win; params win over engine fields.
 # model/messages/stream are engine-owned (boot refusal).
 #[[providers.venice.body]]
 #tasks  = ["chat_companion"]
@@ -99,7 +100,10 @@ params = { reasoning = { effort = "low" } }
 # `reasoning = { enabled = false }` or `{ exclude = true }` turns it off.
 # Reasoning tokens count against the task's
 # `max_tokens`, and the reply waits for the judge — raise
-# `[tasks.pde_decision].max_tokens` and `timeout_secs` together with it.
+# `[tasks.pde_decision].max_tokens` and `timeout_secs` together with it. Under
+# `mode = "decisions"` the judge is called only when there is a question: an
+# action left open, or a picture an ordinary turn could carry. The rule may list
+# "turn_signal" as well; that call runs after the reply, so nobody waits for it.
 #[[providers.openrouter.body]]
 #tasks  = ["pde_decision"]
 #params = { reasoning = { effort = "low" } }
@@ -118,6 +122,19 @@ params = { reasoning = { effort = "low" } }
 #[[providers.openrouter.body]]
 #tones  = ["default", "focused"]
 #params = { reasoning = { effort = "low" } }
+#
+# Reasoning per model (optional). A rule with `models` applies only to a
+# request for one of those model ids, written bare (no @provider suffix), so a
+# fallback is matched as itself. Models name their levels differently; a rule
+# per model gives each its own middle level.
+#[[providers.openrouter.body]]
+#tasks  = ["chat_companion"]
+#models = ["vendor/model-a"]
+#params = { reasoning = { effort = "medium" } }
+#[[providers.openrouter.body]]
+#tasks  = ["chat_companion"]
+#models = ["vendor/model-b"]
+#params = { reasoning = { effort = "high" } }
 #
 # OpenRouter routing prefs (the former [defaults].ignore_providers /
 # provider_sort) are now body params on the reserved openrouter entry —
@@ -175,6 +192,18 @@ top_p = 0.9
 frequency_penalty = 0.4
 presence_penalty = 0.2
 max_tokens = 1600
+# The rows of history sent, this turn's included; 1 to 60, default 3. The
+# exchange before it is kept whatever the number, as far as the rows fetched
+# (at least 20) hold it. An emotional, erotic or drowsy reply sends none, and a
+# group seat keeps its own window. Task-level.
+#history_rows = 3
+# Deadlines, in seconds (1 to 3600). `timeout_secs` limits one streamed attempt
+# after it opened, and a reply that is not streamed as a whole call.
+# `open_timeout_secs` is the wait for any streamed reply to open, whichever task
+# streams it. Every other LLM task reads `timeout_secs` too; what it covers is in
+# docs/model-config.md, "Deadlines".
+#timeout_secs = 120
+#open_timeout_secs = 20
 # Controls the `model` value sent to clients in chat `meta` frames. Affects ONLY
 # the client display — never the OpenRouter call or the persisted row. Omit this
 # line and the field defaults to `false` (the model name is NOT sent). Four forms:
@@ -208,8 +237,10 @@ model_name_display_override = true
 #   propose, break_up, threaten or tip, accepted or refused, and
 #   the start message of twenty-five life-event kinds, are ALWAYS emotional,
 #   whatever the value (see docs/model-config.md, "tones").
-# An emotional reply is written without the chat history, the user profile or
-# the affinity conclusions, in at most one sentence and 40 characters.
+# An emotional reply is written without the chat history, the user's views, the
+# shared memory but for the user's limits, or the affinity conclusions, in at
+# most one sentence and 40 characters. A chat style that matches the reply's
+# tone (below) lifts the one-sentence limit, in this tone and the others.
 # With `focused` above 0, a 1:1 text turn without a user action that did not
 # come up `emotional` is `focused` with that probability while she is at
 # work (a temp_work incident, or a business_trip with no incident under
@@ -284,7 +315,7 @@ model_name_display_override = true
 # Deterministic per-model regex strips for the assistant reply. Task-level only
 # (no per-tier override). Each rule deletes (or replaces) matches in replies
 # produced by any model in `models`. Applied BEFORE the client sees the reply,
-# before any LLM output_filter, and before memory/insight/affinity extract — so
+# before any LLM output_filter, and before memory and affinity read it — so
 # the matched text reaches neither the client nor the stored history/memory. The
 # raw reply is kept on the row's pre_filter_content (filter_model = "<regex>").
 # Uses the Rust `regex` crate: NO lookaround/backreferences — anchor with $, ^,
@@ -322,7 +353,8 @@ model_name_display_override = true
 #
 # The filter only runs if BOTH output_filter is true AND this table exists with
 # a non-blank filter_prompt; otherwise it is inert. Only the FILTERED text is
-# shown/stored; extract (memory/insight/affinity) reads the original by default.
+# shown/stored; affinity reads the original by default, and memory is extracted
+# from the stored text.
 #
 # ── Recommended models for chat_output_filter ────────────────────────────
 # Primary: openai/gpt-5.4-nano — fast, stable filtered output.
@@ -619,9 +651,10 @@ model_name_display_override = true
 # This block is OPTIONAL EVEN FOR THE ENDPOINT. With it absent the edit
 # endpoint runs on [tasks.chat_image_prompt_compose]'s chain and parameters,
 # using the engine's built-in EDIT prompt — so configuring image turns is
-# enough to get edits. The chat composer's own filter_prompt is never reused
-# here: it is written to compose from conversation context, not to revise a
-# picture. With BOTH blocks absent the endpoint answers 501.
+# enough to get edits. The deadline is not borrowed: the task keeps its own
+# `timeout_secs`, 15 by default. The chat composer's own filter_prompt is never
+# reused here: it is written to compose from conversation context, not to revise
+# a picture. With BOTH blocks absent the endpoint answers 501.
 #
 # Configure this block to give edits their own model or their own prompt —
 # worth doing once engine.chat_images_events (source = 'image_edit') shows how
@@ -751,8 +784,9 @@ filter_prompt = """
 """
 
 # Dreaming scan. One call per relationship segment returns three
-# things: profile memories (written to companion_memories as profile-layer rows),
-# one episode summary, and 0-3 dated journal moments. The server sends the
+# things: memories of the user (written to companion_memories, to the shared
+# or the private layer as each one's `domain` says), one episode summary, and
+# 0-3 dated journal moments. The server sends the
 # segment transcript as a separate user message, one line per message prefixed
 # `[#序号 YYYY-MM-DD HH:MM]`.
 # The preset's fallbacks keep the scan alive when the primary's provider is
@@ -866,15 +900,15 @@ max_tokens = 1500
 #     it. A failed call accepts the action and attaches no picture.
 #   legacy: the v3.2 contract (action / inner_state / reply_mode / clothing /
 #     signal, asked every turn). A v3.2 `filter_prompt` works only with
-#     `mode = "legacy"`. Removed in the next release.
+#     `mode = "legacy"`. Removed in v3.4.
 #
 # ghosting: SAFETY SWITCH. Default true. Set `ghosting = false` and the
 # companion never goes silent, whatever else is configured.
 #
 # ghost_chance (decisions only): 0.0 to 1.0, default 0.0. On an ordinary text
-# turn whose ghost score qualifies (never in the first 10 messages, twice in a
-# row, or within an hour of the last time), the engine rolls this chance to
-# leave the message unanswered. 0.0 never does.
+# turn whose ghost score qualifies (never before ten of the user's messages
+# precede the turn, a third time in a row, or within an hour of the last time),
+# the engine rolls this chance to leave the message unanswered. 0.0 never does.
 [tasks.pde_decision]
 model       = "deepseek/deepseek-v4-flash-0731"
 #fallback    = ["google/gemini-3.1-flash-lite", "x-ai/grok-4.20"]
@@ -911,11 +945,14 @@ max_tokens  = 400
 #"""
 
 # ── 产品问答 (chat_product_qa) ──────────────────────────────────────────────
-# OPT-IN。PDE judge 判定 action="product_qa" 时触发：终端用户问「这个产品是什么/
+# 只在 mode = "legacy" 时可用（[tasks.pde_decision]），随它在 v3.4 一起移除；默认的
+# decisions 下本块不生效，启动时打一条 WARN：「the judge no longer routes product
+# questions and the task is inert」。
+# OPT-IN。判官判定 action="product_qa" 时触发：终端用户问「这个产品是什么/
 # 怎么收费」类问题，由本 task 的模型链独立作答（纯说明口吻，不注入 persona）。
 # 回答落库但 channel='product_qa'，对伴侣上下文/记忆/好感度完全不可见；
 # 客户端实时流 / 断线重放 / 历史记录照常可见。
-# 硬性前提：LLM PDE（[tasks.pde_decision].filter_prompt）已启用，否则本块被
+# 还需要配了判官的 prompt（[tasks.pde_decision].filter_prompt），否则本块同样被
 # 忽略（boot WARN）。filter_prompt REQUIRED：块存在而 prompt 空白 ⇒ 拒绝启动。
 #[tasks.chat_product_qa]
 #model        = "deepseek/deepseek-v4-flash-0731"
@@ -931,14 +968,19 @@ max_tokens  = 400
 
 # ── 服装管家 (pde_wardrobe) ─────────────────────────────────────────────────
 # OPT-IN。配了 filter_prompt 就由它决定画图时角色穿什么（composer 的 [此刻穿着]），
-# 判官和群聊导演写的 clothing 不再使用；没配则照旧由判官决定。
+# 群聊导演写的 clothing（以及 legacy 判官写的）在它开启时不使用。
+# 没配它、判官又是默认的 decisions 时，1:1 回合里除了请求的 outfit 和引擎自己写的
+# 那几种情况，没有别的来源写她的穿着，[此刻穿着] 是（无）；群聊回合照用导演的 clothing。
 # 只在要出图、且引擎和调用方都没有定穿着时调用。需要 chat_image_prompt_compose。
-# 图文同回的 1:1 回合在回复之前问它，最多等 2 秒：答案同时进这一轮的聊天提示词和这张图。
+# 图文同回的 1:1 回合在回复之前问它，最多等 wait_secs 秒（默认 2）：答案同时进这一轮的聊天提示词和这张图。
 # 它定的穿着在那张图之后的 45 分钟内进入聊天提示词，之后失效。
+# timeout_secs 是每次尝试的时限，默认 15。
 #[tasks.pde_wardrobe]
 #model       = "deepseek/deepseek-v4-flash-0731"
 #temperature = 0.3
 #max_tokens  = 120
+#wait_secs    = 2
+#timeout_secs = 15
 #filter_prompt = """
 #你是角色的"服装管家"。读她的外观、穿搭设定、幸运色、穿衣倾向、世界规则、衣柜、上次穿着、此刻所在或刚才所在、此刻状态、时间和最近的对话,
 #决定她此刻身上穿的是什么。只输出一句话的穿着描述:纯描述,不写理由,不写指令,不写方括号小节名。
@@ -958,12 +1000,13 @@ max_tokens  = 400
 
 # ── 场景主管 (pde_scene) ───────────────────────────────────────────────────
 # OPT-IN。配了 filter_prompt 就由它在每个 1:1 聊天轮决定角色此刻在哪，
-# 与判官同时调用；结论进本轮的聊天提示词和画图提示词。
-# 配了之后，[character_state] 不再带「现在的状况」「人在哪」两行。
+# 这一轮问不问判官都调用；结论进本轮的聊天提示词和画图提示词。
+# timeout_secs 管整条链，默认 15。
 #[tasks.pde_scene]
 #model       = "deepseek/deepseek-v4-flash-0731"
 #temperature = 0.3
 #max_tokens  = 200
+#timeout_secs = 15
 #filter_prompt = """
 #你是角色的"场景主管"。读她上次所在、此刻状态、时间、对方的动作和最近的对话,
 #裁决她这一轮人在哪、在做什么。只输出 JSON:{"now":"…","after":"…"}。
@@ -1060,9 +1103,10 @@ max_tokens = 400
 # ends: the verdict on the whole date in the same ordinal shape as the per-turn
 # evaluation above, plus the date's episode and its journal moments. Optional:
 # absent, the judge runs on [tasks.affinity_evaluation]'s model chain and
-# parameters. max_tokens is at least 1200 either way (a smaller value, set here
-# or inherited, is raised to it): the reply carries an episode and moments on
-# top of the verdict, and a reply cut short parses as nothing.
+# parameters, but keeps its own `timeout_secs`, 45 by default. max_tokens is at
+# least 1200 either way (a smaller value, set here or inherited, is raised to
+# it): the reply carries an episode and moments on top of the verdict, and a
+# reply cut short parses as nothing.
 #
 # NOTE: this task takes NO filter_prompt. The judge's prompt is engine-owned,
 # same policy as affinity_evaluation; setting the key refuses to boot.
@@ -1219,7 +1263,7 @@ model = "voyage-4-lite"
 #model_write = "voyage-4"
 
 # OPT-IN: similarity floors for memory recall. With this table, the
-# categorised profile memories are ranked together (6 on text, 3 on voice)
+# memories of the shared layer are ranked together (6 on text, 3 on voice)
 # instead of picked per category, and a recalled row whose cosine similarity
 # to the query is below its floor is left out, so a turn may recall nothing.
 # Without it, recall always fills its places.
@@ -1227,15 +1271,14 @@ model = "voyage-4-lite"
 # There is no default worth copying: measure the floors on your own data
 # (score recent user lines, embedded as recall embeds them, against rows of
 # OTHER users; the 95th percentile is a start). What unrelated texts score
-# differs per pairing, hence three: categorised profile rows, profile rows as
-# the user typed them, relationship rows. Every key is required, each floor is
-# above 0 and below 1, and `calibrated_for` must name the models configured
-# above: after a model change the server refuses to boot until they are
-# measured again.
+# differs per pairing, hence two: `profile` for the extracted rows of the
+# shared layer, `relationship` for the lines the user typed to this persona.
+# Every key is required, each floor is above 0 and below 1, and
+# `calibrated_for` must name the models configured above: after a model change
+# the server refuses to boot until they are measured again.
 #[tasks.embedding.recall_floors]
 #calibrated_for = { read = "voyage-4-lite", write = "voyage-4-lite" }
 #profile      = 0.00
-#profile_raw  = 0.00
 #relationship = 0.00
 
 # ── Voice channel (chat_voice) ───────────────────────────────────────────────

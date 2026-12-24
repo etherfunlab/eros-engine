@@ -149,9 +149,9 @@ POST /v2/comp/group/{gid}/message/stream
             │     写入 assistant 行（speaker_session_id）
             ├─ final
             ├─ 结算队列行
-            └─ 启动 post-process：记忆（每位入座成员）、human insight（一次）、
-                                   character/user insight（每位发言者）、按表情
-                                   （每位入座成员各掷一次，opt-in）；不碰好感度
+            └─ 启动 post-process：记忆（每位入座成员）、按表情
+                                   （每位入座成员各掷一次，opt-in），然后是观念读取
+                                   （一次，到量时）；不碰好感度
 ```
 
 轮次是分离执行的：客户端断线不会取消它，之后从历史里读结果。重发同一个 `client_msg_id` 时的响应见
@@ -165,13 +165,13 @@ POST /v2/comp/group/{gid}/message/stream
 成员快照在整轮里固定，所以轮次中途被踢出的成员可能把这一轮说完。
 
 **发言者依次运行。** 每位说完、行落库之后，下一位才开始。每个请求都是 1:1 的回复请求，用该成员
-自己的键构建：好感度与感受分句、关系层与 profile 层记忆召回、insights、世界与故事上下文、
+自己的键构建：好感度与感受分句、私有层与共享层记忆召回、按该成员好感度放行的用户[观念](insights.zh.md)、[`[limits]`](memory-layers.zh.md)、世界与故事上下文、
 物品与衣柜、当地时间与节日、按档位过滤的 `prompt_traits`、1:1 的回复计划，以及按该成员好感度
 掷出的 `TurnNudges`。穿着来自导演给这位成员的条目；开启[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)时不使用导演的 `clothing`，
 发言人的穿着一行带的是她存下的穿着，前提是它在最近 45 分钟内存下、由服装管家定，和 1:1 相同。不论开不开服装管家，
 自己没有穿着的发言人，在她存下的穿着是为被接受的 `ask_wear` 换上的那一身时，也会带上它。存下的穿着每个角色实例一份，
 和她的 1:1 聊天共用：她在群里的图和 1:1 的图一样存下给她定的穿着，只在她自己的 1:1 session 还有效时才写入。`chat_companion` 的档位路由、重试链、
-兜底话术、输出过滤和多气泡串联都不变。发言者写入的每条 assistant 行都带 `speaker_session_id`。
+兜底话术、输出过滤和多气泡串联都不变。发言者写入的每条 assistant 行都带 `speaker_session_id`。入座成员拿不到任何处境行（用户对某个角色说过的工作、健康这类情况）。
 
 **`[群聊]` 块**追加在每位发言者的 system prompt 后面：
 
@@ -235,7 +235,7 @@ final
 | 某位发言者的请求构建失败，或图片行落库失败 | 只发一个 `speaker_error`；接力继续，轮到下一位 |
 | 图片合成器失败 | 文字部分照常落库；`image_request` 带发言人的单人肖像兜底，不带 `companion` |
 | 没有任何发言者产出回复 | 流以 `error` 帧结束，不发 `final`，也不运行 post-process |
-| `CHAT_QUEUE_GEN_TIMEOUT_SECS` 到期 | 导演和所有发言者共用一份预算。已经说完的发言者保留，其余跳过，终止帧是 `error generation_timeout`。不运行 post-process：已说完的发言者的话留在历史里，但这一轮用户说的话不会进入任何成员的记忆和 insights |
+| `CHAT_QUEUE_GEN_TIMEOUT_SECS` 到期 | 导演和所有发言者共用一份预算。已经说完的发言者保留，其余跳过，终止帧是 `error generation_timeout`。不运行 post-process：已说完的发言者的话留在历史里，但这一轮用户说的话不会进入任何成员的记忆 |
 | 结算 | 只要有一条 assistant 行落库，这一轮就结算为 `done`；一条都没有时才写 `system_error` 通知，该通知不带发言者 |
 | 客户端断线 | 轮次照常完成并落库 |
 | 进程在轮次中途死亡 | 陈旧认领回收器释放认领，聊天队列 worker 把被释放的群聊轮次结算为无法服务：失败，附一条通知。群聊轮次不会在后台被重新驱动 |
@@ -303,7 +303,7 @@ params = { reasoning = { effort = "medium" } }
 ```
 
 `member` 是当前存在的句柄上的枚举。`action` 是 `reply_text`、`reply_image` 或 `reply_text_image`。
-`inner_state`、`reply_mode`、`clothing` 可选，语义与 1:1 判官相同；开启服装管家时不使用 `clothing`。`with` 是和发言人同框的那一位成员的句柄，
+`inner_state`、`reply_mode`、`clothing` 可选：`inner_state` 是一段简短的心情，作为 `[inner_state]` 写进该发言者的 prompt；`reply_mode` 取 `listen`、`follow`、`ask` 或 `judge`；`clothing` 是她的穿着，开启服装管家时不使用。1:1 判官只在 `mode = "legacy"` 下写这三项。`with` 是和发言人同框的那一位成员的句柄，
 没有则为 `null`：一张群聊图最多两个人，发言人加一位同框成员。
 
 **规整**（纯函数，在 `eros-engine-core`）：未知或未入座的句柄丢弃；重复的句柄保留第一次出现；
@@ -340,13 +340,11 @@ composer 链路耗尽、wire prompt 退回发言人单人肖像时，不发 `com
 post-process 在 `final` 之后启动一次，从不阻塞流。没有走到 `final` 就结束的轮次（没有回复，或生成超时）
 不运行 post-process。
 
-- **记忆。** 用户消息只 embed 一次。Profile 层写一行（`instance_id` 为 NULL）；关系层为**每位入座
-  成员**各写一行，不论它有没有开口，内容是 `（群聊）用户：{message}`，`session_id` 是群。每次成员写入
-  都会复查该成员 session 没有被归档。见 [memory-layers.zh.md](memory-layers.zh.md)。
-- **Insights。** 用户画像的事实抽取（[insights.zh.md](insights.zh.md)）每轮运行一次，输入是用户消息加上每条产出的回复，格式
-  `{name}：{full_text}`。`character_insights` 和 `user_insights` 每位发言者各运行一次，输入是用户消息和
-  该发言者的回复，以该发言者的 instance 为键。写入之前，每一次都会复查该发言者的成员 session 没有被归档。
-  N 位发言者的一轮会发起 1 + 2N 次抽取调用。
+- **记忆。** 用户消息只 embed 一次。**每位入座成员**不论有没有开口，都在私有层得到一行，内容是
+  `（群聊）用户：{message}`，`session_id` 是群。不写共享层的行。每次成员写入都会复查该成员 session
+  没有被归档。见 [memory-layers.zh.md](memory-layers.zh.md)。
+- **观念。** 用户这句话计入观念读取；读取在一轮之后、攒够行数时最多跑一次
+  （[insights.zh.md](insights.zh.md)）。不按发言者做任何抽取调用。
 - **不运行：**好感度评估、感受分句摘要和 ghost streak 更新。
 
 ## 成员按表情

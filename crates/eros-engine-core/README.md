@@ -11,10 +11,12 @@ Pure-domain types and rules for the [`eros-engine`](https://github.com/etherfunl
 - `persona` — persona definitions and instance state.
 - `affinity` — the six-dimensional relationship vector with its graded write pipeline and decay rules.
 - `pde` — the Persona Decision Engine: rules that decide *how* a persona responds before the LLM call.
-- `ghost` — proactive (unsolicited) message scheduling logic.
+- `ghost` — the silence score, and whether a turn qualifies for the persona to go silent on it.
 - `group` — group chat's pure half: the director's output, how it becomes an ordered cast, and how a transcript line reads to one speaker.
 - `needs` — the persona's four basic needs, how they carry forward in time, and how an accepted give moves them.
 - `events` — life event categories and kinds, and the two-stage draw that picks one.
+- `views` — the vocabulary of views, the level read from a view's evidence, and the checks on a reader's operations.
+- `memory_domain` — the domains a memory about the user is labelled with, and what each decides.
 - `types` — shared IDs, timestamps, and enums.
 
 ## Use it

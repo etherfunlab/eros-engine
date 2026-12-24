@@ -1,7 +1,7 @@
 # The v3.3 Migration Baseline — Design
 
 - **Date:** 2026-12-24
-- **Status:** Draft, awaiting the owner's approval.
+- **Status:** Approved by the owner, 2026-12-24. Ships in v3.3.
 - **Type:** Store change for v3.3: the baseline and migrations 0101–0103 are
   folded into a new baseline file, and the `migrate` entry's collapse step
   moves its floor from 0100 to 0103. No schema change and no HTTP surface

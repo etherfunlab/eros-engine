@@ -35,14 +35,14 @@ fallback_temperature = 0.5
 [tasks.chat_companion]
 model = "provider/chat-model"
 
-# extraction.toml
-[tasks.insight_extraction]
-model = "provider/extract-model"
+# memory.toml
 [tasks.dreaming_scan]
+model = "provider/extract-model"
+[tasks.arc_rewrite]
 model = "provider/extract-model"
 ```
 
-A full working split is [`examples/model_config.d/`](../examples/model_config.d/): the bundled `examples/model_config.toml` cut into one file per subsystem (`providers`, `presets`, `chat`, `chat_vision`, `insights`, `character_insights`, `user_insights`, `memory`, `decision`, `affinity`, `group`, `world`, `embedding`). It is the same config, and a test keeps the two equal. Run it with `MODEL_CONFIG_PATH= MODEL_CONFIG_DIR=examples/model_config.d`.
+A full working split is [`examples/model_config.d/`](../examples/model_config.d/): the bundled `examples/model_config.toml` cut into one file per subsystem (`providers`, `presets`, `chat`, `chat_vision`, `views`, `memory`, `decision`, `affinity`, `group`, `world`, `embedding`). It is the same config, and a test keeps the two equal. Run it with `MODEL_CONFIG_PATH= MODEL_CONFIG_DIR=examples/model_config.d`.
 
 ## Schema
 
@@ -66,6 +66,7 @@ top_p              = 0.9                    # optional, (0.0, 1.0]  — omitted 
 frequency_penalty  = 0.4                    # optional, [-2.0, 2.0] — omitted when unset
 presence_penalty   = 0.2                    # optional, [-2.0, 2.0] — omitted when unset
 repetition_penalty = 1.15                   # optional, (0.0, 2.0]  — omitted when unset; 1.0 is the no-op identity
+timeout_secs       = 60                     # optional, 1..=3600 — the task's deadline; see "Deadlines"
 allow_traits = ["tag_a", "tag_b"]           # optional, prompt-trait allow-list (three-state)
 description  = "free-form note"             # optional, documentation only — not consumed by code
 
@@ -110,11 +111,16 @@ Field details:
 | `tasks.<name>.frequency_penalty` | `f32` | no | OpenAI-style frequency penalty. Same scoping as `top_p`. Legal range `[-2.0, 2.0]`; absent ⇒ omitted from the wire request. |
 | `tasks.<name>.presence_penalty` | `f32` | no | OpenAI-style presence penalty. Same scoping as `top_p`. Legal range `[-2.0, 2.0]`; absent ⇒ omitted from the wire request. |
 | `tasks.<name>.repetition_penalty` | `f32` | no | Repetition penalty — the knob for degenerate tail repetition, which `temperature` cannot address (looping is characteristic of near-greedy decoding, so lowering temperature pushes the wrong way). Same scoping as `top_p`. Legal range `(0.0, 2.0]`, `1.0` being the no-op identity; absent ⇒ omitted from the wire request. |
+| `tasks.<name>.timeout_secs` | `u64` | no | The task's deadline in seconds, on every LLM task. Task-level only. `1..=3600`; anything else refuses to boot. The default, and what one deadline covers, differ by task. See "[Deadlines](#deadlines)". |
 | `tasks.<name>.allow_traits` | `Array<String>` | no | Prompt-trait allow-list for this task (three-state: absent = no gating; `[]` = drop all traits; `["a","b"]` = whitelist). Used when no matching tier block is found. |
 | `tasks.<name>.tiers.<tier>` | sub-table | no | Per-tier overrides. May set `model`, `fallback` (or `model_preset` in place of the two), `allow_traits`, and/or `retry_depth`. Does not override `temperature`, `max_tokens`, `top_p`, `frequency_penalty`, `presence_penalty`, or `repetition_penalty` — all six are task-level only. **`<name>` may only be `chat_companion` or `chat_output_filter`** — every other task resolves without a tier, and a tier block under one refuses to boot (see above). |
 | `tasks.chat_companion.input_filter` | `bool` \| `f64` | no | Global trigger for the user-input rewrite filter. Task-level only on `chat_companion` (no per-tier override). `false`/absent = off, `true` = every turn, `0.8` = ~80% of turns (a number outside `[0.0, 1.0]` is rejected). See "`input_filter`". |
 | `tasks.chat_companion.vision_models` | `Array<String>` | no | Reply models that read a picture the user sends themselves, by bare model id. Task-level only on `chat_companion` (no per-tier override). Absent or empty = none. See "[A reply model that reads the picture itself](#a-reply-model-that-reads-the-picture-itself)". |
 | `tasks.chat_companion.tones` | table | no | Chat tones: `{ emotional = <f64>, focused = <f64>, erotic = <f64>, mean = <f64>, drowsy = <f64> }`, each a probability in `[0.0, 1.0]`. Task-level only on `chat_companion` (no per-tier override). Each key absent or `0` = that tone off; a value out of range or a tone name other than those five refuses to boot. See "`tones`". |
+| `tasks.chat_companion.styles` | `Array` of `{ tones, text }` | no | Lines of the deployment's own for a chat reply's system prompt, by tone. Task-level only on `chat_companion` (no per-tier override). Absent = none. See "[Styles](#styles)". |
+| `tasks.chat_companion.history_rows` | `u32` | no | Rows of history sent with a chat reply, the turn's own row included. Default `3`, `1..=60`; outside refuses to boot. Task-level only on `chat_companion` (no per-tier override). See "[`history_rows`](#history_rows--the-replys-history-chat-task-only)". |
+| `tasks.chat_companion.open_timeout_secs` | `u64` | no | Seconds to wait for a streamed reply to open, whichever task streams it. Default `20`, `1..=3600`; outside refuses to boot. Read on `chat_companion` only. See "[Deadlines](#deadlines)". |
+| `tasks.pde_wardrobe.wait_secs` | `u64` | no | Seconds a text reply waits for the wardrobe steward. Default `2`, `1..=3600`; outside refuses to boot. Read on `pde_wardrobe` only. See "[the wardrobe steward](#taskspde_wardrobe--the-wardrobe-steward-opt-in)". |
 | `tasks.<name>.description` | `String` | no | Documentation field, ignored by code. |
 
 **`defaults.ignore_providers` and `defaults.provider_sort` are removed.** A
@@ -242,9 +248,17 @@ headers    = { "HTTP-Referer" = "https://eros.example", "X-OpenRouter-Title" = "
 
 Deployer-defined JSON merged into the chat/completions request body, per
 task. `params` is passed through verbatim (TOML → JSON) — the engine never
-interprets it. `tasks` scopes the rule to specific engine task names
-(exact, case-sensitive; see the task table below); omit it to apply to
-every task this provider serves. Rules apply in declaration order,
+interprets it. A rule is scoped in four ways, and applies when all of them
+match:
+
+| Scope | Matches | When absent |
+|---|---|---|
+| the provider the rule is declared on | the calls that provider serves | — |
+| `tasks` | the call's engine task name (exact, case-sensitive; see the task table below) | every task |
+| `tones` | the tone a chat reply is written in | every call |
+| `models` | the model id of the request being sent | every model |
+
+Rules apply in declaration order,
 later rules win on key conflicts, and merged params win over engine-built
 fields: **every** engine-built wire field loses to a body param —
 `temperature`, `max_tokens`, and the four sampling knobs (`top_p`,
@@ -273,17 +287,17 @@ warns and never applies (that call builds its own body and takes no
 chat-shaped parameters). Custom providers must declare `chat` to use body
 rules; the reserved `openrouter` entry may declare rules alone.
 
-**`tasks` matches by exact string, not by chain.** The human chain's two
-calls carry different task names: `insight_extraction` for fact extraction and
-`profile_rebuild` for the scheduled profile rebuild (see the task table
-below). `ChatRequest::task` is config routing only: it scopes body rules and
-keys `llm_generations.task`, and is never sent to the provider. A rule with
-`tasks = ["insight_extraction"]` scopes to extraction only; it does not apply
-to the rebuild, and there is no boot warning, because `profile_rebuild` is a
+**`tasks` matches by exact string, not by chain.** The relationship scan's two
+calls carry different task names: `dreaming_scan` for the scan and
+`arc_rewrite` for the rewrite of the arc that every fourth episode starts (see
+the task table below). `ChatRequest::task` is config routing only: it scopes
+body rules and keys `llm_generations.task`, and is never sent to the provider.
+A rule with `tasks = ["dreaming_scan"]` scopes to the scan only; it does not
+apply to the rewrite, and there is no boot warning, because `arc_rewrite` is a
 known task name, just not the one the rule lists. If a rule is meant to cover
-both calls, list both: `tasks = ["insight_extraction", "profile_rebuild"]`. A
-rule naming a task the engine does not know warns at boot and applies to
-nothing.
+both calls, list both: `tasks = ["dreaming_scan", "arc_rewrite"]`. A rule
+naming a task the engine does not know, a retired one included, warns at boot
+and applies to nothing.
 
 Weigh the trade-off before reaching for a body rule instead of the task
 block: rules are **provider-scoped** while a `fallback` chain crosses
@@ -364,6 +378,25 @@ params = { reasoning = { effort = "medium" } }
 [[providers.openrouter.body]]
 tones  = ["emotional", "erotic", "drowsy"]
 params = { reasoning = { enabled = false } }
+```
+
+**`models` scopes a rule to given models.** It lists bare model ids, with no
+`@provider` suffix, and each is compared exactly with the id in the request
+being sent, so a fallback attempt is matched as itself. An absent or empty list
+matches every model. Models do not name their reasoning levels alike: what one
+calls `medium` another may call `high`. A rule per model gives each its own
+middle level:
+
+```toml
+[[providers.openrouter.body]]
+tasks  = ["chat_companion"]
+models = ["provider/model-a"]
+params = { reasoning = { effort = "medium" } }
+
+[[providers.openrouter.body]]
+tasks  = ["chat_companion"]
+models = ["provider/model-b"]
+params = { reasoning = { effort = "high" } }
 ```
 
 The tones that come with a reply (the 1:1 turn, `/open`, `/events`,
@@ -478,7 +511,7 @@ filter_prompt = "..."            # any field is optional; falls back to the defa
 | `filter_prompt` | `String` | — | **Required for the filter to be active.** System/instruction prompt sent to the filter model. Blank or absent → filter is inert. |
 | `inline_prompt` | `String` | — | Read only with `output_filter = "inline"`: the instruction appended to the reply model's system prompt. Blank or absent → inline softening is inert. See [below](#inline--softening-by-the-reply-model). |
 | `trigger` | inline table | absent (every turn) | AND-gate on when to apply the filter. Omit the whole key to filter every qualifying turn. |
-| `timing` | `"after_extract"` \| `"before_extract"` | `"after_extract"` | Controls whether extract (memory/insight/affinity) reads the original or the filtered text (see below). |
+| `timing` | `"after_extract"` \| `"before_extract"` | `"after_extract"` | Controls whether the tasks after the reply read the original or the filtered text (see below). |
 
 Per-tier sub-tables (`[tasks.chat_output_filter.tiers.<tier>]`) may override
 `model`, `fallback`, `retry_depth`, `filter_prompt`, `inline_prompt`, `trigger`, and `timing`; a
@@ -498,10 +531,13 @@ tier that omits one falls back to the default `[tasks.chat_output_filter]` block
 
 #### `timing` and extract behavior
 
-| `timing` | Extract input | Notes |
+| `timing` | The tasks after the reply read | Notes |
 |---|---|---|
-| `"after_extract"` *(default)* | Original (pre-filter) text | Memory/insight/affinity see the unmodified reply; only the rewritten text is delivered to the client and persisted in `chat_messages`. |
-| `"before_extract"` | Filtered text | Extract also reads the rewritten text. Use this when the filter normalizes content that the extract pipeline should reflect. |
+| `"after_extract"` *(default)* | Original (pre-filter) text | The affinity evaluation, the scene secretary and the reaction see the unmodified reply; only the rewritten text is delivered to the client and persisted in `chat_messages`. |
+| `"before_extract"` | Filtered text | Those tasks read the rewritten text too. Use this when the filter normalizes content that they should reflect. |
+
+The relationship scan reads the stored rows, so memory is always extracted from
+the filtered text, whatever `timing` says.
 
 #### Delivery
 
@@ -518,11 +554,11 @@ holdback and any superseded text are internal; a client's user-facing
 experience does not distinguish a filtered turn from an ordinary streamed
 reply.
 
-**Fail-open:** each model in the chain gets 15 seconds. An attempt that times out, errors, or fails the validity gate — an empty reply, `finish_reason = content_filter`, a refusal phrase in its first 120 characters, or under 80 characters in all — walks to the next model; when the chain runs out the engine delivers the **original** reply unchanged (the filter never blocks the chat response). A reply shorter than 80 characters therefore always comes through unfiltered.
+**Fail-open:** each model in the chain gets `timeout_secs` (default 15). An attempt that times out, errors, or fails the validity gate — an empty reply, `finish_reason = content_filter`, a refusal phrase in its first 120 characters, or under 80 characters in all — walks to the next model; when the chain runs out the engine delivers the **original** reply unchanged (the filter never blocks the chat response). A reply shorter than 80 characters therefore always comes through unfiltered.
 
 #### What is stored / shown
 
-Only the **filtered** text is written to `chat_messages` and shown to the client. The original text is used internally for extract when `timing = "after_extract"` (default) and is then discarded. History replay therefore shows the filtered version.
+Only the **filtered** text is written to `chat_messages` and shown to the client. The original text is read by the tasks after the reply when `timing = "after_extract"` (default) and is then discarded. History replay therefore shows the filtered version.
 
 #### `"inline"` — softening by the reply model
 
@@ -606,10 +642,10 @@ The regex strip runs **before** any other processing:
 
 1. Regex strip (layer 0) — applied first, before the client sees anything
 2. LLM `output_filter` (if enabled) — second pass
-3. Memory / insight / affinity extraction — reads the already-stripped text
+3. Memory and affinity — read the already-stripped text
 
 The matched text therefore reaches **neither** the client **nor** the stored
-`content` **nor** the extract pipeline — regardless of `timing` on
+`content` **nor** memory and affinity — regardless of `timing` on
 `[tasks.chat_output_filter]`.
 
 #### Audit columns
@@ -660,7 +696,7 @@ The user's **original** text is always persisted as `content` and shown to the
 client. A rewrite is stored in `pre_filter_content` (model-facing only),
 `filter_model`, `f_generation_id`, and `filter_triggers = {"reason": …}`. The
 model and memory recall see the effective text (`pre_filter_content ?? content`)
-for user rows; extraction (insight/memory/affinity) keeps reading the original.
+for user rows; the views reader, memory and affinity keep reading the original.
 
 The filter runs only when `input_filter` fires (`true`, or the per-turn draw
 passes its probability) AND `[tasks.chat_input_filter]` exists with a non-blank
@@ -691,8 +727,10 @@ request and stored row is what it is without the table. A value outside
 tones = { emotional = 0.05, focused = 1.0, erotic = 1.0, mean = 1.0, drowsy = 1.0 }
 ```
 
-The judge picks how a reply relates to the user's message (`reply_mode`); it
-never picks the tone. The engine decides the tone on the turn's final plan, and
+The judge never picks the tone. `reply_mode` and `[inner_state]`, named below,
+are what the judge of `mode = "legacy"` writes; under `mode = "decisions"` no
+reply has either, and iron rule ① keeps its default wording
+([the judge](#taskspde_decision--opt-in-llm-pde-judge)). The engine decides the tone on the turn's final plan, and
 only a reply that bears text has one. When more than one tone could apply,
 `mean` wins over `drowsy`, `drowsy` over `erotic`, `erotic` over `emotional`,
 and `emotional` over `focused`: the first roll to win names the message, and no
@@ -804,19 +842,21 @@ or did, with little else in front of the model:
   (with its image preamble and action marker), or the event's cue. No earlier
   row of the session is sent.
 - The system prompt leaves out `[user_profile]`, the affinity conclusions
-  (`[relationship]`, `[mood]`, `[feelings]`), the judge's `[inner_state]`,
+  (`[relationship]`, `[mood]`, `[feelings]`), the `legacy` judge's `[inner_state]`,
   `[emotional_context]`, `[reactions]` and the anniversary line, and no
   per-turn nudge is rolled. `[reply_length]` is fixed at its lowest tier
-  (最多 1 句，不超过 40 字). With `[mood]` go the lines her feelings add to
+  (最多 1 句，不超过 40 字; a matching [style](#styles) drops the sentence
+  ceiling). With `[mood]` go the lines her feelings add to
   it ([her needs and feelings](#her-needs-and-feelings)).
 - It keeps the persona blocks, prompt traits, `[character_state]` (outfit,
   lingering effects, needs), `[now]` with her events, `[quote]`, `[user_action]`
-  on an action turn, and iron rule ① as `reply_mode` writes it.
+  on an action turn, `[limits]`, and iron rule ① as `reply_mode` writes it.
   `[world_memories]` and `[world_stories]` render from their digests only:
   no embedding call is made.
-- `[shared_memories]` holds the relationship's three latest episodes and
-  nothing else; none when the turn's `memory_scope` turns the relationship
-  layer off.
+- `[relationship_memories]` holds the relationship's three latest episodes and
+  nothing else; none when the turn's `memory_scope` turns the private layer
+  off. The user's views, in `[user_profile]`, and the shared layer but for
+  `[limits]` stay out.
 
 **An `erotic` reply** is an `emotional` reply with two additions. Everything
 above holds for it: no history, no profile, the same blocks kept and left out,
@@ -854,15 +894,16 @@ request and system prompt, with these differences:
 
 - The system prompt leaves out `[feelings]` and `[emotional_context]`.
   `[reply_length]` is fixed at its lowest tier (最多 1 句，不超过 40 字),
-  whatever the affinity or the mode.
+  whatever the affinity or the mode; a matching [style](#styles) drops the
+  sentence ceiling.
 - No per-turn nudge is rolled. `[this_turn]` holds one line, the same at work
   and off work, whatever `reply_mode` is:
   `- 你手上有工作，心思在工作上：回得简短利落，先顾手上的事`.
 - Everything else is the default's: the chat history, `[user_profile]`,
-  `[shared_memories]`, `[world_memories]`, `[world_stories]`,
+  `[relationship_memories]`, `[world_memories]`, `[world_stories]`,
   `[character_state]`, `[relationship]`, `[mood]`, `[inner_state]`, `[quote]`,
-  `[now]`, the iron rules, rule ① as `reply_mode` writes it, `[output]` and
-  `[reactions]`.
+  `[now]`, the iron rules, rule ① as `reply_mode` writes it, `[output]`,
+  `[limits]` and `[reactions]`.
 
 **A `mean` reply** is built as a `focused` reply is, with another line: the
 history, the profile, the memories and `[relationship]` (which says the cold
@@ -886,7 +927,7 @@ Outside a cold war the line is the same at every bond tier:
 | on edge, and short of patience with the user | `- 你本来就对对方没什么耐心，现在又正烦着：话里带刺，回得冷淡简短` |
 | on edge, and moody | `- 你烦得很，谁来都没好脸色，对方也一样：话里带刺，回得短` |
 
-Post-processing (memory, insights, affinity) runs as on any turn, and the model,
+Post-processing (memory, affinity, views) runs as on any turn, and the model,
 sampling, output filter and frames are those of the chat task.
 
 **The record.** Every assistant row of a message for which a roll was made carries
@@ -901,35 +942,158 @@ message's `metadata.proactive` tell those apart from a drawn turn. With
 tone did not touch has no `tone` key. The tone is stored nowhere else: not on
 the judge's decision row and not in any frame.
 
+#### Styles
+
+`styles` on `[tasks.chat_companion]` holds lines of the deployment's own for a
+reply's system prompt, chosen by the reply's tone. The engine ships no text of
+its own; the example configuration carries one commented entry.
+
+```toml
+[tasks.chat_companion]
+styles = [
+  { tones = ["default", "emotional"], text = "这是手机上的文字聊天：想到什么发什么，拆成一到三条短消息，每条之间空一行，句尾不必加句号。" },
+]
+```
+
+| Key | Required | Notes |
+|---|---|---|
+| `text` | yes | The line, appended as written with the whitespace around it trimmed. A line break inside is allowed. Blank refuses to boot. |
+| `tones` | no | The tones the line is for: `default`, `emotional`, `focused`, `erotic`, `mean`, `drowsy`. Omitted means every tone. An empty list or an unknown name refuses to boot. |
+
+An unknown key in an entry fails the parse. There is no per-tier form.
+
+- **Where the lines go.** The entries that match the reply's tone are appended in
+  configuration order, each on its own line, directly after `[output]` and before
+  `[limits]`.
+- **`[reply_length]`.** While an entry matches, the block keeps its character
+  ceiling and drops its sentence ceiling: `最多 2 句，不超过 80 字` becomes
+  `不超过 80 字`. A style may then ask for several short messages.
+- **Reach.** Every 1:1 text message written in a tone: a reply, `/open`, an event
+  message, her answer to a life choice, the text beside a picture. A message for
+  which no roll was made is `default`. Voice and group seats are never styled.
+
+### `history_rows` — the reply's history (chat task only)
+
+`history_rows` on `[tasks.chat_companion]` is the size of the window of chat
+history a reply reads, the turn's own row included. The default is `3`, the legal
+range `1..=60`; a value outside refuses to boot. It is task-level only, and
+nothing else sizes the window: a new relationship gets the same rows as an old
+one.
+
+```toml
+[tasks.chat_companion]
+history_rows = 3
+```
+
+Three things are kept whatever the number is, as far as the rows were fetched:
+
+- the turn's own row;
+- the previous exchange, which is the user's last message before this one and
+  every row after it;
+- at least two rows before the turn's own.
+
+The rows sent can therefore differ from the number:
+
+- **More.** `1` and `2` behave as `3`. At the default, a previous exchange of
+  three rows (a message answered with a text row and a picture row) sends four.
+- **Fewer.** The engine takes the leading sentence off an assistant row before it
+  is sent, and drops a row that had nothing else. It fetches
+  `max(history_rows, 20)` rows, so below `20` a spare row takes the place of a
+  dropped one; from `20` up there is none.
+
+| Reply | History |
+|---|---|
+| `emotional`, `erotic`, `drowsy` | None ([tones](#tones--chat-tones-chat-task-only)) |
+| A group seat | Its own window of twenty rows |
+| Any other, with `CHAT_NOISE_CANCELLATION_DISABLED` set | The twenty newest rows whole, whatever `history_rows` says |
+
+### Deadlines
+
+`timeout_secs` is read on every LLM task, in seconds. The range is `1..=3600`;
+anything else refuses to boot. What one deadline covers differs by task:
+
+| Task | Default | Covers |
+|---|---|---|
+| `pde_decision` | 15 | Each attempt, opening included |
+| `pde_scene` | 15 | The whole chain |
+| `pde_wardrobe`, `chat_reaction`, `chat_output_filter`, `chat_input_filter`, `chat_vision`, `chat_image_prompt_compose`, `chat_image_edit_compose` | 15 | Each attempt |
+| `scene_extraction` | 30 | Each attempt |
+| `affinity_evaluation`, `affinity_summary` | 30 | The call, fallbacks included |
+| `activity_judge` | 45 | The call, fallbacks included |
+| `chat_companion` | 120 | A streamed attempt after it opened. A reply that is not streamed (a proactive message without a stream, the text half of an edited picture) as a whole call |
+| `chat_voice`, `chat_speech`, `chat_product_qa` | 120 | A streamed attempt after it opened |
+| `group_director` | 120 | Each attempt, with `open_timeout_secs` on top |
+| `dreaming_scan`, `arc_rewrite`, `view_extraction`, `turn_signal` | 120 | The call, fallbacks included |
+| `chat_video_prompt_compose` | 120 | Each attempt |
+| `world_director`, `world_stories_director` | 100 | Each of up to two calls |
+| `world_comment`, `world_reply` | none | The call, when set |
+
+A task that borrows another block's model keeps its own deadline: with no block of
+their own, `chat_image_edit_compose` stays at 15 and `activity_judge` at 45,
+whatever `timeout_secs` the block they borrow from sets.
+
+Two more keys are waits, with the same range:
+
+| Key | Default | The wait |
+|---|---|---|
+| `[tasks.chat_companion].open_timeout_secs` | 20 | For any streamed reply to open: chat, voice, speech, a proactive message, product QA and the group director |
+| `[tasks.pde_wardrobe].wait_secs` | 2 | Of a text reply for the wardrobe steward's answer |
+
+**A deadline has to fit the claim its job runs under.** Some tasks run on a claim
+that another worker may take over once it is old. The engine refuses to boot on a
+`timeout_secs` that would let the call outlive its claim, and names the largest
+value it accepts. The defaults always pass.
+
+| Task | Largest `timeout_secs` accepted |
+|---|---|
+| `dreaming_scan`, `arc_rewrite` | `DREAMING_CLAIM_STALE_SECS` − 1 (599 at the default 600) |
+| `view_extraction` | 539 |
+| `activity_judge` | 119 |
+| `world_director` | 179 |
+| `world_stories_director` | 112 |
+
+The dreaming sweeper claims up to ten relationships at once and refreshes each
+claim at its turn, so a claim still waiting in a batch can age out while the scans
+before it run long.
+
+**Deadlines and reasoning.** Leave reasoning on for a model that is meant to
+reason, and make room for it:
+
+- size `max_tokens` for the reasoning tokens as well as the answer, since both
+  count against it;
+- raise the deadline before the reasoning level;
+- a chat turn as a whole is bounded by `CHAT_QUEUE_GEN_TIMEOUT_SECS` (default 300),
+  which has to hold the judge and the reply together.
+
+The example configuration keeps reasoning off for every task but
+`group_director`, and carries a commented rule that turns it on for replies in the
+`default` and `focused` tones.
+
 ## Task names
 
 | Name | Consumed by | Status |
 |---|---|---|
 | `chat_companion` | `pipeline::handlers` via `resolve()` (chat completions) | live |
-| `insight_extraction` | `pipeline::post_process::extract_facts` (fact extraction for the human chain — one call per produced assistant message in 1:1 chat and one per group turn; it writes atomic facts to the user's fact ledger, not the profile. Prompt-bearing; joins the required-`filter_prompt` gate alongside `character_insight_extraction` / `user_insight_extraction` / `dreaming_scan`. This block is the extraction's on/off switch — off when the task block is absent. Output contract: [Insights → Fact extraction](insights.md#fact-extraction)) | live |
-| `profile_rebuild` | `pipeline::profile_rebuild` (the scheduled rebuild of the `human_insights` profile from the user's fact ledger, in up to two calls on this block, one for the real-life fields and one for `kinks` — when 20 facts have accumulated or after an idle period, never per turn; see [Insights](insights.md#the-derived-profile). **Parameters-only, takes no `filter_prompt`** — its prompt is built in `prompt.rs` and must stay in lockstep with the `human_insights` columns it fills, so setting the key refuses to boot, **in any shape, an explicit blank included** — same treatment as `affinity_evaluation`. Absent block ⇒ the rebuild resolves on `insight_extraction`'s model/budget (and on the global defaults only when that block is absent too). A `[tasks.insight_structuring]` block is ignored) | live |
 | `chat_output_filter` | `pipeline::stream` via `resolve_output_filter()` (optional second-pass rewrite of the chat reply before delivery) | live |
-| `pde_decision` | `pipeline::stream` (opt-in LLM judge via `run_pde_decision`, called from `run_stream`; rules engine used when `filter_prompt` is absent or the LLM call fails) | live (opt-in) |
+| `pde_decision` | `pipeline::stream`, from `run_stream_with` (the judge before the reply: `run_ruling` under `mode = "decisions"`, which asks one question on a turn that has one, `run_pde_decision` under `mode = "legacy"`, on every turn. The judge is off when `filter_prompt` is absent or blank; `mode` and `ghosting` are read either way, and so is `ghost_chance` under `decisions`; `legacy` does not read it. See [below](#taskspde_decision--opt-in-llm-pde-judge)) | live (opt-in) |
+| `turn_signal` | `pipeline::signal::label`, from `pipeline::post_process::run_with` via `resolve_turn_signal()` (one label on the user's message after a 1:1 chat turn she answered, applied to her stored state; read under `mode = "decisions"` with a judge prompt set, off when the task block is absent or its `filter_prompt` blank. See [below](#tasksturn_signal--the-label-on-the-users-message-opt-in)) | live (opt-in) |
 | `pde_wardrobe` | `pipeline::wardrobe::dress`, from `pipeline::stream::build_delegated_image_prompt_for` and, ahead of the reply of a 1:1 turn that answers with text and a picture, from `pipeline::stream::run_stream_with`, via `resolve_wardrobe()` (the wardrobe steward: what she wears in a chat-pipeline picture nothing else has dressed — a 1:1 turn's, a group turn's, an event message's; off when the task block is absent or its `filter_prompt` blank, and inert with a boot WARN without `[tasks.chat_image_prompt_compose]`. See [below](#taskspde_wardrobe--the-wardrobe-steward-opt-in)) | live (opt-in) |
-| `pde_scene` | `pipeline::scene::direct`, started from `pipeline::stream::run_stream_with` via `resolve_scene_director()` (the scene director: where she is in a 1:1 chat turn outside a date, asked beside the judge; its answer reaches that turn's reply prompt, composer and wardrobe steward; off when the task block is absent or its `filter_prompt` blank. See [below](#taskspde_scene--the-scene-director-opt-in)) | live (opt-in) |
+| `pde_scene` | `pipeline::scene::direct`, started from `pipeline::stream::run_stream_with` via `resolve_scene_director()` (the scene director: where she is in a 1:1 chat turn outside a date, asked whether or not the judge is; its answer reaches that turn's reply prompt, composer and wardrobe steward; off when the task block is absent or its `filter_prompt` blank. See [below](#taskspde_scene--the-scene-director-opt-in)) | live (opt-in) |
 | `scene_extraction` | `pipeline::scene::note`, from `pipeline::post_process::run_with` via `resolve_scene_secretary()` (the scene secretary: after a 1:1 chat turn outside a date, notes where she is now, for the next director; off when the task block is absent or its `filter_prompt` blank. See [below](#tasksscene_extraction--the-scene-secretary-opt-in)) | live (opt-in) |
-| `chat_image_prompt_compose` | `pipeline::stream`, and `pipeline::proactive` for a life event's picture (image-prompt composer; **required for image turns** — the PDE judge writes no seed, so without this task the engine reports 可发图=否 and downgrades image actions. Generates the prompt from turn context and returns JSON `{prompt, caption}`; `caption` is persisted to `metadata.image.caption` and is what history-facing renders read) | live (required for images) |
+| `chat_image_prompt_compose` | `pipeline::stream`, and `pipeline::proactive` for a life event's picture (image-prompt composer; **required for image turns** — the judge writes no seed, so without this task the engine reports 可发图=否 and downgrades image actions. Generates the prompt from turn context and returns JSON `{prompt, caption}`; `caption` is persisted to `metadata.image.caption` and is what history-facing renders read) | live (required for images) |
 | `chat_image_edit_compose` | `routes::image_edit` via `resolve_image_edit_compose()` (image-EDIT composer for `POST /v2/comp/session/{session_id}/message/{message_id}/image/edit`; revises a picture the character already sent from an instruction. **Optional even for the endpoint** — with this block absent the endpoint runs on `[tasks.chat_image_prompt_compose]`'s chain and parameters with the engine's built-in edit prompt; with both blocks absent the endpoint answers 501) | live (optional) |
 | `chat_video_prompt_compose` | `pipeline::video::run`, started from `routes::video_compose` via `resolve_video_prompt_compose()` (the video prompt composer for `POST /v2/comp/session/{session_id}/message/{message_id}/video/compose`: one short image-to-video instruction for a picture she sent, written from what the picture cannot show; needs a model that takes an image. `filter_prompt` is optional, a built-in prompt stands in; with the block absent both routes answer 501. See [below](#taskschat_video_prompt_compose--video-prompt-composer-opt-in)) | live (opt-in) |
 | `chat_vision` | `pipeline::stream` via `resolve_vision()` (vision pre-stage: describes an `image_url` attachment into JSON before the reply prompt, or after the reply when the reply model is in `vision_models`; off when task block absent or `filter_prompt` blank) | live (opt-in) |
 | `group_director` | `pipeline::group` via `resolve_group_director()` (the group chat director: one streamed call casts the speakers of a group turn; absent ⇒ every member speaks in join order; a present section with a blank `filter_prompt` refuses to boot) | live (opt-in) |
-| `chat_product_qa` | `pipeline::stream` via `resolve_product_qa()` (out-of-character product-QA executor for the PDE `product_qa` action; off when task block absent or `filter_prompt` blank; also requires the LLM PDE) | live (opt-in) |
+| `chat_product_qa` | `pipeline::stream` via `resolve_product_qa()` (out-of-character product-QA executor for the judge's `product_qa` action; off when the task block is absent; a present block with a blank `filter_prompt` refuses to boot; also requires a judge prompt and `mode = "legacy"`) | live (opt-in) |
 | `affinity_evaluation` | `pipeline::post_process` (per-turn affinity verdict — four graded line axes plus two absolute 1..3 endpoint levels, converted engine-side; runs after each Reply turn, fire-and-forget; **takes no `filter_prompt`** — the prompt is engine-owned and setting the key refuses to boot — **in any form, an explicit blank included**. Unlike every other task here, blank does not mean "off", so omit the key entirely. See issue #210) | live |
 | `affinity_summary` | `pipeline::post_process::summarize_feeling` (rewrites `companion_affinity.feeling_clause` — the `[feelings]` block's first-person narrative — from band labels and recent judge reasons; runs after the affinity write, movement turns only (any nonzero judge grade, an endpoint level off baseline, or a refused action's tier drop; a ghost turn never reaches post-process) and only when the request actually injects an affinity axis; request-scoped and billed to the turn's user, not a sweeper. **Takes no `filter_prompt`** — the prompt is engine-owned, same policy as `affinity_evaluation`, and setting the key refuses to boot. Block absent ⇒ `feeling_clause` stays `NULL` and `[feelings]` never renders) | live (opt-in) |
 | `chat_reaction` | `pipeline::reaction::react`, from `pipeline::post_process::run_with` via `resolve_reaction()` (her reaction to the user's message: after a 1:1 chat turn she answered the engine rolls a dice, `probability`, and on a hit one call picks an emoji or none, stored on the user's row; after a group turn every seated member rolls for herself, `pipeline::reaction::react_in_group` from `pipeline::post_process::run_group`, each hit one call, stored in `engine.chat_message_reactions`; off when the task block is absent or its `filter_prompt` blank. See [below](#taskschat_reaction--she-reacts-to-the-users-message-opt-in)) | live (opt-in) |
 | `activity_judge` | `pipeline::activity` via `resolve_activity_judge()` (settles a [date](activities.md): one call after the date ends returns the verdict on the whole date in the per-turn evaluator's ordinal shape, the date's episode and its journal moments. **Parameters-only, takes no `filter_prompt`** — the prompt is engine-owned, so setting the key refuses to boot, **in any shape, an explicit blank included** — same treatment as `affinity_evaluation`. Absent block ⇒ the judge resolves on `affinity_evaluation`'s model/budget (and on the global defaults only when that block is absent too); `max_tokens` is raised to at least 1200 either way. See [below](#tasksactivity_judge--the-dates-judge)) | live |
-| `character_insight_extraction` | `pipeline::post_process` (stage 1 of the character chain — experimental, EXPERIMENTAL — per-turn fact miner for the AI **character**, the mirror of `insight_extraction`'s human-side mining. Prompt-bearing; joins the required-`filter_prompt` gate alongside `insight_extraction` / `dreaming_scan`. This block is the whole chain's on/off switch — off when the task block is absent) | experimental (opt-in) |
-| `character_insight_structuring` | `pipeline::post_process` (stage 2 of the character chain — experimental — turns stage 1's mined facts plus the existing `character_insights` row into the typed ten-column object. **Parameters-only, takes no `filter_prompt`** — its prompt is built in `prompt.rs` and must stay in lockstep with the `character_insights` columns it fills, so setting the key refuses to boot, **in any shape, an explicit blank included** — same treatment as `affinity_evaluation`. Absent block ⇒ stage 2 resolves on stage 1's model/budget, never the global default) | experimental (opt-in) |
-| `user_insight_extraction` | `pipeline::post_process` (stage 1 of the user chain — experimental — per-turn fact miner for the real **user**, but scoped to one relationship rather than the global `insight_extraction`. Prompt-bearing; joins the required-`filter_prompt` gate alongside `insight_extraction` / `character_insight_extraction` / `dreaming_scan`. This block is the whole chain's on/off switch — off when the task block is absent) | experimental (opt-in) |
-| `user_insight_structuring` | `pipeline::post_process` (stage 2 of the user chain — experimental — turns stage 1's mined facts plus the existing `user_insights` row into the typed ten-column object. **Parameters-only, takes no `filter_prompt`** — its prompt is built in `prompt.rs` and must stay in lockstep with the `user_insights` columns it fills, so setting the key refuses to boot, **in any shape, an explicit blank included** — same treatment as `affinity_evaluation`. Absent block ⇒ stage 2 resolves on stage 1's model/budget, never the global default) | experimental (opt-in) |
-| `dreaming_scan` | `pipeline::dreaming::scan` via `resolve_dreaming_scan()` (the relationship scan: one call per stretch of a relationship's conversation returns profile memories, an episode summary and journal moments; run inline at 20 pending turns, by the dreaming sweeper and by `backfill-dreaming`. Prompt-bearing; joins the required-`filter_prompt` gate. This block is the scan's on/off switch — off when the task block is absent. The per-memory `domain` label the prompt emits gates recall: `sexuality` / `kink`, `romance`, `family`, `finance`, `health` / `mental_health` rows reach the prompt only once the relationship's affinity reaches the matching tier ([Memory layers → Affinity gate](memory-layers.md#affinity-gate)). Contract: [below](#tasksdreaming_scan--relationship-scan-opt-in)) | live (opt-in) |
+| `view_extraction` | `pipeline::view_extraction` via `resolve_view_extraction()` (reads the user's own lines into their list of views, one run at a time per user: inline after a 1:1 text turn or a group turn, by the sweeper for idle users, and by `backfill-views`. Prompt-bearing, and every number of the reader is required beside the prompt. This block is the switch of views — with the task block absent nothing is read and no view enters a prompt. See [below](#tasksview_extraction--views-opt-in)) | live (opt-in) |
+| `dreaming_scan` | `pipeline::dreaming::scan` via `resolve_dreaming_scan()` (the relationship scan: one call per stretch of a relationship's conversation returns memories of the user, an episode summary and journal moments; run inline at 20 pending turns, by the dreaming sweeper and by `backfill-dreaming`. Prompt-bearing, with `filter_prompt` required. This block is the scan's on/off switch — off when the task block is absent. The per-memory `domain` label the prompt emits decides which layer a memory is written to, and whether it is written at all. Contract: [below](#tasksdreaming_scan--relationship-scan-opt-in)) | live (opt-in) |
 | `arc_rewrite` | `pipeline::dreaming::scan` via `resolve_arc_rewrite()` (folds every fourth episode into the relationship arc. **Parameters-only, takes no `filter_prompt`** — the prompt is engine-owned and the arc guard parses its reply, so setting the key refuses to boot, **in any shape, an explicit blank included**. Absent block ⇒ arc rewrites are skipped with one warning and episodes stay unfolded. See [below](#tasksarc_rewrite--relationship-arc-rewrite)) | live (opt-in) |
-| `memory_extraction` | nothing — retired. A present block is ignored with a boot warning naming `dreaming_scan` | retired |
+| `memory_extraction`, `insight_extraction`, `profile_rebuild`, `user_insight_extraction`, `user_insight_structuring`, `character_insight_extraction`, `character_insight_structuring` | nothing — retired. A present block is ignored with one boot warning, and a body rule that names one warns as an unknown task | retired |
 | `chat_input_filter` | `pipeline::stream` (user-input rewrite filter; activated by `input_filter` on `[tasks.chat_companion]` and this task block; off by default) | live (opt-in) |
 | `chat_voice` | `pipeline::voice::run_voice_turn`, reached from `routes::voice` (`POST /comp/voice/{session_id}/turn/stream`) via `resolve_voice()` (voice-channel companion reply; a blank `filter_prompt` does NOT disable it — falls back to the built-in directive; off when the task block is absent) | live (opt-in) |
 | `chat_speech` | `pipeline::speech::run_speech`, reached from `routes::speech` (`POST /comp/chat/{session_id}/messages/speech`) via `resolve_speech()` (speech markup of her stored chat messages for a TTS model; a blank `filter_prompt` falls back to the built-in base directive; off when the task block is absent) | live (opt-in) |
@@ -943,9 +1107,9 @@ A `[tasks.<name>]` entry is only meaningful if the engine actually calls `model_
 
 - `crates/eros-engine-server/src/pipeline/group.rs` → `group_director` via `resolve_group_director()` (group chat director, opt-in); `chat_output_filter` via `resolve_output_filter()` for each speaker
 - `crates/eros-engine-server/src/pipeline/handlers.rs` → `chat_companion`
-- `crates/eros-engine-server/src/pipeline/profile_rebuild.rs` → `profile_rebuild` via `resolve_profile_rebuild()` (the scheduled profile rebuild)
-- `crates/eros-engine-server/src/pipeline/post_process.rs` → `insight_extraction`, `affinity_evaluation`, `affinity_summary`, `character_insight_extraction`, `character_insight_structuring`, `user_insight_extraction`, `user_insight_structuring`; `scene_extraction` via `resolve_scene_secretary()` (the scene secretary, opt-in, 1:1 chat turns only); `chat_reaction` via `resolve_reaction()` (her reaction to the user's message, opt-in, 1:1 chat turns and group turns, resolved only on a turn that can carry one)
-- `crates/eros-engine-server/src/pipeline/stream.rs` → `pde_decision` via `run_pde_decision` inside `run_stream` (only when `filter_prompt` is set); `pde_scene` via `resolve_scene_director()` (the scene director, opt-in, resolved on every 1:1 chat turn outside a date); `chat_image_prompt_compose` via `resolve_image_prompt_compose()` (image-prompt composer, required for image turns, resolved lazily only on image turns); `pde_wardrobe` via `resolve_wardrobe()` inside `build_delegated_image_prompt_for` (the wardrobe steward, opt-in, resolved only for a picture nothing else has dressed); `chat_vision` via `resolve_vision()` (vision pre-stage, opt-in); `chat_product_qa` via `resolve_product_qa()` (product-QA executor, opt-in); `chat_input_filter` via `resolve_input_filter()` (input rewrite, opt-in); `chat_output_filter` via `resolve_output_filter()`
+- `crates/eros-engine-server/src/pipeline/post_process.rs` → `affinity_evaluation`, `affinity_summary`; `scene_extraction` via `resolve_scene_secretary()` (the scene secretary, opt-in, 1:1 chat turns only); `chat_reaction` via `resolve_reaction()` (her reaction to the user's message, opt-in, 1:1 chat turns and group turns, resolved only on a turn that can carry one); `turn_signal` via `resolve_turn_signal()` (the label on the user's message, opt-in, 1:1 chat turns only)
+- `crates/eros-engine-server/src/pipeline/stream.rs` → `pde_decision` via `resolve_pde()` (only when `filter_prompt` is set; under `mode = "decisions"` only on a turn that asks the judge something); `pde_scene` via `resolve_scene_director()` (the scene director, opt-in, resolved on every 1:1 chat turn outside a date); `chat_image_prompt_compose` via `resolve_image_prompt_compose()` (image-prompt composer, required for image turns, resolved lazily only on image turns); `pde_wardrobe` via `resolve_wardrobe()` inside `build_delegated_image_prompt_for` (the wardrobe steward, opt-in, resolved only for a picture nothing else has dressed); `chat_vision` via `resolve_vision()` (vision pre-stage, opt-in); `chat_product_qa` via `resolve_product_qa()` (product-QA executor, opt-in); `chat_input_filter` via `resolve_input_filter()` (input rewrite, opt-in); `chat_output_filter` via `resolve_output_filter()`
+- `crates/eros-engine-server/src/pipeline/view_extraction.rs` → `view_extraction` via `resolve_view_extraction()` (the views reader, opt-in; reached from post-process, from the views sweeper, and from the `backfill-views` subcommand)
 - `crates/eros-engine-server/src/routes/voice.rs` → `chat_voice` via `resolve_voice()`
 - `crates/eros-engine-server/src/routes/speech.rs` → `chat_speech` via `resolve_speech()`
 - `crates/eros-engine-server/src/pipeline/world.rs`, `story.rs`, `world_town.rs` → `world_director`, `world_stories_director`, `world_comment`, `world_reply` (the world sweepers, opt-in)
@@ -1015,18 +1179,75 @@ Call site: `crates/eros-engine-server/src/pipeline/speech.rs::run_speech`.
 
 ### `[tasks.pde_decision]` — opt-in LLM PDE judge
 
-By default the engine uses the built-in rule engine (`eros-engine-core/src/pde.rs`) to decide the per-turn action (reply / ghost / proactive). Setting `filter_prompt` in this block switches on an LLM judge:
+The judge is a model call before the reply of a 1:1 chat turn. It is on when the block's `filter_prompt` is set. What it is asked, and what happens without it, follows `mode`, which applies with or without a judge prompt:
 
-- The LLM receives the recent conversation, the engine-computed relationship buckets (`[亲密度] 当前档位=第 N 档` and `[耐心] 当前档位=高/中/低` — never raw affinity numbers), the pair's [relationship status](affinity-model.md#relationship-status) when there is one to state (`[关系] 状态=已订婚；冷战中=否`; at `none` the line is `[关系] 冷战中=是` during a cold war and absent otherwise), and conversation signals, and returns a JSON verdict with:
-  - `action`: `"reply_text"` | `"ghost"` | `"reply_image"` | `"reply_text_image"` | `"product_qa"` (image variants are available when the request includes an `image` block AND `[tasks.chat_image_prompt_compose]` is configured — both must hold, since the judge itself writes no image prompt; otherwise they degrade to `reply_text`. The chat stream never draws — it emits an `image_request` frame and the consumer calls its own image vendor. `product_qa` is available only when `[tasks.chat_product_qa]` is fully enabled — see below; unavailable proposals degrade to `reply_text`, never upgrade.)
-  - `inner_state`: a short mood/tone description folded into the reply prompt
-  - `reply_mode` (optional): how this turn's reply relates to the user's message — `"listen"` / `"follow"` / `"ask"` / `"judge"`, or `null` when unsure (the engine's per-turn dice then take over). Varies the reply prompt's iron rule ①; `listen` also drops the reply-length ceiling one tier
-  - `clothing` (optional): a short free-text description of the character's outfit this turn. With a `[你的衣柜]` line in the context, the judge should pick from it; with `[指定穿着]`, the engine wears the named outfit and ignores this field. Injected into the reply prompt as a line inside `[character_state]`, and into the image composer's `[此刻穿着]` slot; omitted when absent. With the [wardrobe steward](#taskspde_wardrobe--the-wardrobe-steward-opt-in) on, the field is not used: it reaches neither the reply prompt nor the composer, and the audit row keeps it as the judge wrote it
-  - `action_response` (optional): on a turn that carries a user action (the context then has a `[用户动作]` line), `"accept"` or `"refuse"`; `null` otherwise or when unsure. A `null`, a failed judge, or the rule engine all mean accept, except on an action refused before the judge (below), where the response is `refuse` whatever the judge answers. A refusal drops the action's affinity line one tier (both lines for a two-line action, [affinity-model.md](affinity-model.md#refused-actions)), except on a `tip`, a social action, a `date`, a `propose`, a `break_up`, a together action the persona's world rules out or one her period refuses (see [affinity-model.md](affinity-model.md#refused-actions)). On `bluff`, `threaten` and `trick` the answer says whether she falls for it, on `challenge`, `bet`, `play_mahjong`, `play_poker` and `challenge_cooking` whether she takes the user up on it, on `break_up` whether she agrees to it, and the `[用户动作]` line spells out what each answer means, e.g. `[用户动作] 对方威胁你（accept：你被吓到了；refuse：你没吃这一套）`, `[用户动作] 对方向你发起挑战（accept：你应战了；refuse：你没应战）`, `[用户动作] 对方想和你打麻将（accept：你答应打麻将；refuse：你没答应）` or `[用户动作] 对方向你提出分手（accept：你同意分手；refuse：你不同意分手）`. An accepted `propose` or `break_up` moves the relationship status ([affinity-model.md](affinity-model.md#transitions)), and an accepted `break_up` lands chemistry in tier −1 ([what a break-up costs](affinity-model.md#what-a-break-up-costs)). On an action turn `ghost` and `product_qa` are turned into `reply_text`, and the per-turn dice are not rolled
-  - `signal` (optional): what the user's message of this turn is, one label, or `null` when unsure: `affectionate`, `playful`, `vulnerable`, `reassuring`, `cold`, `distant`, `conflict`, `hostile`, `struggling`, `fear_separation`, `fear_death`, `fear_concern`, `fear_general` or `neutral`. Under the strict `response_format` the key is required, a label or `null`. The judge names the message and rates nothing: her needs and feelings are the engine's own state, and the label is one of the things that move it ([her needs and feelings](#her-needs-and-feelings)). A value outside the list, or a missing key, reads as `null` and never fails the verdict; a `needs` object, which a judge prompt written for an earlier engine asks for, is ignored. A `filter_prompt` of your own has to ask for `signal` and say what each label means, as the reference prompt in `examples/model_config.toml` does. A prompt that does not ask for it still gets the key under the strict format, filled by the model without guidance; with `null`, her state still moves with the message itself, with what she accepts, with her life events and with time, and nothing in it follows what the user said.
-  - `reason`: optional
-- **Fail-open:** any LLM timeout or error falls back to the rule engine — the LLM judge never blocks a chat response.
-- **`timeout_secs`** (optional, default `15`): the per-attempt limit, one deadline from opening the call through the end of the read. An attempt that runs past it fails and the call moves to the next model in the chain. The range is 1–3600; `0` refuses to boot (the judge would time out every turn), and so does anything above 3600. It is read only on `[tasks.pde_decision]` and ignored on other tasks. The judge's worst case is `timeout_secs × (1 + retry_depth)`; if that plus the reply exceeds `CHAT_QUEUE_GEN_TIMEOUT_SECS` (default 300), the turn ends in `generation_timeout` instead of falling back.
+| `mode` | The judge | Without a judge prompt |
+|---|---|---|
+| `"decisions"` *(default, also with no `[tasks.pde_decision]` section)* | Answers one question, and only on a turn that has one: whether she accepts an action, or whether she attaches a picture to an ordinary turn. | An action no rule or roll settled is accepted, no picture is attached to an ordinary turn, and silence on the score follows `ghost_chance`. |
+| `"legacy"` | The contract of v3.2: asked on every turn, it chooses the action and writes her mood, the reply mode, her clothing and a label. | The rule engine (`eros-engine-core/src/pde.rs`) decides, and goes silent when the [score](ghost-mechanics.md#the-score) says so. |
+
+Any other value fails the parse.
+
+**`legacy` is removed in v3.4.** A judge prompt written for v3.2 needs `mode = "legacy"` until then, or a rewrite to the contract below. Left under `decisions` it degrades and nothing fails: it has no instructions for `picture`, so pictures become rare or stop (with `structured_output` on, the schema still requires the key, and the model may fill it), and an open action follows the `action_response` it writes. The reference prompt in `examples/model_config.toml` is written for `decisions`.
+
+#### `mode = "decisions"`
+
+A 1:1 turn is decided in this order:
+
+1. An offline life event of hers ghosts a text turn, unless [goodwill](affinity-model.md#goodwill) carries the turn past it ([ghost mechanics](ghost-mechanics.md#ghosting-the-engine-imposes)).
+2. The user's row gets its read receipt (`read_at`): she has the message, whether or not she answers.
+3. Low goodwill may leave a text turn unanswered ([ghost mechanics](ghost-mechanics.md#ghosting-on-goodwill)).
+4. A text turn whose ghost score qualifies is rolled against `ghost_chance` (below).
+5. The engine's rules and rolls settle the turn's action where they apply ([what a rule or a roll settles](#the-judges-context)).
+6. The judge is asked, when there is something left to ask:
+
+| The turn | The question |
+|---|---|
+| carries an action that no rule or roll settled | does she accept it or refuse it |
+| carries no action, and a picture is possible and not forced | does she attach a picture |
+| any other | none: no call is made |
+
+A picture is possible when the request carries an `image` block and `[tasks.chat_image_prompt_compose]` is configured. A client that sends `image` on every turn therefore waits for the judge on every ordinary turn.
+
+**The answer** is JSON with two keys, and only the key of the question asked is read:
+
+```json
+{"action_response": "accept", "picture": null}
+{"action_response": null, "picture": {"alone": false, "image_ref": "face", "aspect_ratio": "3:4"}}
+```
+
+| Key | Value |
+|---|---|
+| `action_response` | `"accept"`, `"refuse"` or `null` |
+| `picture` | `null` for no picture, or an object |
+| `picture.alone` | `true`: the picture is the whole reply. `false`: it comes with her words |
+| `picture.image_ref` | `"face"`: a new picture. `"previous"`: a reworking of her last one |
+| `picture.aspect_ratio` | `"1:1"`, `"3:4"`, `"4:3"`, `"9:16"`, `"16:9"` or `null` |
+
+It carries no mood, reply mode, clothing, label or reason, and it cannot choose silence or product QA.
+
+**No answer.** When the judge is off, fails, times out or answers `null`, an open action is accepted and no picture is attached. It never blocks a reply.
+
+**The payload** is [the context below](#the-judges-context), with no product-QA lines and no outcome on the `[用户动作]` line. It ends with the question, one of these two lines:
+
+```
+[本轮问题] 她对上面的 [用户动作] 答应还是拒绝？只回答 action_response，picture 填 null。
+[本轮问题] 这一轮她要不要发一张图？只回答 picture，不发就填 null；action_response 填 null。
+```
+
+On a `propose` or a `break_up` a `[关系经过]` block stands before the question: the relationship's [arc](memory-layers.md#the-arc) and its three latest episodes, when the turn's `memory_scope` keeps relationship memory. The judge reads no [views](insights.md), no shared memory and no situation lines.
+
+**What the reply gets.** The reply prompt has no `[inner_state]` and no reply mode, and the per-turn roll (`[this_turn]`) runs on every turn that qualifies for it. The outcome of an action reaches the reply as `[user_action]`.
+
+**Her clothing.** The judge names none. With no [wardrobe steward](#taskspde_wardrobe--the-wardrobe-steward-opt-in), only the request's `outfit` and the engine's own cases say what she wears on a 1:1 turn, and the composer's `[此刻穿着]` is otherwise `（无）`. A group turn keeps the [group director's](group-chat.md#the-director) `clothing`.
+
+**The label.** What the user's message is comes from [`[tasks.turn_signal]`](#tasksturn_signal--the-label-on-the-users-message-opt-in), after the reply.
+
+#### Fields
+
+`model`, `fallback`, `retry_depth` (default `1`), `temperature`, `max_tokens`, the sampling knobs and `filter_prompt` are as on any task. The rest:
+
+- **`timeout_secs`** (default `15`) is the limit of one attempt, one deadline from opening the call through the end of the read. An attempt that runs past it fails and the call moves to the next model in the chain. The judge's worst case is `timeout_secs × (1 + retry_depth)`; if that plus the reply exceeds `CHAT_QUEUE_GEN_TIMEOUT_SECS` (default 300), the turn ends in `generation_timeout` instead of falling back. See [Deadlines](#deadlines).
 - **Reasoning.** The judge always streams. Whatever reasoning the judge's model returns is forwarded: it reaches the 1:1 stream as `reasoning` frames and is kept on the audit row, so a model that reasons by default emits frames with no rule at all. A body rule turns reasoning on:
 
   ```toml
@@ -1035,15 +1256,75 @@ By default the engine uses the built-in rule engine (`eros-engine-core/src/pde.r
   params = { reasoning = { effort = "low" } }
   ```
 
-  `reasoning = { enabled = false }` or `{ exclude = true }` (or the provider's equivalent parameter on a non-OpenRouter endpoint) turns it off. The frames come ahead of the reply (see [api-reference.md](api-reference.md)). Reasoning tokens count against the task's `max_tokens`, so raise it together with `timeout_secs`. The reply waits for the judge, so first-token latency grows by the time the judge spends thinking.
-- **Hard-safety guardrails** (enforced after the LLM verdict, before the rule-engine fallback): never ghost in the first 10 messages, never ghost a third time in a row (`ghost_streak ≥ 2` vetoes; two consecutive are allowed), one-hour ghost cooldown.
-- Every judge call is audited to `companion_decision_events`: `payload` is what the model returned; `inputs` (JSONB, migration `0044`) freezes the engine-computed state the judge was shown — intimacy rung, patience band, `relationship_status` and `cold_war`, bond/chemistry, the six raw axes, her state behind the `[需求]` line, the four needs and the six feelings as levels (`null` when none), the relationship's `goodwill` with, when a goodwill roll acted on the turn, `goodwill_roll` ([goodwill](affinity-model.md#goodwill)), and, on a turn that carries an action, the user's `fame` ([fame](affinity-model.md#fame)); the judge is shown none of these three. Written fire-and-forget; historical rows stay `NULL`.
+  `reasoning = { enabled = false }` or `{ exclude = true }` (or the provider's equivalent parameter on a non-OpenRouter endpoint) turns it off. The frames come ahead of the reply (see [api-reference.md](api-reference.md)). Reasoning tokens count against the task's `max_tokens`, so raise it together with `timeout_secs`. The reply waits for the judge, so on a turn that asks it first-token latency grows by the time the judge spends thinking.
 
-**Image-availability context line.** The judge context always carries exactly one line — `[图片能力] 本轮可发图=是` when an image action is available this turn (the request carries an `image` block AND `[tasks.chat_image_prompt_compose]` is configured — both must hold), or `[图片能力] 本轮可发图=否` otherwise. Prompt authors should treat `本轮可发图=否` as a hard constraint (never choose `reply_image` / `reply_text_image` — they would be degraded by `guard_action` anyway, wasting tokens and skewing audits), and `本轮可发图=是` as the gate that *permits* image actions, then decide by persona/context (the engine does not force an image just because one is possible). Keep the token string `[图片能力] 本轮可发图=是/否` verbatim if a downstream overlay references it.
+**`structured_output` field** (bool, default `true`): sends the judge call with a
+`response_format` JSON-schema constraint. Set `structured_output = false` if your
+provider or model rejects that parameter (some return HTTP 400) — the engine then
+asks for JSON in the prompt alone and parses the reply the same way. It applies
+under both modes. Also available on `[tasks.group_director]`,
+`[tasks.world_director]`, `[tasks.world_stories_director]`, and
+`[tasks.world_comment]`, with the same default.
+
+**`ghosting` field** (bool, default `true`): a safety switch for downstream products. Set `ghosting = false` to disable ghosting under both modes, whatever would have caused it — the score roll, the `legacy` judge's verdict, its rule fallback and the pure rule engine — so the companion never goes silent. Useful for products where silent turns are undesirable. With the switch off, no offline life event (`away_from_phone`, `busy`, `in_battle`, `napping`, the two gatherings, `having_sex`, and `out_shopping` for a female persona) is drawn either, and one already under way, a stored separation included, no longer silences turns (see [ghost-mechanics.md](ghost-mechanics.md#ghosting-the-engine-imposes)), and no turn ghosts on [goodwill](affinity-model.md#goodwill) ([ghost-mechanics.md](ghost-mechanics.md#ghosting-on-goodwill)).
+
+**`ghost_chance` field** (number, default `0.0`, `[0.0, 1.0]`; outside refuses to boot): how often silence on the score happens under `decisions`. It is not read under `legacy`. A turn is rolled when all of these hold:
+
+- it carries no user action and no `image.force = true`, and is not part of a [date](activities.md);
+- `ghosting` is on;
+- she owes no reply, and goodwill did not just carry the turn past an offline ghost;
+- the [score](ghost-mechanics.md#the-score) says ghost, after its protections: over 0.65, or over 0.85 once the session has ghosted, never before ten of the user's messages precede the turn, never a third time in a row, never within an hour of the last ghost.
+
+At `0.0` the engine never goes silent on the score; at `1.0` it always does when the turn qualifies. A new relationship qualifies as soon as ten of the user's messages precede the turn, so from the user's eleventh message: `intrigue` at 0 and the resting patience score about 0.70, until either rises.
+
+#### The judge's audit
+
+Rows go to `companion_decision_events`, written fire-and-forget.
+
+| Turn under `decisions` | `status` | `payload` |
+|---|---|---|
+| The judge was asked | How the call ended: `ok`, `empty`, `parse_error`, `upstream_error`, `gateway_error` | `{action_response, picture, nudges, reasoning}`; the text as returned when it did not parse |
+| The judge was not asked, or there is none | `not_asked`, with no `generation_id` | `{"nudges": …}` |
+
+Every 1:1 turn that gets past the offline and goodwill ghosts writes one row, with or without a judge prompt. A turn the score roll left unanswered is a `not_asked` row with action `ghost`. `proposed_action` is `NULL`. Under `legacy` only a judge call writes a row, and `payload` is what the model returned.
+
+`inputs` (JSONB) freezes the engine-computed state of the turn: intimacy rung, patience band, `relationship_status` and `cold_war`, bond/chemistry, the six raw axes, her state behind the `[需求]` line, the four needs and the six feelings as levels (`null` when none), the relationship's `goodwill` with, when a goodwill roll acted on the turn, `goodwill_roll` ([goodwill](affinity-model.md#goodwill)), and, on a turn that carries an action, the user's `fame` ([fame](affinity-model.md#fame)); the judge is shown none of these three. A turn rolled for silence adds `ghost_chance` and `ghost_roll` (`ghost` or `reply`).
+
+Who settled an action is on the user's row, as `metadata.action.decided_by` beside `response`, under both modes: `rule`, `period_roll`, `habit_roll`, `taste_roll`, `goodwill_roll`, `judge` or `default`, the first that holds in that order. No response carries it.
+
+#### The judge's context
+
+Both modes build the user payload from these lines, in this order; the table marks what only `legacy` sends. Under `decisions` a `propose` or a `break_up` can add `[关系经过]` after them, and the payload ends with `[本轮问题]` ([above](#mode--decisions)). A line with nothing to say is absent unless the table says otherwise.
+
+| Line | Body |
+|---|---|
+| `[角色人格]` | Her name, gender, age and MBTI, then her speech style, verbal tics and tip personality |
+| `[你的物品]`, `[你的衣柜]` | Her items and her clothing |
+| `[最近对话]` | The transcript of the eight rows before the user's message; `（无）` when empty |
+| `[亲密度]` | `当前档位=第 N 档`, the intimacy rung. Always there |
+| `[耐心]` | `当前档位=高/中/低`. Always there |
+| `[关系]` | The pair's [relationship status](affinity-model.md#relationship-status) when there is one to state: `[关系] 状态=已订婚；冷战中=否`. At `none` the line is `[关系] 冷战中=是` during a cold war and absent otherwise |
+| `[信号]` | Message count, hours since the last message, ghost streak, hours since the last ghost. Always there |
+| `[图片能力]`, `[近期图片]` | Whether a picture is possible, and the pictures sent lately (below). Always there |
+| `[产品咨询]`, `[最近产品咨询]` | Under `legacy` only, with [product QA](#taskschat_product_qa--out-of-character-product-answers-opt-in) on |
+| `[需求]` | Her needs and feelings (below). Always there |
+| `[近期事件]` | Her events under way (below) |
+| `[身体状态]` | What accepted gives are still doing to her (below) |
+| `[用户动作]` | The user's action, with the outcome of a rule or a roll under `legacy` (below) |
+| `[指定穿着]` | The outfit the request named |
+| `[用户最新消息]` | The user's message |
+
+The relationship reaches the judge as these buckets, never as raw affinity numbers.
+
+**Image-availability context line.** The context always carries exactly one line — `[图片能力] 本轮可发图=是` when a picture is possible this turn (the request carries an `image` block AND `[tasks.chat_image_prompt_compose]` is configured — both must hold), or `[图片能力] 本轮可发图=否` otherwise. Keep the token string `[图片能力] 本轮可发图=是/否` verbatim if a downstream overlay references it.
 
 When any accepted `give` is still at work (an accepted `smoke_together`, `smoke_weed_together`, `drink_together` or `hotpot_together` counts as a give of one `cigarette`, `herb`, `alcohol` or `cuisine`, a `treat_meal`, `ask_treat_meal`, `cook_together`, `bbq_together` or `seafood_together` as one of `cuisine`, and a `treat_milk_tea` or `ask_treat_milk_tea` as one of `milk_tea`), the engine also adds a `[身体状态]` line with the persona's lingering state (e.g. `[身体状态] 3 杯「威士忌」，微醺，还在往上走`; see [API reference](api-reference.md#post-compchatsession_idmessagestream)), before `[用户动作]`; the line is absent otherwise.
 
-**The habit roll on a give.** When a turn's `give` is `cigarette`, `alcohol`, `herb`, `coffee`, `cuisine`, `dessert`, `ice_treat` or `milk_tea` and the persona's matching `art_metadata` key (`smoking`, `alcoholic`, `drug`, `coffee`, `gluttony`, `sugar`, `ice`, `milk_tea`) is `false`, or the `give` is `food`, `cuisine`, `dessert` or `ice_treat` and her `art_metadata.diet` is `true`, the engine rolls once before the judge runs. One time in three nothing changes. Otherwise the `[用户动作]` line ends with `，这次你不会收下` (e.g. `[用户动作] 对方递给你 1 支烟，这次你不会收下`), so the judge writes its `inner_state` for a refusal, and the response in effect is `refuse` whatever its `action_response` says; the rule engine's accept becomes `refuse` too. The line states the outcome, not a reason. The audit payload keeps the judge's own answer. A habit key that is `true` or absent never rolls, nor does a `diet` that is `false` or absent. A `smoke_together`, `smoke_weed_together` or `drink_together` is rolled as a give of one `cigarette`, `herb` or `alcohol` is, a `treat_meal`, `ask_treat_meal`, `bbq_together` or `seafood_together` as a give of one `cuisine` and a `treat_milk_tea` or `ask_treat_milk_tea` as one of `milk_tea`, a `hotpot_together` when `hotpot` is `false`, `diet` is `true` or `fear_heat` is `true`, a `cook_together` when `cooking` is `false` or `diet` is `true`, and an `ask_treat_meal` or `ask_treat_milk_tea` also when `loves_money` is `true`, once whichever apply, and on a refusal its line ends with `，这次你不会答应`, as in `[用户动作] 对方想和你一起去抽根烟，这次你不会答应`. A `strip` whose turn `affinity_scope` is not romance-compatible (a pair at chemistry tier 5 reads as compatible, here and in every refusal below for the pair's scopes) is decided the same way, without a roll: the line ends with `，这次你不会让对方这样做` and the response in effect is `refuse`. So is a `sex_together` under the same condition, unless it says `ignore_orientation: true`, a `french_kiss`, `tease`, `lick`, `touch` or `ask_massage` under the same condition (the gestures with the [passion attribute](life-events-needs.md#the-passion-attribute)), a `body_wash_together` or a `hot_tub_together` under the same condition, and a `toilet_together` to a machine persona (`art_metadata.species` `"robot"` or `"android"`), with the line ending `，这次你不会答应`, as in `[用户动作] 对方想和你上床，这次你不会答应`; no other together action is refused for the pair's scopes, the other naturism ones (a shower, a bath, a streak, a skinny dip, a free dive, the naked surf, ride, yoga, hike, ski, hot spring, dance and massage, and catching fish naked) included. A `sex_together` that names its act reads `[用户动作] 对方想和你上床：「{name}」`; one asked without protection (`protection: false`) reads `[用户动作] 对方想和你上床，不戴套`, or `对方想和你上床，不戴套：「{name}」` with an act. So is a together action whose event does not fit the persona's world: a `fight_together`, `cycle_together`, `disco_together`, `hot_tub_together`, `view_house_together`, `high_speed_rail_together` or `buy_car_together` to a persona whose world (`art_metadata.setting`) lacks its event ([her world](life-events-needs.md#her-world)), with the same ending (`[用户动作] 对方想和你一起去战斗，这次你不会答应`, `[用户动作] 对方想和你一起骑单车，这次你不会答应`), and a `toilet_together` in `no_toilets`, a world without toilets ([world rules](life-events-needs.md#world-rules)); that refusal drops no line. A world refuses, the same way and at no cost, what does not exist in it: a `give` of `gun` in `no_firearms` and of `knife` or `gun` in `atlantis` (`[用户动作] 对方递给你 1 把防身的枪，这次你不会收下`), and an `ask_wear` of a style `no_underwear`, `no_outerwear` or `leaf_clothes` rules out (`[用户动作] 对方想让你换上女仆装（accept：换上；refuse：不换），这次你不会答应`). So is, during her period ([her cycle](life-events-needs.md#her-cycle)), a `sex_together`, or a together action that happens in water (`swim_together`, `scuba_dive_together`, `surf_together`, `windsurf_together`, `hot_spring_together`, `sauna_together`, `shower_together`, `bath_together`, `body_wash_together`, `hot_tub_together`, `skinny_dip_together`, `free_dive_together`, `surf_naked_together`, `hot_spring_naked_together`), that none of these rules refused, two times in three by a roll, with the same ending (`[用户动作] 对方想和你一起游泳，这次你不会答应`); that refusal drops no line either, and the other third goes to the judge as usual. So is a `propose` on a genome instance unless the pair's status is `dating`, `fwb` or `situationship` (on a BYOC instance it goes to the judge), and a `break_up` unless the status is breakable, or any `break_up` on a BYOC instance ([affinity-model.md](affinity-model.md#transitions)): the line ends with `，这次你不会答应`, as in `[用户动作] 对方向你求婚，这次你不会答应`, and the refusal drops no line and moves no status. So is a `date` the [gate](activities.md#the-gate) turns down (a `mid` date below bond tier 2, or any date while she is offline or on another date): the line ends with `，这次你不会答应`, as in `[用户动作] 对方邀请你去约会：地点「海边」，安排「看海」，大约 4 小时，这次你不会答应`. So is an `ask_strip` from a pair whose turn `affinity_scope` is not romance-compatible, as a `strip` is, with the line ending `，这次你不会答应`; an `ask_strip` the rules let through reads what a yes means at the pair's chemistry tier, as in `[用户动作] 对方想让你把衣服脱了（accept：脱到只剩内衣；refuse：不脱）` ([asking her to strip](life-events-needs.md#asking-her-to-strip)). So is an `ask_wear` of `lingerie` or `sexy_pajamas` from such a pair, with no bypass, the line ending `，这次你不会答应`; every `ask_wear` reads what a yes means, as in `[用户动作] 对方想让你换上女仆装（accept：换上；refuse：不换）`, for `topless` `（accept：上身脱光，下身不动；refuse：不脱）`, and for `leaf` `对方想让你只用几片树叶遮住身体（accept：只用几片树叶遮着；refuse：不换）` ([asking her to change](life-events-needs.md#asking-her-to-change)). Last, when none of these rules refused, the taste roll: an action one of the persona's `art_metadata.dance`, `naturism`, `risky`, `bet`, `underwear`, `fighting`, `camping`, `sea_activities`, `water` or `jewelry` keys reads (a dance; a naturism together action or an `ask_wear` of `towel`, `leaves`, `leaf` or `naked_apron`; an `ask_wear` of `underwear`, which reads `underwear` unless it is `"neutral"` and `naturism` then, or of `lingerie`, which reads `underwear` when it is not `"neutral"`; a thrill together action or an `ask_wear` of `topless`; a `bet`, which reads `bet` unless it is `"neutral"` and `risky` then; a `play_mahjong` or `play_poker`, which reads `bet` unless it is `"neutral"` and nothing then; a `fight_together` or `spar_together`, which reads `fighting` unless it is `"neutral"` and `risky` then; a `camp_together`, which reads `camping`; a `surf_together`, `windsurf_together` or `scuba_dive_together`, which reads `sea_activities` unless it is `"neutral"` and `risky` then; a `swim_together`, which reads `water` when it is not `"neutral"`; a `give` of `jewelry`, `necklace` or `gem`, or an `ask_wear_accessory` of `necklace` or `earrings`, which reads `jewelry` when it is not `"neutral"`) is rolled once. `loves_money: true` reads a `tip` and a `give` of a valuable as `"love"`, a `jewelry`, `necklace` or `gem` only while `jewelry` is `"neutral"`; `fear_cold: true` lowers the taste of a ski one step, and `fear_heat: true` that of a naked hot spring, and reads a sauna, a hot spring and sunbathing as `"dislike"`; an action is rolled once, whatever reads it. A key that says `"dislike"` refuses it two times in three, with the line ending `，这次你不会答应`; one that says `"love"` accepts it two times in three, with the line ending `，这次你会答应` (as in `[用户动作] 对方想和你一起跳探戈，这次你会答应`) and the response in effect `accept` whatever the judge answers. The other third, and a `"neutral"` or absent key, go to the judge as usual ([what she loves and dislikes](life-events-needs.md#what-she-loves-and-dislikes)). A `sex_together` asked without protection takes this roll too, on one taste folded from `risky` and `is_virgin` (`love` with `is_virgin: true` is neutral; `is_virgin: true` without `love` is dislike), with the same endings, as in `[用户动作] 对方想和你上床，不戴套，这次你会答应` ([the passion group](life-events-needs.md#the-passion-group)). A dance that names its style reads `[用户动作] 对方想和你一起跳探戈`; a custom one quotes the user's name for it, `对方想和你一起跳「竹竿舞」`. The judge's `[角色人格]` block does not list these keys. See [life-events-needs.md](life-events-needs.md#persona-settings).
+**What an answer means.** The answer to an action is `accept` or `refuse`, under both modes. A refusal drops the action's affinity line one tier (both lines for a two-line action, [affinity-model.md](affinity-model.md#refused-actions)), except on a `tip`, a social action, a `date`, a `propose`, a `break_up`, a together action the persona's world rules out, one refused only because she is on a vehicle, or one her period refuses (see [affinity-model.md](affinity-model.md#refused-actions)). On `bluff`, `threaten` and `trick` the answer says whether she falls for it, on `challenge`, `bet`, `play_mahjong`, `play_poker` and `challenge_cooking` whether she takes the user up on it, on `break_up` whether she agrees to it, and the `[用户动作]` line spells out what each answer means, e.g. `[用户动作] 对方威胁你（accept：你被吓到了；refuse：你没吃这一套）`, `[用户动作] 对方向你发起挑战（accept：你应战了；refuse：你没应战）`, `[用户动作] 对方想和你打麻将（accept：你答应打麻将；refuse：你没答应）` or `[用户动作] 对方向你提出分手（accept：你同意分手；refuse：你不同意分手）`. An accepted `propose` or `break_up` moves the relationship status ([affinity-model.md](affinity-model.md#transitions)), and an accepted `break_up` lands chemistry in tier −1 ([what a break-up costs](affinity-model.md#what-a-break-up-costs)).
+
+**What a rule or a roll settles.** Under both modes the engine's rules and rolls come before the judge, and their outcome is the response in effect. They run in this order: the rules that rule an action out, the period roll, the habit roll on a give, the taste roll, the goodwill roll. The next paragraph gives them in detail but for two: a together action other than `sex_together` and `custom_together` is refused while she is on [a vehicle](life-events-needs.md#on-the-move), at no cost unless another rule has already refused it, and an action that nothing before it settled, a `propose` or a `break_up` aside, takes the [goodwill roll](affinity-model.md#what-goodwill-changes), which may accept or refuse it. So where that paragraph says an action goes to the judge, any but those two takes the goodwill roll first. Under `decisions` an action settled by any of these makes no judge call, and the `[用户动作]` line of an action the judge is asked about has no outcome on it. The endings quoted in the next paragraph are what the `legacy` judge reads, since it is asked all the same, and what the [scene director](#taskspde_scene--the-scene-director-opt-in) reads under both modes.
+
+**The habit roll on a give.** When a turn's `give` is `cigarette`, `alcohol`, `herb`, `coffee`, `cuisine`, `dessert`, `ice_treat` or `milk_tea` and the persona's matching `art_metadata` key (`smoking`, `alcoholic`, `drug`, `coffee`, `gluttony`, `sugar`, `ice`, `milk_tea`) is `false`, or the `give` is `food`, `cuisine`, `dessert` or `ice_treat` and her `art_metadata.diet` is `true`, the engine rolls once before the judge runs. One time in three nothing changes. Otherwise the `[用户动作]` line ends with `，这次你不会收下` (e.g. `[用户动作] 对方递给你 1 支烟，这次你不会收下`), so the `legacy` judge writes its `inner_state` for a refusal, and the response in effect is `refuse` whatever its `action_response` says; the rule engine's accept becomes `refuse` too. The line states the outcome, not a reason. The `legacy` audit payload keeps the judge's own answer. A habit key that is `true` or absent never rolls, nor does a `diet` that is `false` or absent. A `smoke_together`, `smoke_weed_together` or `drink_together` is rolled as a give of one `cigarette`, `herb` or `alcohol` is, a `treat_meal`, `ask_treat_meal`, `bbq_together` or `seafood_together` as a give of one `cuisine` and a `treat_milk_tea` or `ask_treat_milk_tea` as one of `milk_tea`, a `hotpot_together` when `hotpot` is `false`, `diet` is `true` or `fear_heat` is `true`, a `cook_together` when `cooking` is `false` or `diet` is `true`, and an `ask_treat_meal` or `ask_treat_milk_tea` also when `loves_money` is `true`, once whichever apply, and on a refusal its line ends with `，这次你不会答应`, as in `[用户动作] 对方想和你一起去抽根烟，这次你不会答应`. A `strip` whose turn `affinity_scope` is not romance-compatible (a pair at chemistry tier 5 reads as compatible, here and in every refusal below for the pair's scopes) is decided the same way, without a roll: the line ends with `，这次你不会让对方这样做` and the response in effect is `refuse`. So is a `sex_together` under the same condition, unless it says `ignore_orientation: true`, a `french_kiss`, `tease`, `lick`, `touch` or `ask_massage` under the same condition (the gestures with the [passion attribute](life-events-needs.md#the-passion-attribute)), a `body_wash_together` or a `hot_tub_together` under the same condition, and a `toilet_together` to a machine persona (`art_metadata.species` `"robot"` or `"android"`), with the line ending `，这次你不会答应`, as in `[用户动作] 对方想和你上床，这次你不会答应`; no other together action is refused for the pair's scopes, the other naturism ones (a shower, a bath, a streak, a skinny dip, a free dive, the naked surf, ride, yoga, hike, ski, hot spring, dance and massage, and catching fish naked) included. A `sex_together` that names its act reads `[用户动作] 对方想和你上床：「{name}」`; one asked without protection (`protection: false`) reads `[用户动作] 对方想和你上床，不戴套`, or `对方想和你上床，不戴套：「{name}」` with an act. So is a together action whose event does not fit the persona's world: a `fight_together`, `cycle_together`, `disco_together`, `hot_tub_together`, `view_house_together`, `high_speed_rail_together` or `buy_car_together` to a persona whose world (`art_metadata.setting`) lacks its event ([her world](life-events-needs.md#her-world)), with the same ending (`[用户动作] 对方想和你一起去战斗，这次你不会答应`, `[用户动作] 对方想和你一起骑单车，这次你不会答应`), and a `toilet_together` in `no_toilets`, a world without toilets ([world rules](life-events-needs.md#world-rules)); that refusal drops no line. A world refuses, the same way and at no cost, what does not exist in it: a `give` of `gun` in `no_firearms` and of `knife` or `gun` in `atlantis` (`[用户动作] 对方递给你 1 把防身的枪，这次你不会收下`), and an `ask_wear` of a style `no_underwear`, `no_outerwear` or `leaf_clothes` rules out (`[用户动作] 对方想让你换上女仆装（accept：换上；refuse：不换），这次你不会答应`). So is, during her period ([her cycle](life-events-needs.md#her-cycle)), a `sex_together`, or a together action that happens in water (`swim_together`, `scuba_dive_together`, `surf_together`, `windsurf_together`, `hot_spring_together`, `sauna_together`, `shower_together`, `bath_together`, `body_wash_together`, `hot_tub_together`, `skinny_dip_together`, `free_dive_together`, `surf_naked_together`, `hot_spring_naked_together`), that none of these rules refused, two times in three by a roll, with the same ending (`[用户动作] 对方想和你一起游泳，这次你不会答应`); that refusal drops no line either, and the other third goes to the judge as usual. So is a `propose` on a genome instance unless the pair's status is `dating`, `fwb` or `situationship` (on a BYOC instance it goes to the judge), and a `break_up` unless the status is breakable, or any `break_up` on a BYOC instance ([affinity-model.md](affinity-model.md#transitions)): the line ends with `，这次你不会答应`, as in `[用户动作] 对方向你求婚，这次你不会答应`, and the refusal drops no line and moves no status. So is a `date` the [gate](activities.md#the-gate) turns down (a `mid` date below bond tier 2, or any date while she is offline or on another date): the line ends with `，这次你不会答应`, as in `[用户动作] 对方邀请你去约会：地点「海边」，安排「看海」，大约 4 小时，这次你不会答应`. So is an `ask_strip` from a pair whose turn `affinity_scope` is not romance-compatible, as a `strip` is, with the line ending `，这次你不会答应`; an `ask_strip` the rules let through reads what a yes means at the pair's chemistry tier, as in `[用户动作] 对方想让你把衣服脱了（accept：脱到只剩内衣；refuse：不脱）` ([asking her to strip](life-events-needs.md#asking-her-to-strip)). So is an `ask_wear` of `lingerie` or `sexy_pajamas` from such a pair, with no bypass, the line ending `，这次你不会答应`; every `ask_wear` reads what a yes means, as in `[用户动作] 对方想让你换上女仆装（accept：换上；refuse：不换）`, for `topless` `（accept：上身脱光，下身不动；refuse：不脱）`, and for `leaf` `对方想让你只用几片树叶遮住身体（accept：只用几片树叶遮着；refuse：不换）` ([asking her to change](life-events-needs.md#asking-her-to-change)). Last, when none of these rules refused, the taste roll: an action one of the persona's `art_metadata.dance`, `naturism`, `risky`, `bet`, `underwear`, `fighting`, `camping`, `sea_activities`, `water` or `jewelry` keys reads (a dance; a naturism together action or an `ask_wear` of `towel`, `leaves`, `leaf` or `naked_apron`; an `ask_wear` of `underwear`, which reads `underwear` unless it is `"neutral"` and `naturism` then, or of `lingerie`, which reads `underwear` when it is not `"neutral"`; a thrill together action or an `ask_wear` of `topless`; a `bet`, which reads `bet` unless it is `"neutral"` and `risky` then; a `play_mahjong` or `play_poker`, which reads `bet` unless it is `"neutral"` and nothing then; a `fight_together` or `spar_together`, which reads `fighting` unless it is `"neutral"` and `risky` then; a `camp_together`, which reads `camping`; a `surf_together`, `windsurf_together` or `scuba_dive_together`, which reads `sea_activities` unless it is `"neutral"` and `risky` then; a `swim_together`, which reads `water` when it is not `"neutral"`; a `give` of `jewelry`, `necklace` or `gem`, or an `ask_wear_accessory` of `necklace` or `earrings`, which reads `jewelry` when it is not `"neutral"`) is rolled once. `loves_money: true` reads a `tip` and a `give` of a valuable as `"love"`, a `jewelry`, `necklace` or `gem` only while `jewelry` is `"neutral"`; `fear_cold: true` lowers the taste of a ski one step, and `fear_heat: true` that of a naked hot spring, and reads a sauna, a hot spring and sunbathing as `"dislike"`; an action is rolled once, whatever reads it. A key that says `"dislike"` refuses it two times in three, with the line ending `，这次你不会答应`; one that says `"love"` accepts it two times in three, with the line ending `，这次你会答应` (as in `[用户动作] 对方想和你一起跳探戈，这次你会答应`) and the response in effect `accept` whatever the judge answers. The other third, and a `"neutral"` or absent key, go to the judge as usual ([what she loves and dislikes](life-events-needs.md#what-she-loves-and-dislikes)). A `sex_together` asked without protection takes this roll too, on one taste folded from `risky` and `is_virgin` (`love` with `is_virgin: true` is neutral; `is_virgin: true` without `love` is dislike), with the same endings, as in `[用户动作] 对方想和你上床，不戴套，这次你会答应` ([the passion group](life-events-needs.md#the-passion-group)). A dance that names its style reads `[用户动作] 对方想和你一起跳探戈`; a custom one quotes the user's name for it, `对方想和你一起跳「竹竿舞」`. The judge's `[角色人格]` block does not list these keys. See [life-events-needs.md](life-events-needs.md#persona-settings).
 
 **Needs context line.** On every judged turn the context carries one `[需求]` line, before `[身体状态]`: her state as the turn starts, before its message, given by the engine. The judge reads it and rates nothing. Three needs are always on it, each 低, 中 or 高: `[需求] 社交欲=低 情感需求=高 外出=中` (`social`, `emotional`, `outing`). ` 享受=高` follows only when `indulgence` is `high`, and its absence reads as "not high". Then comes each feeling that is at `mid` or `high`, as 中 or 高, in the order 焦虑 (`anxiety`), 低落 (`dejection`), 烦躁 (`irritability`), 害怕 (`fear`), 兴奋 (`elation`), 玩心 (`play`); a feeling at `low` is left out: `[需求] 社交欲=高 情感需求=中 外出=中 享受=高 焦虑=中 低落=高 害怕=中 兴奋=高 玩心=中`. Before a state has been stored for her the line is `[需求] 尚未判定`. The reference prompt tells the judge how to read the line. What the state is and what the reply takes from it is in [her needs and feelings](#her-needs-and-feelings).
 
@@ -1132,19 +1413,29 @@ to trust this line over its own counting. The window is the last **8 rows**, not
 whether or not they reference it; keep the token string verbatim if a downstream
 overlay parses it.
 
-**`structured_output` field** (bool, default `true`): sends the judge call with a
-`response_format` JSON-schema constraint. Set `structured_output = false` if your
-provider or model rejects that parameter (some return HTTP 400) — the engine then
-asks for JSON in the prompt alone and parses the reply the same way. Also
-available on `[tasks.group_director]`, `[tasks.world_director]`,
-`[tasks.world_stories_director]`, and `[tasks.world_comment]`, with the same
-default.
+#### `mode = "legacy"`
 
-**`ghosting` field** (bool, default `true`): a safety switch for downstream products. Set `ghosting = false` to disable ghosting across the _entire_ PDE path — LLM verdict, rule fallback, and the pure rule engine — so the companion never goes silent. Useful for products where silent turns are undesirable. With the switch off, no offline life event (`away_from_phone`, `busy`, `in_battle`, `napping`, the two gatherings, `having_sex`, and `out_shopping` for a female persona) is drawn either, and one already under way, a stored separation included, no longer silences turns (see [ghost-mechanics.md](ghost-mechanics.md#ghosting-the-engine-imposes)), and no turn ghosts on [goodwill](affinity-model.md#goodwill) ([ghost-mechanics.md](ghost-mechanics.md#ghosting-on-goodwill)).
+The contract of v3.2, removed in v3.4. The judge is asked on every 1:1 turn that gets past the offline and goodwill ghosts, whether or not a rule or a roll has settled the turn's action, and returns a JSON verdict with:
+
+- `action`: `"reply_text"` | `"ghost"` | `"reply_image"` | `"reply_text_image"` | `"product_qa"` (image variants are available when a picture is possible, as [above](#mode--decisions); otherwise they degrade to `reply_text`. The chat stream never draws — it emits an `image_request` frame and the consumer calls its own image vendor. `product_qa` is available only when `[tasks.chat_product_qa]` is fully enabled — see below; unavailable proposals degrade to `reply_text`, never upgrade.) On an action turn `ghost` and `product_qa` are turned into `reply_text`, and the per-turn dice are not rolled
+- `image_ref`, `aspect_ratio` (optional): on an image action, as under `decisions`
+- `inner_state`: a short mood/tone description folded into the reply prompt as `[inner_state]`
+- `reply_mode` (optional): how this turn's reply relates to the user's message — `"listen"` / `"follow"` / `"ask"` / `"judge"`, or `null` when unsure (the engine's per-turn dice then take over). Varies the reply prompt's iron rule ①; `listen` also drops the reply-length ceiling one tier
+- `clothing` (optional): a short free-text description of the character's outfit this turn. With a `[你的衣柜]` line in the context, the judge should pick from it; with `[指定穿着]`, the engine wears the named outfit and ignores this field. Injected into the reply prompt as a line inside `[character_state]`, and into the image composer's `[此刻穿着]` slot; omitted when absent. With the [wardrobe steward](#taskspde_wardrobe--the-wardrobe-steward-opt-in) on, the field is not used: it reaches neither the reply prompt nor the composer, and the audit row keeps it as the judge wrote it
+- `action_response` (optional): on a turn that carries a user action (the context then has a `[用户动作]` line), `"accept"` or `"refuse"` ([what an answer means](#the-judges-context)); `null` otherwise or when unsure. A `null`, a failed judge, or the rule engine all mean accept, except on an action refused before the judge, where the response is `refuse` whatever the judge answers
+- `signal` (optional): what the user's message of this turn is, one of the [fourteen labels](#tasksturn_signal--the-label-on-the-users-message-opt-in), or `null` when unsure. Under the strict `response_format` the key is required, a label or `null`. The judge names the message and rates nothing: her needs and feelings are the engine's own state, and the label is one of the things that move it ([her needs and feelings](#her-needs-and-feelings)). A value outside the list, or a missing key, reads as `null` and never fails the verdict; a `needs` object, which a judge prompt written for an earlier engine asks for, is ignored. A `filter_prompt` has to ask for `signal` and say what each label means. A prompt that does not ask for it still gets the key under the strict format, filled by the model without guidance; with `null`, her state still moves with the message itself, with what she accepts, with her life events and with time, and nothing in it follows what the user said
+- `reason`: optional
+
+What differs from `decisions` besides the verdict:
+
+- **Fail-open:** any LLM timeout or error falls back to the rule engine — the LLM judge never blocks a chat response.
+- **Hard-safety guardrails** (enforced after the LLM verdict, before the rule-engine fallback): never ghost before ten of the user's messages precede the turn, never ghost a third time in a row (`ghost_streak ≥ 2` vetoes; two consecutive are allowed), one-hour ghost cooldown.
+- **`[图片能力]`.** A `legacy` prompt should treat `本轮可发图=否` as a hard constraint (never choose `reply_image` / `reply_text_image` — they would be degraded by `guard_action` anyway, wasting tokens and skewing audits), and `本轮可发图=是` as the gate that *permits* image actions, then decide by persona/context (the engine does not force an image just because one is possible).
+- **The read receipt** is stamped as the judge starts, so a turn without a judge has none, except one left unanswered on goodwill.
 
 #### Her needs and feelings
 
-With the judge on, the engine keeps a state for each persona: four needs, `social`, `emotional`, `outing` and `indulgence`, and six feelings, `anxiety`, `dejection`, `irritability`, `fear`, `elation` and `play`, each read as `low`, `mid` or `high`. A need rests at `mid` (`indulgence` at `high` for a persona with a habit key set to `true`) and a feeling at `low`. The state moves with the judge's `signal`, with the message itself, with what she accepts, with her life events as they start and with time ([life-events-needs.md](life-events-needs.md#needs)). Every 1:1 text turn that reaches the judge stores it on the turn's user row, as `metadata.needs`, before the reply is written, also when the judge fails or gives no `signal`. A deployment without the judge keeps no state, and of what follows only the woken line applies to it.
+With a judge prompt set, under either `mode`, the engine keeps a state for each persona: four needs, `social`, `emotional`, `outing` and `indulgence`, and six feelings, `anxiety`, `dejection`, `irritability`, `fear`, `elation` and `play`, each read as `low`, `mid` or `high`. A need rests at `mid` (`indulgence` at `high` for a persona with a habit key set to `true`) and a feeling at `low`. The state moves with a label on the user's message, with the message itself, with what she accepts, with her life events as they start and with time ([life-events-needs.md](life-events-needs.md#needs)). The label comes from [`[tasks.turn_signal]`](#tasksturn_signal--the-label-on-the-users-message-opt-in), after the reply, or, under `legacy`, from the judge's `signal`, before it. Every 1:1 text turn that gets past the offline and goodwill ghosts stores the state on the turn's user row, as `metadata.needs`, before the reply is written, also when the judge is not asked or fails. A deployment without a judge prompt keeps no state, and of what follows only the woken line applies to it.
 
 The reply prompt of a 1:1 text turn reads her state as that turn leaves it, after its message:
 
@@ -1161,20 +1452,41 @@ The reply prompt of a 1:1 text turn reads her state as that turn leaves it, afte
   | `play` | `你有点想逗人，话里带点玩笑` | `你玩心很重：爱开玩笑、接梗、故意逗对方` |
 
   The four negative ones come first, in the table's order, and while any of them is at `mid` or `high` the lines of `elation` and `play` are left out. A `mean` reply leaves out the `irritability` line, and a reply in the `emotional`, `erotic` or `drowsy` tone has no `[mood]`, so none of them ([tones](#tones--chat-tones-chat-task-only)).
-- **Reply length.** `irritability` or `dejection` at `high` drops `[reply_length]` one tier, as the judge's `listen` does. The two do not stack, and the lowest tier stays the lowest.
+- **Reply length.** `irritability` or `dejection` at `high` drops `[reply_length]` one tier, as the `legacy` judge's `listen` does. The two do not stack, and the lowest tier stays the lowest.
 - **A message that woke her.** A persona whose card sets a valid `timezone` sleeps six hours of every day on that clock ([life-events-needs.md](life-events-needs.md#sleep)). On a turn whose message woke her, and on the turns that follow it in the same run of messages inside her window, `[now]` carries `现在是你睡觉的时间，你是被这条消息弄醒的：带着睡意` right under the clock line. The line needs no judge, and the judge's context says nothing of her sleep. A reply in any tone carries it.
 
 A group turn, an `/open` greeting and an event message get none of these lines. A voice call renders the four needs of its first turn whole, as `此刻的需要：…` inside its `[身体状态]` block, and none of the rest.
 
+### `[tasks.turn_signal]` — the label on the user's message (opt-in)
+
+After a 1:1 chat turn she answered, one call reads the user's message as one label, and the engine applies the label to [her state](#her-needs-and-feelings). The reply is written by then, so `[mood]` changes from the next turn.
+
+**Without a judge prompt this section does nothing.** Her state is stored only when `[tasks.pde_decision].filter_prompt` is set, so without one there is nothing to label: no call is made, and under `decisions` boot logs no warning about it.
+
+- **On** when the block is present, its `filter_prompt` is a plain string that is not blank, `[tasks.pde_decision]` has a judge prompt, and its `mode` is `"decisions"`. There is no built-in prompt. Under `legacy` the judge labels the message itself, the section is ignored, and boot logs `model_config: [tasks.turn_signal] is configured but [tasks.pde_decision] mode is "legacy": the judge labels the message under that mode and the section is ignored`.
+- **Fields**: `model`, `fallback`, `retry_depth` (default `1`; `fallback` is cut to that many), `temperature`, `max_tokens`, the sampling knobs, `filter_prompt` and `timeout_secs` (default `120`, for the whole call with its fallbacks). No tiers.
+- **When it runs.** In the chat turn's post-processing, after a 1:1 chat turn, a [date](activities.md)'s included, that she answered. Not after a button pressed without words, a picture sent without words, a turn left unanswered, a group turn or a voice turn.
+- **The call.** System message: the `filter_prompt`. User message: `[最近对话]`, the judge's transcript of the rows before the message (`（无）` when empty), then `[用户最新消息]`, the message.
+- **The answer** is JSON, `{"signal": "<label>"}` or `{"signal": null}`; code fences and prose around the object are tolerated. The labels are `affectionate`, `playful`, `vulnerable`, `reassuring`, `cold`, `distant`, `conflict`, `hostile`, `struggling`, `fear_separation`, `fear_death`, `fear_concern`, `fear_general` and `neutral`. The prompt has to say what each one means, as the example does. Anything else is no label.
+- **The write.** The label is applied once, to the state on that user row. It is dropped when a later user message has been stored by then.
+
+Without the task her state moves with time, with the message itself, with what she accepts and with her life events, and with no label. What each label moves is in [life-events-needs.md](life-events-needs.md#needs).
+
+**Cost.** One call per such turn, off the reply path. **Audit.** An answered call is a row in `engine.llm_generations` under the task name `turn_signal`. The task name is one of the engine's known task names.
+
+The shipped example block is commented out in `examples/model_config.d/affinity.toml` and `examples/model_config.toml`, after `chat_reaction`. Call site: `crates/eros-engine-server/src/pipeline/signal.rs::label`, from `pipeline::post_process::run_with`.
+
 ### `[tasks.pde_wardrobe]` — the wardrobe steward (opt-in)
 
-The wardrobe steward is a task beside the judge whose one answer is what the character is wearing in the picture about to be drawn. In the turn it is called, its answer goes to the image composer's `[此刻穿着]` and, on a 1:1 turn that answers with text and a picture, to that turn's reply prompt as her outfit line (**when it is asked**, below); for the 45 minutes after that picture, later reply prompts carry it as her outfit. Without the task the judge's `clothing` dresses her, in the reply and in the picture, as [above](#taskspde_decision--opt-in-llm-pde-judge), except where an accepted `ask_wear` dresses her (below).
+The wardrobe steward is a task beside the judge whose one answer is what the character is wearing in the picture about to be drawn. In the turn it is called, its answer goes to the image composer's `[此刻穿着]` and, on a 1:1 turn that answers with text and a picture, to that turn's reply prompt as her outfit line (**when it is asked**, below); for the 45 minutes after that picture, later reply prompts carry it as her outfit.
+
+Without the task, what dresses her on a 1:1 turn is the request's `outfit`, the engine's own cases and an accepted `ask_wear` (below); under `mode = "legacy"` the judge's `clothing` does so too, in the reply and in the picture ([the judge](#mode--legacy)). A group turn has its director's `clothing`. Wherever this section names the judge's `clothing`, it is the `legacy` judge's: under `mode = "decisions"` the judge writes none, that source is empty, and `[此刻穿着]` is `（无）` when nothing else has dressed her.
 
 - **On** when the block is present, its `filter_prompt` is a plain string that is not blank, and `[tasks.chat_image_prompt_compose]` is configured. There is no built-in prompt: an absent or blank `filter_prompt` leaves the steward off. It is asked only for a picture, so a block with a prompt and no composer is inert, with one boot WARN (`"model_config: [tasks.pde_wardrobe] is configured but [tasks.chat_image_prompt_compose] is not — the wardrobe steward is inert"`).
-- **Fields** as on `pde_decision`: `model`, `fallback`, `retry_depth` (default `1`), `temperature`, `max_tokens`, the sampling knobs, `filter_prompt`. No tiers, and `timeout_secs` is not read: each attempt runs under the 15-second limit the composer's attempts run under.
+- **Fields** as on `pde_decision`: `model`, `fallback`, `retry_depth` (default `1`), `temperature`, `max_tokens`, the sampling knobs, `filter_prompt`, `timeout_secs` (default `15`, the limit of one attempt) and `wait_secs` (default `2`, `1..=3600`: how long a text reply waits for the answer, below). No tiers.
 - **The call.** System message: the `filter_prompt`. User message: the payload below. One attempt per model down `[model] + fallback`; a model error, a timeout, or an answer that is empty once sanitized moves to the next model.
-- **When it is asked.** Once for a picture, on every path. For a picture without a text reply, a group turn's, an event message's and a message she sends on her own, inside the picture's own work. On a 1:1 turn that answers with text and a picture (`reply_text_image`) it is asked ahead of the reply, after the image describe and the input filter, and the turn waits for it up to 2 seconds. A conclusion inside the wait is read by that turn's reply and its picture alike: the answer is the reply's outfit line and the composer's `[此刻穿着]`, and a chain that gave no answer leaves both as they are without one. When the wait runs out, the reply is built without the answer and the same call goes on to dress the picture. The first text of such a turn is later by the steward's call.
-- **The answer** is plain text, one short line saying what she is wearing, no JSON. It is sanitized as the judge's `inner_state` is.
+- **When it is asked.** Once for a picture, on every path. For a picture without a text reply, a group turn's, an event message's and a message she sends on her own, inside the picture's own work. On a 1:1 turn that answers with text and a picture (`reply_text_image`) it is asked ahead of the reply, after the image describe and the input filter, and the turn waits for it up to `wait_secs`. A conclusion inside the wait is read by that turn's reply and its picture alike: the answer is the reply's outfit line and the composer's `[此刻穿着]`, and a chain that gave no answer leaves both as they are without one. When the wait runs out, the reply is built without the answer and the same call goes on to dress the picture. The first text of such a turn is later by the steward's call.
+- **The answer** is plain text, one short line saying what she is wearing, no JSON. It is made one line: prompt-section headers, brackets and control characters are dropped, and it is cut to 200 characters.
 - **Fail-open.** A chain that ends without an answer leaves `[此刻穿着]` at `（无）`, and the composer dresses her as it does whenever the slot is empty; on the picture of an accepted `ask_wear` it falls back to the ask's line instead (below). The picture is never blocked, and the judge's `clothing` is not a fallback.
 
 **Who dresses her.** Every picture the chat pipeline draws — a 1:1 turn's (chosen by the judge, forced, or the picture of an accepted action, in a date as well), a group turn's, where the speaker is the one dressed, and an event message's — takes `[此刻穿着]` from the first of these that is set:
@@ -1186,7 +1498,7 @@ The wardrobe steward is a task beside the judge whose one answer is what the cha
 5. with the steward on, an accepted `ask_wear`'s line, when the steward gave no answer (below);
 6. nothing: `（无）`.
 
-The steward is asked only when the first three are unset; nothing else decides whether it runs, so a turn that draws nothing makes no call, and neither does a picture already dressed. A persona whose `art_metadata.setting` is `unclothed`, or an array with it, has the engine's line 什么都没穿 on every picture, over every other source, so the steward is never asked for her ([a world without clothes](life-events-needs.md#a-world-without-clothes)). In `battle_maidens`, while `fighting_together` or `sparring_together` is under way or starts that turn, whichever line wins is shown in `[此刻穿着]` with `，在战斗中被撕破了大半` after it, `衣服在战斗中被撕破了大半` when the slot would be empty, and 什么都没穿 or the coat line as it is; the row's `inputs.clothing` and her stored outfit keep the untorn line ([the battle maidens' world](life-events-needs.md#the-battle-maidens-world)). While her own `doing_makeup` or `changing_clothes` is the foreground, whichever line wins is shown with `，解开了一半` after it (not on a turn an accepted `ask_wear` or a passion act dresses), `衣服，解开了一半` when the slot would be empty, for any pair, and 什么都没穿, 半裸 or a line already half undone as it is; a persona whose `decorum` is `"love"` is not half undone during makeup ([doing her makeup, changing clothes](life-events-needs.md#doing-her-makeup-changing-clothes)). A source that is set but blank still wins: the slot reads `（无）` and the steward is not asked. With the steward on, the judge's verdict `clothing` and the [group director's](group-chat.md#the-director) `clothing` are not used. The engine does not check the judge's prompt, so a deployment that turns the steward on should take the `clothing` field out of it; the judge still sees `[你的衣柜]`, and the reply still lists her wardrobe.
+The steward is asked only when the first three are unset; nothing else decides whether it runs, so a turn that draws nothing makes no call, and neither does a picture already dressed. A persona whose `art_metadata.setting` is `unclothed`, or an array with it, has the engine's line 什么都没穿 on every picture, over every other source, so the steward is never asked for her ([a world without clothes](life-events-needs.md#a-world-without-clothes)). In `battle_maidens`, while `fighting_together` or `sparring_together` is under way or starts that turn, whichever line wins is shown in `[此刻穿着]` with `，在战斗中被撕破了大半` after it, `衣服在战斗中被撕破了大半` when the slot would be empty, and 什么都没穿 or the coat line as it is; the row's `inputs.clothing` and her stored outfit keep the untorn line ([the battle maidens' world](life-events-needs.md#the-battle-maidens-world)). While her own `doing_makeup` or `changing_clothes` is the foreground, whichever line wins is shown with `，解开了一半` after it (not on a turn an accepted `ask_wear` or a passion act dresses), `衣服，解开了一半` when the slot would be empty, for any pair, and 什么都没穿, 半裸 or a line already half undone as it is; a persona whose `decorum` is `"love"` is not half undone during makeup ([doing her makeup, changing clothes](life-events-needs.md#doing-her-makeup-changing-clothes)). A source that is set but blank still wins: the slot reads `（无）` and the steward is not asked. With the steward on, the judge's verdict `clothing` and the [group director's](group-chat.md#the-director) `clothing` are not used. The engine does not check the judge's prompt, so a `legacy` deployment that turns the steward on should take the `clothing` field out of it; the judge still sees `[你的衣柜]`, and the reply still lists her wardrobe.
 
 **An accepted `ask_wear`.** The picture of an accepted [`ask_wear`](life-events-needs.md#asking-her-to-change) is dressed for the ask, over any event under way, for that one picture:
 
@@ -1247,16 +1559,16 @@ The shipped example block is commented out in `examples/model_config.d/decision.
 
 ### `[tasks.pde_scene]` — the scene director (opt-in)
 
-The scene director is a task beside the judge whose one answer is where the character is in this turn. In the turn it is called, its answer goes to the reply prompt, the image composer and the wardrobe steward, so her words and her picture agree on the place. The turn's scene is stored as her place before the turn's `final` frame, the [scene secretary](#tasksscene_extraction--the-scene-secretary-opt-in) replaces it after the turn with where she ended up, and the next turn's director reads the stored place. Without the director the engine holds no place of its own: each reader guesses it from the events under way and the conversation.
+The scene director is a task before the reply whose one answer is where the character is in this turn. In the turn it is called, its answer goes to the reply prompt, the image composer and the wardrobe steward, so her words and her picture agree on the place. The turn's scene is stored as her place before the turn's `final` frame, the [scene secretary](#tasksscene_extraction--the-scene-secretary-opt-in) replaces it after the turn with where she ended up, and the next turn's director reads the stored place. Without the director the engine holds no place of its own: each reader guesses it from the events under way and the conversation.
 
 - **On** when the block is present and its `filter_prompt` is a plain string that is not blank. There is no built-in prompt: an absent or blank `filter_prompt` leaves the director off, with no warning. It depends on no other task, the judge, the composer and the secretary included; without the secretary its last place is the scene it gave an earlier turn.
-- **Fields** as on the wardrobe steward: `model`, `fallback`, `retry_depth` (default `1`; `fallback` is cut to that many), `temperature`, `max_tokens`, the sampling knobs, `filter_prompt`. No tiers, and `timeout_secs` is not read.
-- **The call.** System message: the `filter_prompt`. User message: the payload below. One attempt per model down `[model] + fallback`; a model error, or an answer that does not parse, moves to the next model. One 15-second deadline, from the call's start, covers the whole chain; at the deadline the chain ends. The stored place is read before the call starts.
-- **The answer** is a JSON object with two string fields, read leniently from prose around it: `now`, where she is and what she is doing as this turn begins, and `after`, where she is and what she is doing if the user's action is accepted. The shipped example prompt asks for it on every action that invites her to do something together, the place unchanged included, and on any other action only when accepting it moves her. Each is sanitized as the judge's `inner_state` is. An answer whose `now` is empty is no answer, and the chain moves on; an empty or absent `after` is simply none.
+- **Fields** as on the wardrobe steward: `model`, `fallback`, `retry_depth` (default `1`; `fallback` is cut to that many), `temperature`, `max_tokens`, the sampling knobs, `filter_prompt` and `timeout_secs` (default `15`). No tiers.
+- **The call.** System message: the `filter_prompt`. User message: the payload below. One attempt per model down `[model] + fallback`; a model error, or an answer that does not parse, moves to the next model. One deadline of `timeout_secs`, from the call's start, covers the whole chain; at the deadline the chain ends. The stored place is read before the call starts.
+- **The answer** is a JSON object with two string fields, read leniently from prose around it: `now`, where she is and what she is doing as this turn begins, and `after`, where she is and what she is doing if the user's action is accepted. The shipped example prompt asks for it on every action that invites her to do something together, the place unchanged included, and on any other action only when accepting it moves her. Each is sanitized as the steward's answer is. An answer whose `now` is empty is no answer, and the chain moves on; an empty or absent `after` is simply none.
 - **The turn's scene** is `after` when the response in effect for the turn's action is `accept` and `after` is not empty; otherwise `now`. A refusal a rule decided before the judge is already in the payload (`[用户动作]` below), so `after` is normally empty then. One turn has no scene even with an answer: a turn that **starts a together event** and gets no `after`. The accepted together action places an event that is not the one under way: nothing is under way, or it is of another kind, or of the same kind with other words (a `custom_together`'s text, a `sex_together`'s act, a dance's style). So `now` is where she was before the action. The reply carries it as `刚才所在`; the composer and the steward get neither `[此刻所在]` nor `[刚才所在]`; nothing is stored as her place; and the secretary's `[本轮场景]` is `（无）`. The action already under way sent again continues its event and keeps `now`.
 - **Fail-open.** A chain that ends without an answer, or reaches its deadline, leaves the turn with no scene: the reply, the composer and the steward carry the stored place instead when it is inside its window (below), and the composer and the steward get no `[此刻所在]`. On a turn that starts a together event only the reply carries it: that place is from before the action as well. The turn is never blocked.
 
-**When it runs.** On a 1:1 chat turn that answers a user message, outside a date's session, from the stream or the async send route. Not on a group turn, a voice turn, a message she sends on her own, the image-edit endpoint or the standalone compose endpoint. It starts once the rule-decided outcomes of the turn's action are known (the habit roll, the rule-outs, the taste roll) and runs while the judge runs; it is joined once the turn's plan is settled, before the reply prompt is built or the picture is started. With the judge off it starts at the same point and the reply waits for it, up to its deadline. A turn that ends without a reply or a picture (a ghost, a product-QA answer, an error) drops the call, which cancels it, and no row is written for it.
+**When it runs.** On a 1:1 chat turn that answers a user message, outside a date's session, from the stream or the async send route. Not on a group turn, a voice turn, a message she sends on her own, the image-edit endpoint or the standalone compose endpoint. It starts once the rule-decided outcomes of the turn's action are known (the rule-outs, the period roll, the habit roll, the taste roll, the goodwill roll), whether or not the judge is asked on that turn, and runs beside the judge when it is; it is joined once the turn's plan is settled, before the reply prompt is built or the picture is started. On a turn that asks no judge the reply waits for it, up to its deadline. A turn the score roll leaves unanswered starts none. A turn that ends without a reply or a picture (a ghost, a product-QA answer, an error) drops the call, which cancels it, and no row is written for it.
 
 **What it reads.** The user message holds these sections, in this order, each written as the composer's payload writes its own (`[label]`, a newline, the body, a blank line):
 
@@ -1277,15 +1589,15 @@ The scene director is a task beside the judge whose one answer is where the char
 - **The [image composer](#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns)**, as `[此刻所在]`.
 - **The wardrobe steward**, as the same section ([above](#taskspde_wardrobe--the-wardrobe-steward-opt-in)).
 
-Beyond these it reaches only the secretary's `[本轮场景]`, the director's own row and the stored place (below): not the judge, the input or output filter, the affinity evaluation or the insight chains. The stored place does not reach them either.
+Beyond these it reaches only the secretary's `[本轮场景]`, the director's own row and the stored place (below): not the judge, the input or output filter, the affinity evaluation, the scan or the views reader. The stored place does not reach them either.
 
 **The carried line.** While the director is on, a reply prompt with no scene from the director carries the stored place instead, as `- 刚才所在：{scene}` in the same place, when it was written no more than 45 minutes before the turn's moment, 45 minutes included. It says where she was, not where she is; the reply connects it to whatever started since. It applies to every message she sends on her own (an opening, an event message, a life choice, a cold-war message, a check-in) and to a 1:1 chat turn whose director gave no answer. The picture of such a 1:1 turn, and an event message's picture when its text carries the line, give the composer and the steward the same place as `[刚才所在]` ([the composer](#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns)). A turn that starts a together event differs in two ways (the turn's scene, above): when its director answers without an `after`, the line carries that answer's `now`, whatever the stored place and its age; and its picture gets no `[刚才所在]`, with or without an answer. A group speaker's reply, a date turn and the text sent with an edited picture carry neither line, and their pictures get no `[刚才所在]`. The window is the wardrobe steward's 45 minutes and is not configurable. The event draw does not read the place: an event drawn while the stored place says she is at the office tells its event with `刚才所在` beside it, and the next turn's director settles the scene.
 
 **The stored place.** Where she is is one value per persona instance, in `engine.chat_scene_state`, kept across sessions. It is written at two points, each under the turn's stamp, the `sent_at` of the user message the turn answers: the turn's scene, once her reply exists and before the `final` frame (on a turn that sends only a picture, before its `final` frame), awaited and bounded by `AUDIT_WRITE_TIMEOUT`; and the secretary's answer with a place, in the transaction that appends its row, which replaces the turn's own scene. A write lands only while the instance's 1:1 session is live and no later turn has written the place. A turn that has no scene or ends without her message (a ghost, a product-QA answer, an error) writes nothing, and neither does a secretary answer of `（无）` or a chain without an answer. A failed or stalled write is logged as a warning and the turn goes on. One query at the turn's start, before the director is started, reads the place and its age at the turn's moment for both tasks' `[上次所在]` and the carried line; the turn's moment is the `sent_at` of the user message the turn answers, or the present for a message she sends on her own. A place written by this turn or a later one reads as absent, so a turn never reads its own scene, and a turn the async queue runs after a later message of its session reads none once that later turn has written one. When the secretary of one turn has not finished as the next turn starts, that turn reads the scene the director gave the turn before, or, when it gave none, the place before that. A failed read is logged as a warning and reads as no place. Archiving the relationship deletes the row, and so does erasing the user.
 
-**`[character_state]`.** While the director is on, `[character_state]` leaves out the two lines that place her, read from `character_insights`: `现在的状况` (`current_situation`) and `人在哪` (`location`). This holds in every reply prompt — a 1:1 turn's in any tone, a group speaker's, a date turn's, every message she sends on her own and the text sent with an edited picture — and on turns the director is not called for as well: it is the deployment's switch, not the turn's. `在做的工作` and `提过的人` stay. The character-insight chain still writes the two columns, the insight routes still return them, and the [history window](deploying.md#operational-notes) still counts them toward the row's fill. With the director off, all four lines render, unless `CHAT_NOISE_CANCELLATION_DISABLED` is set, which leaves out all four either way.
+`[character_state]` says nothing of where she is, with the director on or off: her place reaches a reply only in the lines above.
 
-**Cost and latency.** One call on every 1:1 chat turn outside a date, one more per model when an attempt fails and the chain moves on, including the turns that end without a reply, where the call is cancelled. With the judge on, it adds latency only when it outlasts the judge.
+**Cost and latency.** One call on every 1:1 chat turn outside a date that gets past the ghosts settled before it (the offline ghost, the goodwill ghost and the score roll, which start none), one more per model when an attempt fails and the chain moves on. A turn that ends without a reply later than that has started its call, and cancels it. On a turn that asks the judge it adds latency only when it outlasts the judge.
 
 **Audit.** Each answered attempt is a row in `engine.llm_generations` under the task name `pde_scene`; a call dropped after an attempt answered leaves that row and no scene row. Each call a turn joins is a row in `engine.chat_scene_events` with `role = 'director'`: the request's sections, `now`, `after`, how the answer was used, and the call's failed attempts ([LLM audit](llm-audit.md#scene-director-and-secretary)). The failed attempts also reach the turn's `final` frame under `task = "pde_scene"`, after the judge's. The picture's `chat_images_events` row records the composer's `[此刻所在]` as `inputs.place` and its `[刚才所在]` as `inputs.last_place`. The director writes nothing to the raw-prompt log; the reply prompt's line is logged with the reply prompt. The task name is one of the engine's known task names.
 
@@ -1296,10 +1608,10 @@ The shipped example block is commented out in `examples/model_config.d/decision.
 The scene secretary is a task beside the affinity evaluation, after the reply: it writes down where the character is now that the turn is over. Its answer replaces the turn's scene as her [stored place](#taskspde_scene--the-scene-director-opt-in), which the scene director reads as `[上次所在]` and reply prompts without a director's scene carry as `刚才所在`.
 
 - **On** when the block is present and its `filter_prompt` is a plain string that is not blank; there is no built-in prompt. It does not depend on the director: alone, it writes its rows and stores its place, and only its own next call reads the place, as `[上次所在]`; no reply prompt does, so a deployment can turn it on first and look at what it writes.
-- **Fields** as on the director: `model`, `fallback`, `retry_depth` (default `1`; `fallback` is cut to that many), `temperature`, `max_tokens`, the sampling knobs, `filter_prompt`. No tiers, and `timeout_secs` is not read.
-- **When it runs.** In the chat turn's post-processing, beside the affinity evaluation and the insight chains, after a 1:1 chat turn outside a date's session that produced a reply or a picture. Not after a group turn, a message she sends on her own or the image-edit endpoint's turn. Like the rest of post-processing it does not start once the session is archived or the user erased, and its row is written only while the session is still live: a session archived, or a user erased, while its chain ran gets no note.
-- **The call.** System message: the `filter_prompt`. User message: the payload below. One attempt per model down `[model] + fallback`, each under 30 seconds, the affinity evaluation's limit; a model error, a timeout or an answer that is empty, or only full stops (`。` or `.`), once sanitized moves to the next model.
-- **The answer** is plain text, one line saying where she is and what she is doing, no JSON, sanitized as the judge's `inner_state` is. A chain that ends without one writes its row with no scene, and the stored place stays as it is.
+- **Fields** as on the director: `model`, `fallback`, `retry_depth` (default `1`; `fallback` is cut to that many), `temperature`, `max_tokens`, the sampling knobs, `filter_prompt` and `timeout_secs` (default `30`). No tiers.
+- **When it runs.** In the chat turn's post-processing, beside the affinity evaluation, after a 1:1 chat turn outside a date's session that produced a reply or a picture. Not after a group turn, a message she sends on her own or the image-edit endpoint's turn. Like the rest of post-processing it does not start once the session is archived or the user erased, and its row is written only while the session is still live: a session archived, or a user erased, while its chain ran gets no note.
+- **The call.** System message: the `filter_prompt`. User message: the payload below. One attempt per model down `[model] + fallback`, each under `timeout_secs`; a model error, a timeout or an answer that is empty, or only full stops (`。` or `.`), once sanitized moves to the next model.
+- **The answer** is plain text, one line saying where she is and what she is doing, no JSON, sanitized as the steward's answer is. A chain that ends without one writes its row with no scene, and the stored place stays as it is.
 - **Nothing to note.** An answer that is exactly `（无）` or `(无)`, with or without closing full stops (`。` or `.`), says there is nothing to note. It is an answer: no further model is called, and the row is `ok` with an empty `scene`. It stores no place, so the stored place stays as it is, at its own age. The shipped example tells the model to answer `（无）` when it cannot tell where she is; a prompt that has it write a word such as `不确定` instead gets that word stored and carried as her place.
 
 **What it reads.** The same layout as the director's:
@@ -1325,10 +1637,10 @@ The shipped example block is commented out in `examples/model_config.d/affinity.
 After a 1:1 chat turn she answered, she may tap one emoji onto the message the user just sent, as the user can tap one onto hers ([the reaction routes](api-reference.md#put-v2compsessionsession_idmessagemessage_idreaction)). After a group turn every seated member may ([in a group](#in-a-group), below); the rest of this section is the 1:1 turn. It is a task beside the affinity evaluation, after the reply: it never delays or fails a turn. The engine decides how often, with a dice; the model decides which emoji, or none.
 
 - **On** when the block is present and its `filter_prompt` is a plain string that is not blank; there is no built-in prompt. It depends on no other task.
-- **Fields**: `model`, `fallback`, `retry_depth` (default `1`; `fallback` is cut to that many), `temperature`, `max_tokens`, the sampling knobs, `filter_prompt` and `probability`. No tiers, and `timeout_secs` is not read.
+- **Fields**: `model`, `fallback`, `retry_depth` (default `1`; `fallback` is cut to that many), `temperature`, `max_tokens`, the sampling knobs, `filter_prompt`, `probability` and `timeout_secs` (default `15`). No tiers.
 - **`probability`** (optional, default `0.25`), read on this block only: the chance that a turn which can carry a reaction asks the model. The draw is uniform and a hit is a draw strictly below the value, so `0.0` never asks and `1.0` always does. A miss calls nothing and writes nothing. A value outside `[0.0, 1.0]` refuses boot, with or without a `filter_prompt`.
 - **When it runs.** In the chat turn's post-processing, beside the affinity evaluation, after a 1:1 chat turn, a [date](activities.md)'s included, on the streamed route or the async queue, that she answered with a reply or a picture and whose user line is not blank. Not after a ghost turn or an out-of-character product answer, which never reach post-processing, nor after a voice turn, a message she sends on her own or the image-edit endpoint's turn. Like the rest of post-processing it does not start once the session is archived or the user erased.
-- **The call.** System message: the `filter_prompt`. User message: the payload below. One attempt per model down `[model] + fallback`, each under 15 seconds. Only a model error or a timeout moves to the next model: an answer that came back is final, whatever it says.
+- **The call.** System message: the `filter_prompt`. User message: the payload below. One attempt per model down `[model] + fallback`, each under `timeout_secs`. Only a model error or a timeout moves to the next model: an answer that came back is final, whatever it says.
 - **The answer** is JSON `{"emoji": "…"}`; code fences and prose around the object are tolerated. The emoji is checked as a user's is: exactly one standard emoji, inside `CHAT_REACTION_EMOJI` when the deployment sets it, stored fully qualified. A blank emoji, one that fails the check, or an answer with no such object is no reaction, and no further model is asked.
 - **The write.** Her reaction is the user row's `reaction` and `reacted_at`, the two columns her own rows use for the user's. It is written only on a `role = 'user'` row that carries none, so a user message gets at most one and it is never replaced, and only while the session is live: a session archived, or a user erased, while the call ran gets none. `reacted_at` is the moment of the write.
 
@@ -1374,20 +1686,21 @@ The shipped example block is commented out in `examples/model_config.d/affinity.
 
 ### `[tasks.chat_image_prompt_compose]` — image-prompt composer (required for image turns)
 
-The PDE judge no longer writes an image-prompt seed — it only decides the
-action, `inner_state`, and (on an image action) the reference/aspect-ratio
-inputs. Producing the actual image prompt is entirely this task's job: when an
+The judge writes no image-prompt seed: of a picture it decides only whether
+there is one, whether it comes alone or with her words, and its reference and
+aspect-ratio inputs. Producing the actual image prompt is entirely this task's job: when an
 image action is decided, the engine runs the composer **after** the decision
 and **before** generation, feeding it the persona appearance, the current
 outfit, the bodily state, what she is doing while an event is live, where she is when the scene director placed her or where she was a short while ago when it did not, the partner's gender when she is doing it with them, the recent scene, the partner's latest message, the chosen style, and
 the target aspect ratio. The composer **generates** the prompt from that context — it does not
-expand a seed, because none exists anymore.
+expand a seed.
 
 **This task is now REQUIRED for image turns.** Without
 `[tasks.chat_image_prompt_compose]` configured, the engine has no way to
-produce an image prompt at all: it reports `本轮可发图=否` (image capability
-false) to the judge and downgrades any `reply_image` / `reply_text_image`
-proposal to `reply_text`. Configure this block to make image turns possible.
+produce an image prompt at all: no picture is possible, the judge is not asked
+for one (its context reads `本轮可发图=否`), and a `reply_image` /
+`reply_text_image` proposal of the `legacy` judge is downgraded to
+`reply_text`. Configure this block to make image turns possible.
 
 **Wire contract.** The composer must reply with JSON carrying exactly two
 fields:
@@ -1434,7 +1747,7 @@ conversation history, and there is **no portrait fallback** — a fully failed
 chain is an HTTP error carrying the provider's own status (the endpoint doubles
 as the composer's test surface, so it reports failure instead of masking it).
 
-`[此刻穿着]` is the turn's outfit, from the request's `outfit` or the judge's `clothing`; `（无）` when neither. With the [wardrobe steward](#taskspde_wardrobe--the-wardrobe-steward-opt-in) on, the steward's answer takes the place of the judge's `clothing`, and it is asked only when nothing else has dressed her. For a persona whose `art_metadata.setting` is `unclothed`, or an array with it, it is `什么都没穿` on every picture, over every line below ([a world without clothes](life-events-needs.md#a-world-without-clothes)); in `battle_maidens`, while `fighting_together` or `sparring_together` is under way, the line that dresses her is followed by `，在战斗中被撕破了大半` ([the battle maidens' world](life-events-needs.md#the-battle-maidens-world)). The picture of an accepted `ask_wear` is dressed for the ask, over everything below, and on the picture of an accepted `ask_wear_accessory` the accessory's words follow the line that dresses her ([the wardrobe steward](#taskspde_wardrobe--the-wardrobe-steward-opt-in)). While the picture's state holds a naturism kind, `having_sex_together`, `swimming_together`, `sunbathing_together`, `scuba_diving_together`, `surfing_together`, `windsurfing_together`, `hot_spring_together` or `sauna_together`, the engine writes it instead, over the outfit and the judge, and where it writes one the steward is not asked: `什么都没穿` for a naturism kind and for sex (on a 1:1 chat picture of sex, her side of the act, below), and for a persona whose `art_metadata.fear_cold` is `true`, on dry land, `身上只披着一件外套，里面什么都没穿` instead (the coat, below); in a swim, sunbathing or a hot spring, a swimsuit from a fixed ladder by the persona's `art_metadata.gender`, the pair's romance compatibility, her virginity and the chemistry tier, written in English (for a pair that is not compatible, `plain one-piece swimsuit` for a female persona and `board shorts` for a male one; `什么都没穿` from chemistry 0.95 for a compatible one; for any other gender a swim writes nothing, and the composer reads the judge's clothing, or the steward's when it is on); in a sauna, a ladder by the pair's romance compatibility and the chemistry tier, from `身上只穿着一件浴袍` through `身上只裹着一条浴巾` and `身上只松松地裹着一条浴巾` to `什么都没穿` for a compatible pair at tier 5; a hot spring wears the towel when her gender is neither `female` nor `male`, loose for a compatible pair ([the tables](life-events-needs.md#what-she-wears-in-the-water)). A pair that is not compatible, at chemistry tier 5, is dressed as a compatible pair at tier 3 ([a pair at chemistry tier 5](life-events-needs.md#a-pair-at-chemistry-tier-5)). When she changed into a swimsuit, a towel, a bathrobe or a yukata for an accepted `ask_wear` before the user's message that placed a swim, sunbathing, scuba dive, surf, windsurf, hot spring or sauna together, the event keeps that clothing instead, verbatim, a bathrobe or a yukata only in a hot spring or a sauna ([when she changed first](life-events-needs.md#when-she-changed-first)). An event the user's `fkk` undresses is written too ([fkk](api-reference.md#post-compchatsession_idmessagestream)): `什么都没穿` where it leaves both of them naked, over every line above, and where it half undresses her, the line she would have without it followed by `，解开了一半` (`衣服` first when she has no line; a line that is already `什么都没穿` stays), added when the section is written, so the stored outfit and the audit row's `inputs.clothing` keep the line under it. Her own `doing_makeup` or `changing_clothes` half undresses her the same way, for any pair, though no `fkk` was sent; a persona whose `decorum` is `"love"` stays dressed during makeup ([doing her makeup, changing clothes](life-events-needs.md#doing-her-makeup-changing-clothes)). On the picture of an accepted `ask_wear` none of these applies; an `ask_wear` that carries `fkk` itself half undresses the outfit it asks for, on that picture and in the same way, except on `topless` and `leaf`, where `fkk` is ignored. A `sex_together` with `remain_clothing: true` writes what she had on when the user asked for it, and with `fkk: true` as well that line half undone ([the passion group](life-events-needs.md#the-passion-group)). The compose endpoint always sends `（无）`. `[身体状态]` is the persona's lingering state from accepted gives (see [API reference](api-reference.md#post-compchatsession_idmessagestream)), `（无）` when none; the compose endpoint always sends `（无）`.
+`[此刻穿着]` is the turn's outfit: the request's `outfit`, or the answer of the [wardrobe steward](#taskspde_wardrobe--the-wardrobe-steward-opt-in), which is asked only when nothing else has dressed her. With the steward off, a 1:1 turn has only the `outfit` and the engine's own lines below, a group turn has its director's `clothing`, and under `mode = "legacy"` a 1:1 turn has the judge's `clothing`. It is `（无）` when none of them says anything. For a persona whose `art_metadata.setting` is `unclothed`, or an array with it, it is `什么都没穿` on every picture, over every line below ([a world without clothes](life-events-needs.md#a-world-without-clothes)); in `battle_maidens`, while `fighting_together` or `sparring_together` is under way, the line that dresses her is followed by `，在战斗中被撕破了大半` ([the battle maidens' world](life-events-needs.md#the-battle-maidens-world)). The picture of an accepted `ask_wear` is dressed for the ask, over everything below, and on the picture of an accepted `ask_wear_accessory` the accessory's words follow the line that dresses her ([the wardrobe steward](#taskspde_wardrobe--the-wardrobe-steward-opt-in)). While the picture's state holds a naturism kind, `having_sex_together`, `swimming_together`, `sunbathing_together`, `scuba_diving_together`, `surfing_together`, `windsurfing_together`, `hot_spring_together` or `sauna_together`, the engine writes it instead, over the outfit and any judge's clothing, and where it writes one the steward is not asked: `什么都没穿` for a naturism kind and for sex (on a 1:1 chat picture of sex, her side of the act, below), and for a persona whose `art_metadata.fear_cold` is `true`, on dry land, `身上只披着一件外套，里面什么都没穿` instead (the coat, below); in a swim, sunbathing or a hot spring, a swimsuit from a fixed ladder by the persona's `art_metadata.gender`, the pair's romance compatibility, her virginity and the chemistry tier, written in English (for a pair that is not compatible, `plain one-piece swimsuit` for a female persona and `board shorts` for a male one; `什么都没穿` from chemistry 0.95 for a compatible one; for any other gender a swim writes nothing, and the composer reads the steward's clothing, or, with it off, the `legacy` judge's); in a sauna, a ladder by the pair's romance compatibility and the chemistry tier, from `身上只穿着一件浴袍` through `身上只裹着一条浴巾` and `身上只松松地裹着一条浴巾` to `什么都没穿` for a compatible pair at tier 5; a hot spring wears the towel when her gender is neither `female` nor `male`, loose for a compatible pair ([the tables](life-events-needs.md#what-she-wears-in-the-water)). A pair that is not compatible, at chemistry tier 5, is dressed as a compatible pair at tier 3 ([a pair at chemistry tier 5](life-events-needs.md#a-pair-at-chemistry-tier-5)). When she changed into a swimsuit, a towel, a bathrobe or a yukata for an accepted `ask_wear` before the user's message that placed a swim, sunbathing, scuba dive, surf, windsurf, hot spring or sauna together, the event keeps that clothing instead, verbatim, a bathrobe or a yukata only in a hot spring or a sauna ([when she changed first](life-events-needs.md#when-she-changed-first)). An event the user's `fkk` undresses is written too ([fkk](api-reference.md#post-compchatsession_idmessagestream)): `什么都没穿` where it leaves both of them naked, over every line above, and where it half undresses her, the line she would have without it followed by `，解开了一半` (`衣服` first when she has no line; a line that is already `什么都没穿` stays), added when the section is written, so the stored outfit and the audit row's `inputs.clothing` keep the line under it. Her own `doing_makeup` or `changing_clothes` half undresses her the same way, for any pair, though no `fkk` was sent; a persona whose `decorum` is `"love"` stays dressed during makeup ([doing her makeup, changing clothes](life-events-needs.md#doing-her-makeup-changing-clothes)). On the picture of an accepted `ask_wear` none of these applies; an `ask_wear` that carries `fkk` itself half undresses the outfit it asks for, on that picture and in the same way, except on `topless` and `leaf`, where `fkk` is ignored. A `sex_together` with `remain_clothing: true` writes what she had on when the user asked for it, and with `fkk: true` as well that line half undone ([the passion group](life-events-needs.md#the-passion-group)). The compose endpoint always sends `（无）`. `[身体状态]` is the persona's lingering state from accepted gives (see [API reference](api-reference.md#post-compchatsession_idmessagestream)), `（无）` when none; the compose endpoint always sends `（无）`.
 
 **The half-undressed line.** The line above names no part of the body: it says only that the garment is half undone, so it holds for a bikini, trunks, a towel or yoga wear. It is the one place the payload says so: on a half undress `[此刻状态]`, `[对方最新消息]` and `[最近场景]` name the plain action, and nothing says what the partner wears, so the composer dresses the partner for the activity. The line reaches the composer, a text model, and the image model's own prompt expander may rewrite what the composer writes; an image model follows a named garment state and otherwise falls back to fully dressed or fully naked. The built-in prompt therefore has one paragraph for it: `When [此刻穿着] or [亲密] says a garment is half undone (解开了一半), that garment stays on, in place on the body, and stays recognisably the garment it is. Name it as given and, in place of the words "half undone", write one concrete way that kind of garment comes half undone: the ties of a bikini top left untied, a shirt unbuttoned halfway down, a zip pulled halfway, one strap off one shoulder. The line is about the person it is written for; it says nothing about what anyone else in the picture wears.` A custom `filter_prompt`, each variant of it included, needs the same paragraph, as it needs the rule below for the appearance's outfit; without it the line is read, but the picture may show her fully dressed or naked.
 
@@ -1594,7 +1907,8 @@ endpoint runs on `[tasks.chat_image_prompt_compose]`'s chain and parameters,
 using the engine's built-in edit prompt instead of the chat composer's own
 `filter_prompt` (which is written to compose from conversation context, not
 to revise a picture) — so configuring image turns is already enough to get
-edits, with no further config. With **both** blocks absent, the endpoint
+edits, with no further config. The deadline is not borrowed: it stays at this
+task's own 15 seconds ([Deadlines](#deadlines)). With **both** blocks absent, the endpoint
 answers 501. Configure this block to give edits their own model or their own
 prompt.
 
@@ -1732,21 +2046,25 @@ The key is read only on `chat_companion`, at task level. Absent or empty: no mod
 
 ### `[tasks.chat_product_qa]` — out-of-character product answers (opt-in)
 
-Powers the PDE judge's `product_qa` action: when the end user asks about the
+Works under `[tasks.pde_decision]` `mode = "legacy"` only, and goes with it in
+v3.4: the judge of `mode = "decisions"` cannot route a turn here.
+
+Powers the `legacy` judge's `product_qa` action: when the end user asks about the
 downstream product itself ("这个 app 是什么？", "怎么收费？", "会员怎么取消？"),
 the judge routes the turn to this task's own model chain instead of
 `chat_companion`. `filter_prompt` (the product documentation + answering
 rules) becomes the executor's **entire** system prompt — no persona is
 folded in, the companion steps fully out of character for the turn.
 
-**Three enablement gates** — all must hold (`resolve_product_qa()` /
+**Four enablement gates** — all must hold (`resolve_product_qa()` /
 `validate_product_qa_prompt()`):
 
 | Gate | State | Behaviour |
 | --- | --- | --- |
+| `[tasks.pde_decision].mode` is `"legacy"` | `"decisions"`, the default | The task is inert, and boot logs one WARN: `model_config: [tasks.chat_product_qa] is configured but [tasks.pde_decision] mode is "decisions": the judge no longer routes product questions and the task is inert; set mode = "legacy" to keep it`. |
 | `[tasks.pde_decision].filter_prompt` set | off | The rule engine never emits `product_qa` — the action is unreachable without the LLM judge. If `[tasks.chat_product_qa]` is configured anyway, boot logs one WARN (`"model_config: [tasks.chat_product_qa] is configured but the LLM PDE ([tasks.pde_decision].filter_prompt) is disabled — product_qa is inert"`) and the block stays inert. |
 | `[tasks.chat_product_qa]` block present | absent | Feature off. The judge context carries no product-QA lines; a hallucinated `product_qa` verdict degrades to `reply_text`. |
-| `chat_product_qa.filter_prompt` non-blank | blank | **Refuses to boot** — the same required-prompt contract as `insight_extraction` / `dreaming_scan`. Set a prompt, or remove the `[tasks.chat_product_qa]` section entirely to disable the feature. |
+| `chat_product_qa.filter_prompt` non-blank | blank | **Refuses to boot** — under either mode, the same required-prompt contract as `dreaming_scan`. Set a prompt, or remove the `[tasks.chat_product_qa]` section entirely to disable the feature. |
 
 ```toml
 [tasks.chat_product_qa]
@@ -1775,7 +2093,7 @@ filter_prompt = """
 | `repetition_penalty` | `f32` | absent | Repetition penalty, `(0.0, 2.0]` (`1.0` = no-op). Omitted when unset. |
 | `filter_prompt` | `String` | — | **Required.** Product docs + answering rules; blank or absent refuses to boot (see the gates table above). |
 
-**Judge-side context.** Only when all three gates pass, the judge context
+**Judge-side context.** Only when all four gates pass, the judge context
 (`build_pde_ctx`) gains two lines the prompt can act on:
 
 - `[产品咨询] 本轮可答产品问题=是` — availability line, rendered only when the
@@ -1835,14 +2153,13 @@ model = "voyage-4-lite"                       # ≡ "voyage-4-lite@voyage"
 #model_write = "voyage-4"        # storage path: embed_document(s), input_type "document"
 ```
 
-**Dimensions are fixed at 512, with no config knob.** The five pgvector
-columns are `VECTOR(512)` (`NOT NULL` except `relationship_journal.embedding`,
-whose engine-written rows wait for the sweeper, and `human_facts.embedding`,
-empty until the [fact-group](insights.md#fact-groups) sweeper places the fact), the clients request 512 on the wire, and
-every response is length-checked. There used to be a `dimensions` field on
-`[tasks.<name>]` — it was never consumed and has been removed; a leftover
-`dimensions = 512` line in an existing config is now an inert unknown key
-(serde ignores it, exactly like any other stale key).
+**Dimensions are fixed at 512, with no config knob.** The four pgvector
+columns (on `companion_memories`, `relationship_journal`, `world_memories` and
+`persona_story_memories`) are `VECTOR(512)`, `NOT NULL` except
+`relationship_journal.embedding`, whose engine-written rows wait for the
+sweeper. The clients request 512 on the wire, and every response is
+length-checked. A `dimensions` key on `[tasks.<name>]` is not read; it is ignored
+like any unknown key.
 
 | field | type | rules |
 |---|---|---|
@@ -1901,30 +2218,27 @@ once at boot; `AppState.embed: Arc<EmbeddingRouter>` serves `embed_query` /
 `embed_document` / `embed_documents` from `handlers.rs` / `post_process.rs`
 / `dreaming/` / `world.rs` / `story.rs`, unchanged call shapes.
 
-### Insight extraction output contract
-
-The `[tasks.insight_extraction]` prompt is the deployment's; the output contract is the engine's. The reply is one JSON object whose `facts` is an array of objects, each with `content` and six labels: `category`, `domain`, `evidence_type`, `temporality`, `persistence` and `confidence`. Items that are not objects with a non-blank, non-placeholder `content`, a bare string included, are ignored with a warning, so a prompt still on a string-array contract writes nothing to the ledger. The engine validates each label against its vocabulary ([lists](insights.md#vocabularies)) and folds an unlisted value to `other` (`category`, `domain`) or `unknown` (the rest); the fact is kept. The shipped `examples/model_config.toml` prompt follows the contract.
-
 ### `[tasks.embedding.recall_floors]` — similarity floors for recall (opt-in)
 
 By default memory recall fills its places with the nearest rows however far they
 are. With this table a recalled row must also be close enough to the turn's
-query, and the categorised profile memories are ranked together instead of
-picked per category ([Memory layers → Recall](memory-layers.md#recall)).
+query, and the shared memories are ranked together instead of picked per
+category ([Memory layers → Recall](memory-layers.md#recall)).
 
 ```toml
-[tasks.embedding.recall_floors]
-calibrated_for = { read = "voyage-4-lite", write = "voyage-4-large" }
-profile      = 0.00   # categorised profile rows
-profile_raw  = 0.00   # profile rows as the user typed them
-relationship = 0.00   # relationship rows, stored with the 用户： prefix
+#[tasks.embedding.recall_floors]
+#calibrated_for = { read = "voyage-4-lite", write = "voyage-4-large" }
+#profile      = 0.00   # extracted rows of the shared layer
+#relationship = 0.00   # the relationship's raw lines, stored with the 用户： prefix
 ```
 
-- Every key is required. A floor is a cosine similarity above 0 and below 1; the
-  `0.00` above is a placeholder that refuses to boot.
+- These three keys are required. A floor is a cosine similarity above 0 and below 1.
+  The fragment is commented out, as in the example configuration: each `0.00`
+  stands for a floor you have to measure, and refuses to boot as it is.
 - `calibrated_for` must name the models `[tasks.embedding]` resolves to. After a
   model change the old floors mean nothing, so a mismatch refuses to boot.
 - On any other task the table refuses to boot.
+- `profile_raw` is ignored, with one boot notice.
 - Removing it turns both the floors and the single ranking off. No data changes
   either way.
 
@@ -1936,10 +2250,81 @@ percentile. Then count, on the same users' own rows, how many turns keep nothing
 and how many memories you know to match would be lost. Read real replies before
 turning it on for everyone: a floor set too high sounds like forgetting.
 
+### `[tasks.view_extraction]` — views (opt-in)
+
+Reads the lines a user typed, across every persona, and extracts the user's
+views from them: how the user regards people and things. What a view is, when the
+reader runs, how a view is trusted and where it is used are in
+[insights.md](insights.md). This section says what the keys do.
+
+- **Section absent:** nothing is read, no view enters a prompt, and there is no
+  error. Views already stored are still listed to their owner, with `level` and
+  `net` `null`.
+- **Section present:** `filter_prompt` and the twelve keys below marked required
+  have to be there. **The engine has no default for any of them.** The server
+  refuses to boot and names the first one missing or out of range.
+
+```toml
+[tasks.view_extraction]
+model_preset = "analysis"
+temperature = 0.2
+max_tokens = 4096
+batch_lines = 60
+max_views = 60
+statement_max_chars = 60
+scenes_per_persona = 2
+mid_from = 2
+high_from = 4
+high_strong_share = 0.5
+stated_floor = "mid"
+context_chars = 60
+idle_secs = 86400
+idle_min_lines = 20
+prompt_chars = 400
+filter_prompt = """…the seven categories, the four operations, the JSON contract…"""
+```
+
+| Key | Required | Range | What it sets |
+|---|---|---|---|
+| `batch_lines` | yes | at least 1 | Lines one call aims to read; every further line that shares the last one's timestamp comes along. The inline run starts when that many are unread |
+| `idle_secs` | yes | at least 1 | Seconds a user has been quiet before the sweeper reads them |
+| `idle_min_lines` | yes | at least 1, at most `batch_lines` | Unread lines the sweeper needs |
+| `max_views` | yes | at least 1 | The most views a user's list holds |
+| `statement_max_chars` | yes | at least 1 | The longest statement accepted, in characters. The prompt should name the same number |
+| `context_chars` | yes | any, `0` included | Characters shown of the persona's previous line |
+| `scenes_per_persona` | yes | at least 1 | The most [scenes](insights.md#how-far-a-view-is-trusted) one persona adds to each side of a view |
+| `mid_from` | yes | at least 1 | Net scenes a view is `mid` from |
+| `high_from` | yes | at least `mid_from` | Net scenes a view can be `high` from |
+| `high_strong_share` | yes | above 0, at most 1 | Share of the supporting scenes that must be `strong` or `stated` for `high` |
+| `stated_floor` | yes | `"low"`, `"mid"` or `"high"` | The lowest level of a view with a supporting `stated` scene and a net of at least 1 |
+| `prompt_chars` | yes | at least `statement_max_chars` + 5 | Budget of the views in a chat prompt, in characters |
+| `only_users` | no | user ids | Read these users only |
+
+The values in the fragment are the example configuration's, and starting points.
+`batch_lines`, `max_views`, `statement_max_chars`, `scenes_per_persona`,
+`mid_from`, `high_from` and `high_strong_share` were replayed as one set on a
+production deployment's history; `stated_floor`, `context_chars`, `idle_secs`,
+`idle_min_lines` and `prompt_chars` were not.
+
+- `only_users` limits the reading and nothing else: it gates neither the prompt
+  nor the routes. A misspelled key is ignored like any unknown key, so with
+  `only_users` misspelled every user is read, and boot does not log the resolved
+  settings. `eros-engine backfill-views --dry-run` prints how many users would be
+  read, without a model call; check that number before starting `serve`.
+- **The section is live in the example configuration.** A user whose history is
+  older than the section is read from the beginning, in paid calls. To leave the
+  history unread, run `eros-engine backfill-views --skip-history` first
+  ([Backfill](insights.md#backfill)).
+- `timeout_secs` defaults to `120` for the whole call with its fallbacks, and may
+  be at most 539 ([Deadlines](#deadlines)). `retry_depth` defaults to `2`, as on
+  any task the generic `resolve()` serves.
+
+Call site: `crates/eros-engine-server/src/pipeline/view_extraction.rs`.
+
 ### `[tasks.dreaming_scan]` — relationship scan (opt-in)
 
 One call per stretch of a relationship's conversation (at most 60 rows) returns
-profile memories, an episode summary and journal moments ([Memory layers →
+memories of the user, an episode summary and journal moments ([Memory layers →
 Relationship memory](memory-layers.md#relationship-memory)). The prompt is the
 deployment's; the output contract is the engine's. The shipped block in
 `examples/model_config.toml` (and `examples/model_config.d/memory.toml`) holds
@@ -1960,7 +2345,7 @@ The transcript arrives as the user message, one line per chat row:
 reply is one JSON object:
 
 ```json
-{"memories": [{"content": "...", "category": "fact", "domain": "career"}],
+{"memories": [{"content": "...", "category": "fact", "domain": "circumstance"}],
  "episode": "...",
  "journal": [{"kind": "confession", "realm": "real", "occurred_at": "2026-10-01",
               "summary": "...", "source": "#12", "due": null}]}
@@ -1968,12 +2353,11 @@ reply is one JSON object:
 
 - **`memories`** — objects with `content` and `category` (`fact`,
   `preference`, `event`, `emotion`, `relation`; anything else becomes
-  `fact`). Every other key but `basis` is stored verbatim in
+  `fact`). `domain` says what the memory is about and decides where it goes
+  (below). Every other key but `basis` is stored verbatim in
   `companion_memories.metadata`. `basis` is for a prompt that asks a memory to
   cite its rows (`["#3", "#7"]`): the numbers name nothing outside this scan, so
-  the key is dropped, whatever its shape;
-  `domain` drives the [affinity gate](memory-layers.md#affinity-gate). Written
-  to the profile layer under the instance's owner.
+  the key is dropped, whatever its shape.
 - **`episode`** — one string (an object with a `summary` key is read the same).
   Blank or missing writes no episode and the rest is still used. Stored on one
   line, cut to 400 characters.
@@ -1995,6 +2379,29 @@ reply is one JSON object:
     keeps the item without a message pointer.
   - `due`: `YYYY-MM-DD`, read for `promise` and `shared_plan` only; the moment
     then comes back as an anniversary line on that day.
+
+**`domain`** has six names. The engine routes each memory by it; the model is not
+asked for a [layer](memory-layers.md#shared-and-private):
+
+| `domain` | About | Layer |
+|---|---|---|
+| `romance` | what the user feels about and hopes for in love | shared |
+| `everyday` | hobbies, routine, food and drink, allergies and what they do not eat | shared |
+| `limit` | what the user said not to do to them, and how they want to be addressed | shared |
+| `other` | none of the others | shared |
+| `circumstance` | work, education, family, money, identity, what is going on in their life | private |
+| `health` | the user's own account of body and mind | private |
+
+The label is read with the ASCII whitespace around it trimmed and case folded, and
+stored as the name it is filed under. A prompt that writes other labels is mapped:
+
+| Label | Filed as |
+|---|---|
+| `career`, `education`, `finance`, `family`, `basic_profile`, `location_culture` | `circumstance` |
+| `mental_health` | `health` |
+| `lifestyle`, `hobby`, `communication`, `technology` | `everyday` |
+| `sexuality`, `kink`, `politics`, `religion`, `ideology`, `friendship`, `personality` | nothing: **the memory is dropped**, and counted in the scan's log line |
+| anything else, or no label | `other` |
 
 A reply with no JSON object counts as a parse failure; the scan retries after
 one idle period and skips the stretch on the third consecutive failure. With
@@ -2030,11 +2437,22 @@ temperature = 0.3
 max_tokens = 1500
 ```
 
-The engine rejects an arc over 900 characters, one under 70% of a previous arc
-longer than 300 characters, and a first version without an opening or with one
-over 150 characters; the previous arc keeps serving. Keep `max_tokens` well
-above the 900-character cap: a tight limit cuts the JSON off and the rewrite
-counts as a parse failure. Without the block, rewrites are skipped with one
+The request ends with the length this version must have:
+
+```
+【字数】这一版不少于 623 字、不超过 900 字，尽量写在 683 字以内。
+```
+
+The upper bound is 900 characters. The lower bound is 70% of the previous arc,
+rounded up, and is stated only when that arc is longer than 300 characters. The
+target lies between 600 and 800. The engine refuses a version outside the window,
+and a first version without an opening or with one over 150 characters. A refused
+version is asked for once more in the same run, with what was wrong and the window
+again, so a run can bill two calls; when that one is refused or fails too, the
+previous arc keeps serving ([Memory layers → The arc](memory-layers.md#the-arc)).
+
+Keep `max_tokens` well above the 900-character cap: a tight limit cuts the JSON
+off and the rewrite counts as a parse failure. Without the block, rewrites are skipped with one
 warning and episodes stay unfolded; the first rewrite after the block is added
 folds every waiting episode in one call, so configure it together with
 `dreaming_scan`.
@@ -2061,45 +2479,36 @@ The block is optional. Without it the call resolves on
 defaults only when that block is absent too). `max_tokens` is at least 1200
 either way: a smaller value, set here or inherited from the per-turn
 evaluator's budget, is raised to it, because the reply carries an episode and
-moments on top of the verdict, and a reply cut short parses as nothing. Each
-call has 45 seconds; a failed or timed-out call settles the date with no
-movement and is not retried. The call is recorded in `engine.llm_generations`
+moments on top of the verdict, and a reply cut short parses as nothing.
+`timeout_secs` (default `45`, at most 119) covers the call with its fallbacks, and
+is not borrowed: without the block it is 45, whatever
+`[tasks.affinity_evaluation]` sets. A failed or timed-out call settles the date
+with no movement and is not retried. The call is recorded in `engine.llm_generations`
 under the task `activity_judge`, and its failed attempts on the date's
 `activity` affinity event ([LLM audit](llm-audit.md)).
 
 ### Enabling / disabling extraction
 
-`insight_extraction` (fact extraction for the human chain),
-`dreaming_scan` (the relationship scan), `character_insight_extraction`
-(stage 1 of the experimental character chain, §"Task names" above), and
-`user_insight_extraction` (stage 1 of the experimental user chain) are
-controlled by the **presence of their `[tasks.<name>]` section** — this
-is `validate_extraction_prompts()`'s gate, and all four names are in it:
+`dreaming_scan` (the relationship scan) and `view_extraction` (views) are
+controlled by the **presence of their `[tasks.<name>]` section**:
 
-- **Section present** → `filter_prompt` is **required**; the server refuses to boot
-  if it is blank or absent.
-- **Section absent** → that extraction is **off**. The engine boots and runs without
-  it (`insight_extraction` is skipped per turn, so the fact ledger stops growing; the relationship scan never runs, neither inline nor from the sweeper, while turn counting, the engine's own journal rows and the anniversary lines carry on;
-  the character chain — both stages — never runs; the user chain — both
-  stages — never runs).
+- **Section present** → `filter_prompt` is **required**; the server refuses to
+  boot if it is blank or absent. `view_extraction` also needs
+  [its twelve keys](#tasksview_extraction--views-opt-in).
+- **Section absent** → that extraction is **off**, and the engine boots and runs
+  without it.
 
-`profile_rebuild`, `character_insight_structuring`, and
-`user_insight_structuring` — the second call of each chain — and
-`arc_rewrite` and `activity_judge` are **deliberately NOT in this gate**, because this gate *requires* a prompt and
-none of these blocks may have one. Each is gated in the opposite direction
-instead: its prompt is built in `prompt.rs`, so setting `filter_prompt` on it
-refuses to boot (see `affinity_evaluation` above — same dead-config rule).
-"Not in this gate" means "gated the other way", not "ungated".
+| Without | What stops | What carries on |
+|---|---|---|
+| `dreaming_scan` | The scan, inline and from the sweeper: no extracted memory, no episode, no journal moment from a conversation | Turn counting, the engine's own journal rows, the anniversary lines, the raw lines |
+| `view_extraction` | The reading of lines, inline and from the sweeper; views in every prompt | The owner's list and the export of the views already stored, without a level |
 
-If you copy the shipped example and blank out
-`[tasks.character_insight_extraction].filter_prompt` expecting the feature to
-just go quiet, it instead refuses to boot — remove the section entirely to
-disable the chain.
+Blanking `filter_prompt` does not turn either off, it refuses to boot: remove the
+whole section.
 
-> **Behavior change (0.6.x):** earlier releases made both sections mandatory (an
-> absent section boot-failed). They are now optional-by-omission. The shipped
-> `examples/model_config.toml` keeps both sections, so the default — both
-> extractions on — is unchanged.
+`arc_rewrite` and `activity_judge` are gated the other way: their prompts are
+built in `prompt.rs`, so setting `filter_prompt` on one refuses to boot, as on
+`affinity_evaluation`.
 
 To force an extraction model's reasoning off, scope a
 `[[providers.<name>.body]]` rule to the task (see "custom body parameters"
@@ -2171,7 +2580,7 @@ After the primary is selected, any occurrence of that exact id is removed from t
 
 After deduplication the chain is truncated to `retry_depth` entries — a call tries the primary, then at most `retry_depth` fallbacks; anything past the truncation point is never tried. `retry_depth` is settable task-level, and per tier on the two tier-aware tasks (tier > task default).
 
-The default differs by task. The generic `resolve()` uses `2` (primary + 2 fallbacks — so `chat_companion` tries at most 3 models per streaming chat burst); the single-purpose tasks (`chat_output_filter`, `chat_input_filter`, `chat_vision`, `pde_decision`, `pde_wardrobe`, `pde_scene`, `scene_extraction`, `group_director`, `chat_product_qa`, `chat_image_prompt_compose`, `chat_image_edit_compose`) use `1` (primary + first fallback).
+The default differs by task. The generic `resolve()` uses `2` (primary + 2 fallbacks — so `chat_companion` tries at most 3 models per streaming chat burst); the single-purpose tasks (`chat_output_filter`, `chat_input_filter`, `chat_vision`, `pde_decision`, `turn_signal`, `pde_wardrobe`, `pde_scene`, `scene_extraction`, `chat_reaction`, `group_director`, `chat_product_qa`, `chat_image_prompt_compose`, `chat_image_edit_compose`, `chat_video_prompt_compose`) use `1` (primary + first fallback).
 
 ## Model presets
 
@@ -2236,13 +2645,17 @@ These commitments were made during `0.x` and **carry forward unchanged into
 1. **No removed fields.** Existing field names in `[defaults]` and `[tasks.<name>]` will not disappear.
    (Exceptions to date, all documented above: `[tasks.*].reasoning` — removed,
    a leftover key refuses to boot naming the body rule that replaces it;
-   `[tasks.embedding].dimensions`
-   — removed, now a silently-ignored inert unknown key; `[defaults].ignore_providers`
+   `[tasks.embedding].dimensions` — not read, ignored like any unknown key;
+   `[defaults].ignore_providers`
    / `.provider_sort` — removed, a leftover key refuses to boot with a
-   migration message.)
+   migration message; `[tasks.embedding.recall_floors].profile_raw` and the
+   retired task sections (`memory_extraction`, `insight_extraction`,
+   `profile_rebuild`, `user_insight_extraction`, `user_insight_structuring`,
+   `character_insight_extraction`, `character_insight_structuring`) — ignored,
+   each with one boot notice.)
 2. **No renamed fields.** `fallback` will not become `fallback_model`. `model` will not become `primary_model`. Etc.
-3. **No newly required fields.** Anything added is optional with a sensible default.
-4. **No removed task names from this list:** `chat_companion`, `insight_extraction`, `pde_decision`, `embedding`.
+3. **No newly required fields.** Anything added is optional with a sensible default. (`[tasks.view_extraction]` is an optional section whose own keys are required.)
+4. **No removed task names from this list:** `chat_companion`, `pde_decision`, `embedding`.
 5. **Resolution precedence is fixed.** `matched tier > task default block > [defaults] > compiled-in fallback` for `model`/`fallback`/`allow_traits`. `temperature`/`max_tokens` are task-level only, as are `top_p`/`frequency_penalty`/`presence_penalty`/`repetition_penalty` (which additionally have no `[defaults]` and no compiled-in fallback).
 6. **`model` accepts a string, array (round-robin), or table (weighted).** A plain string remains valid forever; the array/table forms are an additive widening.
 
@@ -2279,9 +2692,9 @@ What may still change without notice:
   `@openrouter` suffix; the `OPENROUTER_BASE_URL` env var is gone (use
   `[providers].openrouter.chat`/`.embeddings`); the `OPENROUTER_APP_*` env
   vars are soft-deprecated (silently ignored, use
-  `[providers].openrouter.headers`); the `dimensions` field on
-  `[tasks.<name>]` was removed (dims are hard-coded 512; a leftover
-  `dimensions = 512` line is now an inert unknown key). See "`[providers]`"
+  `[providers].openrouter.headers`); `dimensions` on `[tasks.<name>]` is not
+  read (the dimension is fixed at 512) and is ignored like any unknown key.
+  See "`[providers]`"
   and "`[tasks.embedding]` — active" above.
 - **`[defaults].ignore_providers` and `[defaults].provider_sort` are
   removed** (the entry above described their earlier mandatory
@@ -2313,11 +2726,20 @@ What may still change without notice:
   `output_filter`, and `inline_prompt` (optional, `[tasks.chat_output_filter]`
   and per-tier): added in v3.1.5. A config that uses none of them loads and
   behaves as before.
+- v3.3 adds `[tasks.view_extraction]` and `[tasks.turn_signal]` (new tasks);
+  `mode` and `ghost_chance` on `[tasks.pde_decision]`; `styles`, `history_rows`
+  and `open_timeout_secs` on `[tasks.chat_companion]`; `wait_secs` on
+  `[tasks.pde_wardrobe]`; `timeout_secs` on every LLM task; and `models` on body
+  rules. All are optional, and a config with none of them still boots. **`mode`
+  defaults to `"decisions"`, the new judge contract:** a judge prompt written for
+  v3.2 needs `mode = "legacy"` or a rewrite. Without a judge, `"decisions"` goes
+  silent on the score only when `ghost_chance` is above `0`, while `"legacy"` does
+  on every turn that qualifies.
 
 ## What this config does NOT control
 
 - **Voyage's own base URL** — the native Voyage wire always posts to Voyage's canonical endpoint; only the model id is configurable, via `[tasks.embedding]`. Route around Voyage entirely with an `@openrouter` or custom `[providers]` suffix instead.
-- **PDE decisions (default path)** — the rule engine in `eros-engine-core/src/pde.rs` runs unconditionally when no `filter_prompt` is set. Set `[tasks.pde_decision].filter_prompt` to activate the opt-in LLM judge; the rule engine then serves as fallback + hard-safety guardrails.
+- **The rules and rolls before the judge** — which actions are ruled out, the period, habit, taste and goodwill rolls, the ghost score and its protections are the engine's (`eros-engine-core`). This file sets the judge and its `mode`, `ghosting` and `ghost_chance`; see `[tasks.pde_decision]` above.
 - **OpenRouter API key** — read directly from `OPENROUTER_API_KEY`, not the config file.
 - **Per-call streaming** — fixed in `OpenRouterClient`. The JSON-schema `response_format` is the one exception: `structured_output` turns it off per task (see above).
 

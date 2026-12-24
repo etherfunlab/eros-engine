@@ -1,7 +1,7 @@
 # PDE 2.0 and Reasoning Readiness — Design
 
 - **Date:** 2026-12-24
-- **Status:** Draft, awaiting the owner's approval.
+- **Status:** Approved by the owner, 2026-12-24. Ships in v3.3.
 - **Type:** Pipeline, model-config and store change for v3.3. The judge's
   contract changes behind a switch whose default is the new contract.
   Breaking: `character_insights` is removed with its tasks and routes.
@@ -148,7 +148,8 @@ and status rules; the taste roll; the goodwill and fame roll. `propose` and
 ### 4.2 Silence
 
 - The offline and goodwill rules are unchanged.
-- On a text turn with no action, `ghost::decide` says whether the turn
+- On a text turn with no action, that she owes no reply and that goodwill did
+  not just carry past her offline ghost, `ghost::decide` says whether the turn
   qualifies, as it does today with the judge off: a score above 0.65, or
   above 0.85 once the session has ghosted, with its vetoes (fewer than 10
   messages, two ghosts in a row, one within the hour). The score is a fixed
@@ -162,6 +163,10 @@ and status rules; the taste roll; the goodwill and fame roll. `propose` and
 With the default, an ordinary turn is never left unanswered by score, which
 is what a deployment with the judge on sees today: the judge had the choice
 and did not use it. A deployment sets the chance to get silence.
+
+The mode applies with or without a judge prompt, so a deployment that runs
+with the judge off stops going silent on the score at the default;
+`ghost_chance = 1.0` restores it.
 
 ### 4.3 When the judge is called
 
@@ -219,7 +224,7 @@ old prompt sets `mode = "legacy"`.
 |---|---|
 | `inner_state` | gone; `[inner_state]` is not rendered |
 | `reply_mode` | gone; the engine's per-turn roll, which ran when it was empty, runs on every eligible turn |
-| `clothing` | gone; it had no reader since the steward |
+| `clothing` | gone; with the wardrobe steward off nothing supplies it |
 | `reason` | gone |
 | `ghost` as a choice | gone (§4.2) |
 | `product_qa` as a choice | gone; `chat_product_qa` is reachable only under `legacy` |
@@ -245,6 +250,9 @@ and needs move with time and with the message itself.
   judge labels and the section is ignored.
 - If the user's next message is already stored when the label arrives, the
   label is dropped: that turn has read the state.
+- A button-only turn, a turn whose user line is blank and a turn left
+  unanswered are not labelled. The section does nothing without a judge
+  prompt: no state is stored then.
 
 So a cold message changes `[mood]` from the next turn on. The message is in
 front of the reply model this turn; the label exists to carry the effect
@@ -258,6 +266,9 @@ written in the same statement, under both modes:
 `rule` · `habit_roll` · `period_roll` · `taste_roll` · `goodwill_roll` ·
 `judge` · `default`
 
+The first that holds in this order: rule, period, habit, taste, goodwill,
+judge, default.
+
 `default` is an acceptance with no judge answer (off, failed, timed out).
 
 The decision-event row carries readings nothing else stores: the snapshot of
@@ -265,14 +276,16 @@ the inputs, the rolls and their chances, the per-turn roll. Under 2.0 it is
 written for every turn that reaches §4.3, judge or not. A turn with no judge
 call has `status = 'not_asked'`, a value migration 0104 adds to the column's
 check, and no `generation_id`; a judged turn's payload is the short verdict.
-Turns the engine left unanswered before §4.3 write no row, as now.
+A score ghost writes a `not_asked` row with action `ghost`, so the roll is on
+record. Offline and goodwill ghosts write none, as now.
 
 ## 5. Per-model request bodies
 
 `[[providers.<name>.body]]` rules gain `models`, a list of model ids. A rule
 applies when the provider, `tasks`, `tones` and `models` all match; an empty
-or absent list matches every model. The id compared is the one in the request
-being sent, so a fallback attempt is matched as itself.
+or absent list matches every model. The id compared is the bare one in the
+request being sent (no `@provider` suffix), so a fallback attempt is matched as
+itself.
 
 Providers name their reasoning levels differently (the middle level is
 `medium` on one model and `high` on another of the same provider), so a rule
@@ -291,18 +304,21 @@ scoped by task and tone alone cannot give each model its middle level.
 | affinity evaluation, feeling summary | 30 s | the chain |
 | activity settlement | 45 s | the call |
 | video prompt compose | 120 s | as now |
-| dreaming scan, arc rewrite, view extraction, turn signal | 120 s | each attempt; these had none |
+| dreaming scan, arc rewrite, view extraction, turn signal | 120 s | the call, fallbacks included; these had none |
 | reply (`chat_companion`) | 120 s | the whole stream; `open_timeout_secs` (default 20) is the wait for the response to open |
 | world and story director | 100 s | the call |
 | any other task | its present constant | as now |
+
+Boot refuses a deadline that would outlive the claim its job runs under.
 
 `[tasks.pde_wardrobe] wait_secs` (default 2) is how long a text reply waits
 for the steward's answer before going on without it.
 
 The docs advise a deployment to leave reasoning on from v3.3, to size
 `max_tokens` for reasoning tokens, and to raise a deadline before raising a
-level. The example config turns the reply's reasoning on at the lowest level
-for the tones that read history and leaves the other tasks off.
+level. The example config leaves reasoning off for every task but the group
+director and carries, commented out, a rule that turns the reply's on at the
+lowest level for two tones that read history.
 
 ## 7. Timing and reasoning tokens
 
@@ -343,10 +359,13 @@ place is the scene director's.
 
 ### 8.2 The window
 
-`[tasks.chat_companion] history_rows`, default 3, at most 60: the rows sent
-to the reply model, the current one included. The reply's fetch follows the
-value; it is 20 rows today. The previous exchange is always
-kept whole, as now. The ladder that widened the window for an empty table is
+`[tasks.chat_companion] history_rows`, default 3, at most 60: the size of the
+window of rows sent to the reply model, the current one included. The reply's
+fetch is the larger of the value and 20. The current row, the previous
+exchange (as far as the fetch holds it) and at least two rows before the
+current one are kept whatever the number, so more rows can be sent. From
+twenty up, a row the leading-sentence strip emptied has no replacement. The
+ladder that widened the window for an empty table is
 removed with the table.
 
 - A new relationship gets 3 rows where it got 17.
@@ -354,7 +373,7 @@ removed with the table.
   message are unchanged. First-sentence stripping and duplicate removal are
   unchanged and apply to whatever window is configured.
 - `CHAT_NOISE_CANCELLATION_DISABLED` keeps its meaning: no stripping, and the
-  full fetch window instead of `history_rows`.
+  twenty newest rows instead of `history_rows`.
 
 Three rows is what most turns of an established relationship get today.
 Whether a wider window brings repetition back when the reply reasons has not

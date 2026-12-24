@@ -5,7 +5,8 @@
 > 记忆（legacy）是 v2.5.2 及之前的记忆模型，v2.6.0 起被取代：现行模型见
 > [记忆分层](memory-layers.zh.md)，升级步骤见
 > [v2.6.0 迁移指南](migrating/v2-6-0-memory.md)。本页描述的是 v2.5.2 发布时的状态，
-> 源码路径和指向其他页面的链接此后可能已变动。
+> 源码路径和指向其他页面的链接此后可能已变动。页内提到的画像（`human_insights` 及其事实账本、
+> `character_insights`、`user_insights`）在 v3.3 已移除，表和路由都不存在；相关链接指向当时的设计文档。
 
 兩張 pgvector 表存著人格對你的印象。它們服務不同的回憶需求，分開查詢。
 
@@ -96,7 +97,7 @@ Relationship 层查询改为过滤 `instance_id = $2`，并多一条 `content NO
 1. **逐轮原文写入**（`write_turn`，post-process）——在**每一个**实质轮次都跑：用户话语非空，且至少有一条非空的助手消息。它只把**用户话语**embed 进两个层，不存助手的回复文本——助手回复经记忆召回重新进入模型自己的 prompt 会形成反馈回路，让后续回复反复出现同一句话（issue #113）。关系层那一份带 `用户：` 前缀，召回出来后仍能认出是用户原话。这些行的 `category` 和 `metadata` 都是 NULL。
 2. **Dreaming-lite 清扫器**（`[tasks.memory_extraction]`，`pipeline::dreaming`）——后台的、由 session 闲置触发的一遍，问 LLM 要值得长期保留的记忆候选。它**只写 profile 层**，带 `category ∈ {fact, preference, event, emotion, relation}`（模型自创的其它类别一律收敛成 `fact`），外加一份不透明的 `metadata`。
 
-`insight_extraction` 是**另一条**流水线，不往这张表写任何东西：它把关于用户的原子事实记进事实账本（`human_facts`），再由按计划的重建从账本派生出扁平的 `human_insights` 画像，这些都不在这里 embed（见 [insights.zh.md](insights.zh.md)）。另外两条实验性、按关系分开的链（`character_insight_*`、`user_insight_*`）各自 UPSERT 进自己的扁平表——`character_insights`（见 [api-reference.zh.md](api-reference.zh.md#get-v2compinstanceinstance_idinsightcharacter)）和 `user_insights`（见 [api-reference.zh.md](api-reference.zh.md#get-v2compinstanceinstance_idinsightuser)）；跟 `human_insights` 一样，这两张表都不会 embed 进这张表。`user_insights` 不会被注入任何 chat、voice 或 PDE prompt；`character_insights` 会——它的四个字段渲染 chat prompt 里的 `[character_state]` 块，整行填得有多满还决定注入的历史窗口大小（见[部署 → 運維注意事項](deploying.zh.md#運維注意事項)）。
+`insight_extraction` 当时是**另一条**流水线，不往这张表写任何东西：它把关于用户的原子事实记进事实账本（`human_facts`），再由按计划的重建从账本派生出扁平的 `human_insights` 画像，这些当时都不在这里 embed（见[事实账本的设计](superpowers/specs/2026-10-26-insights-2-fact-ledger-design.md)）。另外两条实验性、按关系分开的链（`character_insight_*`、`user_insight_*`）当时各自 UPSERT 进自己的扁平表——`character_insights` 和 `user_insights`（见[设计文档](superpowers/specs/2026-08-22-user-insights-and-api-v2-design.md)）；跟 `human_insights` 一样，这两张表当时都没有 embed 进这张表。`user_insights` 没有注入任何 chat、voice 或 PDE prompt；`character_insights` 注入过——它的四个字段曾渲染 chat prompt 里的 `[character_state]` 块，整行填得有多满还曾决定注入的历史窗口大小。
 
 所以 embedding 是每个实质轮次生成一次，不是「只有 LLM 挑出来的高光才生成」。
 
@@ -113,7 +114,7 @@ Relationship 层查询改为过滤 `instance_id = $2`，并多一条 `content NO
 handler（`pipeline::handlers`）从两个来源拼出画像 / 关系上下文块：
 
 - **画像层** —— 由两个来源合并。基础画像 bullet 直接来自扁平的
-  **`human_insights`** 表，即从用户事实账本派生出的画像（[insights.zh.md](insights.zh.md#读取方)）；
+  **`human_insights`** 表，即从用户事实账本派生出的画像（[设计文档](superpowers/specs/2026-10-26-insights-2-fact-ledger-design.md)）；
   `memory_scope` 决定是否带上私密字段（`full` / `insights_only`）还是只带
   中性子集（`neutral_*`）。与之并列，画像层的 `companion_memories` 行也会按相似度
   检索出来并按 `category` 分组注入，但仅当 scope 保留画像记忆时才会跑（`full` /
@@ -127,7 +128,7 @@ handler（`pipeline::handlers`）从两个来源拼出画像 / 关系上下文�
 `memory_scope = none` 完全跳过记忆注入。**`memory_scope` 只管 prompt 注入，
 不管写入。** 即使是 `none`，逐轮原文写入照样把这一轮 embed 并存下来，insight 抽取和
 好感度评估也照常跑；目前没有任何 scope 取值能抑制写入。前端的
-`/comp/user/{user_id}/profile` 端点返回类型化的 `human_insights` 行，作为已收集
+`/comp/user/{user_id}/profile` 端点当时返回类型化的 `human_insights` 行，作为已收集
 内容的人类可读视图。
 
 ### 亲密度门控
@@ -140,7 +141,7 @@ handler（`pipeline::handlers`）从两个来源拼出画像 / 关系上下文�
 文字轮次、群聊里的每个席位（用该席位自己的亲密度）、语音，以及改图请求生成的文字回复。
 
 - **基础画像私密字段** —— 每个字段只看一条线，并有这条线上的起始档；对照表在
-  [insights.zh.md](insights.zh.md#聊天-prompt)。
+  [亲密度门控的设计文档](superpowers/specs/2026-10-27-affinity-gated-profile-recall-design.md)。
 - **画像层** —— K 跟着两条线里较高的那一档走：第 1 档完全不召回这一层，第 2 档取平常 K
   的一半（向上取整），第 3 档及以上取平常的 K。按类别分组的召回和未分类兜底都照此执行。
   此外，`metadata.domain` 对应某个私密字段的记忆行，还要达到那个字段的档位：

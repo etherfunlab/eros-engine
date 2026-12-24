@@ -13,7 +13,7 @@ Design: [BYOK chat spec](superpowers/specs/2026-10-08-byok-chat-design.md).
 
 | Env var | Meaning |
 |---|---|
-| `BYOK_CALLER_SECRET` | Turns BYOK on. At least 32 bytes; a shorter value refuses boot. Unset ⇒ every `byok` block gets `403 byok_forbidden`. |
+| `BYOK_CALLER_SECRET` | Turns BYOK on. At least 32 bytes; a shorter value refuses boot. Unset ⇒ every `byok` block gets `403 byok_forbidden`, unless a [master secret](deploying.md#operational-notes) is set. |
 | `BYOK_ALLOW_PRIVATE_NETWORK` | `true` lifts the address guard and allows `http` endpoints. For self-hosted networks and tests. |
 
 The engine authenticates end users by their own bearer token, so an end user
@@ -26,7 +26,8 @@ the downstream's server and add the header there; never send it to a client.
 Only the reply on `POST /comp/chat/{session_id}/message/stream`, the text half of
 `reply_text_image` included. The PDE judge, the input and
 output filters, vision, image prompt composition, product QA, affinity,
-insight and memory extraction, and embeddings keep running on the deployment's
+the label on the user's message (`turn_signal`, which is sent the user's line and the recent
+transcript), view and memory extraction, and embeddings keep running on the deployment's
 own chains and keys.
 
 The async route refuses a `byok` block with `400 invalid_payload`. `/open`
@@ -169,6 +170,6 @@ the block: it fails the turn (`last_error = 'byok_unavailable'`), or, with
 ## Security
 
 A BYOK turn sends the whole reply prompt — persona definition, recalled
-memories, insights, world state — to an endpoint the end user controls. The
+memories, the user's views, situation lines and limits, world state — to an endpoint the end user controls. The
 end user can read all of it. Which personas, tiers and end users may use
 BYOK is the downstream's decision.

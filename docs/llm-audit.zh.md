@@ -56,7 +56,7 @@ message 行。
 
 | 字段            | 类型      | 含义                                                                                       |
 |-----------------|-----------|--------------------------------------------------------------------------------------------|
-| `usage`         | `object?` | 解析后的 OpenRouter `usage` 块：`prompt_tokens`、`completion_tokens`、`total_tokens`，provider 给了 `cost` 时再加 `cost`。 |
+| `usage`         | `object?` | 解析后的 OpenRouter `usage` 块：`prompt_tokens`、`completion_tokens`、`total_tokens`；provider 给了的话，再加 `cost`、`prompt_tokens_details` 和 `completion_tokens_details`。 |
 | `generation_id` | `string?` | OpenRouter `response.id`。之后可以用它查 `/api/v1/generation` 拿完整 metadata。          |
 
 这两个字段出现在 `done` 帧（`final` 之前的 per-turn 终止帧）。回答的那一跳的模型在更早的 `meta` 帧里，字段是 `model`（[接口参考](api-reference.zh.md#post-compchatsession_idmessagestream)）：它由配置的 id 得出；provider 的响应里点名的模型记在 [`served_model`](#model-和-served_model) 里。后台路径
@@ -128,11 +128,14 @@ CREATE TABLE engine.llm_generations (
     model         TEXT,
     usage         JSONB,
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-    served_model  TEXT
+    served_model  TEXT,
+    first_token_ms INTEGER,
+    duration_ms    INTEGER
 );
 ```
 
 Migration `0098` 新增 `served_model`，可空，没有索引，也没有外键：它不指向任何表。
+Migration `0104` 新增 `first_token_ms` 和 `duration_ms`（[见下文](#first_token_ms-和-duration_ms)）。
 
 `pipeline::record_generation` 在引擎里的每一个 LLM 调用点写这一行，取代了旧的
 `log_openrouter_usage`。它仍然打出上面那行完全相同的 `openrouter: call
@@ -166,27 +169,55 @@ ORDER BY 3 DESC;
 
 在流式的聊天回复上，两列不同的行给出的是 provider 对回答这个配置 id 的模型的叫法：可能是另一个模型，也可能是同一个模型带日期或更长的名字。在写这一列的镜像写入的行上，`NULL` 只表示没有哪一帧点名模型。
 
+### `first_token_ms` 和 `duration_ms`
+
+两列都是整数毫秒，从发出这次尝试的请求起算，而且都只属于产出这一行的那次尝试：前面失败的跳不算在内。
+
+| 列 | 含义 | 何时为 `NULL` |
+|---|---|---|
+| `first_token_ms` | 到第一个带正文的帧为止。推理帧不算。 | 非流式调用；流式调用但一个字的正文都没发出来 |
+| `duration_ms` | 到这次尝试结束为止 | |
+
+`0104` 之前写入的行，两列都是 `NULL`。
+
+流式调用的耗时包括引擎把帧交给客户端的时间，所以客户端读得慢，这个数就偏大。`first_token_ms`
+不包括这一轮在发请求之前做的事：判官的调用、等服装管家的时间和前面失败的跳，对用户来说都要另外加上。
+
+各模型的回复多久出第一个字：
+
+```sql
+SELECT model,
+       count(*)                                                      AS calls,
+       percentile_cont(0.5)  WITHIN GROUP (ORDER BY first_token_ms) AS first_token_p50_ms,
+       percentile_cont(0.95) WITHIN GROUP (ORDER BY first_token_ms) AS first_token_p95_ms,
+       percentile_cont(0.5)  WITHIN GROUP (ORDER BY duration_ms)    AS duration_p50_ms
+FROM engine.llm_generations
+WHERE task = 'chat_companion'
+  AND first_token_ms IS NOT NULL
+  AND created_at >= now() - interval '7 days'
+GROUP BY model ORDER BY calls DESC;
+```
+
 **完整的任务词表。** 每一个会发起 chat-completion 调用的 `[tasks.*]` key
 现在都会写这张表：`chat_companion`、`chat_voice`、`chat_speech`、`chat_product_qa`、
 `chat_input_filter`、`chat_output_filter`、`chat_vision`、
 `chat_image_prompt_compose`、`chat_image_edit_compose`、`chat_video_prompt_compose`、`pde_decision`、
-`pde_wardrobe`、`pde_scene`、`group_director`、`affinity_evaluation`、`affinity_summary`、`activity_judge`、`scene_extraction`、`chat_reaction`、`insight_extraction`、
-`profile_rebuild`、`character_insight_extraction`、
-`character_insight_structuring`、`user_insight_extraction`、
-`user_insight_structuring`、`dreaming_scan`、`arc_rewrite`、`world_director`、
-`world_stories_director`、`world_comment`、`world_reply`。关系扫描取代按 session
-清扫器之前写下的行，task 是已退役的 `memory_extraction`。
+`pde_wardrobe`、`pde_scene`、`group_director`、`affinity_evaluation`、`affinity_summary`、`activity_judge`、`scene_extraction`、`chat_reaction`、`turn_signal`、
+`dreaming_scan`、`arc_rewrite`、`view_extraction`、`world_director`、
+`world_stories_director`、`world_comment`、`world_reply`。较早的行里可能有引擎并不认识的任务名。
 
 **其中四个在数据库里不留任何别的记录**——`world_director`、
 `world_stories_director`、`world_comment`、`world_reply`。`engine.llm_generations`
 是它们唯一的记录。`dreaming_scan` 和 `arc_rewrite` 另外还会在
-`engine.relationship_scan_events` 里留一行只含计数的记录（[见下文](#关系扫描)）。
+`engine.relationship_scan_events` 里留一行只含计数的记录（[见下文](#关系扫描)），
+`view_extraction` 则在 `engine.view_extraction_events` 里留一行（[见下文](#观念抽取)）。
 
 ### 怎么读
 
 `usage` 落库是**未过滤**的：非流式调用里，供应商发了什么就存什么，`cost` 在的话也一并存下。
 流式任务（对话回复、群聊导演、`pde_decision`）只存解析后的 usage 块：
-prompt、completion、total 三项 token 数和 cost。
+prompt、completion、total 三项 token 数、cost，以及供应商原样发来的两份 token 明细
+`prompt_tokens_details` 和 `completion_tokens_details`。
 `OPENROUTER_USAGE_HIDDEN_KEYS` 只在返回给 client 的那份上剔除 key（见上文），
 不影响数据库里存的内容。
 
@@ -201,8 +232,11 @@ SELECT task,
          FILTER (WHERE jsonb_typeof(usage->'cost') = 'number')        AS cost_of_priced
 FROM engine.llm_generations
 WHERE created_at >= now() - interval '7 days'
+  AND coalesce(model, '') NOT LIKE '%@byok'
 GROUP BY task ORDER BY cost_of_priced DESC NULLS LAST;
 ```
+
+`model` 这个过滤排除 BYOK 的跳，那些花费是终端用户付的；`coalesce` 保留 `model` 为 `NULL` 的行。
 
 **两处过滤判的都是值的类型，不是键在不在。** `usage ? 'cost'` 是最顺手的写法，
 但它错两次：`"cost": null` 会被算成 priced，却一分钱也不进那个 sum；而一个非数字
@@ -226,10 +260,29 @@ engine 不会拿 token 数乘一张价格表去折算缺失的成本。那等于
 任何信号。不带价的那些行，权威在供应商自己的后台，`generation_id` 就是 join
 过去的那把键——这正是这张表存在的意义。
 
+推理 token 在 `completion_tokens_details` 里，供应商报了的话键名是 `reasoning_tokens`。所以不管是不是流式，
+一个任务花了多少 token 在思考上，都能从它的行里读出来：
+
+```sql
+SELECT task, model,
+       count(*) AS calls,
+       sum((usage->'completion_tokens_details'->>'reasoning_tokens')::numeric)
+         FILTER (WHERE jsonb_typeof(usage->'completion_tokens_details'->'reasoning_tokens') = 'number')
+                AS reasoning_tokens,
+       sum((usage->>'completion_tokens')::numeric)
+         FILTER (WHERE jsonb_typeof(usage->'completion_tokens') = 'number')
+                AS completion_tokens
+FROM engine.llm_generations
+WHERE created_at >= now() - interval '7 days'
+GROUP BY task, model ORDER BY reasoning_tokens DESC NULLS LAST;
+```
+
+和为 `NULL` 表示这一组里没有一行报了这个键，不表示模型没有推理。
+
 ### 失败语义：fail-open
 
 父行写入失败时，schema 本身能造成的结构性原因只有一个：`session_id` 没能通过
-外键校验——`task`、`model`、`served_model`、`usage` 都没有能失败的约束，`generation_id`
+外键校验——`task`、`model`、`served_model`、`usage` 和两列耗时都没有能失败的约束，`generation_id`
 撞车则由 `ON CONFLICT DO NOTHING` 吸收掉了。除此之外的失败都是数据库层面的
 瞬时错误。不管是哪种，helper 都打一条 `warn!`，返回 `None`，而不是让这一轮
 失败；调用方把这个 `None` 存进自己那个子表的 `generation_id` 列，值为
@@ -257,13 +310,11 @@ provider 响应——所以一次降级的父行写入，连同这一轮客户�
 ### 外键
 
 **子表的 `generation_id` 列——`chat_messages`、`companion_affinity_events`、
-`human_insights_events`、`companion_decision_events`、
-`chat_images_events`、`chat_vision_events`、`character_insights_events`、
-`user_insights_events`——每一列都引用这张表**，一律 `ON DELETE SET NULL`，
+`companion_decision_events`、`chat_images_events`、`chat_vision_events`——每一列都引用这张表**，一律 `ON DELETE SET NULL`，
 每一列都有索引。迁移 `0060` 加的，同一个文件里还做了历史数据回填。
 `chat_scene_events.generation_id`（[见下文](#场景主管与场景秘书)）也以同样的方式引用这张表、
 带索引，从迁移 `0092` 建表时就有；`chat_video_events.generation_id`（[见下文](#enginechat_video_events)）
-也一样，从迁移 `0095` 起。
+也一样，从迁移 `0095` 起；`view_extraction_events.generation_id`（[见下文](#观念抽取)）同样如此，从迁移 `0106` 起。
 
 外键没法跟写入路径同一个 release 上线：`fly.toml` 在流量切到新机器之前就跑
 `migrate`，约束一加，仍在服务真实流量的旧机器写子行时就会撞上它。所以拆成了
@@ -345,24 +396,17 @@ material 会直接拒绝加载，而不是像以前那样在构造时 warn-and-d
   `generation_id` 三元组**是**会落库的——`model`、`served_model` 和 `usage` 落在
   `engine.llm_generations`，`generation_id` 落在那次调用产出的那一行：聊天
   补全落在 `chat_messages.generation_id`（好感度评估和约会判官镜像在
-  `companion_affinity_events`，人类链每次 `insight_extraction` 和
-  `profile_rebuild` 调用落在
-  `human_insights_events`，实验性角色链的每次调用落在
-  `engine.character_insights_events`，实验性用户链的每次调用落在
-  `engine.user_insights_events`（见下文"角色画像与用户画像"一节），每次 `pde_decision` judge 运行落在
+  `companion_affinity_events`，每次 `view_extraction` 调用落在
+  `view_extraction_events`（[见下文](#观念抽取)），每次 `pde_decision` judge 运行落在
   `companion_decision_events`，每次图片合成器调用落在
   `chat_images_events`（服装管家的落在那一行的 `inputs.wardrobe.generation_id`），写了行的每次
   `pde_scene` 与 `scene_extraction` 调用落在 `chat_scene_events`（[见下文](#场景主管与场景秘书)），每个视频提示词任务落在 `chat_video_events`（[见下文](#enginechat_video_events)），每次 `chat_vision` describe 调用落在
   `chat_vision_events`——详见下面的[图片链路事件表](#图片链路事件表)；
   `chat_messages.metadata.image` 仍保留现有的 `compose_*` 键，只是多加了一个
   指向 `chat_images_events` 的 `compose_event_id` 指针）——参见上面 `usage`
-  过滤那节。`profile` 阶段的 `human_insights_events` payload 是模型原样返回的
-  JSON 对象，所以可能出现类型化 `human_insights` 表从不落库的 key：LLM 吐出的
-  任何 schema 之外的 key 会进事件 payload，但不会落在其它任何地方——事件与
-  存储之间做对账时，要按 payload key 与 `human_insights` 列集合的交集比较，
-  不能直接判等。自
+  过滤那节。自
   migration `0059` 起，上面这些调用——加上 `chat_voice`、`chat_product_qa`、
-  `chat_input_filter`、`chat_output_filter`，以及此前一行都不写的后台任务（`world_director`、
+  `chat_input_filter`、`chat_output_filter`、`chat_reaction`、`turn_signal`，以及此前一行都不写的后台任务（`world_director`、
   `world_stories_director`、`world_comment`、`world_reply`、`dreaming_scan`、`arc_rewrite`）——现在也都会在 `engine.llm_generations` 里各落一行；见上面的
   [LLM 生成记录表](#llm-生成记录表)。
 - **不 hash。**引擎不会变换 `user` —— caller 负责送 hash。
@@ -540,7 +584,9 @@ trigger 谓词，写法与 `filter_triggers` 相同，trigger 没有谓词时是
 | `activity_judge` | `companion_affinity_events` | 约会的 `activity` 行 |
 | `scene_extraction` | `chat_scene_events` | 这一轮的 `secretary` 行 |
 | `chat_reaction` | — | 无：失败的一跳只打日志，有 generation 的照样进 `llm_generations` |
+| `turn_signal` | — | 无：失败的一跳只打日志，有 generation 的照样进 `llm_generations` |
 | `chat_speech` | — | 无：失败的一跳只打日志，有 generation 的照样进 `llm_generations` |
+| `view_extraction` | — | 无：这次运行在 `view_extraction_events` 里的行只有 `status`，没有失败列；失败的一跳只打日志 |
 
 输入过滤器是 v1.4.0 之前**完全没有任何失败记录**的那个调用点。它的失败落在
 `role='user'` 行上，与该行早就在记录的成功审计
@@ -568,42 +614,27 @@ trigger 谓词，写法与 `filter_triggers` 相同，trigger 没有谓词时是
 好感度评估与 `chat_vision` 的失败只写进各自的表，按设计永不上协议；场景秘书在这一轮结束之后才跑，它的失败也一样。
 场景主管的失败会进汇合了它的那一轮的 `final` 帧，排在判官的之后。
 
-## 角色画像与用户画像（实验特性）
+## 观念抽取
 
-`engine.character_insights_events` 与 `engine.user_insights_events` 是两条
-实验性按关系分开的链各自的审计轨迹——`character_insights`（v1.3.0，
-[设计文档](superpowers/specs/2026-08-15-character-insights-design.md)），
-AI 角色自己那份对话派生画像；`user_insights`（v1.6.0，
-[设计文档](superpowers/specs/2026-08-22-user-insights-and-api-v2-design.md)），
-真人用户**在这一段关系里**的画像。两张表形状相同，每次收到响应的
-OpenRouter 调用落一行：
+[观念抽取](insights.zh.md#抽取)（任务 `view_extraction`）每调用一次，`engine.view_extraction_events`
+里就有一行，不管是平时的运行还是回填的一批。没有可读的行时不发调用，也不留行。
 
-- **`stage`** 取值 `'extraction'` 或 `'structuring'`——直接对应各自的配置块
-  名字（`character_insight_extraction` / `character_insight_structuring`，
-  或 `user_insight_extraction` / `user_insight_structuring`），看到
-  `stage='structuring'` 就知道该去调哪个 `[tasks.*]` 块，中间不需要查任何
-  映射表。
-- **同一次抽取的两行共享同一个 `run_id`**——抽取调用和它喂给的结构化调用不
-  需要经过 `session_id`/`message_id` 就能直接关联。
+- **只有计数。** 这一行记着读了多少行、按 `op` 计数的通过的操作（`applied`）、按原因计数的被丢弃的操作
+  （`rejected`），以及淘汰的观念数。里面没有用户打的字，没有陈述，也没有模型的回复原文：无法使用的回复，原文不保存在任何地方。
+- **没有用户列。** 要查到是哪个用户，靠它的首尾消息（`first_message_id`、`last_message_id`），或者它的生成记录在
+  `llm_generations` 里的会话。抹除不动这张表。
+- **`status`** 取值 `ok`（至少一个操作通过）、`empty`（一个都没通过）、`parse_error`（没有可用的 `ops`，
+  或回复因长度被截断）、`failed`（调用或写入失败）。同一个用户连续第三次 `parse_error` 或 `failed` 时，这一批行会被跳过。
 
-**`human_insights_events.stage` 有自己的词汇。** 人类链每次抽取运行写一行
-`stage = 'facts'`，每次画像重建写一行 `stage = 'profile'`，不是上面两张表的
-`'extraction'` / `'structuring'`；这张表是线上活表，下游消费方就是按这些取值在读。
-`stage = 'structured'` 的行是此前两次调用流水线留下的历史，现在没有任何东西再写它们。
+```sql
+SELECT status, count(*) AS runs, sum(lines) AS lines, sum(evicted) AS evicted
+FROM engine.view_extraction_events
+WHERE created_at >= now() - interval '7 days'
+GROUP BY status ORDER BY runs DESC;
+```
 
-- **`facts` payload。** `{"facts": [...]}`：数组原样保留模型输出的内容，包括引擎
-  忽略的项。至少有一项是可用事实时 `status` 为 `ok`，一项都没有时为 `empty`，
-  没有解析出 JSON 时为 `parse_error`（payload 为 `NULL`）。更早的行是
-  `{"facts": [字符串], "details": [对象]}`。
-- **`profile` payload。** 模型原样返回的 JSON 对象（`ok`；其中没有可写内容时为
-  `empty`），`parse_error` 时是 `{"raw": "<回复的前 2000 个字符>"}`，provider 报了
-  `finish_reason` 时一并记下（`"length"`：被 `max_tokens` 截断）。`profile` 行的
-  `session_id` 与 `message_id` 为 `NULL`：重建不是一个轮次。它的 `generation_id`
-  对应 `llm_generations` 里任务为 `profile_rebuild` 的行。
-- **抹除。** `POST /svc/v1/users/{user_id}/erase` 会把该用户每一行的 `payload` 置为
-  `NULL`，行的其余部分保留。
-
-完整的列与 payload 参考见 [insights.zh.md](insights.zh.md#审计)。
+某一种原因的 `rejected` 特别多，说明 prompt 或这个段的某个上限需要调整。各列、各种原因和按用户查的语句见
+[insights.zh.md](insights.zh.md#审计)。
 
 ## 关系扫描
 
@@ -617,8 +648,9 @@ OpenRouter 调用落一行：
 | `model` | 实际服务这次调用的那一跳（配置链里的条目）；没有拿到响应时为 `NULL`。 |
 | `served_fallback` | 由 fallback 而非主模型服务时为 `true`。 |
 | `rows_covered` | 这次扫描读到的聊天行数（`arc` 行为 0）。 |
-| `memories_written`、`episode_written`、`journal_written` | 这次扫描写了什么：画像记忆条数、是否写了片段、纪事行数。 |
-| `generation_id` | 关联到 `engine.llm_generations`（task 为 `dreaming_scan` 或 `arc_rewrite`）的 id；没有外键。 |
+| `memories_written`、`episode_written`、`journal_written` | 这次扫描写了什么：记忆条数（共享层与私有层合计）、是否写了片段、纪事行数。 |
+| `reject` | 引擎为什么拒绝了弧线改写的第一份回复：`too_long`、`shrunk`、`opening_missing` 或 `opening_too_long`。没有拒绝过时为 `NULL`，`scan` 和 `backfill` 行也是。 |
+| `generation_id` | 关联到 `engine.llm_generations`（task 为 `dreaming_scan` 或 `arc_rewrite`）的 id；没有外键。`arc` 行上是最后一次调用的 id，那次调用没有拿到回复时为 `NULL`。 |
 | `created_at` | 这次尝试结束的时间。 |
 
 | `status` | `scan` / `backfill` | `arc` |
@@ -626,10 +658,19 @@ OpenRouter 调用落一行：
 | `ok` | 写入了东西。 | 新弧线已存下，片段已折入。 |
 | `empty` | 调用成功但什么都没写；或扫描途中关系被归档或抹除，这次扫描的写入被丢弃。 | 调用期间关系被归档或抹除。 |
 | `parse_error` | 回复里没有 JSON 对象。 | 回复里没有带非空 `arc` 的对象。 |
-| `rejected` | — | 弧线校验拒绝了这次改写（过长、缩水、缺开头或开头过长）。 |
+| `rejected` | — | 引擎拒绝了拿到的最后一份回复：通常是第二份；如果对这段关系的认领已经失效或无法确认，就不再要第二份，这时是第一份。 |
 | `failed` | 调用失败，或调用之后的 embedding 调用、主人读取、片段写入、认领检查、游标写入失败。 | 调用失败，或弧线写入失败。 |
 
 `failed` 或 `parse_error` 的实时扫描游标不动，隔一个闲置周期重试；连续第三次跳过这一截。不是 `ok` 也不是 `empty` 的 `arc` 行计入这段关系的三振上限。
+
+**一次弧线改写可能调用两次。** 被引擎拒绝的回复，会在同一次运行里再要一次（见 [memory-layers.zh.md](memory-layers.zh.md#关系弧线)）。即使第二份通过，`reject` 仍保留第一次的拒绝原因，所以带 `reject` 的 `ok` 行就是靠重试救回来的改写。每次拿到回复的调用在 `llm_generations` 里各有一行，`generation_id` 属于最后一次，第一次只能按任务和时间去找。第二次调用失败时，这一行是 `failed`，带 `reject`，没有 `generation_id`。
+
+```sql
+SELECT status, reject, count(*) AS runs
+FROM engine.relationship_scan_events
+WHERE kind = 'arc' AND created_at >= now() - interval '30 days'
+GROUP BY status, reject ORDER BY runs DESC;
+```
 
 **fallback 的沉默。** 在一个生产部署上实测，有一个候选模型完全不产出纪事，所以要盯着 fallback 服务的扫描写出了多少纪事。由 fallback 服务的扫描不论状态如何，都会打一条带纪事条数的 warn 日志。
 
@@ -656,7 +697,7 @@ ORDER BY scans DESC;
 但有一个较短的 `AUDIT_WRITE_TIMEOUT` 兜底，出错或超时都会 `warn!` 一条日志
 然后丢弃——一次审计写入失败或卡住只是丢掉这一行事件，绝不影响这一轮对话
 （与 `companion_decision_events` 同样的纪律）。自迁移 0058 起，这两张表
-——连同 `companion_decision_events` 和 `human_insights_events`——的
+——连同 `companion_decision_events`——的
 `instance_id` / `session_id` / `message_id` 都带上了真正的外键，一律
 `ON DELETE SET NULL`，且一律 `NOT VALID` —— 约束对此后写入的每一行生效，
 迁移前就已经指向被删父行的少数几个 id 原样留着。一行仍然可以比它指向的东西
@@ -670,7 +711,7 @@ ORDER BY scans DESC;
 （`chat_images_events.inputs.latest_user_msg` / `.recent_scene`；
 `chat_vision_events.image_url`，往往是带签名、带 token 的 URL）。
 删除账号同样不会波及这两张表：抹除路由（`POST /svc/v1/users/{user_id}/erase`，
-挂在 `USER_ERASE_SECRET` 之下）会清空这些文本、保留行（[Insights → 抹除](insights.zh.md#抹除)），
+挂在 `USER_ERASE_SECRET` 或 `SUPER_SECRET` 之下）会清空这些文本、保留行（[Insights → 抹除](insights.zh.md#抹除)），
 所以 deployer 的擦除流程要调用它。
 两张表也都没有配套的清理策略：
 只要部署一直跑着，行数就会无限增长，如果这对你的部署有影响，请自行规划
@@ -831,19 +872,82 @@ post-process 里。后一种轮次的用户行带 `metadata.image_seen: true`。
 
 ### PDE 判官的 payload
 
-判官每次运行写入 `companion_decision_events.payload`，按结果分：
+`engine.companion_decision_events` 记录一个 1:1 回合是怎么决定的。哪些回合有行，取决于
+[`[tasks.pde_decision] mode`](model-config.zh.md#taskspde_decision--opt-in-llm-pde-判断器)：
+
+| `mode` | 行 |
+|---|---|
+| `"decisions"`（默认） | 每个越过离线 ghost 和 [goodwill ghost](ghost-mechanics.zh.md#因-goodwill-而-ghost) 的 1:1 回合一行，有没有判官 prompt 都一样 |
+| `"legacy"` | 判官每次运行一行；没有判官 prompt 时没有行 |
+
+所以在 `decisions` 下，每个这样的回合都让这张表多一行，不论有没有判官。它没有配套的清理策略。
+
+`decisions` 行的 `status`、`payload` 和 `generation_id`：
+
+| 这一轮 | `status` | `payload` |
+|---|---|---|
+| 判官答了 | `ok` | `{"action_response": "accept"\|"refuse"\|null, "picture": {"alone", "image_ref", "aspect_ratio"}\|null, "nudges": {…}\|null, "reasoning": "…"\|null}` |
+| 问了判官，但没拿到可用的回答 | `empty`、`parse_error`、`upstream_error` 或 `gateway_error` | 返回的内容，形状见后面的表 |
+| 没有要问的，或者没有判官 | `not_asked`，`generation_id` 为 `NULL` | `{"nudges": {…}\|null}` |
+
+`nudges` 是这一轮为 `[this_turn]` 掷的骰子，没有掷时为 `null`。`action` 是她实际做的。`proposed_action` 为
+`NULL`：判官回答的是一个问题，不提议动作。[按分数掷骰](ghost-mechanics.zh.md#掷骰)后没有得到回复的回合，是一行
+`action = 'ghost'` 的 `not_asked`。
+
+`legacy` 的行在 `proposed_action` 里存判官的提议，`payload` 是裁决对象加上 `"reasoning"`。判官给出标签时，裁决里有
+`"signal"`：判官把用户这条消息读成了什么，取值为 `affectionate`、`playful`、`vulnerable`、`reassuring`、`cold`、`conflict`、`distant`、`struggling`、`hostile`、`fear_separation`、`fear_death`、`fear_concern`、`fear_general`、`neutral` 之一；判官给的是 `null` 或表外的值时不带这个键。
+
+没拿到回答的运行，两种 `mode` 下形状相同：
 
 | 结果 | `payload` |
 |---|---|
-| 解析出裁决 | 裁决对象，外加 `"reasoning"`：完整的推理文本；模型没返回推理时为 `null` |
 | 内容无法解析，没有推理 | 原始内容字符串 |
 | 内容无法解析，有推理 | `{"raw": "…", "reasoning": "…"}` |
 | 没有内容（只有失败），有推理 | `{"reasoning": "…"}` |
 | 没有内容，没有推理 | NULL |
 
-解析出的裁决在判官给出标签时带 `"signal"`：判官把用户这条消息读成了什么，取值为 `affectionate`、`playful`、`vulnerable`、`reassuring`、`cold`、`conflict`、`distant`、`struggling`、`hostile`、`fear_separation`、`fear_death`、`fear_concern`、`fear_general`、`neutral` 之一；判官给的是 `null` 或表外的值时不带这个键。`inputs` 里有 `"needs"`：写 `[需求]` 行所依据的她的需求和情绪十个档位；她第一个经判官的回合还没有存下状态，为 `null`。它还有 `"goodwill"`，即回合开始时读到的这段关系的 [goodwill](affinity-model.zh.md#goodwill)；goodwill 掷骰作用于这一轮时另有 `"goodwill_roll"`：在判官之前定下动作时是 `accept` 或 `refuse`，在她离线时放行文字轮次时是 `offline_reply`（否则不出现）。带动作的回合另有 `"fame"`，即回合开始时读到的用户 [fame](affinity-model.zh.md#fame)，其他回合没有。在既不是加成的回合、也不是 `sex_together` 的动作上，`goodwill_roll` 报告的是 goodwill 与 fame 合掷的那一掷。goodwill 掷骰带加成的动作回合（`fkk` 确实让这一对脱了衣服，或性向相容的一对不戴套）另有 `"accept_chance"`，即那一掷接受的概率；喜好掷骰被软化的回合另有 `"refuse_chance"`，即那一掷拒绝的概率。判官的提示词里这些都没有。
+**`inputs`** 是引擎为这一轮算出的状态和掷过的骰子，两种 `mode` 都有。下面这些键里，判官的 prompt 只带 `needs`。
 
-调用回退到别的模型时，每次尝试的推理都会保留，按顺序拼接。判官只流出推理、没有内容时，本轮回退到规则引擎；该行状态为 `empty`，payload 为 `{"reasoning": "…"}`。推理是调判官 `filter_prompt` 时的回放语料。
+| 键 | 何时出现 | 含义 |
+|---|---|---|
+| `needs` | 总有 | 回合开始时她的需求和情绪，共十个档位，`[需求]` 行就是据此写的。还没有存下状态时为 `null`，没有判官 prompt 的部署上也是。 |
+| `goodwill` | 总有 | 回合开始时这段关系的 [goodwill](affinity-model.zh.md#goodwill)。 |
+| `goodwill_roll` | goodwill 掷骰作用于这一轮时 | 由它定下动作时是 `accept` 或 `refuse`；她离线而由它放行文字轮次时是 `offline_reply`。 |
+| `fame` | 带动作的回合 | 回合开始时用户的 [fame](affinity-model.zh.md#fame)。动作既不带加成、也不是 `sex_together` 时，`goodwill_roll` 报告的是 goodwill 与 fame 合掷的那一掷。 |
+| `accept_chance` | goodwill 掷骰带加成的动作回合（`fkk` 确实让这一对脱了衣服，或性向相容的一对不戴套） | 那一掷接受的概率。 |
+| `refuse_chance` | 喜好掷骰被软化的动作回合 | 那一掷拒绝的概率。 |
+| `ghost_chance`、`ghost_roll` | 为沉默掷过骰的回合，仅 `decisions` | 配置的概率，以及结果：`ghost` 或 `reply`。 |
+
+亲密度档位、bond、chemistry、六个原始轴、`relationship_status` 和 `cold_war` 也在每一行的 `inputs` 里。
+
+**动作由谁定下**不在这张表里，在 `chat_messages` 的用户行上：`metadata.action.decided_by`，与 `response` 并列，两种
+`mode` 都写。按下面的顺序取第一个成立的：
+
+| `decided_by` | 答案来自 |
+|---|---|
+| `rule` | 引擎里拒绝这个动作的规则 |
+| `period_roll` | 她经期时对动作掷的骰子 |
+| `habit_roll` | 递给她用不着的东西时，或做等同于此的动作时掷的骰子 |
+| `taste_roll` | 按角色卡上写的喜恶掷的骰子 |
+| `goodwill_roll` | 按 goodwill，或按 goodwill 与 fame 掷的骰子 |
+| `judge` | 判官 |
+| `default` | 没有谁：判官没开、调用失败、超时或回答 `null`，动作按接受处理 |
+
+这个值只存在库里，API 的任何响应都不带它。各个来源定下的占比：
+
+```sql
+SELECT metadata->'action'->>'decided_by'                                        AS decided_by,
+       count(*)                                                                 AS actions,
+       count(*) FILTER (WHERE metadata->'action'->>'response' = 'accept')       AS accepted,
+       round(100.0 * count(*) / sum(count(*)) OVER (), 1)                       AS share_pct
+FROM engine.chat_messages
+WHERE role = 'user'
+  AND (metadata->'action') ? 'decided_by'
+  AND sent_at >= now() - interval '7 days'
+GROUP BY 1 ORDER BY actions DESC;
+```
+
+调用回退到别的模型时，每次尝试的推理都会保留，按顺序拼接。判官只流出推理、没有内容时，等于没有回答；该行状态为 `empty`，payload 为 `{"reasoning": "…"}`。推理是调判官 `filter_prompt` 时的回放语料。
 
 ## 场景主管与场景秘书
 
@@ -883,7 +987,6 @@ post-process 里。后一种轮次的用户行带 `metadata.image_seen: true`。
 - **`inputs`** 记录导演当时看到的名单（句柄、成员 session id、Bond 与 Chemistry 的 key、档位）、本轮是否可发图，以及点名。
 - **`llm_generations.task = 'group_director'`** 对应导演那次调用；群 session 上的 `chat_companion` 行是各发言者。决策行的 `generation_id` 指向导演调用。
 - `[tasks.group_director]` 缺失时不写决策行：走的是规则兜底。
-- 群聊轮次产生的 `character_insights_events` 与 `user_insights_events` 行，`session_id` 是群，每位发言者各一组。
 
 ## 可观测性
 

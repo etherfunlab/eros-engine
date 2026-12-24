@@ -58,7 +58,7 @@ The streaming endpoint's `done` frame carries two optional fields:
 
 | Field           | Type      | Meaning                                                                                       |
 |-----------------|-----------|-----------------------------------------------------------------------------------------------|
-| `usage`         | `object?` | The parsed OpenRouter `usage` block: `prompt_tokens`, `completion_tokens`, `total_tokens`, and `cost` when the provider sent one. |
+| `usage`         | `object?` | The parsed OpenRouter `usage` block: `prompt_tokens`, `completion_tokens`, `total_tokens`, and, when the provider sent them, `cost`, `prompt_tokens_details` and `completion_tokens_details`. |
 | `generation_id` | `string?` | OpenRouter `response.id`. Query `/api/v1/generation` with it for full request metadata later. |
 
 These fields appear on the `done` frame (the per-turn terminal frame
@@ -141,12 +141,14 @@ CREATE TABLE engine.llm_generations (
     model         TEXT,
     usage         JSONB,
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-    served_model  TEXT
+    served_model  TEXT,
+    first_token_ms INTEGER,
+    duration_ms    INTEGER
 );
 ```
 
 Migration `0098` adds `served_model`, nullable, with no index and no foreign key: it points at no
-table.
+table. Migration `0104` adds `first_token_ms` and `duration_ms` ([below](#first_token_ms-and-duration_ms)).
 
 `pipeline::record_generation` writes this row from every LLM call site in the
 engine, replacing the old `log_openrouter_usage`. It still emits the
@@ -193,30 +195,63 @@ ORDER BY 3 DESC;
 
 On a streamed chat reply, a row whose two columns differ shows what the provider calls the model that answered the configured id: another model, or the same one under a dated or longer name. On a row written by an image that writes the column, a `NULL` says only that no frame named a model.
 
+### `first_token_ms` and `duration_ms`
+
+Both are whole milliseconds counted from the moment the attempt's request was sent, and both
+belong to the attempt that produced the row: an earlier hop that failed is not in them.
+
+| Column | Meaning | `NULL` |
+|---|---|---|
+| `first_token_ms` | To the first frame that carried body text. Reasoning frames do not count. | On a call that is not streamed, and on a streamed one that sent no body text |
+| `duration_ms` | To the end of the attempt | |
+
+Both are `NULL` on rows written before `0104`.
+
+The duration of a streamed call includes the time the engine spent handing frames to the client,
+so a slow reader makes it longer. `first_token_ms` does not cover what the turn did before the
+request: a judge that was asked, a wardrobe steward that was waited for, and earlier hops come on top
+of it for the user.
+
+Time to the first word of a reply, by model:
+
+```sql
+SELECT model,
+       count(*)                                                      AS calls,
+       percentile_cont(0.5)  WITHIN GROUP (ORDER BY first_token_ms) AS first_token_p50_ms,
+       percentile_cont(0.95) WITHIN GROUP (ORDER BY first_token_ms) AS first_token_p95_ms,
+       percentile_cont(0.5)  WITHIN GROUP (ORDER BY duration_ms)    AS duration_p50_ms
+FROM engine.llm_generations
+WHERE task = 'chat_companion'
+  AND first_token_ms IS NOT NULL
+  AND created_at >= now() - interval '7 days'
+GROUP BY model ORDER BY calls DESC;
+```
+
 **Full task vocabulary.** Every `[tasks.*]` key that makes a chat-completion
 call now writes here: `chat_companion`, `chat_voice`, `chat_speech`, `chat_product_qa`,
 `chat_input_filter`, `chat_output_filter`, `chat_vision`,
 `chat_image_prompt_compose`, `chat_image_edit_compose`, `chat_video_prompt_compose`, `pde_decision`,
-`pde_wardrobe`, `pde_scene`, `group_director`, `affinity_evaluation`, `affinity_summary`, `activity_judge`, `scene_extraction`, `chat_reaction`, `insight_extraction`,
-`profile_rebuild`, `character_insight_extraction`,
-`character_insight_structuring`, `user_insight_extraction`,
-`user_insight_structuring`, `dreaming_scan`, `arc_rewrite`, `world_director`,
-`world_stories_director`, `world_comment`, `world_reply`. Rows written before
-the relationship scan replaced the per-session sweeper carry its retired task,
-`memory_extraction`.
+`pde_wardrobe`, `pde_scene`, `group_director`, `affinity_evaluation`, `affinity_summary`, `activity_judge`, `scene_extraction`, `chat_reaction`, `turn_signal`,
+`dreaming_scan`, `arc_rewrite`, `view_extraction`, `world_director`,
+`world_stories_director`, `world_comment`, `world_reply`. Older rows can carry the
+name of a task the engine does not have.
 
 **Four of those write nothing else to the database** — `world_director`,
 `world_stories_director`, `world_comment`, `world_reply`.
 `engine.llm_generations` is their only record. `dreaming_scan` and
 `arc_rewrite` also leave a counts-only row in
-`engine.relationship_scan_events` ([below](#relationship-scanner)).
+`engine.relationship_scan_events` ([below](#relationship-scanner)), and
+`view_extraction` one in `engine.view_extraction_events`
+([below](#views-reader)).
 
 ### Reading it
 
 `usage` is stored **unfiltered** — for a non-streamed call, whatever the
 provider sent, `cost` included when the provider sent one. A streamed task
 (the chat reply, the group director, `pde_decision`) stores the parsed usage
-block only: prompt, completion and total tokens, and cost.
+block only: prompt, completion and total tokens, cost, and the provider's two
+token breakdowns, `prompt_tokens_details` and `completion_tokens_details`, as
+sent.
 `OPENROUTER_USAGE_HIDDEN_KEYS` strips keys only on the way out to clients (see
 above); it does not touch what the database keeps.
 
@@ -265,11 +300,32 @@ the provider's real pricing with nothing to signal the drift. For unpriced
 rows the provider's dashboard is the authority, and `generation_id` is the
 join key to it — which is what this table exists to give you.
 
+Reasoning tokens are inside `completion_tokens_details`, under the key
+`reasoning_tokens` where the provider reports them, so what a task spends on
+thinking is on its rows, streamed or not:
+
+```sql
+SELECT task, model,
+       count(*) AS calls,
+       sum((usage->'completion_tokens_details'->>'reasoning_tokens')::numeric)
+         FILTER (WHERE jsonb_typeof(usage->'completion_tokens_details'->'reasoning_tokens') = 'number')
+                AS reasoning_tokens,
+       sum((usage->>'completion_tokens')::numeric)
+         FILTER (WHERE jsonb_typeof(usage->'completion_tokens') = 'number')
+                AS completion_tokens
+FROM engine.llm_generations
+WHERE created_at >= now() - interval '7 days'
+GROUP BY task, model ORDER BY reasoning_tokens DESC NULLS LAST;
+```
+
+A `NULL` sum means that no row of the group reported the key, not that the model
+did not reason.
+
 ### Failure semantics: fail-open
 
 The only structural cause the schema itself can produce for a parent write
-failing is `session_id` failing its foreign key: `task`, `model`, `served_model` and
-`usage` carry no constraint that can fail, and a `generation_id` collision is
+failing is `session_id` failing its foreign key: `task`, `model`, `served_model`,
+`usage` and the two timings carry no constraint that can fail, and a `generation_id` collision is
 absorbed by `ON CONFLICT DO NOTHING`. Anything else is a transient database
 error. Either way, the helper logs a `warn!` and returns `None` rather than
 failing the turn; the caller stores that `None` as `NULL` in its own child
@@ -305,16 +361,16 @@ salvaged-garble fallback and for direct providers that omit it.
 ### The foreign keys
 
 **The child tables' `generation_id` columns — `chat_messages`,
-`companion_affinity_events`, `human_insights_events`,
-`companion_decision_events`, `chat_images_events`, `chat_vision_events`,
-`character_insights_events`, `user_insights_events` — each reference this
+`companion_affinity_events`, `companion_decision_events`,
+`chat_images_events`, `chat_vision_events` — each reference this
 table**, `ON DELETE SET NULL`, and each is indexed. Migration `0060` added
 them, together with a backfill of every pre-existing row and an index on each
 column. `chat_scene_events.generation_id`
 ([below](#scene-director-and-secretary)) references it the same way, indexed,
-from the table's creation in migration `0092`, and so does
+from the table's creation in migration `0092`, and so do
 `chat_video_events.generation_id` ([below](#enginechat_video_events)), from
-migration `0095`.
+migration `0095`, and `view_extraction_events.generation_id`
+([below](#views-reader)), from migration `0106`.
 
 They could not ship with the write path itself: `fly.toml` runs the migration
 before traffic moves to the new machines, so a foreign key added in the same
@@ -410,12 +466,8 @@ as shown above.
   `model`, `served_model` and `usage` in `engine.llm_generations`, and `generation_id` on the
   row that call produced: `chat_messages.generation_id` for the chat completion
   (mirrored on `companion_affinity_events` for the affinity eval and the
-  activity judge, on
-  `human_insights_events` for each `insight_extraction` and
-  `profile_rebuild` call of the human chain, on
-  `engine.character_insights_events` for each call of the experimental
-  character chain and on `engine.user_insights_events` for each call of the
-  experimental user chain (§"Character and user insights" below), on
+  activity judge, on `view_extraction_events` for each `view_extraction` call
+  ([below](#views-reader)), on
   `companion_decision_events` for each `pde_decision` judge run, on
   `chat_images_events` for every image-composer call (the wardrobe steward's
   in that row's `inputs.wardrobe.generation_id`), on `chat_scene_events` for
@@ -426,14 +478,9 @@ as shown above.
   [Image-path event tables](#image-path-event-tables) below;
   `chat_messages.metadata.image` keeps its existing `compose_*` keys plus a
   `compose_event_id` pointer into `chat_images_events`) — see the `usage`
-  filtering note above. A `profile`-stage
-  `human_insights_events` payload is the model's JSON object as returned,
-  so it can contain keys the typed `human_insights` store never persists: any
-  off-schema key the LLM emits lands in the event payload but nowhere else — a
-  reconciliation between events and store has to compare on payload keys ∩
-  `human_insights` column set, not full equality. Since migration `0059`, every one of the calls
+  filtering note above. Since migration `0059`, every one of the calls
   above — plus `chat_voice`, `chat_product_qa`, `chat_input_filter`,
-  `chat_output_filter`, and the background tasks that wrote none of the above
+  `chat_output_filter`, `chat_reaction`, `turn_signal`, and the background tasks that wrote none of the above
   (`world_director`, `world_stories_director`, `world_comment`, `world_reply`,
   `dreaming_scan`, `arc_rewrite`) — also lands one row in `engine.llm_generations`; see [LLM
   generations ledger](#llm-generations-ledger) above.
@@ -637,7 +684,9 @@ strictly finer than one would have been: it separates `chat_companion` from
 | `activity_judge` | `companion_affinity_events` | the date's `activity` row |
 | `scene_extraction` | `chat_scene_events` | the turn's `secretary` row |
 | `chat_reaction` | — | none: a failed hop is logged, and its generation, when it has one, is in `llm_generations` |
+| `turn_signal` | — | none: a failed hop is logged, and its generation, when it has one, is in `llm_generations` |
 | `chat_speech` | — | none: a failed hop is logged, and its generation, when it has one, is in `llm_generations` |
+| `view_extraction` | — | none: the run's row in `view_extraction_events` has a `status` and no failure columns, and a failed hop is logged |
 
 The input filter is the one call site that had **no failure record of any
 kind** before v1.4.0. Its failures land on the `role='user'` row, beside the
@@ -671,49 +720,35 @@ surface on the wire, by design, and neither do the scene secretary's, which
 runs after the turn. The scene director's reach the `final` frame of a turn
 that joined it, after the judge's.
 
-## Character and user insights (experimental)
+## Views reader
 
-`engine.character_insights_events` and `engine.user_insights_events` are the
-audit trails for the two experimental per-relationship chains —
-`character_insights` (v1.3.0,
-[design spec](superpowers/specs/2026-08-15-character-insights-design.md)),
-the AI character's own conversation-derived profile, and `user_insights`
-(v1.6.0,
-[design spec](superpowers/specs/2026-08-22-user-insights-and-api-v2-design.md)),
-the real user's profile *inside that one relationship*. Same table shape on
-both, one row per OpenRouter call that returned a response:
+`engine.view_extraction_events` holds one row per call of the
+[views reader](insights.md#extraction) (task `view_extraction`), a live run or a
+batch of the backfill. A run that found nothing to read makes no call and leaves
+no row.
 
-- **`stage`** is `'extraction'` or `'structuring'` — naming the config block
-  each row came from (`character_insight_extraction` /
-  `character_insight_structuring`, or `user_insight_extraction` /
-  `user_insight_structuring`), so `stage='structuring'` tells you which
-  `[tasks.*]` block to go tune with no lookup table in between.
-- **Both rows of one extraction run share a `run_id`** — the extraction call
-  and the structuring call it fed are joinable without going through
-  `session_id`/`message_id`.
+- **Counts only.** The row has the number of lines read, the operations that
+  passed by `op` (`applied`), those dropped by reason (`rejected`) and the views
+  evicted. It holds no line, no statement and no text of the reply: a reply that
+  could not be used is kept nowhere.
+- **No user column.** A row leads to its user through its first and last message
+  (`first_message_id`, `last_message_id`), or through the session of its
+  generation in `llm_generations`. An erase leaves the table as it is.
+- **`status`** is `ok` (at least one operation passed), `empty` (none did),
+  `parse_error` (no usable `ops`, or a reply cut for length) or `failed` (the
+  call or the writes failed). The third `parse_error` or `failed` run of one user
+  in a row skips that batch of lines.
 
-**`human_insights_events.stage` has its own vocabulary.** The human chain
-writes one row per extraction run with `stage = 'facts'` and one row per profile
-rebuild with `stage = 'profile'`, not the `'extraction'` / `'structuring'` of the
-two tables above; the table is live and downstream consumers read it by those
-values. Rows with `stage = 'structured'` are history from the previous
-two-call pipeline, and nothing writes them now.
+```sql
+SELECT status, count(*) AS runs, sum(lines) AS lines, sum(evicted) AS evicted
+FROM engine.view_extraction_events
+WHERE created_at >= now() - interval '7 days'
+GROUP BY status ORDER BY runs DESC;
+```
 
-- **`facts` payload.** `{"facts": [...]}`: the array exactly as the model
-  emitted it, items the engine ignored included. `status` is `ok` when at least
-  one item is a usable fact, `empty` when none is, `parse_error` (payload
-  `NULL`) when no JSON parsed. Older rows hold `{"facts": [strings], "details":
-  [objects]}`.
-- **`profile` payload.** The model's JSON object as returned (`ok`, or `empty`
-  when nothing in it was writable), or `{"raw": "<first 2000 characters of the
-  reply>"}` on `parse_error` — plus `finish_reason` when the provider reported
-  one (`"length"`: truncated at `max_tokens`). A `profile` row has `NULL` `session_id` and
-  `message_id`: a rebuild is not a turn. Its `generation_id` joins
-  `llm_generations` with task `profile_rebuild`.
-- **Erasure.** `POST /svc/v1/users/{user_id}/erase` sets `payload` to `NULL` on
-  every row of the user and keeps the rest of the row.
-
-The full column and payload reference is in [insights.md](insights.md#audit).
+Many `rejected` operations under one reason point at the prompt or at a limit of
+the section. The columns, the reasons and a query by user are in
+[insights.md](insights.md#audit).
 
 ## Relationship scanner
 
@@ -730,8 +765,9 @@ A scan that needed no call (nothing readable in its stretch) leaves none.
 | `model` | The configured chain entry that served the call; `NULL` when no response came back. |
 | `served_fallback` | `true` when a fallback hop, not the primary, served it. |
 | `rows_covered` | Chat rows the scan read (0 on `arc` rows). |
-| `memories_written`, `episode_written`, `journal_written` | What the scan wrote: profile memories, whether an episode, journal rows. |
-| `generation_id` | Correlation id into `engine.llm_generations` (task `dreaming_scan` or `arc_rewrite`); no foreign key. |
+| `memories_written`, `episode_written`, `journal_written` | What the scan wrote: memories of both layers, shared and private, whether an episode, journal rows. |
+| `reject` | Why the engine refused the first reply of an arc rewrite: `too_long`, `shrunk`, `opening_missing` or `opening_too_long`. `NULL` when it refused none, and on `scan` and `backfill` rows. |
+| `generation_id` | Correlation id into `engine.llm_generations` (task `dreaming_scan` or `arc_rewrite`); no foreign key. On an arc row, the id of its last call, `NULL` when that call brought no reply. |
 | `created_at` | When the attempt finished. |
 
 | `status` | `scan` / `backfill` | `arc` |
@@ -739,12 +775,27 @@ A scan that needed no call (nothing readable in its stretch) leaves none.
 | `ok` | Something was written. | The new arc was stored and the episodes folded. |
 | `empty` | The call succeeded but nothing was written, or an archive or erasure took the relationship mid-scan and the scan's writes were dropped. | The relationship was archived or erased during the call. |
 | `parse_error` | The reply held no JSON object. | The reply held no object with a non-blank `arc`. |
-| `rejected` | — | The arc guard refused the rewrite (too long, shrunk, missing or overlong opening). |
+| `rejected` | — | The engine refused the last reply it got: the second one, or the first when no second was asked for because the claim on the relationship was gone or could not be checked. |
 | `failed` | The call failed, or the embedding call, the owner read, the episode write, the claim check or the cursor write failed after it. | The call or the arc write failed. |
 
 A failed or `parse_error` live scan keeps its cursor and retries after one
 idle period; the third in a row skips the stretch. An arc row that is not
 `ok` or `empty` counts toward the relationship's three-strike limit.
+
+**An arc rewrite can take two calls.** A reply the engine refuses is asked for
+once more in the same run ([memory-layers.md](memory-layers.md#the-arc)). `reject`
+keeps the first refusal even when the second reply passes, so an `ok` row with a
+`reject` is a rewrite the retry saved. Each answered call has its own row in
+`llm_generations`, and `generation_id` belongs to the last, so the first is found
+only by task and time. When the second call fails, the row is `failed`, with a
+`reject` and no `generation_id`.
+
+```sql
+SELECT status, reject, count(*) AS runs
+FROM engine.relationship_scan_events
+WHERE kind = 'arc' AND created_at >= now() - interval '30 days'
+GROUP BY status, reject ORDER BY runs DESC;
+```
 
 **Fallback silence.** One candidate model produced no journal entries at all
 when measured on a production deployment, so watch the journal yield of
@@ -778,7 +829,7 @@ the INSERT is awaited, bounded by a short `AUDIT_WRITE_TIMEOUT`, and its
 error OR timeout is `warn!`ed and dropped — a failed or stalled audit
 write costs the event row, never the turn (same discipline as
 `companion_decision_events`). Since migration 0058 both tables — and
-`companion_decision_events` and `human_insights_events` with them — carry
+`companion_decision_events` with them — carry
 real foreign keys on their `instance_id` / `session_id` / `message_id`
 pointers, all `ON DELETE SET NULL` and all `NOT VALID` — binding on every row
 written from here on, with the handful of pre-existing dangling ids left as
@@ -794,7 +845,7 @@ what it points at. Both persist verbatim user text
 (`chat_images_events.inputs.latest_user_msg` / `.recent_scene`;
 `chat_vision_events.image_url`, often a signed, token-bearing URL). Deleting the
 account does not reach them either: the erase route
-(`POST /svc/v1/users/{user_id}/erase`, mounted under `USER_ERASE_SECRET`)
+(`POST /svc/v1/users/{user_id}/erase`, mounted under `USER_ERASE_SECRET` or `SUPER_SECRET`)
 blanks that text and keeps the rows
 ([Insights → Erasure](insights.md#erasure)), so a deployer's erasure routine
 calls it. Neither table ships with a pruning policy
@@ -998,19 +1049,92 @@ as the tables of `0092` are.
 
 ### PDE judge payload
 
-`companion_decision_events.payload` of a judge run, by outcome:
+`engine.companion_decision_events` records how a 1:1 turn was decided. Which turns
+have a row depends on [`[tasks.pde_decision] mode`](model-config.md#taskspde_decision--opt-in-llm-pde-judge):
+
+| `mode` | Rows |
+|---|---|
+| `"decisions"` (default) | One for every 1:1 turn that gets past the offline ghost and the [goodwill ghost](ghost-mechanics.md#ghosting-on-goodwill), with or without a judge prompt |
+| `"legacy"` | One per judge run; none without a judge prompt |
+
+Under `decisions` the table therefore grows by one row for every such turn, judge or
+not. It has no pruning policy.
+
+`status`, `payload` and `generation_id` of a `decisions` row:
+
+| Turn | `status` | `payload` |
+|---|---|---|
+| The judge answered | `ok` | `{"action_response": "accept"\|"refuse"\|null, "picture": {"alone", "image_ref", "aspect_ratio"}\|null, "nudges": {…}\|null, "reasoning": "…"\|null}` |
+| The judge was asked and gave nothing usable | `empty`, `parse_error`, `upstream_error` or `gateway_error` | What came back, in one of the shapes below |
+| Nothing was asked, or there is no judge | `not_asked`, with `generation_id` `NULL` | `{"nudges": {…}\|null}` |
+
+`nudges` is the turn's own roll for `[this_turn]`, `null` when no dice were rolled.
+`action` is what she did. `proposed_action` is `NULL`: the judge answers a question
+and proposes no action. A turn the [score roll](ghost-mechanics.md#the-roll) left
+unanswered is a `not_asked` row with `action = 'ghost'`.
+
+A `legacy` row holds the judge's proposal in `proposed_action`, and in `payload` the
+verdict object plus `"reasoning"`. A verdict includes `"signal"` when the judge gave
+one: the label it read the user's message as, one of `affectionate`, `playful`,
+`vulnerable`, `reassuring`, `cold`, `conflict`, `distant`, `struggling`, `hostile`,
+`fear_separation`, `fear_death`, `fear_concern`, `fear_general` and `neutral`; a
+`null`, or a value outside the list, leaves the key out.
+
+A run that gave no answer keeps the same shapes under both modes:
 
 | Outcome | `payload` |
 |---|---|
-| Parsed verdict | The verdict object plus `"reasoning"`: the full reasoning text, or `null` when the model returned none |
 | Unparseable content, no reasoning | The raw content string |
 | Unparseable content, with reasoning | `{"raw": "…", "reasoning": "…"}` |
 | No content (failures only), with reasoning | `{"reasoning": "…"}` |
 | No content, no reasoning | NULL |
 
-A parsed verdict includes `"signal"` when the judge gave one: the label it read the user's message as, one of `affectionate`, `playful`, `vulnerable`, `reassuring`, `cold`, `conflict`, `distant`, `struggling`, `hostile`, `fear_separation`, `fear_death`, `fear_concern`, `fear_general` and `neutral`; a `null`, or a value outside the list, leaves the key out. `inputs` carries `"needs"`: the ten levels of her needs and feelings that the `[需求]` line was written from, or `null` on her first judged turn, when no state is stored yet. It also carries `"goodwill"`, the relationship's [goodwill](affinity-model.md#goodwill) read at the start of the turn, and `"goodwill_roll"` when a goodwill roll acted on the turn: `accept` or `refuse` when it decided the action before the judge, `offline_reply` when it let a text turn through while she is offline (absent otherwise). On a turn that carries an action it carries `"fame"`, the user's [fame](affinity-model.md#fame) read at the start of the turn; it is absent on any other turn. On an action that is neither lifted nor a `sex_together`, `goodwill_roll` reports the one roll goodwill and fame share. On an action turn whose goodwill roll ran lifted (an `fkk` that undresses the pair, or unprotected sex from a compatible pair) it carries `"accept_chance"`, the chance that roll accepted with, and on one whose taste roll ran softened `"refuse_chance"`, the chance that roll refused with. The judge's prompt carries none of these.
+**`inputs`** is the state the engine computed for the turn and the rolls it made,
+under both modes. Of the keys below, the judge's prompt carries `needs` alone.
 
-When the call falls back to another model, the reasoning of every attempt is kept, concatenated. A judge that streams reasoning but no content falls back to the rule engine; its row has status `empty` and `{"reasoning": "…"}`. The reasoning is the replay corpus for tuning the judge's `filter_prompt`.
+| Key | Present | Meaning |
+|---|---|---|
+| `needs` | Always | The ten levels of her needs and feelings at the start of the turn, which the `[需求]` line is written from. `null` when no state is stored yet, and on a deployment without a judge prompt. |
+| `goodwill` | Always | The relationship's [goodwill](affinity-model.md#goodwill) at the start of the turn. |
+| `goodwill_roll` | When a goodwill roll acted on the turn | `accept` or `refuse` when it settled the action, `offline_reply` when it let a text turn through while she is offline. |
+| `fame` | On a turn that carries an action | The user's [fame](affinity-model.md#fame) at the start of the turn. On an action that is neither lifted nor a `sex_together`, `goodwill_roll` reports the one roll goodwill and fame share. |
+| `accept_chance` | On an action whose goodwill roll ran lifted (an `fkk` that undresses the pair, or unprotected sex from a compatible pair) | The chance that roll accepted with. |
+| `refuse_chance` | On an action whose taste roll ran softened | The chance that roll refused with. |
+| `ghost_chance`, `ghost_roll` | On a turn rolled for silence, `decisions` only | The configured chance, and the outcome: `ghost` or `reply`. |
+
+The affinity tiers, bond, chemistry, the raw axes, `relationship_status` and
+`cold_war` are on every row beside them.
+
+**Who settled an action** is on the user's row in `chat_messages`, not in this
+table: `metadata.action.decided_by`, beside `response`, under both modes. The first
+that holds, in this order:
+
+| `decided_by` | The answer came from |
+|---|---|
+| `rule` | A rule of the engine that refuses the action |
+| `period_roll` | The roll on an action during her period |
+| `habit_roll` | The roll on a give, or on an action that counts as one, of something she does not use |
+| `taste_roll` | The roll on what her card says she likes or dislikes |
+| `goodwill_roll` | The roll on goodwill, or on goodwill and fame |
+| `judge` | The judge |
+| `default` | Nobody: the judge was off, failed, timed out or answered `null`, and the action was accepted |
+
+The value is stored only; no response of the API carries it. The share each source
+settles:
+
+```sql
+SELECT metadata->'action'->>'decided_by'                                        AS decided_by,
+       count(*)                                                                 AS actions,
+       count(*) FILTER (WHERE metadata->'action'->>'response' = 'accept')       AS accepted,
+       round(100.0 * count(*) / sum(count(*)) OVER (), 1)                       AS share_pct
+FROM engine.chat_messages
+WHERE role = 'user'
+  AND (metadata->'action') ? 'decided_by'
+  AND sent_at >= now() - interval '7 days'
+GROUP BY 1 ORDER BY actions DESC;
+```
+
+When the call falls back to another model, the reasoning of every attempt is kept, concatenated. A judge that streams reasoning but no content gave no answer; its row has status `empty` and `{"reasoning": "…"}`. The reasoning is the replay corpus for tuning the judge's `filter_prompt`.
 
 ## Scene director and secretary
 
@@ -1096,8 +1220,6 @@ A group turn replaces the `pde_decision` judge with one `group_director` call.
   the decision row points at the director call.
 - No decision row is written when `[tasks.group_director]` is absent: the rule
   fallback ran.
-- `character_insights_events` and `user_insights_events` rows from a group turn
-  carry `session_id` = the group, one set per speaker.
 
 ## Observability
 

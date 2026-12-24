@@ -9,10 +9,10 @@ Every HTTP change is additive. Migration `0084` must run before the new image se
 **Design:** [`2026-11-10-row-deletion-and-deletion-stream-design.md`](../superpowers/specs/2026-11-10-row-deletion-and-deletion-stream-design.md)
 
 The owner can now list and delete their ledger facts and their extracted profile memories one row at a time. A mirror learns of each such deletion from a new stream, `GET /svc/v1/rows/deletions`. The rules are in:
-- [the owner routes](../api-reference.md#get-v2compuseruser_idfacts);
+- [the owner routes](../superpowers/specs/2026-11-10-row-deletion-and-deletion-stream-design.md);
 - [the row-deletion stream](../api-reference.md#get-svcv1rowsdeletions);
-- [deleting one fact or memory](../insights.md#deleting-one-fact-or-memory);
-- [rebuild outcomes](../insights.md#outcomes).
+- [deleting one fact or memory](../superpowers/specs/2026-11-10-row-deletion-and-deletion-stream-design.md);
+- [rebuild outcomes](../superpowers/specs/2026-11-10-row-deletion-and-deletion-stream-design.md).
 
 ## What users will notice
 

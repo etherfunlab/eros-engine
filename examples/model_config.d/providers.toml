@@ -60,7 +60,8 @@
 #
 # Per-provider custom body parameters. `params` is merged into the request
 # body verbatim; `tasks` scopes the rule (omit = every task on this
-# provider). Later rules win; params win over engine fields.
+# provider), and so do `tones` and `models` (below): all that are given must
+# match. Later rules win; params win over engine fields.
 # model/messages/stream are engine-owned (boot refusal).
 #[[providers.venice.body]]
 #tasks  = ["chat_companion"]
@@ -99,7 +100,10 @@ params = { reasoning = { effort = "low" } }
 # `reasoning = { enabled = false }` or `{ exclude = true }` turns it off.
 # Reasoning tokens count against the task's
 # `max_tokens`, and the reply waits for the judge — raise
-# `[tasks.pde_decision].max_tokens` and `timeout_secs` together with it.
+# `[tasks.pde_decision].max_tokens` and `timeout_secs` together with it. Under
+# `mode = "decisions"` the judge is called only when there is a question: an
+# action left open, or a picture an ordinary turn could carry. The rule may list
+# "turn_signal" as well; that call runs after the reply, so nobody waits for it.
 #[[providers.openrouter.body]]
 #tasks  = ["pde_decision"]
 #params = { reasoning = { effort = "low" } }
@@ -118,6 +122,19 @@ params = { reasoning = { effort = "low" } }
 #[[providers.openrouter.body]]
 #tones  = ["default", "focused"]
 #params = { reasoning = { effort = "low" } }
+#
+# Reasoning per model (optional). A rule with `models` applies only to a
+# request for one of those model ids, written bare (no @provider suffix), so a
+# fallback is matched as itself. Models name their levels differently; a rule
+# per model gives each its own middle level.
+#[[providers.openrouter.body]]
+#tasks  = ["chat_companion"]
+#models = ["vendor/model-a"]
+#params = { reasoning = { effort = "medium" } }
+#[[providers.openrouter.body]]
+#tasks  = ["chat_companion"]
+#models = ["vendor/model-b"]
+#params = { reasoning = { effort = "high" } }
 #
 # OpenRouter routing prefs (the former [defaults].ignore_providers /
 # provider_sort) are now body params on the reserved openrouter entry —

@@ -11,15 +11,15 @@
 #     it. A failed call accepts the action and attaches no picture.
 #   legacy: the v3.2 contract (action / inner_state / reply_mode / clothing /
 #     signal, asked every turn). A v3.2 `filter_prompt` works only with
-#     `mode = "legacy"`. Removed in the next release.
+#     `mode = "legacy"`. Removed in v3.4.
 #
 # ghosting: SAFETY SWITCH. Default true. Set `ghosting = false` and the
 # companion never goes silent, whatever else is configured.
 #
 # ghost_chance (decisions only): 0.0 to 1.0, default 0.0. On an ordinary text
-# turn whose ghost score qualifies (never in the first 10 messages, twice in a
-# row, or within an hour of the last time), the engine rolls this chance to
-# leave the message unanswered. 0.0 never does.
+# turn whose ghost score qualifies (never before ten of the user's messages
+# precede the turn, a third time in a row, or within an hour of the last time),
+# the engine rolls this chance to leave the message unanswered. 0.0 never does.
 [tasks.pde_decision]
 model       = "deepseek/deepseek-v4-flash-0731"
 #fallback    = ["google/gemini-3.1-flash-lite", "x-ai/grok-4.20"]
@@ -56,11 +56,14 @@ max_tokens  = 400
 #"""
 
 # ── 产品问答 (chat_product_qa) ──────────────────────────────────────────────
-# OPT-IN。PDE judge 判定 action="product_qa" 时触发：终端用户问「这个产品是什么/
+# 只在 mode = "legacy" 时可用（[tasks.pde_decision]），随它在 v3.4 一起移除；默认的
+# decisions 下本块不生效，启动时打一条 WARN：「the judge no longer routes product
+# questions and the task is inert」。
+# OPT-IN。判官判定 action="product_qa" 时触发：终端用户问「这个产品是什么/
 # 怎么收费」类问题，由本 task 的模型链独立作答（纯说明口吻，不注入 persona）。
 # 回答落库但 channel='product_qa'，对伴侣上下文/记忆/好感度完全不可见；
 # 客户端实时流 / 断线重放 / 历史记录照常可见。
-# 硬性前提：LLM PDE（[tasks.pde_decision].filter_prompt）已启用，否则本块被
+# 还需要配了判官的 prompt（[tasks.pde_decision].filter_prompt），否则本块同样被
 # 忽略（boot WARN）。filter_prompt REQUIRED：块存在而 prompt 空白 ⇒ 拒绝启动。
 #[tasks.chat_product_qa]
 #model        = "deepseek/deepseek-v4-flash-0731"
@@ -76,14 +79,19 @@ max_tokens  = 400
 
 # ── 服装管家 (pde_wardrobe) ─────────────────────────────────────────────────
 # OPT-IN。配了 filter_prompt 就由它决定画图时角色穿什么（composer 的 [此刻穿着]），
-# 判官和群聊导演写的 clothing 不再使用；没配则照旧由判官决定。
+# 群聊导演写的 clothing（以及 legacy 判官写的）在它开启时不使用。
+# 没配它、判官又是默认的 decisions 时，1:1 回合里除了请求的 outfit 和引擎自己写的
+# 那几种情况，没有别的来源写她的穿着，[此刻穿着] 是（无）；群聊回合照用导演的 clothing。
 # 只在要出图、且引擎和调用方都没有定穿着时调用。需要 chat_image_prompt_compose。
-# 图文同回的 1:1 回合在回复之前问它，最多等 2 秒：答案同时进这一轮的聊天提示词和这张图。
+# 图文同回的 1:1 回合在回复之前问它，最多等 wait_secs 秒（默认 2）：答案同时进这一轮的聊天提示词和这张图。
 # 它定的穿着在那张图之后的 45 分钟内进入聊天提示词，之后失效。
+# timeout_secs 是每次尝试的时限，默认 15。
 #[tasks.pde_wardrobe]
 #model       = "deepseek/deepseek-v4-flash-0731"
 #temperature = 0.3
 #max_tokens  = 120
+#wait_secs    = 2
+#timeout_secs = 15
 #filter_prompt = """
 #你是角色的"服装管家"。读她的外观、穿搭设定、幸运色、穿衣倾向、世界规则、衣柜、上次穿着、此刻所在或刚才所在、此刻状态、时间和最近的对话,
 #决定她此刻身上穿的是什么。只输出一句话的穿着描述:纯描述,不写理由,不写指令,不写方括号小节名。
@@ -103,12 +111,13 @@ max_tokens  = 400
 
 # ── 场景主管 (pde_scene) ───────────────────────────────────────────────────
 # OPT-IN。配了 filter_prompt 就由它在每个 1:1 聊天轮决定角色此刻在哪，
-# 与判官同时调用；结论进本轮的聊天提示词和画图提示词。
-# 配了之后，[character_state] 不再带「现在的状况」「人在哪」两行。
+# 这一轮问不问判官都调用；结论进本轮的聊天提示词和画图提示词。
+# timeout_secs 管整条链，默认 15。
 #[tasks.pde_scene]
 #model       = "deepseek/deepseek-v4-flash-0731"
 #temperature = 0.3
 #max_tokens  = 200
+#timeout_secs = 15
 #filter_prompt = """
 #你是角色的"场景主管"。读她上次所在、此刻状态、时间、对方的动作和最近的对话,
 #裁决她这一轮人在哪、在做什么。只输出 JSON:{"now":"…","after":"…"}。
