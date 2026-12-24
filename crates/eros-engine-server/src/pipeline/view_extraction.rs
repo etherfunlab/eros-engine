@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! One run of the views reader: take the oldest lines the user typed since the
-//! reader's cursor, show them to the model beside the user's views, check the
-//! operations it returns, store what passes as views and evidence, move the
-//! cursor and leave one `engine.view_extraction_events` row.
+//! reader's cursor, show them to the model beside the user's views and button
+//! habits, check the operations it returns, store what passes as views and
+//! evidence, move the cursor and leave one `engine.view_extraction_events` row.
 //!
 //! The model gives no level: it says how strongly a line shows a view, and a
 //! view's level is read from its evidence. This module shows stored views to
@@ -17,11 +17,12 @@ use uuid::Uuid;
 use eros_engine_core::views::{check, Cited, Limits, Line, StoredView};
 use eros_engine_llm::model_config::VIEW_EXTRACTION_TASK;
 use eros_engine_llm::openrouter::{ChatMessage, ChatRequest};
+use eros_engine_store::chat::ChatRepo;
 use eros_engine_store::user_view::{
     ClaimToken, EvidenceRow, LineRow, UserViewRepo, ViewEventInsert, ViewRow,
 };
 
-use crate::pipeline::{parse_llm_json, record_generation, GenerationRecord};
+use crate::pipeline::{parse_llm_json, press_habits, record_generation, GenerationRecord};
 use crate::state::AppState;
 
 /// The `user` a reader's call is audited under.
@@ -168,9 +169,12 @@ pub(crate) async fn run_batch(
     let read = async {
         let views = repo.views(user_id).await?;
         let evidence = repo.evidence(user_id).await?;
-        Ok::<_, sqlx::Error>((views, evidence))
+        let presses = ChatRepo { pool }
+            .action_presses(user_id, press_habits::since(Utc::now()))
+            .await?;
+        Ok::<_, sqlx::Error>((views, evidence, presses))
     };
-    let (views, evidence) = match read.await {
+    let (views, evidence, presses) = match read.await {
         Ok(read) => read,
         Err(e) => {
             tracing::warn!(%user_id, "view extraction: view read failed: {e}");
@@ -183,7 +187,32 @@ pub(crate) async fn run_batch(
         return RunOutcome::Skipped;
     };
 
-    let input = render_input(&views, &lines, &[], settings.context_chars as usize);
+    // A habit counts every press; only one outside an archived session can be
+    // evidence.
+    let (habit_texts, habit_presses): (Vec<String>, Vec<Vec<Line>>) =
+        press_habits::habits(&presses)
+            .into_iter()
+            .map(|habit| {
+                let citable = habit
+                    .presses
+                    .iter()
+                    .map(|&i| &presses[i])
+                    .filter(|press| !press.archived)
+                    .map(|press| Line {
+                        message: press.id,
+                        persona: press.persona,
+                        at: press.sent_at,
+                    })
+                    .collect();
+                (habit.text, citable)
+            })
+            .unzip();
+    let input = render_input(
+        &views,
+        &lines,
+        &habit_texts,
+        settings.context_chars as usize,
+    );
     let req = ChatRequest {
         model: resolved.model,
         fallback_model: resolved.fallback_model,
@@ -270,7 +299,7 @@ pub(crate) async fn run_batch(
     let checked = check(
         &stored_views(&views, &evidence),
         &typed,
-        &[],
+        &habit_presses,
         &reply,
         &settings.rule,
         &limits,
@@ -458,6 +487,7 @@ pub(crate) mod tests {
     use crate::pipeline::dreaming::scan::tests::{answer, completion, wait_for_call};
     use crate::routes::companion::testutil::seed_persona_instance;
     use chrono::DateTime;
+    use eros_engine_core::views::{confidence, Level};
     use serde_json::json;
     use sqlx::PgPool;
     use wiremock::{Mock, MockServer};
@@ -831,6 +861,94 @@ pub(crate) mod tests {
             generation,
             (VIEW_EXTRACTION_TASK.into(), Some(session), true)
         );
+    }
+
+    /// A session of `user` with a persona of its own.
+    async fn persona_session(pool: &PgPool, user: Uuid, archived: bool) -> Uuid {
+        let instance = seed_persona_instance(pool, user).await;
+        sqlx::query_scalar(
+            "INSERT INTO engine.chat_sessions (user_id, instance_id, archived) \
+             VALUES ($1, $2, $3) RETURNING id",
+        )
+        .bind(user)
+        .bind(instance)
+        .bind(archived)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    /// A button-only french kiss, `days` ago at `hour` UTC.
+    async fn french_kiss(pool: &PgPool, session: Uuid, days: i64, hour: u32) -> Uuid {
+        let day = (Utc::now() - chrono::Duration::days(days)).date_naive();
+        sqlx::query_scalar(
+            "INSERT INTO engine.chat_messages (session_id, role, content, metadata, sent_at) \
+             VALUES ($1, 'user', '', $2, $3) RETURNING id",
+        )
+        .bind(session)
+        .bind(json!({"action": {"type": "french_kiss"}}))
+        .bind(day.and_hms_opt(hour, 0, 0).unwrap().and_utc())
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_cited_habit_becomes_weak_evidence_on_its_presses(pool: PgPool) {
+        let (user, _, _) = seed_lines(&pool, 3).await;
+        let a = persona_session(&pool, user, false).await;
+        let b = persona_session(&pool, user, false).await;
+        let c = persona_session(&pool, user, true).await;
+        let a_first = french_kiss(&pool, a, 10, 8).await;
+        french_kiss(&pool, a, 10, 9).await;
+        let a_second = french_kiss(&pool, a, 9, 8).await;
+        french_kiss(&pool, a, 9, 9).await;
+        let b_first = french_kiss(&pool, b, 10, 10).await;
+        french_kiss(&pool, c, 10, 11).await;
+        let llm = MockServer::start().await;
+        let reply = json!({"ops": [{"op": "add", "category": "kink", "statement": "用户喜欢深吻",
+                                    "strength": "strong", "lines": [4]}]});
+        answer(&llm, MODEL, "gen-habit", &reply.to_string()).await;
+        let state = state_with(pool.clone(), &llm, "");
+
+        assert_eq!(run(&state, user, 1).await, RunOutcome::Ok);
+
+        let (_, message, _) = sent(&llm).await;
+        assert!(
+            message.contains("\n\n【按钮习惯】\n[4] 和 AI 舌吻：提出 6 次，分 2 天"),
+            "{message}"
+        );
+        let stored = UserViewRepo { pool: &pool }.evidence(user).await.unwrap();
+        let mut evidence: Vec<(Uuid, &str)> = stored
+            .iter()
+            .map(|e| (e.message_id, e.strength.as_str()))
+            .collect();
+        evidence.sort();
+        let mut expected = [(a_first, "weak"), (a_second, "weak"), (b_first, "weak")];
+        expected.sort();
+        assert_eq!(evidence, expected);
+
+        let pieces: Vec<_> = stored.iter().map(|e| e.cited().evidence()).collect();
+        let rule = state.model_config.view_settings().unwrap().rule;
+        let read = confidence(&pieces, &rule);
+        assert_eq!((read.level, read.strong), (Level::Mid, 0));
+        assert_eq!(events(&pool).await[0].lines, 3);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn no_habit_no_section(pool: PgPool) {
+        let (user, _, _) = seed_lines(&pool, 3).await;
+        let a = persona_session(&pool, user, false).await;
+        for (days, hour) in [(10, 8), (10, 9), (9, 8), (9, 9)] {
+            french_kiss(&pool, a, days, hour).await;
+        }
+        let llm = no_ops().await;
+        let state = state_with(pool.clone(), &llm, "");
+
+        assert_eq!(run(&state, user, 1).await, RunOutcome::Empty);
+
+        let (_, message, _) = sent(&llm).await;
+        assert!(!message.contains("【按钮习惯】"), "{message}");
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

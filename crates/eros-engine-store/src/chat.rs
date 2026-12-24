@@ -232,7 +232,12 @@ const SLIM_COLUMNS: &str = "id, role, content, sent_at, client_msg_id, \
 /// `action`, with its `response` once decided.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct StoredPress {
+    pub id: Uuid,
     pub session_id: Uuid,
+    /// The session's instance, or the session itself for a group.
+    pub persona: Uuid,
+    /// The session's.
+    pub archived: bool,
     pub sent_at: DateTime<Utc>,
     pub metadata: serde_json::Value,
 }
@@ -444,7 +449,8 @@ impl<'a> ChatRepo<'a> {
         since: DateTime<Utc>,
     ) -> Result<Vec<StoredPress>, sqlx::Error> {
         sqlx::query_as::<_, StoredPress>(
-            "SELECT m.session_id, m.sent_at, m.metadata \
+            "SELECT m.id, m.session_id, COALESCE(s.instance_id, s.id) AS persona, \
+                    s.archived, m.sent_at, m.metadata \
                FROM engine.chat_messages m \
                JOIN engine.chat_sessions s ON s.id = m.session_id \
               WHERE s.user_id = $1 AND m.sent_at >= $2 \
@@ -2692,14 +2698,23 @@ mod tests {
         )
         .await;
 
-        let kinds: Vec<String> = ChatRepo { pool: &pool }
+        let presses = ChatRepo { pool: &pool }
             .action_presses(user, since)
             .await
-            .unwrap()
-            .into_iter()
-            .map(|p| p.metadata["action"]["type"].as_str().unwrap().to_string())
+            .unwrap();
+        let kinds: Vec<&str> = presses
+            .iter()
+            .map(|p| p.metadata["action"]["type"].as_str().unwrap())
             .collect();
         assert_eq!(kinds, ["at_the_edge", "archived"]);
+        for press in &presses {
+            assert!(!press.id.is_nil());
+            assert_eq!(press.persona, press.session_id);
+        }
+        assert_eq!(
+            presses.iter().map(|p| p.archived).collect::<Vec<_>>(),
+            [false, true]
+        );
     }
 
     #[sqlx::test(migrations = "./migrations")]
