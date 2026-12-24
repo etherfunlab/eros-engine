@@ -52,8 +52,12 @@ except for parts a voice call froze at its first turn
 
 | Layer | Keyed by | What it holds | Lifetime |
 |-------|----------|---------------|----------|
-| **Shared** | the user (`instance_id` NULL) | Memories the scan extracted that every persona of the user may read, and the [world director](#who-else-reads-the-shared-layer) | Until the owner deletes them, the user is erased, or the session they were learned in is deleted from the database, which no route of the engine does (an archive keeps them); limits in a [voice call's copy](#voice-turns), until the erase |
+| **Shared** | the user (`instance_id` NULL) | Memories the scan extracted that every persona of the user may read, and the [world director](#who-else-reads-the-shared-layer) | Until the owner deletes them or the user is erased; limits in a [voice call's copy](#voice-turns), until the erase |
 | **Private** | the persona instance | What the user told this persona about their situation and health, their raw lines to it, and the relationship's arc, episodes and journal | Until the relationship is archived or the user is erased; the owner can delete the extracted memories. The situation lines and the arc in a [voice call's copy](#voice-turns) stay until the erase |
+
+In both layers, the extracted memories and the raw lines also go when the
+session they come from is deleted from the database. No route of the engine
+deletes one; an archive only marks it.
 
 The scan labels every memory with a domain, and the domain decides the layer:
 

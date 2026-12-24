@@ -769,8 +769,8 @@ prompt；她是什么样的人由写角色的人写进人设，和其他人设�
 | 其他 | 不掷 |
 
 只有不带用户动作的 1:1 文字回合会掷，掷出 `emotional` 的回合仍是 `emotional`。`focused` 的回复保留聊天历史、`[user_profile]`、
-记忆和关系（`[relationship]`、`[mood]`、`legacy` 判官的 `[inner_state]`）；去掉 `[feelings]` 和 `[emotional_context]`，限定为一句、
-不超过 40 字。不掷每轮的 nudge 骰子：`[this_turn]` 只放这一行，别的都没有：
+记忆和关系（`[relationship]`、`[mood]`、`legacy` 判官的 `[inner_state]`）；去掉 `[feelings]` 和 `[emotional_context]`，限定为
+不超过 40 字，没有匹配的[聊天风格](model-config.zh.md#风格)时还限定为一句。不掷每轮的 nudge 骰子：`[this_turn]` 只放这一行，别的都没有：
 
 ```
 - 你手上有工作，心思在工作上：回得简短利落，先顾手上的事

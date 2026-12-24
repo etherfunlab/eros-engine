@@ -686,7 +686,7 @@ tones = { emotional = 0.05, focused = 1.0, erotic = 1.0, mean = 1.0, drowsy = 1.
   会话里更早的行一条都不发。
 - system prompt 去掉 `[user_profile]`、亲密度结论（`[relationship]`、`[mood]`、`[feelings]`）、
   `legacy` 判官的 `[inner_state]`、`[emotional_context]`、`[reactions]` 和纪念日那一行，也不掷每轮的 nudge。
-  `[reply_length]` 固定在最低一档（最多 1 句，不超过 40 字）。她的情绪加在 `[mood]` 里的那几行随 `[mood]` 一起去掉
+  `[reply_length]` 固定在最低一档（最多 1 句，不超过 40 字；有匹配的[风格](#风格)时去掉句数上限）。她的情绪加在 `[mood]` 里的那几行随 `[mood]` 一起去掉
   （见[她的需求和情绪](#她的需求和情绪)）。
 - 它保留人设各块、prompt traits、`[character_state]`（穿着、身上还带着的、需要）、带她的事件的
   `[now]`、`[quote]`、动作回合的 `[user_action]`、`[limits]`，以及按 `reply_mode` 写出的铁律 ①。
@@ -722,7 +722,7 @@ tones = { emotional = 0.05, focused = 1.0, erotic = 1.0, mean = 1.0, drowsy = 1.
 **`focused` 回复**像手上有工作的人那样写：请求和 system prompt 都是默认的那一套，区别只有这些：
 
 - system prompt 去掉 `[feelings]` 和 `[emotional_context]`。`[reply_length]` 固定在最低一档
-  （最多 1 句，不超过 40 字），不管亲密度和模式。
+  （最多 1 句，不超过 40 字），不管亲密度和模式；有匹配的[风格](#风格)时去掉句数上限。
 - 不掷每轮的 nudge。`[this_turn]` 只放一行，上班时和不上班时一样，不管 `reply_mode` 是什么：
   `- 你手上有工作，心思在工作上：回得简短利落，先顾手上的事`。
 - 其余都和默认一样：聊天历史、`[user_profile]`、`[relationship_memories]`、`[world_memories]`、`[world_stories]`、

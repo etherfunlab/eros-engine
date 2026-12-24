@@ -845,7 +845,8 @@ or did, with little else in front of the model:
   (`[relationship]`, `[mood]`, `[feelings]`), the `legacy` judge's `[inner_state]`,
   `[emotional_context]`, `[reactions]` and the anniversary line, and no
   per-turn nudge is rolled. `[reply_length]` is fixed at its lowest tier
-  (最多 1 句，不超过 40 字). With `[mood]` go the lines her feelings add to
+  (最多 1 句，不超过 40 字; a matching [style](#styles) drops the sentence
+  ceiling). With `[mood]` go the lines her feelings add to
   it ([her needs and feelings](#her-needs-and-feelings)).
 - It keeps the persona blocks, prompt traits, `[character_state]` (outfit,
   lingering effects, needs), `[now]` with her events, `[quote]`, `[user_action]`
@@ -893,7 +894,8 @@ request and system prompt, with these differences:
 
 - The system prompt leaves out `[feelings]` and `[emotional_context]`.
   `[reply_length]` is fixed at its lowest tier (最多 1 句，不超过 40 字),
-  whatever the affinity or the mode.
+  whatever the affinity or the mode; a matching [style](#styles) drops the
+  sentence ceiling.
 - No per-turn nudge is rolled. `[this_turn]` holds one line, the same at work
   and off work, whatever `reply_mode` is:
   `- 你手上有工作，心思在工作上：回得简短利落，先顾手上的事`.

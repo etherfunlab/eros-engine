@@ -10,7 +10,7 @@
 
 | 环境变量 | 含义 |
 |---|---|
-| `BYOK_CALLER_SECRET` | 开启 BYOK。至少 32 字节；更短的值会导致启动失败。未设置 ⇒ 所有 `byok` 块都返回 `403 byok_forbidden`。 |
+| `BYOK_CALLER_SECRET` | 开启 BYOK。至少 32 字节；更短的值会导致启动失败。未设置 ⇒ 所有 `byok` 块都返回 `403 byok_forbidden`，除非设置了[万能 secret](deploying.zh.md#運維注意事項)。 |
 | `BYOK_ALLOW_PRIVATE_NETWORK` | `true` 时解除地址防护并允许 `http` 端点。用于自托管网络和测试。 |
 
 引擎用终端用户自己的 bearer token 鉴权，因此终端用户可以直接调用引擎。只有请求同时带有 `X-Byok-Caller-Secret: <BYOK_CALLER_SECRET>` 时，`byok` 块才会被采纳。请把这个 secret 留在下游的服务器上，由服务器添加该 header；绝不要发给客户端。

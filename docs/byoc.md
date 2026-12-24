@@ -18,7 +18,7 @@ format: [Eros character card v1.7.4](eros-character/eros-character-v1.7.4.md).
 
 | Env var | Meaning |
 |---|---|
-| `BYOC_CALLER_SECRET` | Turns BYOC on. At least 32 bytes; a shorter value refuses boot. Unset or blank ⇒ BYOC is off: the two key routes and every card route request carrying `character` get `403 byoc_forbidden`. |
+| `BYOC_CALLER_SECRET` | Turns BYOC on. At least 32 bytes; a shorter value refuses boot. Unset or blank ⇒ BYOC is off: the two key routes and every card route request carrying `character` get `403 byoc_forbidden`, unless a [master secret](deploying.md#operational-notes) is set. |
 
 The engine authenticates end users by their own bearer token, so an end user
 can call the engine directly. The key routes and any request that carries

@@ -13,7 +13,7 @@ Design: [BYOK chat spec](superpowers/specs/2026-10-08-byok-chat-design.md).
 
 | Env var | Meaning |
 |---|---|
-| `BYOK_CALLER_SECRET` | Turns BYOK on. At least 32 bytes; a shorter value refuses boot. Unset ⇒ every `byok` block gets `403 byok_forbidden`. |
+| `BYOK_CALLER_SECRET` | Turns BYOK on. At least 32 bytes; a shorter value refuses boot. Unset ⇒ every `byok` block gets `403 byok_forbidden`, unless a [master secret](deploying.md#operational-notes) is set. |
 | `BYOK_ALLOW_PRIVATE_NETWORK` | `true` lifts the address guard and allows `http` endpoints. For self-hosted networks and tests. |
 
 The engine authenticates end users by their own bearer token, so an end user

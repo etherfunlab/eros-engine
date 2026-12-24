@@ -12,7 +12,7 @@
 
 | 环境变量 | 含义 |
 |---|---|
-| `BYOC_CALLER_SECRET` | 开启 BYOC。至少 32 字节；更短的值会导致启动失败。未设置或为空 ⇒ BYOC 关闭：两个密钥路由，以及带有 `character` 的卡片路由请求，都返回 `403 byoc_forbidden`。 |
+| `BYOC_CALLER_SECRET` | 开启 BYOC。至少 32 字节；更短的值会导致启动失败。未设置或为空 ⇒ BYOC 关闭：两个密钥路由，以及带有 `character` 的卡片路由请求，都返回 `403 byoc_forbidden`，除非设置了[万能 secret](deploying.zh.md#運維注意事項)。 |
 
 引擎用终端用户自己的 bearer token 鉴权，因此终端用户可以直接调用引擎。密钥路由和任何带有 `character` 的请求，只有同时带有 `X-Byoc-Caller-Secret: <BYOC_CALLER_SECRET>` 时才会被采纳，比较以常数时间进行。请把这个 secret 留在下游的服务器上，由服务器添加该 header；绝不要发给客户端。在密钥路由上，以及在带有 `character` 的卡片路由请求上，准入检查先于对请求字段的任何检查，所以 secret 缺失或不对时，无论 body 的字段还有什么问题，都是 `403 byoc_forbidden`。缺少 bearer token，或 body 无法反序列化，会在准入之前就被拒绝。
 

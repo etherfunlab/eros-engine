@@ -1042,7 +1042,8 @@ neither is offline, so only a persona whose world has one of them is ever at wor
 Only a 1:1 text turn without a user action draws, and a turn that comes up `emotional` stays
 `emotional`. A `focused` reply keeps the chat history, `[user_profile]`, the memories and the
 relationship (`[relationship]`, `[mood]`, the `legacy` judge's `[inner_state]`); it drops `[feelings]` and
-`[emotional_context]` and is held to one sentence of at most 40 characters. No nudge dice are
+`[emotional_context]` and is held to at most 40 characters, and to one sentence unless a
+[chat style](model-config.md#styles) matches the tone. No nudge dice are
 rolled: its `[this_turn]` holds this one line and nothing else:
 
 ```
