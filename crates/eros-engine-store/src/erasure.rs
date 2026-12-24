@@ -3,6 +3,10 @@
 //! user and records a tombstone (`engine.user_erasures`, one row per erased
 //! user), which is the deletion stream downstream mirrors read.
 //!
+//! Derived tables are emptied; audit and relationship-state rows are kept with
+//! their content blanked, and a chat session loses the voice bootstrap frozen
+//! on it, which holds copies of derived text.
+//!
 //! The tombstone also means the user is gone: every write that derives
 //! something about a user checks it and writes nothing for an erased one
 //! (`session_archive::lock_live_session`, `ScanStateRepo::bump`,
@@ -97,7 +101,8 @@ const DERIVED: &[(&str, &str)] = &[
     ("relationship_journal", BY_INSTANCE),
 ];
 
-/// An audit or state row that survives an erasure with its content cleared.
+/// An audit, state or session row that survives an erasure with its content
+/// cleared.
 struct Blank {
     table: &'static str,
     /// The `SET` list that clears the content columns.
@@ -110,9 +115,10 @@ struct Blank {
 
 /// Audit rows keep their ids and timestamps, which cost reconciliation and
 /// tracing refer to, and lose every column that can hold text the user
-/// wrote or the model derived from it. `companion_affinity` is the one state
-/// table here: its numbers are the relationship, not the person, and only the
-/// generated summary is text.
+/// wrote or the model derived from it. `companion_affinity` is a state table:
+/// its numbers are the relationship, not the person, and only the generated
+/// summary is text. `chat_sessions` is the caller's: it loses only the voice
+/// bootstrap, the engine's text copy of views, memories and the arc.
 const BLANKS: &[Blank] = &[
     Blank {
         table: "companion_decision_events",
@@ -157,6 +163,12 @@ const BLANKS: &[Blank] = &[
         clear: "context = '{}'::jsonb",
         scope: "affinity_id IN (SELECT id FROM engine.companion_affinity WHERE user_id = $1)",
         carries_content: "context <> '{}'::jsonb",
+    },
+    Blank {
+        table: "chat_sessions",
+        clear: "metadata = metadata - 'voice_bootstrap'",
+        scope: BY_USER,
+        carries_content: "metadata ? 'voice_bootstrap'",
     },
 ];
 
@@ -319,7 +331,7 @@ mod tests {
         ),
     ];
 
-    /// Audit tables an erasure keeps and blanks: (table, scope to user `$1`,
+    /// Tables an erasure keeps and blanks: (table, scope to user `$1`,
     /// predicate that is true while the row still carries content).
     const KEPT_TABLES: &[(&str, &str, &str)] = &[
         (
@@ -358,6 +370,11 @@ mod tests {
             "companion_affinity_events",
             "affinity_id IN (SELECT id FROM engine.companion_affinity WHERE user_id = $1)",
             "context <> '{}'::jsonb",
+        ),
+        (
+            "chat_sessions",
+            "user_id = $1",
+            "metadata ? 'voice_bootstrap'",
         ),
     ];
 
@@ -692,6 +709,15 @@ mod tests {
                 .await
                 .unwrap_or_else(|e| panic!("seed failed: {e}\n{seed}"));
         }
+        sqlx::query(
+            "UPDATE engine.chat_sessions \
+                SET metadata = metadata || '{\"voice_bootstrap\":{\"prev_call\":\"x\"}}' \
+              WHERE user_id = $1",
+        )
+        .bind(user)
+        .execute(pool)
+        .await
+        .unwrap();
     }
 
     async fn count(pool: &PgPool, table: &str, predicate: &str, user: Uuid) -> i64 {
@@ -828,6 +854,60 @@ mod tests {
         assert!(again.erased_at > report.erased_at);
         assert_eq!(tombstones(&pool, gone).await, vec![again.erased_at]);
         assert_eq!(footprint(&pool, kept).await, kept_before);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn an_erase_removes_the_frozen_voice_bootstraps(pool: PgPool) {
+        let (user, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let frozen = serde_json::json!({
+            "voice_bootstrap": {
+                "views": [{"category": "values", "line": "用户甲"}],
+                "prev_call": "x"
+            },
+            "client": "ios"
+        });
+        let session = |owner: Uuid, metadata: serde_json::Value| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_scalar::<_, Uuid>(
+                    "INSERT INTO engine.chat_sessions (user_id, metadata) \
+                     VALUES ($1, $2) RETURNING id",
+                )
+                .bind(owner)
+                .bind(metadata)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+            }
+        };
+        let held = session(user, frozen.clone()).await;
+        let plain = session(user, serde_json::json!({"client": "web"})).await;
+        let empty = session(user, serde_json::json!({})).await;
+        let theirs = session(other, frozen.clone()).await;
+        let metadata = |id: Uuid| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_scalar::<_, serde_json::Value>(
+                    "SELECT metadata FROM engine.chat_sessions WHERE id = $1",
+                )
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+            }
+        };
+
+        let repo = ErasureRepo { pool: &pool };
+        let report = repo.erase_user(user).await.unwrap();
+
+        assert_eq!(report.blanked["chat_sessions"], 1);
+        assert_eq!(metadata(held).await, serde_json::json!({"client": "ios"}));
+        assert_eq!(metadata(plain).await, serde_json::json!({"client": "web"}));
+        assert_eq!(metadata(empty).await, serde_json::json!({}));
+        assert_eq!(metadata(theirs).await, frozen);
+
+        let again = repo.erase_user(user).await.unwrap();
+        assert_eq!(again.blanked["chat_sessions"], 0);
     }
 
     #[sqlx::test(migrations = "./migrations")]
