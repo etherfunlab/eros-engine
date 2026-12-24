@@ -1066,9 +1066,9 @@ pub struct TaskConfig {
     /// `input_filter`. Absent ⇒ no turn draws. See `Tones`.
     #[serde(default)]
     pub tones: Option<Tones>,
-    /// The settings from here to `only_users` are read only on
-    /// `[tasks.view_extraction]`, where every one but `only_users` is required
-    /// and none has a default. See [`ViewSettings`].
+    // The settings from here to `only_users` are read only on
+    // `[tasks.view_extraction]`, where every one but `only_users` is required
+    // and none has a default. See `ViewSettings`.
     #[serde(default)]
     pub batch_lines: Option<u32>,
     #[serde(default)]
@@ -7730,7 +7730,7 @@ prompt_chars = 600
 
     #[test]
     fn reading_the_view_settings_advances_no_round_robin_cursor() {
-        let cfg = views_with("model", "model = [\"model-a\", \"model-b\"]");
+        let cfg = views_with("model", "model = [\"model-a\", \"model-b\", \"model-c\"]");
         for _ in 0..10 {
             assert!(cfg.view_settings().is_some());
             assert!(cfg.validate_view_extraction().is_ok());
