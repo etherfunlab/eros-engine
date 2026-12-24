@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Row tombstones (`engine.row_deletions`): one per profile memory or ledger
+//! Row tombstones (`engine.row_deletions`): one per extracted memory or ledger
 //! fact its owner deleted, ids only. Mirrors read them through
 //! `GET /svc/v1/rows/deletions` (spec
 //! 2026-11-10-row-deletion-and-deletion-stream-design.md §4).

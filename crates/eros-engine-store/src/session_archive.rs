@@ -531,6 +531,49 @@ mod tests {
     /// `character_insights_snapshot`, and must survive; this is the assertion
     /// that catches a future change turning the counterpart delete into
     /// something broader than it should be.
+    /// What the user told her about their situation is the relationship's and
+    /// goes with it, untombstoned; a limit is the user's and stays.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn archiving_a_relationship_deletes_its_situation_rows(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, user_id).await;
+        let session_id = seed_session(&pool, user_id, instance_id, false).await;
+        let zeros = format!("[{}]", vec!["0"; 512].join(","));
+        sqlx::query(
+            "INSERT INTO engine.companion_memories \
+                 (session_id, user_id, instance_id, content, category, metadata, embedding) \
+             VALUES ($1, $2, $3, 'on night shifts', 'fact', \
+                     '{\"domain\": \"circumstance\"}', $4::vector), \
+                    ($1, $2, NULL, 'no pet names', 'preference', \
+                     '{\"domain\": \"limit\"}', $4::vector)",
+        )
+        .bind(session_id)
+        .bind(user_id)
+        .bind(instance_id)
+        .bind(&zeros)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        SessionArchiveRepo { pool: &pool }
+            .archive_relationship(user_id, instance_id)
+            .await
+            .unwrap();
+
+        let left: Vec<String> =
+            sqlx::query_scalar("SELECT content FROM engine.companion_memories WHERE user_id = $1")
+                .bind(user_id)
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(left, vec!["no pet names".to_string()]);
+        let tombs: i64 = sqlx::query_scalar("SELECT count(*) FROM engine.row_deletions")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(tombs, 0);
+    }
+
     #[sqlx::test(migrations = "./migrations")]
     async fn deletes_user_insights_but_keeps_its_audit_trail(pool: PgPool) {
         let user_id = Uuid::new_v4();

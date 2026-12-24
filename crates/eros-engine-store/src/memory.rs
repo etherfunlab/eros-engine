@@ -65,6 +65,17 @@ pub struct ProfileMemoryChange {
     pub created_at: DateTime<Utc>,
 }
 
+/// An extracted row of either layer (`category` set), as its owner lists it.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct ExtractedMemory {
+    pub id: Uuid,
+    pub instance_id: Option<Uuid>,
+    pub content: String,
+    pub category: String,
+    pub metadata: Option<serde_json::Value>,
+    pub created_at: DateTime<Utc>,
+}
+
 pub struct MemoryRepo<'a> {
     pub pool: &'a PgPool,
 }
@@ -351,20 +362,20 @@ impl<'a> MemoryRepo<'a> {
         .await
     }
 
-    /// The user's extracted profile memories (the rows `list_profile_changes`
-    /// exports), newest first, strictly before the `before` keyset tuple
-    /// when given. `created_at` never changes, so pages are stable.
-    pub async fn list_profile_owned(
+    /// The user's extracted memories of both layers, newest first, strictly
+    /// before the `before` keyset tuple when given. `created_at` never
+    /// changes, so pages are stable.
+    pub async fn list_extracted_owned(
         &self,
         user_id: Uuid,
         before: Option<(DateTime<Utc>, Uuid)>,
         limit: i64,
-    ) -> Result<Vec<ProfileMemoryChange>, sqlx::Error> {
+    ) -> Result<Vec<ExtractedMemory>, sqlx::Error> {
         let (at, id) = before.unzip();
-        sqlx::query_as::<_, ProfileMemoryChange>(
-            "SELECT id, user_id, content, category, metadata, created_at \
+        sqlx::query_as::<_, ExtractedMemory>(
+            "SELECT id, instance_id, content, category, metadata, created_at \
              FROM engine.companion_memories \
-             WHERE user_id = $1 AND instance_id IS NULL AND category IS NOT NULL \
+             WHERE user_id = $1 AND category IS NOT NULL \
                AND ($2::timestamptz IS NULL OR (created_at, id) < ($2, $3)) \
              ORDER BY created_at DESC, id DESC \
              LIMIT $4",
@@ -377,11 +388,11 @@ impl<'a> MemoryRepo<'a> {
         .await
     }
 
-    /// Delete one of the user's extracted profile memories and record its
-    /// tombstone, in one transaction (spec 2026-11-10-row-deletion §3.2).
-    /// `false` when the user has no such row: the raw-turn row and the
-    /// relationship layer are not deletable here.
-    pub async fn delete_profile_owned(
+    /// Delete one of the user's extracted memories, of either layer, and
+    /// record its tombstone, in one transaction (spec 2026-11-10-row-deletion
+    /// §3.2). `false` when the user has no such row: a raw-turn row is not
+    /// deletable here.
+    pub async fn delete_extracted_owned(
         &self,
         user_id: Uuid,
         memory_id: Uuid,
@@ -389,7 +400,7 @@ impl<'a> MemoryRepo<'a> {
         let mut tx = self.pool.begin().await?;
         let deleted = sqlx::query(
             "DELETE FROM engine.companion_memories \
-             WHERE id = $1 AND user_id = $2 AND instance_id IS NULL AND category IS NOT NULL",
+             WHERE id = $1 AND user_id = $2 AND category IS NOT NULL",
         )
         .bind(memory_id)
         .bind(user_id)
@@ -1030,7 +1041,7 @@ mod tests {
     // ── The owner's list and delete (spec 2026-11-10-row-deletion) ──
 
     #[sqlx::test(migrations = "./migrations")]
-    async fn profile_memories_list_and_delete_for_their_owner_only(pool: PgPool) {
+    async fn extracted_memories_of_both_layers_list_and_delete_for_their_owner_only(pool: PgPool) {
         let repo = MemoryRepo { pool: &pool };
         let (user, other) = (Uuid::new_v4(), Uuid::new_v4());
         let instance_id = seed_persona_instance(&pool, user).await;
@@ -1069,6 +1080,19 @@ mod tests {
             )
             .await
             .unwrap();
+        let relationship_raw = repo
+            .upsert(
+                MemoryLayer::Relationship,
+                session_id,
+                user,
+                Some(instance_id),
+                "用户：今天下雨了",
+                &unit_embedding(2),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
         let theirs = repo
             .upsert(
                 MemoryLayer::Profile,
@@ -1088,30 +1112,52 @@ mod tests {
             .await
             .unwrap();
 
-        let page = repo.list_profile_owned(user, None, 1).await.unwrap();
-        assert_eq!(page.iter().map(|m| m.id).collect::<Vec<_>>(), vec![newer]);
+        // The relationship's row is the newest of the three.
+        sqlx::query("UPDATE engine.companion_memories SET created_at = now() + interval '1 hour' WHERE id = $1")
+            .bind(relationship)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let page = repo.list_extracted_owned(user, None, 1).await.unwrap();
+        assert_eq!(
+            page.iter()
+                .map(|m| (m.id, m.instance_id))
+                .collect::<Vec<_>>(),
+            vec![(relationship, Some(instance_id))]
+        );
         let last = page.last().unwrap();
         let rest = repo
-            .list_profile_owned(user, Some((last.created_at, last.id)), 10)
+            .list_extracted_owned(user, Some((last.created_at, last.id)), 10)
             .await
             .unwrap();
         assert_eq!(
-            rest.iter().map(|m| m.id).collect::<Vec<_>>(),
-            vec![older],
-            "only extracted profile rows, the owner's"
+            rest.iter()
+                .map(|m| (m.id, m.instance_id))
+                .collect::<Vec<_>>(),
+            vec![(newer, None), (older, None)],
+            "only extracted rows, the owner's"
         );
 
-        for refused in [raw, relationship, theirs] {
-            assert!(!repo.delete_profile_owned(user, refused).await.unwrap());
+        for refused in [raw, relationship_raw, theirs] {
+            assert!(!repo.delete_extracted_owned(user, refused).await.unwrap());
         }
-        assert!(repo.delete_profile_owned(user, newer).await.unwrap());
-        assert!(!repo.delete_profile_owned(user, newer).await.unwrap());
+        for deleted in [relationship, newer] {
+            assert!(repo.delete_extracted_owned(user, deleted).await.unwrap());
+            assert!(!repo.delete_extracted_owned(user, deleted).await.unwrap());
+        }
         let tombs: Vec<(String, Uuid)> =
-            sqlx::query_as("SELECT kind, id FROM engine.row_deletions")
+            sqlx::query_as("SELECT kind, id FROM engine.row_deletions ORDER BY deleted_at")
                 .fetch_all(&pool)
                 .await
                 .unwrap();
-        assert_eq!(tombs, vec![("memory".to_string(), newer)]);
+        assert_eq!(
+            tombs,
+            vec![
+                ("memory".to_string(), relationship),
+                ("memory".to_string(), newer)
+            ]
+        );
         let left: i64 = sqlx::query_scalar("SELECT count(*) FROM engine.companion_memories")
             .fetch_one(&pool)
             .await
