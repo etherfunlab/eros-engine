@@ -5,17 +5,17 @@
 //! view is read and is not stored. The group's header tells the model not to
 //! recite a view or agree because of one.
 
-// Nothing outside the tests calls into this module.
-#![cfg_attr(not(test), expect(dead_code))]
-
 use std::cmp::Reverse;
 
 use eros_engine_core::scope::{InsightMode, RecallGate};
-use eros_engine_core::views::{Category, Level};
-use eros_engine_store::user_view::LeveledView;
+use eros_engine_core::views::{Category, Level, Rule};
+use eros_engine_store::user_view::{LeveledView, UserViewRepo};
 use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
+use uuid::Uuid;
 
 use crate::prompt::VIEWS_GUESS_MARK;
+use crate::state::AppState;
 
 /// One view that may be injected.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,15 +73,187 @@ pub(crate) fn gated_lines(
         .collect()
 }
 
+/// [`injectable`] over the user's views, levelled under `rule`.
+pub(crate) async fn load_view_lines(
+    pool: &PgPool,
+    user_id: Uuid,
+    rule: &Rule,
+) -> Result<Vec<ViewLine>, sqlx::Error> {
+    let views = UserViewRepo { pool }.read(user_id, Some(rule)).await?;
+    Ok(injectable(&views))
+}
+
+/// The views group of a chat turn. Empty, with no query, when views are off or
+/// `mode` is `Off`; a failed read is empty too.
+pub(crate) async fn chat_view_lines(
+    state: &AppState,
+    user_id: Uuid,
+    mode: InsightMode,
+    gate: RecallGate,
+) -> Vec<String> {
+    let Some(settings) = state.model_config.view_settings() else {
+        return Vec::new();
+    };
+    if mode == InsightMode::Off {
+        return Vec::new();
+    }
+    let loaded = load_view_lines(&state.pool, user_id, &settings.rule)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::warn!(error = %e, user_id = %user_id, "views load failed; views omitted");
+            Vec::new()
+        });
+    let kept = gated_lines(&loaded, mode, gate, settings.prompt_chars as usize);
+    tracing::debug!(loaded = loaded.len(), kept = kept.len(), "views read");
+    kept
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use chrono::{DateTime, TimeZone, Utc};
     use eros_engine_core::scope::{InsightMode, RecallGate};
     use eros_engine_core::views::{Confidence, Level};
     use eros_engine_store::user_view::LeveledView;
+    use sqlx::PgPool;
     use uuid::Uuid;
 
     use super::*;
+    use crate::pipeline::view_extraction::tests::views_toml;
+    use crate::routes::companion::testutil::seed_persona_instance;
+    use crate::state::AppState;
+
+    /// `test_state` with the `[tasks.view_extraction]` of `views_toml`.
+    pub(crate) fn views_state(pool: PgPool) -> AppState {
+        let mut state = crate::routes::companion::test_state(pool);
+        state.model_config = std::sync::Arc::new(
+            eros_engine_llm::model_config::ModelConfig::from_toml_str(&views_toml("")).unwrap(),
+        );
+        state
+    }
+
+    /// A view of `user` that reads at `level` under the rule of `views_toml`,
+    /// its newest piece at `newest`.
+    pub(crate) async fn seed_view(
+        pool: &PgPool,
+        user: Uuid,
+        category: &str,
+        statement: &str,
+        level: Level,
+        newest: DateTime<Utc>,
+    ) -> Uuid {
+        let view: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.user_views (user_id, category, statement, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, $4) RETURNING id",
+        )
+        .bind(user)
+        .bind(category)
+        .bind(statement)
+        .bind(newest)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        let earlier = newest - chrono::Duration::days(1);
+        let (personas, times, strength) = match level {
+            Level::High => (2, vec![earlier, newest], "strong"),
+            Level::Mid => (1, vec![newest], "stated"),
+            Level::Low => (1, vec![newest], "weak"),
+            Level::Past => (0, vec![], "weak"),
+        };
+        for _ in 0..personas {
+            let instance = seed_persona_instance(pool, user).await;
+            let session: Uuid = sqlx::query_scalar(
+                "INSERT INTO engine.chat_sessions (user_id, instance_id) \
+                 VALUES ($1, $2) RETURNING id",
+            )
+            .bind(user)
+            .bind(instance)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+            for sent_at in &times {
+                let message: Uuid = sqlx::query_scalar(
+                    "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+                     VALUES ($1, 'user', '话', $2) RETURNING id",
+                )
+                .bind(session)
+                .bind(sent_at)
+                .fetch_one(pool)
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO engine.user_view_evidence (view_id, message_id, stance, strength) \
+                     VALUES ($1, $2, 'support', $3)",
+                )
+                .bind(view)
+                .bind(message)
+                .bind(strength)
+                .execute(pool)
+                .await
+                .unwrap();
+            }
+        }
+        view
+    }
+
+    fn on(day: u32) -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 12, day, 0, 0, 0).unwrap()
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_loader_reads_levels_from_the_evidence(pool: PgPool) {
+        let user = Uuid::new_v4();
+        for (category, statement, level, day) in [
+            ("values", "用户看重说到做到", Level::High, 5),
+            ("life", "用户觉得工作只是谋生", Level::Mid, 6),
+            ("taste", "用户喜欢冷色调", Level::Low, 7),
+            ("world", "用户不信命", Level::Past, 8),
+        ] {
+            seed_view(&pool, user, category, statement, level, on(day)).await;
+        }
+        let rule = views_state(pool.clone())
+            .model_config
+            .view_settings()
+            .unwrap()
+            .rule;
+        assert_eq!(
+            load_view_lines(&pool, user, &rule).await.unwrap(),
+            [
+                l("values", "用户看重说到做到"),
+                l("life", "似乎：用户觉得工作只是谋生"),
+            ]
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn chat_reads_no_view_without_the_section_or_with_the_scope_off(pool: PgPool) {
+        let user = Uuid::new_v4();
+        seed_view(
+            &pool,
+            user,
+            "values",
+            "用户看重说到做到",
+            Level::High,
+            on(5),
+        )
+        .await;
+
+        let without = crate::routes::companion::test_state(pool.clone());
+        assert!(
+            chat_view_lines(&without, user, InsightMode::Neutral, RecallGate::STRANGER)
+                .await
+                .is_empty()
+        );
+        let with = views_state(pool);
+        assert!(
+            chat_view_lines(&with, user, InsightMode::Off, RecallGate::OPEN)
+                .await
+                .is_empty()
+        );
+        assert_eq!(
+            chat_view_lines(&with, user, InsightMode::Neutral, RecallGate::STRANGER).await,
+            ["用户看重说到做到"]
+        );
+    }
 
     fn at(hour: u32) -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 12, 1, hour, 0, 0).unwrap()
