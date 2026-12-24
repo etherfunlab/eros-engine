@@ -27,10 +27,6 @@ pub(crate) const WORLD_AUDIT_USER: &str = "11111111-1111-1111-1111-111111111112"
 const WORLD_PICK_BATCH: i64 = 5;
 /// Claim considered crashed after this (spec §2.2).
 const WORLD_CLAIM_STALE: std::time::Duration = std::time::Duration::from_secs(1800);
-/// Limit on one try at a director's call. Generous, since nobody waits for
-/// the reply and a slow model can take a minute; and short enough that a full
-/// batch of stories, two tries each, ends inside the stale-claim window.
-pub(crate) const DIRECTOR_CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(100);
 /// Roster cap per world (spec §2.3): the most recently chatted-with win, warn
 /// on truncation.
 const WORLD_ROSTER_CAP: usize = 8;
@@ -470,7 +466,7 @@ async fn direct_world(
         state,
         WORLD_TASK,
         req,
-        DIRECTOR_CALL_TIMEOUT,
+        state.model_config.deadline(WORLD_TASK),
         parse_director_output,
     )
     .await?;

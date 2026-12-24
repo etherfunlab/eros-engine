@@ -29,7 +29,6 @@ use crate::pipeline::handlers::{
 };
 use crate::pipeline::stream::{
     error_frame_fields_from_last, split_failures, ulid_string, ProtocolFrame, StreamErrorCode,
-    STREAM_OPEN_TIMEOUT, STREAM_TOTAL_TIMEOUT,
 };
 use crate::prompt::render_recall_sections;
 use crate::state::AppState;
@@ -939,7 +938,7 @@ pub fn run_voice_turn(
             // sends response headers must not hold the turn (issue #188 —
             // the same caps as the text pipeline).
             let stream = match tokio::time::timeout(
-                STREAM_OPEN_TIMEOUT,
+                state.model_config.open_timeout(),
                 state.openrouter.execute_stream_as(&req, &model_id),
             ).await {
                 Ok(Ok(s)) => s,
@@ -958,7 +957,7 @@ pub fn run_voice_turn(
                     tracing::warn!(
                         model = %model_id,
                         "voice: open timeout ({}s)",
-                        STREAM_OPEN_TIMEOUT.as_secs()
+                        state.model_config.open_timeout().as_secs()
                     );
                     chain_failures.push(eros_engine_llm::failure::AttemptFailure::Gateway(
                         eros_engine_llm::failure::GatewayError {
@@ -967,7 +966,7 @@ pub fn run_voice_turn(
                             kind: eros_engine_llm::failure::GatewayKind::OpenTimeout,
                             message: format!(
                                 "voice open timeout after {}s",
-                                STREAM_OPEN_TIMEOUT.as_secs()
+                                state.model_config.open_timeout().as_secs()
                             ),
                         },
                     ));
@@ -979,7 +978,8 @@ pub fn run_voice_turn(
             futures_util::pin_mut!(stream);
             // Hard per-attempt cap: byte-level idle liveness is bounded in the
             // llm client; this caps a stream that keeps trickling forever.
-            let deadline = tokio::time::Instant::now() + STREAM_TOTAL_TIMEOUT;
+            let total_cap = state.model_config.deadline("chat_voice");
+            let deadline = tokio::time::Instant::now() + total_cap;
             loop {
                 let item = match tokio::time::timeout_at(
                     deadline,
@@ -992,7 +992,7 @@ pub fn run_voice_turn(
                         tracing::warn!(
                             model = %model_id,
                             "voice: total timeout ({}s)",
-                            STREAM_TOTAL_TIMEOUT.as_secs()
+                            total_cap.as_secs()
                         );
                         chain_failures.push(eros_engine_llm::failure::AttemptFailure::Gateway(
                             eros_engine_llm::failure::GatewayError {
@@ -1001,7 +1001,7 @@ pub fn run_voice_turn(
                                 kind: eros_engine_llm::failure::GatewayKind::TotalTimeout,
                                 message: format!(
                                     "voice total timeout after {}s",
-                                    STREAM_TOTAL_TIMEOUT.as_secs()
+                                    total_cap.as_secs()
                                 ),
                             },
                         ));

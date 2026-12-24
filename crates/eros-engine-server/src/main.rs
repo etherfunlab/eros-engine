@@ -404,9 +404,8 @@ async fn build_state(cfg: &ServerConfig, with_auth: bool) -> Result<AppState> {
         anyhow::bail!(msg);
     }
 
-    // The video prompt composer's per-attempt limit (spec 2026-12-05-video-
-    // prompt-compose-design.md §4).
-    if let Err(msg) = model_config.validate_video_prompt_compose() {
+    // The deadline keys of every task: a value outside 1..=3600 is refused.
+    if let Err(msg) = model_config.validate_timeouts() {
         anyhow::bail!(msg);
     }
 
@@ -446,9 +445,6 @@ async fn build_state(cfg: &ServerConfig, with_auth: bool) -> Result<AppState> {
         }
     }
     if let Err(msg) = model_config.validate_group_director_prompt() {
-        anyhow::bail!(msg);
-    }
-    if let Err(msg) = model_config.validate_pde_timeout() {
         anyhow::bail!(msg);
     }
     // Hard prerequisite (spec §1.1): product_qa is judge-routed only. With the

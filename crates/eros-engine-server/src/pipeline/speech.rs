@@ -20,9 +20,7 @@ use eros_engine_store::affinity::AffinityRepo;
 use eros_engine_store::chat::ChatRepo;
 use eros_engine_store::persona::PersonaRepo;
 
-use crate::pipeline::stream::{
-    ProtocolFrame, StreamErrorCode, STREAM_OPEN_TIMEOUT, STREAM_TOTAL_TIMEOUT,
-};
+use crate::pipeline::stream::{ProtocolFrame, StreamErrorCode};
 use crate::state::AppState;
 
 const TASK: &str = "chat_speech";
@@ -315,7 +313,7 @@ fn item(
             // one: nothing of it was sent, so nothing of it is kept.
             acc.clear();
             let stream = match tokio::time::timeout(
-                STREAM_OPEN_TIMEOUT,
+                state.model_config.open_timeout(),
                 state.openrouter.execute_stream_as(&req, &model_id),
             )
             .await
@@ -335,7 +333,8 @@ fn item(
                 }
             };
             futures_util::pin_mut!(stream);
-            let deadline = tokio::time::Instant::now() + STREAM_TOTAL_TIMEOUT;
+            let total_cap = state.model_config.deadline("chat_speech");
+            let deadline = tokio::time::Instant::now() + total_cap;
             loop {
                 let next = match tokio::time::timeout_at(deadline, stream.next()).await {
                     Ok(next) => next,

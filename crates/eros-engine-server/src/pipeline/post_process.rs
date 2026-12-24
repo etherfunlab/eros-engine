@@ -1278,15 +1278,6 @@ const AFFINITY_TASK: &str = "affinity_evaluation";
 /// Tunable; small enough that any real sentence runs the eval.
 const AFFINITY_EVAL_MIN_CHARS: usize = 4;
 
-/// Upper bound on the evaluator LLM call. The OpenRouter client has no
-/// request timeout of its own, and the affinity write (incl. the already-
-/// computed rule deltas) waits on this call — so an unbounded stall would
-/// delay or lose the turn's affinity event. On elapse we fall back to
-/// rule-only deltas (the spec §4.5 "timeout → default" path). Post-process
-/// does not hold up the reply, so the limit leaves room for a model that
-/// reasons by default.
-const AFFINITY_EVAL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
-
 /// The text the affinity evaluator scores as "what the assistant said".
 ///
 /// Image turns carry no assistant text, so the picture's caption stands in —
@@ -1453,9 +1444,6 @@ fn affinity_eval_messages(
 }
 
 const SUMMARY_TASK: &str = "affinity_summary";
-/// Upper bound on the feeling-clause summarizer call; as for the evaluator,
-/// it runs after the reply, so it can wait for a reasoning model.
-const AFFINITY_SUMMARY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 /// Judge reasons fed to the summarizer, newest-first (spec §5).
 const SUMMARY_REASONS_LIMIT: i64 = 5;
 
@@ -1578,8 +1566,14 @@ async fn evaluate_affinity(
         ..Default::default()
     };
 
+    // The OpenRouter client has no request timeout of its own, and the
+    // affinity write (incl. the already-computed rule deltas) waits on this
+    // call — so an unbounded stall would delay or lose the turn's affinity
+    // event. On elapse we fall back to rule-only deltas (the spec §4.5
+    // "timeout → default" path).
+    let limit = state.model_config.deadline(AFFINITY_TASK);
     let (raw, generation_id, recovered) =
-        match tokio::time::timeout(AFFINITY_EVAL_TIMEOUT, state.openrouter.execute(req)).await {
+        match tokio::time::timeout(limit, state.openrouter.execute(req)).await {
             Ok(Ok(resp)) => {
                 let generation_id = super::record_generation(
                     &state.pool,
@@ -1629,9 +1623,7 @@ async fn evaluate_affinity(
                 );
             }
             Err(_elapsed) => {
-                tracing::warn!(
-                "affinity eval timed out after {AFFINITY_EVAL_TIMEOUT:?}; using rule-only deltas"
-            );
+                tracing::warn!("affinity eval timed out after {limit:?}; using rule-only deltas");
                 return (
                     AxisGrades::default(),
                     EndpointLevelReads::default(),
@@ -1643,10 +1635,7 @@ async fn evaluate_affinity(
                             task: AFFINITY_TASK.into(),
                             model: Some(model_for_audit),
                             kind: eros_engine_llm::failure::GatewayKind::TotalTimeout,
-                            message: format!(
-                                "affinity eval timeout after {}s",
-                                AFFINITY_EVAL_TIMEOUT.as_secs()
-                            ),
+                            message: format!("affinity eval timeout after {}s", limit.as_secs()),
                         },
                     )],
                 );
@@ -1701,20 +1690,18 @@ async fn summarize_feeling(
         task: Some(SUMMARY_TASK.into()),
         ..Default::default()
     };
-    let resp =
-        match tokio::time::timeout(AFFINITY_SUMMARY_TIMEOUT, state.openrouter.execute(req)).await {
-            Ok(Ok(resp)) => resp,
-            Ok(Err(e)) => {
-                tracing::warn!("affinity summary LLM call failed: {e}");
-                return;
-            }
-            Err(_elapsed) => {
-                tracing::warn!(
-                "affinity summary timed out after {AFFINITY_SUMMARY_TIMEOUT:?}; keeping old clause"
-            );
-                return;
-            }
-        };
+    let limit = state.model_config.deadline(SUMMARY_TASK);
+    let resp = match tokio::time::timeout(limit, state.openrouter.execute(req)).await {
+        Ok(Ok(resp)) => resp,
+        Ok(Err(e)) => {
+            tracing::warn!("affinity summary LLM call failed: {e}");
+            return;
+        }
+        Err(_elapsed) => {
+            tracing::warn!("affinity summary timed out after {limit:?}; keeping old clause");
+            return;
+        }
+    };
     super::record_generation(
         &state.pool,
         super::GenerationRecord {

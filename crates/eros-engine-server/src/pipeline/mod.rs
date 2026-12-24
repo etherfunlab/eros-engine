@@ -51,7 +51,7 @@ use crate::error::AppError;
 ///
 /// It covers the pool acquisition as well as the statement, and it is
 /// deliberately far below both the pool's 5s `acquire_timeout` and any
-/// LLM-sized budget (`FILTER_TIMEOUT` and its siblings). This is one local
+/// LLM-sized budget (the tasks' deadlines). This is one local
 /// round trip, not a network call to a provider, so an LLM-sized bound would
 /// hide exactly the stall it exists to catch. With no bound at all, `sqlx` has
 /// no client-side statement timeout, so an insert that HANGS — as opposed to

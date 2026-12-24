@@ -47,8 +47,7 @@ use crate::pipeline::stream::{
     build_delegated_image_marker, build_delegated_image_prompt_for, build_final_frame,
     build_image_request_frame, error_frame_fields_from_last, foreground_undress, hop_display,
     recent_scene, split_failures, split_failures_typed, state_for_picture, ulid_string,
-    DelegatedImagePrompt, FrameActionType, ProtocolFrame, StreamErrorCode, STREAM_OPEN_TIMEOUT,
-    STREAM_TOTAL_TIMEOUT,
+    DelegatedImagePrompt, FrameActionType, ProtocolFrame, StreamErrorCode,
 };
 use crate::pipeline::{compute_signals_for_session, record_generation, GenerationRecord};
 use crate::prompt::NowContext;
@@ -2629,14 +2628,15 @@ pub(crate) fn greet_stream(
             let mut failed = false;
 
             match tokio::time::timeout(
-                STREAM_OPEN_TIMEOUT,
+                state.model_config.open_timeout(),
                 state.openrouter.execute_stream_as(&prep.chat_req, &hop.slug),
             )
             .await
             {
                 Ok(Ok(mut upstream)) => {
                     use futures_util::StreamExt as _;
-                    let deadline = tokio::time::Instant::now() + STREAM_TOTAL_TIMEOUT;
+                    let total_cap = state.model_config.deadline("chat_companion");
+                    let deadline = tokio::time::Instant::now() + total_cap;
                     loop {
                         let chunk = match tokio::time::timeout_at(deadline, upstream.next()).await {
                             Ok(Some(Ok(c))) => c,

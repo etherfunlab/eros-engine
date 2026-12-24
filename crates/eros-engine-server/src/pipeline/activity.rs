@@ -33,10 +33,8 @@ use crate::routes::dto::ActivityView;
 use crate::state::AppState;
 
 /// A settlement claim older than this belongs to a caller presumed gone, and
-/// the next caller takes it over. Well above the judge's timeout.
+/// the next caller takes it over. Well above the judge's default deadline.
 pub(crate) const SETTLE_CLAIM_STALE_SECS: i64 = 120;
-/// Upper bound on the judge call; on elapse the date settles as a failed call.
-pub(crate) const ACTIVITY_JUDGE_TIMEOUT_SECS: u64 = 45;
 /// The newest rows of the sub-session the judge reads.
 pub(crate) const ACTIVITY_TRANSCRIPT_ROWS: i64 = 120;
 
@@ -650,7 +648,8 @@ async fn judge(
         task: Some(ACTIVITY_JUDGE_TASK.into()),
         ..Default::default()
     };
-    let timeout = std::time::Duration::from_secs(ACTIVITY_JUDGE_TIMEOUT_SECS);
+    // On elapse the date settles as a failed call.
+    let timeout = state.model_config.deadline(ACTIVITY_JUDGE_TASK);
     match tokio::time::timeout(timeout, state.openrouter.execute(req)).await {
         Ok(Ok(resp)) => {
             let generation_id = super::record_generation(
@@ -691,7 +690,7 @@ async fn judge(
                 task: ACTIVITY_JUDGE_TASK.into(),
                 model: Some(model_for_audit),
                 kind: GatewayKind::TotalTimeout,
-                message: format!("activity judge timeout after {ACTIVITY_JUDGE_TIMEOUT_SECS}s"),
+                message: format!("activity judge timeout after {}s", timeout.as_secs()),
             });
             (DateVerdict::default(), None, vec![failure])
         }

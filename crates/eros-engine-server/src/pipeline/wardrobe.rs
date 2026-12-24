@@ -14,7 +14,7 @@ use eros_engine_llm::failure::AttemptFailure;
 use eros_engine_llm::model_config::{ResolvedWardrobe, WARDROBE_TASK};
 use eros_engine_store::image_events::{ImageComposeEventRepo, LastWorn};
 
-use super::stream::{filter_timeout_failure, sanitize_inner_state, FILTER_TIMEOUT};
+use super::stream::{filter_timeout_failure, sanitize_inner_state};
 use super::turn::{TurnFacts, WINDOW_MINUTES};
 use crate::prompt::{
     item_list, lucky_color, meta_str, persona_local_time, persona_traits, swimsuit, towel_line,
@@ -110,12 +110,6 @@ fn topless_line(last: Option<&LastWorn>) -> String {
         Some(w) => format!("{TOPLESS}，下半身还是原来的：{}", w.clothing),
     }
 }
-
-/// How long a 1:1 `reply_text_image` turn waits for the steward before it
-/// builds the reply without its answer (spec 2026-12-19-steward-answer-in-
-/// the-reply-underwear-under-a-world-and-after-on-together-actions-design.md
-/// §5.1).
-pub(crate) const STEWARD_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// What [`dress`] concluded: the line for `[此刻穿着]` (`None` when the chain
 /// gave no answer), the `inputs.wardrobe` audit object, and the failed
@@ -392,7 +386,7 @@ fn worn_line(w: &LastWorn) -> Option<String> {
 }
 
 /// Ask the steward what she is wearing. One attempt per model down
-/// `[model] + fallback`, each under `FILTER_TIMEOUT`: a transport error or a
+/// `[model] + fallback`, each under the `pde_wardrobe` deadline: a transport error or a
 /// timeout is recorded as a failure and moves on, and so does an answer that
 /// is empty once sanitized. Each answered attempt is recorded in
 /// `llm_generations`. Never fails: a chain without an answer is
@@ -460,7 +454,8 @@ pub(crate) async fn dress(
             task: Some(WARDROBE_TASK.into()),
             ..Default::default()
         };
-        let resp = match tokio::time::timeout(FILTER_TIMEOUT, state.openrouter.execute(req)).await {
+        let limit = state.model_config.deadline(WARDROBE_TASK);
+        let resp = match tokio::time::timeout(limit, state.openrouter.execute(req)).await {
             Ok(Ok(r)) => r,
             Ok(Err(e)) => {
                 tracing::warn!(model = %model_id, error = %e, "wardrobe: model error; next");
@@ -469,7 +464,7 @@ pub(crate) async fn dress(
             }
             Err(_) => {
                 tracing::warn!(model = %model_id, "wardrobe: timeout; next");
-                failures.push(filter_timeout_failure(WARDROBE_TASK, model_id));
+                failures.push(filter_timeout_failure(WARDROBE_TASK, model_id, limit));
                 continue;
             }
         };

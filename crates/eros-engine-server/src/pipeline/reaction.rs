@@ -192,7 +192,7 @@ async fn ask(
             ..Default::default()
         };
         let resp = match tokio::time::timeout(
-            super::stream::FILTER_TIMEOUT,
+            state.model_config.deadline(REACTION_TASK),
             state.openrouter.execute(req),
         )
         .await

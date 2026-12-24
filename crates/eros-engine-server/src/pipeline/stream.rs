@@ -1003,14 +1003,15 @@ pub(crate) fn drive_chat_burst_for(
                         .map(|f| f.filter_prompt.as_str()),
                 );
                 match tokio::time::timeout(
-                    STREAM_OPEN_TIMEOUT,
+                    state.model_config.open_timeout(),
                     hop.client(&state.openrouter).execute_stream_as(&hop_req, &hop.slug),
                 )
                 .await
                 {
                     Ok(Ok(mut s)) => {
                         use futures_util::StreamExt as _;
-                        let deadline = tokio::time::Instant::now() + STREAM_TOTAL_TIMEOUT;
+                        let total_cap = state.model_config.deadline("chat_companion");
+                        let deadline = tokio::time::Instant::now() + total_cap;
                         loop {
                             let item = match tokio::time::timeout_at(deadline, s.next()).await {
                                 Ok(Some(item)) => item,
@@ -1018,7 +1019,7 @@ pub(crate) fn drive_chat_burst_for(
                                 Err(_) => {
                                     tracing::warn!(
                                         "stream: total timeout ({}s), advancing chain",
-                                        STREAM_TOTAL_TIMEOUT.as_secs()
+                                        total_cap.as_secs()
                                     );
                                     truncated = true;
                                     // A local deadline: there is no LlmError to
@@ -1031,7 +1032,7 @@ pub(crate) fn drive_chat_burst_for(
                                             kind: eros_engine_llm::failure::GatewayKind::TotalTimeout,
                                             message: format!(
                                                 "stream total timeout after {}s",
-                                                STREAM_TOTAL_TIMEOUT.as_secs()
+                                                total_cap.as_secs()
                                             ),
                                         },
                                     ));
@@ -1116,7 +1117,7 @@ pub(crate) fn drive_chat_burst_for(
                     Err(_) => {
                         tracing::warn!(
                             "stream: open timeout ({}s), advancing chain",
-                            STREAM_OPEN_TIMEOUT.as_secs()
+                            state.model_config.open_timeout().as_secs()
                         );
                         truncated = true;
                         // Local deadline again: no LlmError exists to classify.
@@ -1128,7 +1129,7 @@ pub(crate) fn drive_chat_burst_for(
                                 kind: eros_engine_llm::failure::GatewayKind::OpenTimeout,
                                 message: format!(
                                     "stream open timeout after {}s",
-                                    STREAM_OPEN_TIMEOUT.as_secs()
+                                    state.model_config.open_timeout().as_secs()
                                 ),
                             },
                         ));
@@ -1527,14 +1528,15 @@ pub(crate) fn drive_chat_burst_for(
                 None,
             );
             match tokio::time::timeout(
-                STREAM_OPEN_TIMEOUT,
+                state.model_config.open_timeout(),
                 hop.client(&state.openrouter).execute_stream_as(&hop_req, &hop.slug),
             )
             .await
             {
                 Ok(Ok(mut s)) => {
                     use futures_util::StreamExt as _;
-                    let deadline = tokio::time::Instant::now() + STREAM_TOTAL_TIMEOUT;
+                    let total_cap = state.model_config.deadline("chat_companion");
+                    let deadline = tokio::time::Instant::now() + total_cap;
                     loop {
                         let item = match tokio::time::timeout_at(deadline, s.next()).await {
                             Ok(Some(item)) => item,
@@ -1542,7 +1544,7 @@ pub(crate) fn drive_chat_burst_for(
                             Err(_) => {
                                 tracing::warn!(
                                     "stream(filtered): total timeout ({}s), advancing chain",
-                                    STREAM_TOTAL_TIMEOUT.as_secs()
+                                    total_cap.as_secs()
                                 );
                                 truncated = true;
                                 attempt_outcome = "gateway_error";
@@ -1553,7 +1555,7 @@ pub(crate) fn drive_chat_burst_for(
                                         kind: eros_engine_llm::failure::GatewayKind::TotalTimeout,
                                         message: format!(
                                             "stream total timeout after {}s",
-                                            STREAM_TOTAL_TIMEOUT.as_secs()
+                                            total_cap.as_secs()
                                         ),
                                     },
                                 ));
@@ -1617,7 +1619,7 @@ pub(crate) fn drive_chat_burst_for(
                 Err(_) => {
                     tracing::warn!(
                         "stream(filtered): open timeout ({}s), advancing chain",
-                        STREAM_OPEN_TIMEOUT.as_secs()
+                        state.model_config.open_timeout().as_secs()
                     );
                     truncated = true;
                     attempt_outcome = "gateway_error";
@@ -1628,7 +1630,7 @@ pub(crate) fn drive_chat_burst_for(
                             kind: eros_engine_llm::failure::GatewayKind::OpenTimeout,
                             message: format!(
                                 "stream open timeout after {}s",
-                                STREAM_OPEN_TIMEOUT.as_secs()
+                                state.model_config.open_timeout().as_secs()
                             ),
                         },
                     ));
@@ -2331,23 +2333,10 @@ fn filter_output_invalidity(text: &str, finish_reason: Option<&str>) -> Option<&
 
 // ── run_output_filter ────────────────────────────────────────────────────────
 
-/// Per-model timeout for a single filter LLM call.
-pub(crate) const FILTER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
-
 /// `[tasks.*]` key the out-of-character product-answer executor serves. Stamped
 /// on every failure that executor records, so one `chat_messages` row says which
 /// chain broke without the reader inferring it from `channel`.
 const PRODUCT_QA_TASK: &str = "chat_product_qa";
-
-/// Max wait for a chat stream to OPEN (connect + queue + response headers).
-/// A provider that accepts the socket but never sends headers must not hold
-/// the turn — timeout ⇒ attempt fails ⇒ chain advances. `pub(crate)`: the
-/// voice path applies the same caps (issue #188).
-pub(crate) const STREAM_OPEN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
-/// Hard per-attempt cap on one model's whole generation (spec §1.5's 120s).
-/// Byte-level idle liveness is bounded upstream in the llm client; this caps
-/// a stream that keeps trickling forever.
-pub(crate) const STREAM_TOTAL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// The attempt's terminal disposition, for `stream_metrics`. Transport-shaped
 /// labels are gone: `open_error` covered status, transport, decode and config
@@ -2404,20 +2393,21 @@ pub(crate) fn operation_failure_pointer(
     }
 }
 
-/// The gateway record for a local `FILTER_TIMEOUT` expiry. No `LlmError` ever
+/// The gateway record for a local expiry of `limit`. No `LlmError` ever
 /// existed to classify — the future was dropped before the client could
-/// produce one — so it is built by hand. `FILTER_TIMEOUT` is one deadline over
-/// a whole filter attempt — open through finish — so the kind is
+/// produce one — so it is built by hand. `limit` is one deadline over
+/// a whole attempt — open through finish — so the kind is
 /// `TotalTimeout`, not `OpenTimeout`.
 pub(crate) fn filter_timeout_failure(
     task: &str,
     model: &str,
+    limit: std::time::Duration,
 ) -> eros_engine_llm::failure::AttemptFailure {
     eros_engine_llm::failure::AttemptFailure::Gateway(eros_engine_llm::failure::GatewayError {
         task: task.to_string(),
         model: Some(model.to_string()),
         kind: eros_engine_llm::failure::GatewayKind::TotalTimeout,
-        message: format!("filter timeout after {}s", FILTER_TIMEOUT.as_secs()),
+        message: format!("filter timeout after {}s", limit.as_secs()),
     })
 }
 
@@ -2560,11 +2550,11 @@ fn run_output_filter(
                 task: Some("chat_output_filter".into()),
                 ..Default::default()
             };
-            // One deadline covers open through finish — the same 15s wall the
-            // batch call had, so chain-walk budgets are unchanged and the
-            // filter phase can never stretch toward the whole-turn
-            // generation_timeout (spec §Deadline).
-            let deadline = tokio::time::Instant::now() + FILTER_TIMEOUT;
+            // One deadline covers open through finish, so the filter phase
+            // cannot stretch toward the whole-turn generation_timeout
+            // (spec §Deadline).
+            let limit = state.model_config.deadline("chat_output_filter");
+            let deadline = tokio::time::Instant::now() + limit;
             let mut cleaner = StreamCleaner::new();
             let mut emitted_len = 0usize; // byte len of stable() already yielded
             let mut go = false;           // holdback cleared, deltas flowing
@@ -2582,7 +2572,7 @@ fn run_output_filter(
                             Ok(Some(item)) => item,
                             Ok(None) => break, // clean EOS = completion (spec §Stream-end)
                             Err(_) => {
-                                failures.push(filter_timeout_failure("chat_output_filter", model_id));
+                                failures.push(filter_timeout_failure("chat_output_filter", model_id, limit));
                                 abort_reason = Some("gateway_error");
                                 break;
                             }
@@ -2643,7 +2633,7 @@ fn run_output_filter(
                     failures.push(fail);
                 }
                 Err(_) => {
-                    failures.push(filter_timeout_failure("chat_output_filter", model_id));
+                    failures.push(filter_timeout_failure("chat_output_filter", model_id, limit));
                     abort_reason = Some("gateway_error");
                 }
             }
@@ -3955,9 +3945,8 @@ async fn run_vision(
             sampling: v.sampling,
             task: None,
         };
-        let resp = match tokio::time::timeout(FILTER_TIMEOUT, state.openrouter.execute_vision(req))
-            .await
-        {
+        let limit = state.model_config.deadline("chat_vision");
+        let resp = match tokio::time::timeout(limit, state.openrouter.execute_vision(req)).await {
             Ok(Ok(r)) => r,
             Ok(Err(e)) => {
                 tracing::warn!(model = %model_id, error = %e, "chat_vision: model error; next");
@@ -3975,7 +3964,7 @@ async fn run_vision(
             }
             Err(_) => {
                 tracing::warn!(model = %model_id, "chat_vision: timeout; next");
-                failures.push(filter_timeout_failure("chat_vision", model_id));
+                failures.push(filter_timeout_failure("chat_vision", model_id, limit));
                 last_failure = Some(operation_failure_pointer(&failures));
                 last_generation_id = None;
                 continue;
@@ -4340,7 +4329,8 @@ async fn run_input_filter(
             task: Some("chat_input_filter".into()),
             ..Default::default()
         };
-        let resp = match tokio::time::timeout(FILTER_TIMEOUT, state.openrouter.execute(req)).await {
+        let limit = state.model_config.deadline("chat_input_filter");
+        let resp = match tokio::time::timeout(limit, state.openrouter.execute(req)).await {
             Ok(Ok(r)) => r,
             Ok(Err(e)) => {
                 tracing::warn!(model = %model_id, error = %e, "input-filter: model error; next");
@@ -4353,7 +4343,7 @@ async fn run_input_filter(
             }
             Err(_) => {
                 tracing::warn!(model = %model_id, "input-filter: timeout; next");
-                failures.push(filter_timeout_failure("chat_input_filter", model_id));
+                failures.push(filter_timeout_failure("chat_input_filter", model_id, limit));
                 continue;
             }
         };
@@ -4834,7 +4824,8 @@ pub(crate) async fn run_image_prompt_compose(
             task: Some(task.into()),
             ..Default::default()
         };
-        let resp = match tokio::time::timeout(FILTER_TIMEOUT, state.openrouter.execute(req)).await {
+        let limit = state.model_config.deadline(task);
+        let resp = match tokio::time::timeout(limit, state.openrouter.execute(req)).await {
             Ok(Ok(r)) => r,
             Ok(Err(e)) => {
                 tracing::warn!(model = %model_id, error = %e, "image-compose: model error; next");
@@ -4850,7 +4841,7 @@ pub(crate) async fn run_image_prompt_compose(
             }
             Err(_) => {
                 tracing::warn!(model = %model_id, "image-compose: timeout; next");
-                failures.push(filter_timeout_failure(task, model_id));
+                failures.push(filter_timeout_failure(task, model_id, limit));
                 last_failure = Some(operation_failure_pointer(&failures));
                 last_generation_id = None;
                 continue;
@@ -7097,7 +7088,7 @@ pub(crate) fn run_stream_with(
         .await;
         // The scene director, started once the rule-decided outcomes are
         // known and run while the judge runs, the whole chain under one
-        // `FILTER_TIMEOUT` (spec 2026-12-03-scene-director-and-secretary-
+        // `pde_scene` deadline (spec 2026-12-03-scene-director-and-secretary-
         // design.md §4.2, §4.3). Joined in the reply arm; a turn that ends
         // before it drops the guard, which aborts the call.
         let mut director_call: AbortOnDrop<crate::pipeline::scene::Directed> =
@@ -7118,6 +7109,9 @@ pub(crate) fn run_stream_with(
                         latest: user_msg.content.clone(),
                         stored_place: scene_before.place.clone(),
                     };
+                    let limit = state
+                        .model_config
+                        .deadline(eros_engine_llm::model_config::SCENE_DIRECTOR_TASK);
                     AbortOnDrop(Some(tokio::spawn(async move {
                         crate::pipeline::scene::direct(
                             &state_c,
@@ -7125,7 +7119,7 @@ pub(crate) fn run_stream_with(
                             &persona_c,
                             session_id,
                             ask,
-                            FILTER_TIMEOUT,
+                            limit,
                         )
                         .await
                     })))
@@ -7808,7 +7802,7 @@ pub(crate) fn run_stream_with(
                     served_model = None;
                     truncated = false;
                     let stream = match tokio::time::timeout(
-                        STREAM_OPEN_TIMEOUT,
+                        state.model_config.open_timeout(),
                         state.openrouter.execute_stream_as(&qa_req, &model_id),
                     )
                     .await
@@ -7834,7 +7828,7 @@ pub(crate) fn run_stream_with(
                                     kind: eros_engine_llm::failure::GatewayKind::OpenTimeout,
                                     message: format!(
                                         "stream open timeout after {}s",
-                                        STREAM_OPEN_TIMEOUT.as_secs()
+                                        state.model_config.open_timeout().as_secs()
                                     ),
                                 },
                             ));
@@ -7844,7 +7838,8 @@ pub(crate) fn run_stream_with(
                         }
                     };
                     futures_util::pin_mut!(stream);
-                    let deadline = tokio::time::Instant::now() + STREAM_TOTAL_TIMEOUT;
+                    let total_cap = state.model_config.deadline(PRODUCT_QA_TASK);
+                    let deadline = tokio::time::Instant::now() + total_cap;
                     loop {
                         let item = match tokio::time::timeout_at(
                             deadline,
@@ -7862,7 +7857,7 @@ pub(crate) fn run_stream_with(
                                         kind: eros_engine_llm::failure::GatewayKind::TotalTimeout,
                                         message: format!(
                                             "stream total timeout after {}s",
-                                            STREAM_TOTAL_TIMEOUT.as_secs()
+                                            total_cap.as_secs()
                                         ),
                                     },
                                 ));
@@ -8823,7 +8818,7 @@ pub(crate) fn run_stream_with(
                 }
                 // ── The steward ahead of the reply (reply_text_image only) ────
                 // Asked here, after the input filter (so it reads the same text
-                // as the chat model), and awaited up to `STEWARD_WAIT` (spec
+                // as the chat model), and awaited up to `ModelConfig::steward_wait` (spec
                 // 2026-12-19-steward-answer-in-the-reply-underwear-under-a-
                 // world-and-after-on-together-actions-design.md §5.1). In
                 // time, its conclusion is on the facts the reply and the
@@ -8855,7 +8850,7 @@ pub(crate) fn run_stream_with(
                             .await
                         })));
                         if let Ok(joined) = tokio::time::timeout(
-                            crate::pipeline::wardrobe::STEWARD_WAIT,
+                            state.model_config.steward_wait(),
                             steward_call.join(),
                         )
                         .await
@@ -20783,14 +20778,11 @@ data: [DONE]\n\n";
         use wiremock::{Mock, ResponseTemplate};
 
         let mock = wiremock::MockServer::start().await;
-        // Headers never arrive inside FILTER_TIMEOUT, so the attempt dies before
+        // Headers never arrive inside the filter's deadline, so the attempt dies before
         // a single byte could be emitted.
         Mock::given(wm_path("/api/v1/chat/completions"))
             .and(body_string_contains("fast/m"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .set_delay(FILTER_TIMEOUT + std::time::Duration::from_secs(1)),
-            )
+            .respond_with(ResponseTemplate::new(200).set_delay(std::time::Duration::from_secs(16)))
             .mount(&mock)
             .await;
         mount_filter(
@@ -41655,13 +41647,13 @@ data: [DONE]\n\n"
         assert_eq!(inputs["wardrobe"]["reply"], true, "{inputs}");
     }
 
-    /// §5.1: a steward slower than `STEWARD_WAIT` leaves the reply as it is
+    /// §5.1: a steward slower than the steward wait leaves the reply as it is
     /// without its answer, here the carried outfit; the same call dresses the
     /// picture, and the row has no `reply`. A wall-clock test of about five
     /// seconds.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_slow_steward_leaves_the_reply_as_it_was(pool: PgPool) {
-        let slow = crate::pipeline::wardrobe::STEWARD_WAIT + std::time::Duration::from_secs(3);
+        let slow = std::time::Duration::from_secs(5);
         let (frames, mock, session) = steward_turn(
             &pool,
             STEWARD_ON,
@@ -41724,7 +41716,7 @@ data: [DONE]\n\n"
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_client_that_leaves_aborts_the_steward(pool: PgPool) {
         use futures_util::StreamExt;
-        let wait = crate::pipeline::wardrobe::STEWARD_WAIT;
+        let wait = std::time::Duration::from_secs(2);
         let second = std::time::Duration::from_secs(1);
         for (delay, replying_first) in [(wait + second, false), (wait + 3 * second, true)] {
             let composer = "[tasks.chat_image_prompt_compose]\nmodel = \"composer\"\n\

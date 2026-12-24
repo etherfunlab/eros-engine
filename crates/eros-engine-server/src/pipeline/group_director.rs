@@ -12,7 +12,6 @@ use eros_engine_llm::model_config::ResolvedGroupDirector;
 use uuid::Uuid;
 
 use crate::pipeline::reasoning_call::{reasoning_call, JudgeCall, JudgeRun, JudgeStep};
-use crate::pipeline::stream::{STREAM_OPEN_TIMEOUT, STREAM_TOTAL_TIMEOUT};
 use crate::state::AppState;
 
 pub(crate) const DIRECTOR_TASK: &str = "group_director";
@@ -154,8 +153,9 @@ pub(crate) fn run_director(
         response_format: p
             .structured_output
             .then(|| director_response_format(seat_count)),
-        open_cap: STREAM_OPEN_TIMEOUT,
-        attempt_budget: STREAM_OPEN_TIMEOUT + STREAM_TOTAL_TIMEOUT,
+        open_cap: state.model_config.open_timeout(),
+        attempt_budget: state.model_config.open_timeout()
+            + state.model_config.deadline(DIRECTOR_TASK),
     };
     reasoning_call(state, call, parse_verdict)
 }

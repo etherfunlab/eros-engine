@@ -26,8 +26,12 @@ const STORY_TASK: &str = "world_stories_director";
 pub(crate) const STORY_AUDIT_USER: &str = "11111111-1111-1111-1111-111111111113";
 const STORY_PICK_BATCH: i64 = 8;
 const STORY_CLAIM_STALE: std::time::Duration = std::time::Duration::from_secs(1800);
+// A full batch at the default deadline, two tries each, ends inside the
+// stale-claim window.
 const _: () = assert!(
-    STORY_PICK_BATCH as u64 * 2 * super::world::DIRECTOR_CALL_TIMEOUT.as_secs()
+    STORY_PICK_BATCH as u64
+        * 2
+        * eros_engine_llm::model_config::DEFAULT_WORLD_DIRECTOR_TIMEOUT_SECS
         < STORY_CLAIM_STALE.as_secs()
 );
 /// Defensive cap on events accepted per round.
@@ -567,7 +571,7 @@ async fn direct_story(
         state,
         STORY_TASK,
         req,
-        super::world::DIRECTOR_CALL_TIMEOUT,
+        state.model_config.deadline(STORY_TASK),
         parse_story_output,
     )
     .await?;
