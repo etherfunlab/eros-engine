@@ -113,15 +113,15 @@ data: {"type":"final","filtered":false,"prompt_injected":null,"tier":null,"retri
 
 帧字段说明：
 
-- **`meta`** —— `message_id`、`action_type`、`model`（回答的那一跳在配置里的 id，或它的显示名；可能省略），以及 `continues_from`（可选，本轮续接重试链时为上一条消息 id）。`action_type` 是以下之一：`reply` | `ghost` | `reply_image` | `reply_text_image` | `product_qa`（纯文本回复报告为 `reply`，不是 `reply_text`——线上协议里没有 `reply_text`）。`product_qa` 标记由 PDE 判断器路由的出戏产品问答（见 [model-config.zh.md](model-config.zh.md)）；它被排除在伴侣上下文/记忆之外，但实时流与重放上报告的方式相同。客户端必须容忍未知的 `action_type` 值（新值可能在不打大版本号的情况下新增）。
+- **`meta`** —— `message_id`、`action_type`、`model`（回答的那一跳在配置里的 id，或它的显示名；可能省略），以及 `continues_from`（可选，本轮续接重试链时为上一条消息 id）。`action_type` 是以下之一：`reply` | `ghost` | `reply_image` | `reply_text_image` | `product_qa`（纯文本回复报告为 `reply`，不是 `reply_text`——线上协议里没有 `reply_text`）。`product_qa` 标记出戏产品问答，只有 [`mode = "legacy"`](model-config.zh.md#mode--legacy) 的判官会这样路由；它被排除在伴侣上下文/记忆之外，但实时流与重放上报告的方式相同。客户端必须容忍未知的 `action_type` 值（新值可能在不打大版本号的情况下新增）。
 - **`done`** —— `truncated`、`usage`（经 `OPENROUTER_USAGE_HIDDEN_KEYS` 过滤后；总是存在——不适用时为 `null`）、`generation_id`（OpenRouter id；总是存在——不适用时为 `null`），以及 `ghost_fallback`（bool；为 `false` 时整个字段省略）。`ghost_fallback: true` 标记一条最终解析为空、以静默回退形式交付的回复——它**不是** `action_type=ghost` 轮次，也不会动 ghost 计数。原因记录在落库行的 `metadata.fallback_reason` 上。承诺出图的轮次（`action_type=reply_text_image`）例外：文本半边为空是一条纯图片回复而不是沉默，因此它上报 `ghost_fallback: false`、不带 `fallback_reason`，尾随的 `image_request` 照常发出。
-- **`final`** —— 本轮汇总：`filtered`（bool，回复是否被输出过滤）、`prompt_injected`（本轮注入的 trait tag 数组，无则为 `null`）、`tier`（回显请求的 `tier`，未传为 `null`）、`retries_chat`（命中的对话尝试下标，从 0 起）、`retries_filter`（实际服务的过滤模型尝试下标），以及自 v1.4.0 起的 `llm_attempts` / `gateway_errors`（**为空时整个字段省略**，见下）。这一帧不再带任何画像/lead 信号——`lead_score`、`should_show_cta`、`agent_training_level` 已随 companion_insights 拆除（spec 2026-08-11）移除；画像状态改从 `GET /comp/user/{user_id}/profile` 读取。
+- **`final`** —— 本轮汇总：`filtered`（bool，回复是否被输出过滤）、`prompt_injected`（本轮注入的 trait tag 数组，无则为 `null`）、`tier`（回显请求的 `tier`，未传为 `null`）、`retries_chat`（命中的对话尝试下标，从 0 起）、`retries_filter`（实际服务的过滤模型尝试下标），以及自 v1.4.0 起的 `llm_attempts` / `gateway_errors`（**为空时整个字段省略**，见下）。这一帧不带任何画像或 lead 信号。
 - **`speaker_session_id`**（`meta` 上，仅群聊轮次）—— 说这条消息的成员 session；1:1 轮次省略，所以 1:1 的帧不变。
 - **`cast`**、**`speaker_error`** —— 仅群聊轮次，见 [group-chat.zh.md](group-chat.zh.md#一轮)。1:1 流不会发这两种帧。
-- **`reasoning`** —— `content`：PDE 判断器推理文本的一段（`{"type":"reasoning","content":"…"}`）。零条或多条，最先发出，排在 `action_response`、`body_state` 和第一个 `meta` 之前。只要判断器的模型返回了推理就会出现；body 规则可以打开推理，`reasoning = { enabled = false }` 或 `{ exclude = true }` 可以关闭（见 [model-config.zh.md](model-config.zh.md)）。判断器没有返回推理时，1:1 的帧序列不变。内容仅供展示，不决定任何事；完整显示、折叠还是做成“思考中”提示，由客户端自行决定。判断器回退到别的模型时，那个模型的推理接着往后追加，不发重置帧。群聊轮次的导演在 `cast` 之前发同样的帧。判断器与导演的帧不带 `message_id`。
+- **`reasoning`** —— `content`：PDE 判断器推理文本的一段（`{"type":"reasoning","content":"…"}`）。零条或多条，最先发出，排在 `action_response`、`body_state` 和第一个 `meta` 之前。只在问了判官的回合、并且它的模型返回了推理时才出现。`mode = "decisions"`（默认）下，判官只被问两种事：规则和掷骰都没有定下的动作，以及可以带图的普通回合要不要附图；`"legacy"` 下每轮都问。body 规则可以打开推理，`reasoning = { enabled = false }` 或 `{ exclude = true }` 可以关闭（见 [model-config.zh.md](model-config.zh.md)）。判断器没有返回推理时，1:1 的帧序列不变。内容仅供展示，不决定任何事；完整显示、折叠还是做成“思考中”提示，由客户端自行决定。判断器回退到别的模型时，那个模型的推理接着往后追加，不发重置帧。群聊轮次的导演在 `cast` 之前发同样的帧。判断器与导演的帧不带 `message_id`。
 - **带 `message_id` 的 `reasoning`** —— 回复自己的推理：`{"type":"reasoning","message_id":"01K…","content":"…"}`，`message_id` 就是这条回复的，与它的 `meta`、`delta` 相同。聊天模型返回推理就会出现（由 body 规则控制，可按语气分开设，见 [model-config.zh.md](model-config.zh.md)）。一条回复的推理通常排在它第一个 `delta` 之前：在它的 `meta` 之后；如果这一轮的 output filter 要等生成结束才放出正文，则排在 `meta` 之前。供应商在正文之后才发的推理也照样转发。某次尝试失败、链路回退时，下一次尝试的帧带下一次尝试的 `message_id`；在 `meta` 之前就失败的尝试，会留下没有其他帧提到的 id 下的推理，所以客户端在收到 `final` 时丢掉还挂着的推理。仅供展示，不落库，重放时不重发。
 - **`action_response`** —— 只在带 `action` 的回合出现：`user_message_id` 和 `response`（`"accept"` | `"refuse"`）。在第一个 `meta` 之前发一次，幂等重放时会重发（`reasoning` 帧不落库，重放时不重发）。客户端必须容忍不认识的帧类型。之后若该回合以 `error` 结束，这一轮就没有生效，历史里也不带它的 `response`。
-- **`body_state`** —— 这一回合回复写成时角色的状态：`user_message_id`；`effects`，仍在起作用的被接受的 give，新的在前，每项 `{item, name?, quantity, level, phase, step, steps}`（`level` 1–4，`phase` 为 `rising` | `peak` | `fading`，`steps` 中的第 `step` 步），没有时为 `[]`；`needs`，她的需求和情绪，共十个键，各为 `low` | `mid` | `high`：四项需求 `social`、`emotional`、`outing`、`indulgence` 静息在 `mid`（有嗜好的角色 `indulgence` 静息在 `high`），六种情绪 `anxiety`、`dejection`、`irritability`、`fear`、`elation`、`play` 静息在 `low`；她的状态未知时为 `null`（只有配置了 LLM 判官才有这份状态，从她第一个经判官的回合起才有，见 [model-config.zh.md](model-config.zh.md) 和 [life-events-needs.zh.md](life-events-needs.zh.md)）。有余效或她的状态已知时发，只发一次，在 `action_response`（若有）之后、第一个 `meta` 之前，幂等重放时重发。配置了 LLM 判官时，每一个走到判官的文字回合都带它，没有余效、各档都在静息位置时也带；在判官之前就被 ghost 的回合不带。
+- **`body_state`** —— 这一回合回复写成时角色的状态：`user_message_id`；`effects`，仍在起作用的被接受的 give，新的在前，每项 `{item, name?, quantity, level, phase, step, steps}`（`level` 1–4，`phase` 为 `rising` | `peak` | `fading`，`steps` 中的第 `step` 步），没有时为 `[]`；`needs`，她的需求和情绪，共十个键，各为 `low` | `mid` | `high`：四项需求 `social`、`emotional`、`outing`、`indulgence` 静息在 `mid`（有嗜好的角色 `indulgence` 静息在 `high`），六种情绪 `anxiety`、`dejection`、`irritability`、`fear`、`elation`、`play` 静息在 `low`；她的状态未知时为 `null`（只有配了[判官 prompt](model-config.zh.md#她的需求和情绪) 的部署才保存这份状态，从她的第一个回合起就有，见 [life-events-needs.zh.md](life-events-needs.zh.md)）。有余效或她的状态已知时发，只发一次，在 `action_response`（若有）之后、第一个 `meta` 之前，幂等重放时重发。配了判官 prompt 的部署上，不论哪种 `mode`，每个越过离线 ghost 和 goodwill ghost 的 1:1 回合都带它，不管这一轮有没有问判官，没有余效、各档都在静息位置时也带。她离线时被 ghost 的回合和因 goodwill 被 ghost 的回合不带。
 
 **失败轮次在历史里的样子。** 以 `error` 结束的轮次没有生效：亲密度没有变化，动作轮次的用户行不带 `response`。通常还会留下一条 `system_error` 通知，它的 `user_message_id` 指向那条用户行。如果轮次失败之前已经有失败的回复尝试落库，就不留通知：回复链用尽时没有兜底话术可发（没有配置，或者整条链都是 BYOK，见 [byok.zh.md](byok.zh.md)），或者某一跳失败之后整轮超时。这时队列行按 `done` 结算，历史里保留每次失败尝试的 assistant 行，内容为空，或是它流出过的半截文本。async 端点的轮次走同一条管线，但最多可以尝试 `CHAT_QUEUE_MAX_ATTEMPTS` 次：还没有任何回复尝试落库就失败的会重试，只有最后一次尝试按上面的方式结算；已经有回复尝试落库之后才失败的不再重试。
 
@@ -276,18 +276,18 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 
 | 值 | 注入内容 |
 |-------|----------|
-| `full` | 完整用户画像（中性字段加上亲密字段）+ 关系记忆 |
-| `neutral_and_relationship` | 中性用户画像 + 关系记忆 **（默认）** |
-| `relationship_only` | 仅关系记忆；不含画像 |
-| `neutral_only` | 仅中性画像；不含关系记忆 |
-| `insights_only` | 仅完整用户画像；不含关系记忆 |
+| `full` | 全部类别的观念 + 共享记忆 + 关系记忆 |
+| `neutral_and_relationship` | 中性观念 + 共享记忆 + 关系记忆 **（默认）** |
+| `relationship_only` | 仅关系记忆；不含观念和共享记忆 |
+| `neutral_only` | 仅中性观念 |
+| `insights_only` | 仅观念，全部类别 |
 | `none` | 不注入任何记忆 |
 
-关系记忆指召回的关系层原话行，在 1:1 prompt 上还包括这段关系的弧线、最新的片段、最相近的纪事和纪念日行（[记忆层 → 关系记忆](memory-layers.zh.md#关系记忆)）。
+- **观念**是用户怎样看待人和事。中性的有 `values`、`life`、`friendship`、`world`、`taste`；`love` 和 `kink` 要 `full` 或 `insights_only`（见[洞察](insights.zh.md#聊天-prompt)）。
+- **共享记忆**是用户对任何一个角色说过的事，处境和健康除外：按相似度召回的记忆，以及他说过的[界限](memory-layers.zh.md#limits)。
+- **关系记忆**只属于这个角色：召回的用户原话，在 1:1 prompt 上还包括用户告诉过她的处境、这段关系的弧线、最新的片段、最相近的纪事和纪念日行（见[记忆层](memory-layers.zh.md#relationship_memories)）。
 
-中性画像是 职业、教育、学历、MBTI、意识形态、作息、社交模式、性格特质、未来计划。完整画像再加上 感情观、感情经历、兴趣、情感需求、家庭、经济状况、性癖、心理健康。见 [洞察](insights.zh.md#聊天-prompt)。
-
-`memory_scope` 是上限。在它之内，这段关系的亲密度会再收窄注入的内容：每个私密字段要在自己那条亲密度线上达到某一档，画像层和关系层召回多少条也随较高的那一档增加。刚开始的关系只拿到中性画像和一条关系记忆。弧线、片段和纪事不受门控，在任何档位都会渲染。见 [记忆层 → 亲密度门控](memory-layers.zh.md#亲密度门控)。
+`memory_scope` 是上限。在它之内，这段关系的亲密度会再收窄注入的内容：`love` 和 `kink` 两类观念要 chemistry 线达到某一档，共享记忆和用户原话召回多少条也随较高的那一档增加。刚开始的关系拿到的是不受亲密度门控的观念、用户的界限、用户告诉过这个角色的处境，以及一条用户原话；共享记忆一条也不召回。界限、处境行、弧线、片段和纪事不受门控，在任何档位都会渲染。见 [记忆层 → 亲密度门控](memory-layers.zh.md#亲密度门控)。
 
 > **重要（#40 缓解措施）：** 默认的 `neutral_and_relationship` 有意比
 > #40 之前的行为更窄（旧行为注入全部内容）。**省略 `memory_scope` 并不
@@ -439,7 +439,7 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 
 **请她换衣服。** `ask_wear` 请她换上一身衣服：一个 `style`，`custom` 加用户自己说的 `name`，或者不带款式，换什么由她挑。款式按动作自己的那张表来核对：只属于舞风的名字放在 `ask_wear` 上是未知款式，只属于衣服款式的名字放在舞蹈动作上也是未知款式，都返回 `422`；`folk`（在舞蹈上是 民族舞，在 `ask_wear` 上是 民族服装）和 `custom` 两边都有效。不是 `custom` 却带了 `name`，以及 `ask_wear` 和非空白的 `outfit` 一起发，也返回 `422`（两者只能有一个给她定穿着）。每个款式属于一个动作分组，分组像一起做的动作那样决定它的规则：`underwear`、`towel`、`leaves`、`leaf`（身上只用几片树叶遮着，别的什么都没有）和 `naked_apron` 属于天然组（`naturism` 键会掷，`underwear` 在 `underwear` 键为 `love` 或 `dislike` 时改掷 `underwear` 键；她的回复用 `emotional` 语气），`lingerie` 和 `sexy_pajamas` 属于激情组（性向不相容的一对在判官之前就被拒，判法和 `strip` 相同，除了 chemistry 到第 5 档没有办法越过；过了这道门槛，`lingerie` 在 `underwear` 键为 `love` 或 `dislike` 时按它掷；她的回复用 `emotional` 语气），`topless` 属于刺激组（`risky` 键会掷），其余款式、`custom` 和不带款式都属于一般组。被拒时降 chemistry，`topless` 降 bond。在 `unclothed` 里，带不带款式，每个 `ask_wear` 都在判官之前被拒，不降档（见[没有衣服的世界](life-events-needs.zh.md#没有衣服的世界)）。另有三个世界以同样的方式拒掉各自规矩不留的款式：`no_underwear` 拒 `underwear` 和 `lingerie`；`no_outerwear` 拒 `underwear`、`lingerie`、`sexy_pajamas`、`swimsuit`、`bathrobe`、`towel` 之外的每个款式；`leaf_clothes` 拒 `leaves` 和 `leaf` 之外的每个款式。后两个连 `custom` 也拒，不带款式的请求三个都不拒；她的世界里同时有其中几个时，只剩每条规矩都留下的款式（见[世界规则](life-events-needs.zh.md#世界规则)）。它不写事件，被接受也不是 `erotic` 时刻。有出图能力时，被接受的这一轮回她的图，图里照这次请求穿，盖过正在进行的事件。之后最多 45 分钟里，在更新的图存下另一身之前，她的回复都带着换上的这一身；这段时间里用户开始的一起游泳、晒日光浴、水肺潜水、冲浪、玩帆板、泡温泉或蒸桑拿，泳衣、浴巾会一直穿着，浴袍和日式浴衣则在泡温泉和蒸桑拿时穿着（见下文她在水里穿什么）。带 `fkk: true` 时，被接受的这一轮她把这一身穿成解开一半（见下文 fkk）。历史接口按发来的样子返回 `style` 和 `name`。各款式的措辞和分组见 [life-events-needs.zh.md](life-events-needs.zh.md#请她换衣服)；图里她穿什么由谁写，见 [model-config.zh.md](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)。
 
-**请她戴上配饰。** `ask_wear_accessory` 请她在身上这身衣服之外戴上一样配饰：`mask`（口罩）、`necklace`（项链）、`earrings`（耳环）、`lipstick`（口红）、`shoes`（鞋子）、`socks`（袜子）、`stockings`（丝袜）、`hat`（帽子）或 `tattoo_sticker`（纹身贴纸）。衣服不变。它属于一般组：没有哪个世界拒绝它，`unclothed` 和带服装规则的世界也一样；被拒时 chemistry 降一档。只有一个角色卡键掷它：`art_metadata.jewelry` 为 `love` 或 `dislike` 时，掷 `necklace` 和 `earrings`（见下文她爱什么、不爱什么）。判官读到的请求用这样配饰自己的动词：想让你戴上项链、想让你涂上口红、想让你穿上鞋子（袜子、丝袜）、想让你戴上帽子、想让你贴上纹身贴纸；接受即那个动词（戴上、涂上、穿上、贴上），拒绝是 不戴、不涂、不穿 或 不贴。它不放置事件，也不要求她有这样东西。有出图能力时被接受，这一轮回复她的图。被接受时，不论出不出图，她这一轮的穿着是一个底子加上配饰：女仆装，戴着项链（涂着口红、穿着鞋子、穿着袜子、穿着丝袜、戴着帽子、贴着纹身贴纸）。底子按顺序取第一个有值的：引擎为这一轮定的穿着（水里、裸体事件、激情组动作、没有衣服的世界）、45 分钟内存下的那身穿着、判官写的穿着、服装管家的回答；底子是存下的那身时不问服装管家。底子里已经有这句话的，保持原样；没有底子时不写穿着。这张图照常存下这一行，所以之后的回复和图带着那身穿着多久，就带着这样配饰多久；再要一样配饰就接在后面，之后的 `ask_wear` 会换掉整行。底子是引擎为事件定的穿着时，配饰只在这一轮。`ask_wear_accessory` 和非空白的 `outfit` 一起发，返回 `422`（`action ask_wear_accessory takes no outfit`）。历史接口按发来的样子返回 `accessory`。
+**请她戴上配饰。** `ask_wear_accessory` 请她在身上这身衣服之外戴上一样配饰：`mask`（口罩）、`necklace`（项链）、`earrings`（耳环）、`lipstick`（口红）、`shoes`（鞋子）、`socks`（袜子）、`stockings`（丝袜）、`hat`（帽子）或 `tattoo_sticker`（纹身贴纸）。衣服不变。它属于一般组：没有哪个世界拒绝它，`unclothed` 和带服装规则的世界也一样；被拒时 chemistry 降一档。只有一个角色卡键掷它：`art_metadata.jewelry` 为 `love` 或 `dislike` 时，掷 `necklace` 和 `earrings`（见下文她爱什么、不爱什么）。判官读到的请求用这样配饰自己的动词：想让你戴上项链、想让你涂上口红、想让你穿上鞋子（袜子、丝袜）、想让你戴上帽子、想让你贴上纹身贴纸；接受即那个动词（戴上、涂上、穿上、贴上），拒绝是 不戴、不涂、不穿 或 不贴。它不放置事件，也不要求她有这样东西。有出图能力时被接受，这一轮回复她的图。被接受时，不论出不出图，她这一轮的穿着是一个底子加上配饰：女仆装，戴着项链（涂着口红、穿着鞋子、穿着袜子、穿着丝袜、戴着帽子、贴着纹身贴纸）。底子按顺序取第一个有值的：引擎为这一轮定的穿着（水里、裸体事件、激情组动作、没有衣服的世界）、45 分钟内存下的那身穿着、`legacy` 判官写的穿着、服装管家的回答；底子是存下的那身时不问服装管家。底子里已经有这句话的，保持原样；没有底子时不写穿着。这张图照常存下这一行，所以之后的回复和图带着那身穿着多久，就带着这样配饰多久；再要一样配饰就接在后面，之后的 `ask_wear` 会换掉整行。底子是引擎为事件定的穿着时，配饰只在这一轮。`ask_wear_accessory` 和非空白的 `outfit` 一起发，返回 `422`（`action ask_wear_accessory takes no outfit`）。历史接口按发来的样子返回 `accessory`。
 
 **舞风。** `ask_dancing`、`dance_together`、`dance_naked_together` 可以用 `style` 说明跳哪种舞（`custom` 时再带 `name`）。舞风只进文案：它会告诉判官和她（想和你一起跳探戈、想看你跳「竹竿舞」），写在舞蹈事件持续期间的那一行和图的状态里，不改任何规则。历史接口按发来的样子返回 `style` 和 `name`。各舞风的措辞见 [life-events-needs.zh.md](life-events-needs.zh.md#舞风)。
 
@@ -533,7 +533,7 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 | 其他的一对发来的 `ask_wear`，或 `topless`、`leaf` | 忽略：请求照不带它的来 |
 | `sex_together` | 见下面它自己的表 |
 
-解开一半时，她的 `[此刻穿着]`（图里和回复的穿着一行都是）读作 `{base}，解开了一半`。base 是不带 `fkk` 时她会穿的：水给她的泳装或浴巾、她带进水里的那一身，干地上的种类则是判官、请求的 `outfit`、服装管家或她带着的穿着给出的衣服；这些都没有时读作 衣服；base 已经是 什么都没穿（游泳阶梯的最高一档）时保持原样。两人都不穿则在所有来源之上读作 什么都没穿，蒸桑拿的那一句也不例外。这一对相不相容，用的是 `strip` 用的那个判断，取自请求自己的 scope：解开一半只给性向相容的一对或 chemistry 到第 5 档的一对，两人都不穿则任何一对都行。这一行是图里唯一说到解开一半的地方，说的只是她：payload 里没有任何一处写对方穿什么，对方由合成器按这项活动来穿。这行字到的是文字模型，要靠它写成图像模型看得懂的具体衣物状态：内置的 composer prompt 已经带了这句话，用自己 composer prompt 的部署需要加上同样一句（见 [model-config.zh.md](model-config.zh.md#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)）。
+解开一半时，她的 `[此刻穿着]`（图里和回复的穿着一行都是）读作 `{base}，解开了一半`。base 是不带 `fkk` 时她会穿的：水给她的泳装或浴巾、她带进水里的那一身，干地上的种类则是请求的 `outfit`、服装管家、她带着的穿着或 `legacy` 判官给出的衣服；这些都没有时读作 衣服；base 已经是 什么都没穿（游泳阶梯的最高一档）时保持原样。两人都不穿则在所有来源之上读作 什么都没穿，蒸桑拿的那一句也不例外。这一对相不相容，用的是 `strip` 用的那个判断，取自请求自己的 scope：解开一半只给性向相容的一对或 chemistry 到第 5 档的一对，两人都不穿则任何一对都行。这一行是图里唯一说到解开一半的地方，说的只是她：payload 里没有任何一处写对方穿什么，对方由合成器按这项活动来穿。这行字到的是文字模型，要靠它写成图像模型看得懂的具体衣物状态：内置的 composer prompt 已经带了这句话，用自己 composer prompt 的部署需要加上同样一句（见 [model-config.zh.md](model-config.zh.md#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)）。
 
 带 fkk 的动作和事件，在模型读到的文字里带一个后缀。两人都不穿的，谁读都是 `（天体，两人都不穿衣服）`：判官的 `[用户动作]` 和 `[近期事件]`、她回复里对这个动作的转述、历史行和事件的标签（她的状态块和图的 `[此刻状态]`）。解开一半的，按谁来读而不同：判官的 `[用户动作]` 和 `[近期事件]` 读到 `（天体，衣服还穿着，只解开一半）`；她的回复在历史行的动作标记、对这个动作的转述和状态块里的事件标签上读到 `（天体）`，其余由她的穿着一行来说；图的 `[此刻状态]` 和 `[对方最新消息]`（服装管家读到的也一样），以及每一份对话记录（判官的那份、图的 `[最近场景]` 和约会的那份），读到的是不带后缀的普通动作。做梦扫描和故事导演读到的是不带它的活动：记忆留下的是活动，不是脱不脱。事件行指向发出请求的那条用户消息，`fkk` 从那里读回，所以事件持续期间之后的每一轮和每张图，都按同样的方式写、同样的方式穿。群聊里发言者的回复和图，以及她自己发起的主动消息，也是如此，各按这一对自己的相容性：群聊里是该发言者的 `member_scopes` 条目，主动消息里是请求的 `affinity_scope`。对有天然组对应动作的种类，图的审计 `inputs.clothing` 和她存下的穿着留的是 base，从不是解开一半的那一行，那一行是读的时候才加上去的。带 `remain_clothing: true` 的 `sex_together`，不论带不带 `fkk`，那一行本身就是引擎给她写的穿着，所以 `inputs.clothing` 记的就是图里的那一行，`clothing_source` 为 `engine`，她存下的穿着里没有它。事件进行中的一轮里被接受的 `ask_wear`，这一轮按所求的穿：两种穿法都不适用，`[此刻状态]` 这一轮也去掉后缀。
 
@@ -556,15 +556,15 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 
 **亲密的事件可以提前结束。** 除 `showering_together` 和 `bathing_together` 外的每个天然组种类（`streaking_together`、`skinny_dipping_together`、`free_diving_together`、`naked_surfing_together`、`naked_horse_riding_together`、`naked_yoga_together`、`naked_hiking_together`、`naked_skiing_together`、`naked_hot_spring_together`、`naked_dancing_together`、`naked_massaging_together`、`naked_catching_fish_together`、`body_washing_together`、`hot_tub_together`）和 `having_sex_together`，不论是谁提的，在用户于事件开始之后做的某件事让 chemistry 档位下降时结束：被拒的动作、让 chemistry 跨过档位边界的打分回合、用户拒绝了她的请求，或被接受的分手（见下）。它的 `ends_at` 变成那一刻。不会讲出来，也不写消息；背景和她的周期继续。只由时间衰减造成的下降、让这个事件开出来的那一回合、写入来得晚的更早的回合、bond 的下降、chemistry 在第 1 档与第 −1 档之间的挪动、约会里的回合和约会的结算都不会结束它。按这些事件的 `ends_at` 排过任何东西的客户端，每个回合之后重读事件（[`GET …/effects`](#get-v2compsessionsession_ideffects)）。
 
-**她在水里穿什么。** 一张图的状态里有天然组种类、`having_sex_together`、`swimming_together`、`sunbathing_together`、`scuba_diving_together`、`surfing_together`、`windsurfing_together`、`hot_spring_together` 或 `sauna_together` 时，engine 自己写 composer 的 `[此刻穿着]`，盖过判官的 `clothing` 和指定的 `outfit`：天然组种类和性写 什么都没穿（性的 1:1 聊天图改写动作里她的穿着）；游泳、晒日光浴和泡温泉时写一件泳装，看角色的 `art_metadata.gender`、这一对是否性向相容、她是否处女和 chemistry 档位，chemistry 到 0.95 起什么都没穿；蒸桑拿时按这一对是否性向相容和 chemistry 档位走一道阶梯，从浴袍（身上只穿着一件浴袍）到浴巾、松松地裹着的浴巾，性向相容的一对到第 5 档什么都没穿；角色性别既不是 `female` 也不是 `male` 时泡温泉裹一条浴巾，性向相容的一对写 身上只松松地裹着一条浴巾，否则写 身上只裹着一条浴巾。性向不相容的一对到 chemistry 第 5 档时，照第 3 档的相容一对来穿（见 [chemistry 到第 5 档的一对](life-events-needs.zh.md#chemistry-到第-5-档的一对)）。表见 [life-events-needs.zh.md](life-events-needs.zh.md#她在水里穿什么)。这一对按请求自己的 scope 读：这一轮的 `affinity_scope`、群聊发言人的 `member_scopes`、事件请求的 `affinity_scope`。被接受的这一轮自己的图算，约会里画的图也算（那里这个种类只是这一回合她的状态）。1:1 聊天回合里她回复的穿着一行写的也是这一身；她的衣柜不动，别的种类也不适用，被用户的 `fkk` 脱了的事件，以及她自己的 `doing_makeup` 或 `changing_clothes` 除外：这两种不论哪一对都把她的穿着解开一半，只是 `art_metadata.decorum` 为 `love` 的角色化妆时照常穿着（见上、[化妆与换衣服](life-events-needs.zh.md#化妆与换衣服)，以及[合成器](model-config.zh.md#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)）。`art_metadata.fear_cold` 为 `true` 的角色，在陆地上的一起做的事里被 engine 写成光着身子时（晒日光浴除外）留着一件外套：这一行读作 身上只披着一件外套，里面什么都没穿，仍然算光着，出现在她的回复、图的 `[此刻穿着]` 和图的审计 `inputs.clothing` 里，直到这件事进行期间被接受的 `ask_strip` 或 `strip` 让她在余下的时间里脱掉它（见[那件外套](life-events-needs.zh.md#那件外套)）。她先换了衣服时，一起游泳、晒日光浴、水肺潜水、冲浪、玩帆板、泡温泉或蒸桑拿改穿她换上的那一身：泳衣或浴巾七种都穿着，浴袍和日式浴衣在泡温泉和蒸桑拿时穿着。engine 从写入这个事件的那条用户消息之前 45 分钟内她最新的那张图里读它，所以整个事件都穿着它；事件进行中被接受的 `ask_wear` 只给它自己那张图定穿着（见[她先换了衣服](life-events-needs.zh.md#她先换了衣服)）。在 `unclothed` 里这些行都不写：她在每张图、每条回复里都是 什么都没穿，不披外套（见[没有衣服的世界](life-events-needs.zh.md#没有衣服的世界)）。
+**她在水里穿什么。** 一张图的状态里有天然组种类、`having_sex_together`、`swimming_together`、`sunbathing_together`、`scuba_diving_together`、`surfing_together`、`windsurfing_together`、`hot_spring_together` 或 `sauna_together` 时，engine 自己写 composer 的 `[此刻穿着]`，盖过 `legacy` 判官的 `clothing` 和指定的 `outfit`：天然组种类和性写 什么都没穿（性的 1:1 聊天图改写动作里她的穿着）；游泳、晒日光浴和泡温泉时写一件泳装，看角色的 `art_metadata.gender`、这一对是否性向相容、她是否处女和 chemistry 档位，chemistry 到 0.95 起什么都没穿；蒸桑拿时按这一对是否性向相容和 chemistry 档位走一道阶梯，从浴袍（身上只穿着一件浴袍）到浴巾、松松地裹着的浴巾，性向相容的一对到第 5 档什么都没穿；角色性别既不是 `female` 也不是 `male` 时泡温泉裹一条浴巾，性向相容的一对写 身上只松松地裹着一条浴巾，否则写 身上只裹着一条浴巾。性向不相容的一对到 chemistry 第 5 档时，照第 3 档的相容一对来穿（见 [chemistry 到第 5 档的一对](life-events-needs.zh.md#chemistry-到第-5-档的一对)）。表见 [life-events-needs.zh.md](life-events-needs.zh.md#她在水里穿什么)。这一对按请求自己的 scope 读：这一轮的 `affinity_scope`、群聊发言人的 `member_scopes`、事件请求的 `affinity_scope`。被接受的这一轮自己的图算，约会里画的图也算（那里这个种类只是这一回合她的状态）。1:1 聊天回合里她回复的穿着一行写的也是这一身；她的衣柜不动，别的种类也不适用，被用户的 `fkk` 脱了的事件，以及她自己的 `doing_makeup` 或 `changing_clothes` 除外：这两种不论哪一对都把她的穿着解开一半，只是 `art_metadata.decorum` 为 `love` 的角色化妆时照常穿着（见上、[化妆与换衣服](life-events-needs.zh.md#化妆与换衣服)，以及[合成器](model-config.zh.md#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)）。`art_metadata.fear_cold` 为 `true` 的角色，在陆地上的一起做的事里被 engine 写成光着身子时（晒日光浴除外）留着一件外套：这一行读作 身上只披着一件外套，里面什么都没穿，仍然算光着，出现在她的回复、图的 `[此刻穿着]` 和图的审计 `inputs.clothing` 里，直到这件事进行期间被接受的 `ask_strip` 或 `strip` 让她在余下的时间里脱掉它（见[那件外套](life-events-needs.zh.md#那件外套)）。她先换了衣服时，一起游泳、晒日光浴、水肺潜水、冲浪、玩帆板、泡温泉或蒸桑拿改穿她换上的那一身：泳衣或浴巾七种都穿着，浴袍和日式浴衣在泡温泉和蒸桑拿时穿着。engine 从写入这个事件的那条用户消息之前 45 分钟内她最新的那张图里读它，所以整个事件都穿着它；事件进行中被接受的 `ask_wear` 只给它自己那张图定穿着（见[她先换了衣服](life-events-needs.zh.md#她先换了衣服)）。在 `unclothed` 里这些行都不写：她在每张图、每条回复里都是 什么都没穿，不披外套（见[没有衣服的世界](life-events-needs.zh.md#没有衣服的世界)）。
 
 **上床与求婚。** `sex_together`、`fall_asleep_together` 和 `propose` 是请她上床、一起躺下睡觉、向她求婚：她自己提出的 `sleep_together`、`fall_asleep_together` 和 `propose`（见[生活选择](#post-v2compsessionsession_idlife-choiceschoice_id)）由用户反过来提。她在一个 session 或它的约会里答应过用户的 `sex_together` 之后，在这个 session 里不会再自己提出 `sleep_together`，答应过用户的 `fall_asleep_together` 之后不会再自己提出 `fall_asleep_together`；被拒的不算，她已经提出、还在等回答的请求保持原样。这一对在水里或在床上时（`swimming_together`、`scuba_diving_together`、`surfing_together`、`windsurfing_together`、`hot_spring_together`、`sauna_together`、`showering_together`、`bathing_together`、`body_washing_together`、`hot_tub_together`、`skinny_dipping_together`、`free_diving_together`、`naked_surfing_together`、`naked_hot_spring_together` 或 `having_sex_together` 正在进行），她不提 `sleep_together`：什么都不记为已定，冷却也不开始，事件结束后的下一个被判官评过的回合可以提。她自己的 `bathe_together` 只在一起上床之后提出：被接受的 `sex_together`，或用户答应她的 `sleep_together`，写下的 `having_sex_together`（见[生活选择](#post-v2compsessionsession_idlife-choiceschoice_id)）。约会之外被接受的 `sex_together` 写入 `having_sex_together`，在抽取看来结束她的处女身份（见[事件](#post-v2compsessionsession_idevents)）。这几种用户都可以再提，每次都由判官决定。
 
-**关系状态。** `propose` 和 `break_up` 挪动这一对的[关系状态](affinity-model.zh.md#关系状态)。两者都不是一起做的动作：不写事件，本身也不是出图回合（判官选了出图时照常出图），被拒时哪条线都不降。在判官之前，状态不是 `dating`、`fwb` 或 `situationship` 时 `propose` 被拒，状态不可分手（可分手的是 `dating`、`partner`、`fwb`、`situationship`、`engaged`）时 `break_up` 被拒：不管判官怎么答、有没有 LLM 判官，回应都是 `refuse`，什么都不变。其余由判官决定。`propose` 被接受，这一对变为 `engaged`。`break_up` 的回应表示她同不同意分手，即 同意分手 或 不同意分手：接受时这一对变为 `ex`，冷战结束，chemistry 线落进第 −1 档（chemistry 分数在 `0` 及以上时，它的两个轴都设为 `−0.075`；已经在 `0` 以下的保持原样，bond 不动；见[分手的代价](affinity-model.zh.md#分手的代价)）；拒绝时状态不变，没有冷战就开始冷战。状态在保存回答时挪动，落在这个 session 上，约会里落在发出邀约的那个 session 上，之后各个快照路由都会报告它。BYOC 实例上什么状态都不挪动：`propose` 在任何状态下都交给判官、什么都不挪动，`break_up` 一律被拒。
+**关系状态。** `propose` 和 `break_up` 挪动这一对的[关系状态](affinity-model.zh.md#关系状态)。两者都不是一起做的动作：不写事件，本身也不是出图回合（`legacy` 判官选了出图时照常出图），被拒时哪条线都不降。在判官之前，状态不是 `dating`、`fwb` 或 `situationship` 时 `propose` 被拒，状态不可分手（可分手的是 `dating`、`partner`、`fwb`、`situationship`、`engaged`）时 `break_up` 被拒：不管判官怎么答、有没有 LLM 判官，回应都是 `refuse`，什么都不变。其余由判官决定。`propose` 被接受，这一对变为 `engaged`。`break_up` 的回应表示她同不同意分手，即 同意分手 或 不同意分手：接受时这一对变为 `ex`，冷战结束，chemistry 线落进第 −1 档（chemistry 分数在 `0` 及以上时，它的两个轴都设为 `−0.075`；已经在 `0` 以下的保持原样，bond 不动；见[分手的代价](affinity-model.zh.md#分手的代价)）；拒绝时状态不变，没有冷战就开始冷战。状态在保存回答时挪动，落在这个 session 上，约会里落在发出邀约的那个 session 上，之后各个快照路由都会报告它。BYOC 实例上什么状态都不挪动：`propose` 在任何状态下都交给判官、什么都不挪动，`break_up` 一律被拒。
 
-**让你拍照。** 请求带 `image`、部署配置了 `[tasks.chat_image_prompt_compose]` 时，被接受的 `photo` 以 `reply_text_image` 回复：先是她的话，再是一条以她的脸部参考为基础、按当前场景组出来的 `image_request`。有没有 LLM 判官都一样。被接受的 `strip` 或 `ask_strip` 也这样回复，被接受的 `ask_dancing`（用户想看她跳支舞，图是她在跳舞）、被接受的 `ask_wear`（图是她换上那一身的样子）和任何被接受的一起做的动作也一样。被拒的 `photo`、`strip`、`ask_strip`、`ask_dancing`、`ask_wear` 或一起做的动作，或没有这项出图能力的，只回文字，即使判官提议了出图。`image.force = true` 仍让这一轮是 `reply_image`，被拒时图按拒绝的结果来画。
+**让你拍照。** 请求带 `image`、部署配置了 `[tasks.chat_image_prompt_compose]` 时，被接受的 `photo` 以 `reply_text_image` 回复：先是她的话，再是一条以她的脸部参考为基础、按当前场景组出来的 `image_request`。有没有 LLM 判官都一样。被接受的 `strip` 或 `ask_strip` 也这样回复，被接受的 `ask_dancing`（用户想看她跳支舞，图是她在跳舞）、被接受的 `ask_wear`（图是她换上那一身的样子）和任何被接受的一起做的动作也一样。被拒的 `photo`、`strip`、`ask_strip`、`ask_dancing`、`ask_wear` 或一起做的动作，或没有这项出图能力的，只回文字，即使 `legacy` 判官提议了出图。`image.force = true` 仍让这一轮是 `reply_image`，被拒时图按拒绝的结果来画。
 
-**情绪化回复。** 部署打开 [`tones.emotional`](model-config.zh.md#tones--聊天语气仅限-chat-任务)（大于 0）时，带 `french_kiss`、`tease`、`hug_from_behind`、`touch`、`strip`、`ask_strip`、天然组或激情组的一起做的动作（`shower_together`、`bath_together`、`body_wash_together`、`hot_tub_together`、`streak_together`、`skinny_dip_together`、`free_dive_together`、`surf_naked_together`、`ride_horse_naked_together`、`yoga_naked_together`、`hike_naked_together`、`ski_naked_together`、`hot_spring_naked_together`、`dance_naked_together`、`massage_naked_together`、`catch_fish_naked_together`、`sex_together`）、`quarrel_together`、`underwear`、`towel`、`leaves`、`leaf`、`naked_apron`、`lingerie` 或 `sexy_pajamas` 的 `ask_wear`、`propose`、`break_up`、`threaten` 或 `tip` 的回合用 `emotional` 语气回复，接受、拒绝都一样：回复只凭人设、这个动作和她的决定来写，不看聊天历史、用户画像和亲密度结论。接受还是拒绝仍照上面的方式决定。回复的行带 `metadata.tone = "emotional"`。不带动作的回合可能抽一次语气（见[语气](model-config.zh.md#tones--聊天语气仅限-chat-任务)）；只有抽过签时，它的 assistant 行才带 `metadata.tone`（`"mean"`、`"drowsy"`、`"erotic"`、`"emotional"`、`"focused"` 或 `"default"`）。
+**情绪化回复。** 部署打开 [`tones.emotional`](model-config.zh.md#tones--聊天语气仅限-chat-任务)（大于 0）时，带 `french_kiss`、`tease`、`hug_from_behind`、`touch`、`strip`、`ask_strip`、天然组或激情组的一起做的动作（`shower_together`、`bath_together`、`body_wash_together`、`hot_tub_together`、`streak_together`、`skinny_dip_together`、`free_dive_together`、`surf_naked_together`、`ride_horse_naked_together`、`yoga_naked_together`、`hike_naked_together`、`ski_naked_together`、`hot_spring_naked_together`、`dance_naked_together`、`massage_naked_together`、`catch_fish_naked_together`、`sex_together`）、`quarrel_together`、`underwear`、`towel`、`leaves`、`leaf`、`naked_apron`、`lingerie` 或 `sexy_pajamas` 的 `ask_wear`、`propose`、`break_up`、`threaten` 或 `tip` 的回合用 `emotional` 语气回复，接受、拒绝都一样：回复只凭人设、这个动作和她的决定来写，不看聊天历史、`[user_profile]` 和亲密度结论。接受还是拒绝仍照上面的方式决定。回复的行带 `metadata.tone = "emotional"`。不带动作的回合可能抽一次语气（见[语气](model-config.zh.md#tones--聊天语气仅限-chat-任务)）；只有抽过签时，它的 assistant 行才带 `metadata.tone`（`"mean"`、`"drowsy"`、`"erotic"`、`"emotional"`、`"focused"` 或 `"default"`）。
 
 **erotic 回复。** 部署打开 [`tones.erotic`](model-config.zh.md#tones--聊天语气仅限-chat-任务)（大于 0）时，她接受 `sex_together` 的那条回复可能改用 `erotic` 语气：在 `emotional` 回复之上，再告诉她用户是她的什么人。她接受激情动作（`french_kiss`、`tease`、`lick`、`touch`、`ask_massage`）的那条回复、用户接受她提的 `sleep_together`、`bathe_together`、`body_wash_together` 或 `hot_tub_together` 时她的那条回复、`sudden_desire` 开始时发的那条消息、以及 `sex_addict` 为 `true` 的角色的日常回合也可能如此。这一对要在那条消息的 `affinity_scope` 上是性向相容的，所以回答她的邀请时，请求应带上和聊天回合相同的 scope。这类消息的行带 `metadata.tone = "erotic"`。
 
@@ -618,9 +618,10 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 
 **可选：outfit。** `outfit` 指定角色这一轮穿什么，通常取自她的衣柜（见下方 items
 路由），engine 不检查它在不在衣柜里。trim 后 1–64 字，不能含换行或控制字符（否则
-`422`）；空白视为没带。带了 outfit，本轮回复和本轮的图都穿这件，不管判官怎么定；
-不带时由判官给她搭配，优先从衣柜里挑。开启[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)时，图里由服装管家代替判官给她定穿着，
-她的回复穿的是她存下的穿着，前提是它在最近 45 分钟内存下、由服装管家定。不论开不开服装管家，
+`422`）；空白视为没带。带了 outfit，本轮回复和本轮的图都穿这件。不带时，
+开启了[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)就由它给图里的她定穿着，
+她的回复穿的是她存下的穿着，前提是它在最近 45 分钟内存下、由服装管家定。没开服装管家时，能给她搭配的只有 `legacy` 判官，优先从衣柜里挑；
+`mode = "decisions"` 下，除了上文引擎自己写的那几种情况，没有谁给她定穿着，图就在没有穿着的情况下合成。不论开不开服装管家，
 自己没有穿着的回复，在她存下的穿着是为被接受的 `ask_wear` 换上的那一身时，也会穿上它（见上文）。
 `ask_wear` 或 `ask_wear_accessory` 和非空白的 `outfit` 一起发，返回 `422`。`art_metadata.setting` 为 `"unclothed"`（或含它的数组）的角色，
 不管 `outfit` 写什么都是 什么都没穿（见[没有衣服的世界](life-events-needs.zh.md#没有衣服的世界)）。
@@ -650,7 +651,9 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
   http://localhost:8080/comp/chat/<session_id>/message/stream
 ```
 
-**可选：伴侣图片回复。** 请求体可附加 `image` 对象（`ImageReplyParams`），请求或强制本轮生成一张伴侣发送的图片。`image` 块同时是本轮的 opt-in 开关：**省略它即可关闭本轮的图片生成**（此时 PDE 只能 `reply_text` / `ghost`），或发送 `image: {}` 用引擎内置默认值启用。这样调用方可以用自己的 per-turn 策略独立于 PDE 的内容决策来控制是否出图。
+**可选：伴侣图片回复。** 请求体可附加 `image` 对象（`ImageReplyParams`），请求或强制本轮生成一张伴侣发送的图片。`image` 块同时是本轮的 opt-in 开关：**省略它即可关闭本轮的图片生成**（这一轮要么只回文字，要么不回），或发送 `image: {}` 用引擎内置默认值启用。这样调用方可以用自己的 per-turn 策略独立于判官的决定来控制是否出图。
+
+部署配了 `[tasks.chat_image_prompt_compose]` 时，带 `image` 的普通回合都要问判官，所以配了判官 prompt 的话，回复要等这次调用。每轮都带 `image` 的客户端，每个普通回合都要等。
 
 ```bash
 curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/json" \
@@ -675,12 +678,12 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 
 | 字段 | 类型 | 默认值 | 备注 |
 |---|---|---|---|
-| `force` | `bool` | `false` | 强制本轮发图，覆盖 PDE 决策——该轮固定为 `reply_image`（仅图片，无文字回复），角色离线期间也一样。要求部署配置了 `[tasks.chat_image_prompt_compose]`（否则 `422`），且 `content` 遵循普通的非空规则。`false` 时由 PDE 决定。1.0.1 之前旧契约遗留的 `mode` 键可以正常反序列化，但会被静默忽略。 |
+| `force` | `bool` | `false` | 强制本轮发图，跳过决策——该轮固定为 `reply_image`（仅图片，无文字回复），角色离线期间也一样。要求部署配置了 `[tasks.chat_image_prompt_compose]`（否则 `422`），且 `content` 遵循普通的非空规则。`false` 时由判官决定普通回合要不要附图；没有判官就不附。1.0.1 之前旧契约遗留的 `mode` 键可以正常反序列化，但会被静默忽略。 |
 | `style` | `"realistic"` \| `"semi_realistic"` \| `"anime"` | `"realistic"` | 引擎内置三种风格预设之一；`"realistic"` 是引擎内置默认值。 |
-| `aspect_ratio` | `String` | 无 | 允许值：`1:1`、`3:4`、`4:3`、`9:16`、`16:9`；省略时不存在（PDE 计划 → 请求 → 不存在）。非法时返回 `422`。 |
+| `aspect_ratio` | `String` | 无 | 允许值：`1:1`、`3:4`、`4:3`、`9:16`、`16:9`；省略时不存在（判官的回答 → 请求 → 不存在）。非法时返回 `422`。 |
 | `prompt_variant` | `String` | 无 | 选择 `[tasks.chat_image_prompt_compose].filter_prompt` 的一个变体：按下标（`"0"`、`"1"`）或按 key（`"a"`、`"b"`），取决于该任务的配置形态（见 [model-config.zh.md](model-config.zh.md)）。`"raw"` 不带任何特殊含义：只有当该部署把某个变体配置在这个字面量 key 下时才会命中，和其他任意变体名一样。下标/key 没命中——包括未配置的 `"raw"`——都会回退到引擎内置的合成器提示词，绝不报 `422` 或其他错误。该任务未配置，或配置为单一纯字符串提示词时，此字段被忽略。 |
 
-**参考图选择（`image_ref`）。** PDE verdict 带有 `image_ref`（`"face"` \| `"previous"`，默认 `"face"`），并附带在下方的 `image_request` 帧中——聊天流本身不会把它解析成实际 URL。`previous` 且无可用图时回退到 `face` 的规则，以及 `face_ref_url` / `prev_image_url` 参考图 URL，都属于消费方自己调用的图像供应商（引擎没有绘图端点）。持久化的 `metadata.image` 标记记录合成器决定的图片主题、画幅，以及它的 `caption`（合成器随 prompt 一起返回的一句话描述；没有则为 `None`——聊天历史和 judge transcript 只读回 caption，从不读回那段长 prompt；合成器自己的 `[最近场景]` 把之前的图写成 `（发送了一张图片）`，不带 caption），加上——仅当合成器 LLM 调用成功时——审计三元组 `compose_variant`（命中的 `filter_prompt` key/下标，纯字符串或内置提示词时缺省）、`compose_model` 和 `compose_generation_id`。三元组缺失意味着本轮没有成功合成（fail-open 降级，或合成器未配置）。只要审计写入本身成功，就会带一个 `compose_event_id` 指针——不管合成本身有没有成功——它是通往 `engine.chat_images_events` 的可达链接，拼装出的**线上 wire** prompt 实际存在那张表里（`metadata.image` 标记从不重复存它）；详见 [LLM audit → 图片链路事件表](llm-audit.zh.md#图片链路事件表)。标记同时记录 `image_ref`（`"face"` \| `"previous"`），让完整的 `image_request` 载荷事后仍可取回（该键加入之前落库的旧行没有）。
+**参考图选择（`image_ref`）。** 判官的回答带有 `image_ref`（`"face"` \| `"previous"`，默认 `"face"`），并附带在下方的 `image_request` 帧中——聊天流本身不会把它解析成实际 URL。`previous` 且无可用图时回退到 `face` 的规则，以及 `face_ref_url` / `prev_image_url` 参考图 URL，都属于消费方自己调用的图像供应商（引擎没有绘图端点）。持久化的 `metadata.image` 标记记录合成器决定的图片主题、画幅，以及它的 `caption`（合成器随 prompt 一起返回的一句话描述；没有则为 `None`——聊天历史和 judge transcript 只读回 caption，从不读回那段长 prompt；合成器自己的 `[最近场景]` 把之前的图写成 `（发送了一张图片）`，不带 caption），加上——仅当合成器 LLM 调用成功时——审计三元组 `compose_variant`（命中的 `filter_prompt` key/下标，纯字符串或内置提示词时缺省）、`compose_model` 和 `compose_generation_id`。三元组缺失意味着本轮没有成功合成（fail-open 降级，或合成器未配置）。只要审计写入本身成功，就会带一个 `compose_event_id` 指针——不管合成本身有没有成功——它是通往 `engine.chat_images_events` 的可达链接，拼装出的**线上 wire** prompt 实际存在那张表里（`metadata.image` 标记从不重复存它）；详见 [LLM audit → 图片链路事件表](llm-audit.zh.md#图片链路事件表)。标记同时记录 `image_ref`（`"face"` \| `"previous"`），让完整的 `image_request` 载荷事后仍可取回（该键加入之前落库的旧行没有）。
 
 校验：`force` 而部署未配置
 `[tasks.chat_image_prompt_compose]` → `422`（合成器是唯一的提示词来源；没有它，
@@ -708,12 +711,12 @@ data: {"type":"image_request","message_id":"01J...","composed_prompt":"5YaZ5a6e.
 - 纯图片：`meta(reply_image) → done → image_request → final`
 - 图文：`meta(reply_text_image) → delta* → done → image_request → final`
 - `ghost`：`meta(action_type=ghost) → done → final` — 无 `delta`，`meta` 中无 `model`，`done` 的 `usage` 和 `generation_id` 均为 `null`。该轮伴侣保持沉默，未调用聊天模型。
-- 带推理的回合：判官返回了推理时，`reasoning*` 排在这份列表里每种形状的最前面，在 `action_response` 和 `body_state` 之前：`reasoning* → meta(reply) → delta* → done → final`
+- 带推理的回合：问了判官、判官又返回了推理时，`reasoning*` 排在这份列表里每种形状的最前面，在 `action_response` 和 `body_state` 之前：`reasoning* → meta(reply) → delta* → done → final`
 - 动作轮次：形状相同，只是 `action_response` 排在第一个 `meta` 之前——`action_response → meta(reply) → delta* → done → final`；不会是 `ghost` 或 `product_qa`
 - 有出图能力时被接受的 `photo`、`strip`、`ask_strip`、`ask_dancing`、`ask_wear`、`ask_wear_accessory` 或一起做的动作：`action_response → meta(reply_text_image) → delta* → done → image_request → final`
 - 被接受的 `date`：`action_response → meta(reply) → delta* → done → final`，`final` 上带 `activity`
-- 带余效的回合，以及每一个走到 LLM 判官的回合：`body_state` 位于第一个 `meta` 之前，两者都发时排在 `action_response` 之后——例如 `action_response → body_state → meta(reply) → delta* → done → final`
-- `product_qa`：`meta(action_type=product_qa) → delta* → done → final` — 形状与普通文本回复相同，由独立的模型链（`[tasks.chat_product_qa]`）流式生成，而非 `chat_companion`；落库时带 `channel='product_qa'`，重放时同样报告为 `product_qa`。
+- 带余效的回合，以及配了判官 prompt 的部署上每个越过离线 ghost 和 goodwill ghost 的 1:1 回合：`body_state` 位于第一个 `meta` 之前，两者都发时排在 `action_response` 之后——例如 `action_response → body_state → meta(reply) → delta* → done → final`
+- `product_qa`：`meta(action_type=product_qa) → delta* → done → final` — 形状与普通文本回复相同，由独立的模型链（`[tasks.chat_product_qa]`）流式生成，而非 `chat_companion`；仅 `mode = "legacy"` 下有；落库时带 `channel='product_qa'`，重放时同样报告为 `product_qa`。
 
 引擎从不绘图，也不存在任何绘图生命周期帧：消费方收到 `image_request` 后自行调用图像供应商。
 
@@ -804,7 +807,8 @@ curl -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/json"
   `role='user'` 消息，引用原图回合（`metadata.reply_to_message_id`，
   与聊天路径写的是同一个键），新图片行挂在它上面，不再沿用原图的回合。
   历史自然回放整轮：用户指令 → 角色新图。这条 user row 是真实的用户消息 ——
-  和用户说的其他话一样，进 companion context、记忆抽取和之后的好感度评估。
+  和用户说的其他话一样，进 companion context、记忆抽取和之后的好感度评估。它带
+  `metadata.image_edit = true`，[观念抽取](insights.zh.md#抽取哪些行)会跳过它。
 - `evaluate_affinity` —— 缺省 `false`。设上时，这一轮走标准的逐轮好感度判官：
   用户说的是这条指令，角色答的是新图的 caption。判官是脱管跑的 —— 响应不等它。
   与 `persist_instruction` 正交（判官读的都是指令本身）；落了指令行时，
@@ -812,7 +816,7 @@ curl -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/json"
   覆盖 —— 它启动的完整管线本来就带判官。
 - `reply_with_text` —— 缺省不带；取值 `0.0`–`1.0`，越界 422。需要
   `persist_instruction`（没带时静默不起作用）。带上时这次编辑就是一个
-  **完整聊天回合**：事后整条 post-turn 管线照跑 —— 好感度、记忆、insight，
+  **完整聊天回合**：事后整条 post-turn 管线照跑 —— 好感度、记忆、观念抽取，
   和聊天回合一模一样 —— 而这个值是角色随图说话的概率。`0` 永不
   （每次 `reply_image`）、`1` 必说（每次 `reply_text_image`），中间由引擎掷骰
   —— 骰子在这里顶替 PDE，本端点从不请判官定 action。文本半边是一次真实的
@@ -863,7 +867,7 @@ curl -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/json"
 `GET /comp/chat/{session_id}/messages/{message_id}/image-request` 恢复。它的
 `metadata.image` 另外带一个 `edit_of`。编辑出来的图还可以再编辑。
 
-这次调用里回合的其余部分默认一概不跑：不做 PDE 判定、不动好感度、不抽 insight
+这次调用里回合的其余部分默认一概不跑：不做 PDE 判定、不动好感度、不抽观念
 与记忆。两个可选项往外放：`evaluate_affinity` 只跑好感度这一段，别的照旧不跑；
 `reply_with_text` 则把整次调用变成一个完整聊天回合（见上）。
 不带 `persist_instruction` 时新行沿用原图行的 `user_message_id` ——
@@ -1264,7 +1268,7 @@ engine 抽一种事件，或者什么都不抽，然后角色用一条主动消�
   卡上没有合法 `timezone` 的角色不睡觉，几点都照常抽。
 - **冷却。** 每种事件从开始起有各自的冷却。trip 类每周最多开始一次，body 类每两周最多开始一次，不论具体是哪一种。
   任何离线类种类每 12 小时最多开始一次，不论具体是哪一种。
-- **她的需求给类别内的种类加权**，前提是部署配置了 LLM 判官，并且她的状态已知（从她第一个经判官的回合起）：`high` 的 `outing` 偏向
+- **她的需求给类别内的种类加权**，前提是部署配置了 LLM 判官，并且她的状态已知（从她的第一个回合起）：`high` 的 `outing` 偏向
   `want_to_go_out` 和 `want_to_see_sea`，`low` 的偏向 `want_to_go_home`，`high` 的 `indulgence` 偏向 `want_to_go_out` 和 `irritable`，
   更强地偏向 `drinking`、`smoking` 和 `smoking_weed`（完整的表见 [life-events-needs.zh.md](life-events-needs.zh.md#1-需求给种类加权)）。
 - **亲近度门槛。** `ex_message`、`breakup` 与 `ex_wants_back` 不会向不太熟的人抽出（intimacy 档 2 及以上）；
@@ -1363,7 +1367,7 @@ composer 会被告知这个事件是她此刻的状态（`[此刻状态]`），�
 它走正常路径并得到回复，因为动作在语义上是线下互动，用不着手机，强制出图的轮次永远是 `reply_image`。
 这段关系的 [goodwill](affinity-model.zh.md#goodwill) 高于 0 时，文字轮次也可能照样得到回复：engine 掷一次，以 `0.5 × goodwill` 的概率放行，放行的轮次走正常路径。
 角色只在 ghost 保护允许的地方才会这样沉默：部署的 ghosting 开关关闭（`ghosting = false`）时不会抽到任何离线类种类，已经在进行的一段也不再让轮次沉默，
-用户消息不足 10 条的会话里也不会抽到；调用方完全不想要它们，就在 `kinds` 里不写。这样被 ghost 的消息没有回执（没有判官读过它），
+用户消息不足 10 条的会话里也不会抽到；调用方完全不想要它们，就在 `kinds` 里不写。这样被 ghost 的消息没有回执（她没有看到它），
 角色解释之后它依然没有回执。事件结束后，在用户消息被 ghost 过的会话里，角色的下一条消息——回复、`/open` 开场白或事件消息——
 会按这一种的说法解释：她小睡了一会儿、在忙、在打一场硬仗、在逛街、在兄弟或姐妹的聚会上、在做爱、被带走了，或没看手机，对方那时发来的消息她现在才看到。
 `busy`、`in_battle` 或 `out_shopping` 开始时讲的那条消息不算解释：它写在事件结束之前。她在那里写过一条带文字的消息之后，这件事就了结了；只有图的回复不算。机制见
@@ -1395,7 +1399,7 @@ composer 会被告知这个事件是她此刻的状态（`[此刻状态]`），�
 
 ### `GET /v2/comp/session/{session_id}/effects`
 
-角色因被接受的 give 而带着的余效、她的需求和情绪、她的睡眠和正在经历的事件，即此刻发一句文字消息时会带上的状态：供打开会话的页面和收不到帧的异步调用方使用。接受消耗品的那一回合刚结束，这个路由就已列出它的第 1 步，而那一回合的 `body_state` 帧里还没有它：帧描述刚写成的那句回复，路由描述角色此刻的样子。`needs` 是她的需求和情绪此刻的档位（与 `body_state` 帧里的十个键相同），在她第一个经判官的回合之前、或没有配置 LLM 判官时为 `null`。`sleep` 是她夜里的睡眠，`{"asleep", "until"}`，不睡觉的角色为 `null`（见下）。`event` 是此刻正在进行的插曲，`background_event` 是此刻正在进行的背景，即出行或生病（形状都与 events 路由一致），没有时各为 `null`。正在进行的离线类事件和其他插曲一样，作为 `event` 返回，带 `"offline": true`。`cycle_event` 是此刻正在进行的经期或月经推迟（`period_scare`），形状相同，带 `"offline": false`，没有时为 `null`；周期推导出的经期 `"message_id": null`。她的经期从不作为 `background_event` 返回（见[她的周期](life-events-needs.zh.md#她的周期)）。
+角色因被接受的 give 而带着的余效、她的需求和情绪、她的睡眠和正在经历的事件，即此刻发一句文字消息时会带上的状态：供打开会话的页面和收不到帧的异步调用方使用。接受消耗品的那一回合刚结束，这个路由就已列出它的第 1 步，而那一回合的 `body_state` 帧里还没有它：帧描述刚写成的那句回复，路由描述角色此刻的样子。`needs` 是她的需求和情绪此刻的档位（与 `body_state` 帧里的十个键相同），在她的第一个回合之前、或没有配置 LLM 判官时为 `null`。`sleep` 是她夜里的睡眠，`{"asleep", "until"}`，不睡觉的角色为 `null`（见下）。`event` 是此刻正在进行的插曲，`background_event` 是此刻正在进行的背景，即出行或生病（形状都与 events 路由一致），没有时各为 `null`。正在进行的离线类事件和其他插曲一样，作为 `event` 返回，带 `"offline": true`。`cycle_event` 是此刻正在进行的经期或月经推迟（`period_scare`），形状相同，带 `"offline": false`，没有时为 `null`；周期推导出的经期 `"message_id": null`。她的经期从不作为 `background_event` 返回（见[她的周期](life-events-needs.zh.md#她的周期)）。
 
 `changes_at` 是在没有新回合、没有新事件的前提下，这份响应最早会变的时刻：取 `needs` 里某一档下一次变化的时刻、`sleep.until`、`event`、`background_event` 或 `cycle_event` 的 `ends_at`，以及她下一次月经开始的时刻，其中最早的一个。档位下一次变化的时刻从 `as_of` 起每 15 分钟一步往后找，最多找 72 小时。不会自己变化时为 `null`。余效只随回合推进，不计入。`as_of` 是服务器计算这份响应的时刻，也就是推算需求和 `changes_at` 所用的那个时刻。缓存这份响应的客户端在每个回合之后、每次事件抽取之后，以及自收到响应起经过 `changes_at - as_of` 这段时长之后重新读取：按时长而不是按绝对时刻，设备时钟快慢就无所谓了。
 
@@ -1740,16 +1744,20 @@ history 记录里读 `read_at`，自己决定怎么渲染。
 间戳不会被往后推。每次挂载都调一次也不会造出假事件。
 
 有一个 role 在这里够不到，正是用户自己写的那个。`user` 行带的是 engine 自己
-的打点 —— 在这一轮把消息**交给**第一个模型的那一刻写入，是「已送达」那一格，不
-是模型的确认回执。因 [goodwill](affinity-model.zh.md#goodwill) 被她 ghost 的那一行也会打点，
-不调用任何模型：她看到了，选择不回（见 [ghost-mechanics.zh.md](ghost-mechanics.zh.md#因-goodwill-而-ghost)）。
+的打点，在她拿到这条消息时写入；它不说明她回不回。具体什么时候写，取决于
+[`[tasks.pde_decision] mode`](model-config.zh.md#taskspde_decision--opt-in-llm-pde-判断器)：
+
+| `mode` | 1:1 文字行何时打点 |
+|---|---|
+| `"decisions"`（默认） | 这一轮越过离线 ghost 之后，有没有判官 prompt 都一样。之后因 [goodwill](affinity-model.zh.md#goodwill) 或因[按分数掷骰](ghost-mechanics.zh.md#掷骰)而没有得到回复的，也打点：她看到了，选择不回。 |
+| `"legacy"` | 判官开始时，或因 goodwill 被她 ghost 时 |
 
 语音 session 一样接受，它的 `assistant` 行照标不误 —— 只有 engine 自己那个写者
 是纯文字路径专用的，所以永远不打点的是语音的 **`user`** 行。
 
-**`read_at` 不出现要读作「没有回执」，不是「还没读」。** 语音 `user` 行、
-在离线期间被 ghost 的 `user` 行（没有判官读过它），
-以及在没配 PDE 判官的部署上的每一条 `user` 行，都是永久不打点的。
+**`read_at` 不出现要读作「没有回执」，不是「还没读」。** 这些 `user` 行永久不打点：
+语音和群 session 的、改图指令的、[她离线期间](ghost-mechanics.zh.md#engine-强制的-ghost)被 ghost 的；
+`legacy` 下没配判官 prompt 的部署上，除了因 goodwill 被 ghost 的，其余全部也是。
 
 详见 [2026-08-19-chat-message-read-at-design.md](superpowers/specs/2026-08-19-chat-message-read-at-design.md)。
 
@@ -1833,20 +1841,30 @@ prompt 精简但不再失忆：人格 + 语音指令 + 首轮生成、此后每�
 **引导快照（bootstrap snapshot）** + 一行由该 session 好感度推导出的关系描述
 （bond/chemistry 档位）+ 本轮的**召回块**。历史窗口是以本轮用户消息收尾的
 8 条消息（4 个来回）——比聊天路径的窗口短，因为更长程的记忆改由引导快照和召回承担。语音
-**单轮**不写入任何记忆（没有 insight 抽取，也没有向量写入），但它计入所在关系的
-扫描：扫描把通话和同一段关系的文字行一起读，从中写出画像记忆、片段和纪事，
-之后的语音通话和文字聊天都能召回。部署方可以用
+**单轮**不写入任何记忆，也不启动任何抽取，但它的行之后会被读到。它计入所在关系的
+扫描：扫描把通话和同一段关系的文字行一起读，从中写出记忆、片段和纪事，
+之后的语音通话和文字聊天都能召回；部署方可以用
 `DREAMING_VOICE_DISABLED=1` 关掉——见
-[memory-layers.zh.md](memory-layers.zh.md#语音轮次)。
+[memory-layers.zh.md](memory-layers.zh.md#语音轮次)。[观念抽取](insights.zh.md#何时运行)
+会把用户在通话里说的话和他其他未读的行一起读，时机是之后的某个文字轮或群聊轮，或者他闲置之后。
 
 **引导快照**（仅首轮组装，随后冻结进 `chat_sessions.metadata.voice_bootstrap`，
-此后每轮原样重新注入——provider 是无状态的，线路上不存在"只注入一次"这回事）：
-一个 `[关于他]` 块（`human_insights` bullets，默认中性档，见下面的
-`memory_scope`）加一个 `[你们的故事]` 块（这段关系的开头和弧线；仅当已经有弧线、且
-首轮的 `memory_scope` 保留关系记忆时才有）加一个 `[上次通话]` 块（上一通语音通话最后 8 条消息渲染出的
-文字记录）加一个 `[身体状态]` 块（通话所读亲密度那条记录所属的文字 session 的余效，以及通话开始时角色的需求，她的情绪只在 `body_state` 帧里、不进 prompt；
-整通电话保持这份状态、不推进）。五部分各自独立、静默降级——组装失败时标记位不落，下一轮重试。
-每一轮都用当轮的档位让 `[关于他]` 的 bullets 过一遍[亲密度门控](memory-layers.zh.md#亲密度门控)。
+此后每轮原样重新注入——provider 是无状态的，线路上不存在"只注入一次"这回事）。它有七部分：
+
+| 部分 | 所在的块 |
+|---|---|
+| 用户的[观念](insights.zh.md#语音)，取首轮 `memory_scope` 放行的那些 | `[关于他]` |
+| 用户告诉过这个角色的处境 | `[他告诉过你的事]` |
+| 这段关系的开头和弧线，有弧线之后才有 | `[你们的故事]` |
+| 上一通语音通话最后 8 条消息的文字记录 | `[上次通话]` |
+| 通话所读亲密度那条记录所属的文字 session 的余效 | `[身体状态]` |
+| 通话开始时角色的需求（她的情绪只在 `body_state` 帧里，不进 prompt） | `[身体状态]` |
+| 用户说过的[界限](memory-layers.zh.md#limits) | `[limits]` |
+
+整通电话保持她的余效和需求不变，不推进。各部分独立、静默降级——组装失败时标记位不落，下一轮重试。
+其中两部分每轮都要再过滤一次：观念按当轮的 `memory_scope`，以及当轮档位下的[亲密度门控](memory-layers.zh.md#亲密度门控)；
+`[limits]` 按当轮的 `memory_scope`。其余按冻结时的样子发送。通话结束后，这份副本仍然留着
+（见 [memory-layers.zh.md](memory-layers.zh.md#语音轮次)）。
 
 **每轮召回**（每轮都跑，只读）：对聊天路径同样的 `companion_memories` 分层
 做一次更小的向量检索，受 `memory_scope` 和[亲密度门控](memory-layers.zh.md#亲密度门控)约束，300 ms 预算内完成——超时或
@@ -1886,9 +1904,9 @@ Body 字段：
 - `memory_scope`（可选）—— 字段名、枚举值、默认值
   （`"neutral_and_relationship"`）都与
   [聊天消息流](#post-compchatsession_idmessagestream) 相同。session 里
-  **首个成功组装快照的轮次**中，解析出的 insight 档位会决定引导快照
-  `[关于他]` 部分的档位，并为整通电话冻结；每一轮它还会门控当轮的召回块。
-  之后的轮次改不了快照的档位。
+  **首个成功组装快照的轮次**中，它决定快照里放什么：哪些类别的观念，有没有处境行和
+  弧线，有没有界限。每一轮它还会门控冻结的观念、`[limits]` 和当轮的召回块。
+  之后的轮次可以把观念和界限收窄，但补不回首轮没放进去的。
 
 ```bash
 curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/json" \
@@ -2234,47 +2252,54 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
   http://localhost:8080/persona/{instance_id}/image/compose
 ```
 
-## 用戶畫像
+## 用户的数据
 
 ### `GET /comp/chat/{user_id}/sessions`
 
 該 `user_id` 名下的所有 chat sessions。路徑裡的 `user_id` **必須** 等於 JWT 裡的 user_id；否則 403。返回 `{ "sessions": [...] }`，每條帶 `session_id`、`instance_id`、`is_converted`、`last_active_at`、`channel`。群 session 不在此列，群由 `GET /v2/comp/groups` 返回。约会的子会话也不在此列：它经由父会话的历史和 effects 找到（见 [activities.zh.md](activities.zh.md)）。
 
-### `GET /comp/user/{user_id}/profile`
+### `GET /v2/comp/user/{user_id}/views`
 
-这个用户扁平化、类型化的 `human_insights` 行——引擎从用户的事实账本派生、并按计划重建的画像（见[洞察](insights.zh.md#派生画像)）。`user_id` 等值检查同上。
+用户的[观念](insights.zh.md)：引擎读出的、用户怎样看待人和事，每条一句话，让用户看得到，也能逐条删除。路径里的 `user_id` **必须**等于 JWT 里的 user_id，否则 403。所有档位都列出，最新创建的在前，一次返回，不分页。
 
 ```json
 {
-  "user_id": "8a1f0c2e-4b6d-4f8a-9c31-2d5e7f0a1b3c",
-  "occupation": "graphic designer",
-  "mbti_guess": "INFP",
-  "love_values": null,
-  "emotional_needs": null,
-  "life_rhythm": null,
-  "interests": ["jazz", "long walks"],
-  "personality_traits": [],
-  "deal_breakers": [],
-  "education": null,
-  "education_level": "bachelor",
-  "education_status": "graduated",
-  "family": null,
-  "relationship_history": null,
-  "social_pattern": null,
-  "future_plans": null,
-  "finance_status": null,
-  "kinks": [],
-  "ideology": null,
-  "mental_health": null,
-  "updated_at": "2026-08-11T12:00:00Z"
+  "views": [
+    {
+      "id": "7d0f3c52-3c1e-4a7e-9a53-0f6f5a1c2b10",
+      "category": "values",
+      "statement": "用户看重说到做到",
+      "level": "mid",
+      "net": 2,
+      "created_at": "2026-12-18T09:12:44.120331Z",
+      "updated_at": "2026-12-21T21:40:03.518204Z",
+      "scenes": [
+        { "instance_id": "b2a1c9de-…", "session_id": null, "day": "2026-12-21", "strength": "strong", "stance": "support" },
+        { "instance_id": null, "session_id": "4c8e7f10-…", "day": "2026-12-17", "strength": "weak", "stance": "support" }
+      ]
+    }
+  ]
 }
 ```
 
-`education_level` 是 `secondary_or_below`、`associate`、`bachelor`、`master`、`doctorate` 之一，或 `null`；`education_status` 是 `enrolled`、`graduated` 或 `null`。`kinks`、`ideology`、`mental_health` 在这里会返回，因为这是用户自己的数据；服务导出从不携带它们。`updated_at` 是最近一次重建替换该行的时间。`updated_at` 为 `null` 表示这个用户还没有 `human_insights` 行——还没有任何一次重建落地——这时其余字段也都是 `null`/`[]`。现在没有汇总的"训练程度"分数了：`agent_training_level` 和原始的 `companion_insights` JSONB 都随 companion_insights 拆除（spec 2026-08-11）一起移除，上面这些类型化字段就是现在的全部返回内容。
+| 字段 | 含义 |
+|---|---|
+| `category` | `values`、`love`、`life`、`friendship`、`world`、`kink` 或 `taste` |
+| `level` | `high`、`mid`、`low` 或 `past`，读列表时由场景现算（[算法](insights.zh.md#一条观念有多可信)）。只有 `high` 和 `mid` 的观念会进 prompt。 |
+| `net` | 按角色封顶之后，支持的场景数减去反对的场景数 |
+| `scenes` | 这条观念背后的每一个场景，日期新的在前，不封顶：一个角色在一个 UTC 日算一个场景。`instance_id` 是角色；群聊里的场景用群的 `session_id` 代替它。`strength` 为 `weak`、`strong` 或 `stated`，`stance` 为 `support` 或 `oppose`。 |
 
-### `GET /v2/comp/user/{user_id}/facts`
+部署没有 [`[tasks.view_extraction]`](model-config.zh.md#tasksview_extraction--观念opt-in) 段时，`level` 和 `net` 都是 `null`，已存的观念照样列出。
 
-这个用户的账本事实（见[洞察](insights.zh.md#事实账本)），从新到旧，让用户看得到引擎挖出了什么，并能删掉某一行。`user_id` 等值检查同上。
+### `DELETE /v2/comp/user/{user_id}/views/{view_id}`
+
+删除一条观念。删掉了回 `204`；这个用户没有这条观念时回 `404 not_found`（未知 id、别人的观念，或已经删过的，所以重复删除也是 `404`）。`user_id` 等值检查同上。
+
+删除会在 [`GET /svc/v1/rows/deletions`](#get-svcv1rowsdeletions) 写一条 `view` 墓碑。观念所依据的聊天记录保留。已经读过的行不会再读，删除之前的按钮点击也不再计数；用户之后的言行，以及删除之前打的、还没读过的行，可能让这条观念回来，那时它是一条新 id 的新行。正在进行的语音通话继续用它冻结的观念。见[洞察 → 删除观念、消息或关系](insights.zh.md#删除观念消息或关系)。
+
+### `GET /v2/comp/user/{user_id}/memories`
+
+这个用户抽取出的记忆，[两层](memory-layers.zh.md#共享与私有)都有，从新到旧。逐轮原文行不列出。`user_id` 等值检查同上。
 
 | Query | 默认 | 含义 |
 |---|---|---|
@@ -2284,165 +2309,43 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 
 ```json
 {
-  "facts": [
-    {
-      "id": "5b7e…",
-      "content": "用户养了一只猫",
-      "category": "fact",
-      "domain": "lifestyle",
-      "evidence_type": "explicit_statement",
-      "temporality": "current",
-      "persistence": "ongoing",
-      "confidence": "high",
-      "occurrences": 3,
-      "session_count": 2,
-      "recurrence": "repeated_across_sessions",
-      "first_seen_at": "2026-10-13T12:00:00.123456Z",
-      "last_seen_at": "2026-10-20T09:30:00.654321Z",
-      "group_id": "9d41…"
-    }
-  ],
-  "next": { "first_seen_at": "2026-10-13T12:00:00.123456Z", "id": "5b7e…" }
-}
-```
-
-每行的字段与 [`GET /svc/v1/facts/changes`](#get-svcv1factschanges) 相同，只是不带 `user_id`，另加 `group_id`，即该行所属的[事实分组](insights.zh.md#事实分组)。尚未放置的行自成一组，它之后加入别的组时 `group_id` 会变。行按 `(first_seen_at, id)` 降序排列；`first_seen_at` 不会变，所以一次遍历中始终存在的行既不会重复也不会漏掉。页满时才有 `next`；把它的两个字段原样传回 `before` 与 `before_id`，保留微秒精度，直到 `next` 为 `null`。`before` 与 `before_id` 只传其中一个时回 `400 bad_request`。
-
-### `GET /v2/comp/user/{user_id}/fact-groups`
-
-这个用户的账本事实，按[事实分组](insights.zh.md#事实分组)列出：讲同一件事的事实每组一项，附带组里的各条事实，让客户端每件事只显示一次。query 参数与 `user_id` 等值检查都与事实列表相同。
-
-```json
-{
-  "groups": [
-    {
-      "group_id": "9d41…",
-      "content": "用户养了一只猫",
-      "roleplay": false,
-      "occurrences": 4,
-      "session_count": 3,
-      "recurrence": "repeated_across_sessions",
-      "first_seen_at": "2026-10-13T12:00:00.123456Z",
-      "last_seen_at": "2026-10-22T18:05:00.000001Z",
-      "facts": [
-        { "id": "5b7e…", "content": "用户养了一只猫", "occurrences": 3, "group_id": "9d41…", "…": "…" },
-        { "id": "a210…", "content": "用户家里有只猫", "occurrences": 1, "group_id": "9d41…", "…": "…" }
-      ]
-    }
-  ],
-  "next": { "first_seen_at": "2026-10-13T12:00:00.123456Z", "group_id": "9d41…" }
-}
-```
-
-- `facts` 按事实列表的形状列出每个成员，代表文本排第一：出现次数最多的成员，并列时取最早的。`content` 就是代表文本。
-- `occurrences` 与 `session_count` 是成员之和，`recurrence` 由这两个和派生。`first_seen_at` 取最早成员的，`last_seen_at` 取最晚成员的。
-- `roleplay` 为 true 表示这一组是角色扮演表达；一组从不把它们和真实事实混在一起。
-- 清扫器还没放置的事实自成一组。
-
-各组按 `(first_seen_at, group_id)` 降序排列。页满时才有 `next`；把 `next.first_seen_at` 传回 `before`、`next.group_id` 传回 `before_id`。单独删掉一组最早的那条事实，会让这一组在这个顺序里挪位置，正好在那时遍历可能跳过或重复它。
-
-### `GET /v2/comp/user/{user_id}/memories`
-
-这个用户抽取出的画像层记忆：即 [`GET /svc/v1/memories/changes`](#get-svcv1memorieschanges) 导出的那些行，字段与它相同，只是不带 `user_id`（`id`、`content`、`category`、`metadata`、`created_at`）。逐轮原文行与关系层的行不列出。query、归属检查和分页与事实列表相同，按 `(created_at, id)` 降序排列。
-
-```json
-{
   "memories": [
     {
       "id": "3c2a…",
+      "instance_id": "b2a1c9de-…",
       "content": "用户目前正在找工作",
       "category": "fact",
-      "metadata": { "domain": "career", "confidence": "high" },
-      "created_at": "2026-10-13T12:00:00.123456Z"
+      "domain": "circumstance",
+      "metadata": { "domain": "circumstance", "confidence": "high" },
+      "created_at": "2026-12-20T12:00:00.123456Z"
+    },
+    {
+      "id": "91fe…",
+      "instance_id": null,
+      "content": "用户每天早上跑步",
+      "category": "fact",
+      "domain": "everyday",
+      "metadata": { "domain": "everyday", "confidence": "high" },
+      "created_at": "2026-12-18T09:30:00.654321Z"
     }
   ],
   "next": null
 }
 ```
 
-### `DELETE /v2/comp/user/{user_id}/facts/{fact_id}`
+- `instance_id` 是私有记忆所属的角色。`null` 表示共享记忆，这个用户的每个角色都读得到。
+- `domain` 为 `romance`、`everyday`、`limit`、`circumstance`、`health` 或 `other`，即引擎对存下的标签的读法（[对照表](memory-layers.zh.md#dreaming)）。引擎不写的旧标签（`kink`、`politics` 之类）原样返回。
+- `metadata` 原样是抽取写下的内容，没写时为 `null`。
 
-删除一条账本事实。删掉了回 `204`；这个用户没有这条事实时回 `404 not_found`（未知 id、别人的事实，或已经删过的，所以重复删除也是 `404`）。`user_id` 等值检查同上。
-
-删除会在 [`GET /svc/v1/rows/deletions`](#get-svcv1rowsdeletions) 写一条墓碑，并把用户的画像标为到期：下一次画像重建清扫（默认每五分钟）会在没有这条事实的情况下重建画像，剩下的事实不再支持任何画像时则清空它。事实的原文仍留在抽取审计与每日快照里，直到用户被抹除。之后再次抽取出同一句话，会作为新 id 的新行回来。见[洞察 → 逐条删除事实或记忆](insights.zh.md#逐条删除事实或记忆)。
-
-### `DELETE /v2/comp/user/{user_id}/fact-groups/{group_id}`
-
-删除一个事实分组：调用那一刻组里的每一条事实，包括客户端读取列表之后才放进来的。删掉了回 `204`；这个用户没有任何事实属于这个组 id 时回 `404 not_found`（未知 id、别人的组、已经删过的组，或单行组里的那条事实已加入别的组：重新读取列表，就能在那里找到它）。`user_id` 等值检查同上。
-
-每条被删的事实在 [`GET /svc/v1/rows/deletions`](#get-svcv1rowsdeletions) 各有一条 `fact` 墓碑，画像只被标为到期一次，与删除单条事实相同。见[洞察 → 逐条删除事实或记忆](insights.zh.md#逐条删除事实或记忆)。
+行按 `(created_at, id)` 降序排列。`created_at` 从不改变，所以在整个遍历期间一直存在的行，既不会重复也不会漏掉。页满时才有 `next`（`{created_at, id}`）；把它的两个字段原样传回 `before` 与 `before_id`，保留微秒精度，直到 `next` 为 `null`。`before` 与 `before_id` 只传其中一个是 `400 bad_request`。
 
 ### `DELETE /v2/comp/user/{user_id}/memories/{memory_id}`
 
-删除一条抽取出的画像记忆，即记忆列表返回的那种行。`204` 或 `404 not_found`，与事实相同；逐轮原文行或关系层的行也是 `404`。删除会在 [`GET /svc/v1/rows/deletions`](#get-svcv1rowsdeletions) 写一条墓碑；这条记忆不再被召回。
-
-### `GET /comp/instance/{instance_id}/profile`
-
-某一段关系（`persona_instances.id`）扁平化、类型化的 `character_insights` 行——AI 角色自己那份从对话中抽取出来的画像，是上面人类画像的镜像。该 instance 的 `owner_uid` **必须**等于 JWT 的 user_id；否则 403。未知或已归档（`status <> 'active'`）的 instance 返回 404。实验特性（v1.3.0）——详见 [2026-08-15-character-insights-design.md](superpowers/specs/2026-08-15-character-insights-design.md)。
-
-```json
-{
-  "instance_id": "8a1f0c2e-4b6d-4f8a-9c31-2d5e7f0a1b3c",
-  "location": "还在公司加班",
-  "occupation": null,
-  "current_situation": null,
-  "desires": null,
-  "vulnerabilities": null,
-  "habits": null,
-  "personal_values": null,
-  "likes": [],
-  "dislikes": [],
-  "relationships": [],
-  "updated_at": "2026-08-15T12:00:00Z"
-}
-```
-
-`updated_at` 为 `null` 表示这个 instance 还没有 `character_insights` 行——角色抽取链还没跑出结果——这时其余字段也都是 `null`/`[]`，和上面人类画像同一套约定。其中四个字段——`current_situation`、`occupation`、`location`、`relationships`——会作为 `[character_state]` 块读回 chat prompt，但开着[场景主管](model-config.zh.md#taskspde_scene--场景主管opt-in)时 `location` 和 `current_situation` 不读回（这条路由和它的 v2 对应路由照样返回它们，填充程度也照样算上它们），十个字段的填充程度还决定注入的历史窗口大小（见[部署 → 運維注意事項](deploying.zh.md#運維注意事項)）；其余六个只落库。
-
-这条路由是 v1，冻结不动——它会继续可用，不会被移除。v2 的对应端点、同一套
-字段、v2 路径形状，是下面的 `GET /v2/comp/instance/{instance_id}/insight/character`。
-
-### `GET /v2/comp/instance/{instance_id}/insight/character`
-
-`CharacterInsightResponse`——`character_insights` 行，走 v2 API 约定（id
-前面的实体段名说明这个 id 属于谁；`insight` 取代了 v1 里那个身兼数职的
-`profile`）。字段与上面 v1 的
-[`GET /comp/instance/{instance_id}/profile`](#get-compinstanceinstance_idprofile)
-完全相同。`GET`、要鉴权、按关系（而不是按用户）取键：该 instance 的
-`owner_uid` **必须**等于 JWT 的 user_id，否则 `403`；未知或已归档
-（`status <> 'active'`）的 instance 返回 `404`；还没有行时返回 `200`，每个
-字段都是 `null`/`[]`，`updated_at` 为 `null`——与 v1 各路由同一套约定。
-
-```json
-{
-  "instance_id": "8a1f0c2e-4b6d-4f8a-9c31-2d5e7f0a1b3c",
-  "location": null,
-  "occupation": null,
-  "current_situation": null,
-  "desires": null,
-  "vulnerabilities": null,
-  "habits": null,
-  "personal_values": null,
-  "likes": [],
-  "dislikes": [],
-  "relationships": [],
-  "updated_at": null
-}
-```
-
-### `GET /v2/comp/instance/{instance_id}/insight/user`
-
-`UserInsightResponse`——`user_insights` 行，真人用户**在这一段关系里**
-展现出的画像。同样十个字段、同样形状、同样的归属/404/无行规则，跟上面的
-`.../insight/character` 一致。**这不是** `human_insights`——上面
-[`GET /comp/user/{user_id}/profile`](#get-compuseruser_idprofile) 服务的那个
-全局画像：`user_insights` 是按关系分开、只落库、只记录的——不会被读回任何
-chat、voice 或 PDE prompt。实验特性（v1.6.0）——详见
-[2026-08-22-user-insights-and-api-v2-design.md](superpowers/specs/2026-08-22-user-insights-and-api-v2-design.md)。
+删除一条抽取出的记忆，哪一层的都可以，即记忆列表返回的那种行。删掉了回 `204`；这个用户没有这条记忆时回 `404 not_found`，已经删过的也是；逐轮原文行同样是 `404`。`user_id` 等值检查同上。删除会在 [`GET /svc/v1/rows/deletions`](#get-svcv1rowsdeletions) 写一条 `memory` 墓碑，这条记忆不再被召回；正在进行的语音通话继续用它冻结的副本。它所依据的原话，以及弧线、片段和纪事，里面可能还留着同一件事（见[记忆层](memory-layers.zh.md#归档与抹除)）。
 
 ### `GET /v2/comp/instance/{instance_id}/items`
 
-角色在这个 instance 上的持有物品与衣柜。鉴权与 insight 路由相同：instance 不存在或已归档返回 `404`，不是本人的返回 `403`。
+角色在这个 instance 上的持有物品与衣柜。instance 不存在或已归档返回 `404`，不是本人的返回 `403`。
 
 ```json
 {"items": [
@@ -2506,7 +2409,7 @@ genome 预设（`art_metadata.possessions` / `art_metadata.wardrobe`）排最前
 
 ### `DELETE /comp/instance/{instance_id}/sessions`
 
-软删除这个用户与某个 persona instance 之间的全部 session。该 instance 的 `owner_uid` **必须**等于 JWT 的 user_id；否则 403。未知 instance 返回 404 —— 与上面的画像路由不同，已休眠（`status <> 'active'`）的 instance 是接受的：客户端可能先标记关系结束、再来清对话。
+软删除这个用户与某个 persona instance 之间的全部 session。该 instance 的 `owner_uid` **必须**等于 JWT 的 user_id；否则 403。未知 instance 返回 404 —— 与上面的 items 路由不同，已休眠（`status <> 'active'`）的 instance 是接受的：客户端可能先标记关系结束、再来清对话。
 
 ```json
 {
@@ -2517,7 +2420,7 @@ genome 预设（`art_metadata.possessions` / `art_metadata.wardrobe`）排最前
 
 `archived_sessions` 只算**这一次调用**翻掉的 session 数，所以重复调用返回 `200` 加 `0`。所有 channel 一起归档，语音和约会的子会话也在内 —— 单位是这段关系，不是某一个客户端看到的那部分。进行中的约会随之结束，还没结算的约会从此不再结算。
 
-**会删掉的：** `companion_affinity`（连同它的 events，走 cascade）、`companion_memories` 的关系层、`character_insights`、`user_insights`、关系扫描的状态、片段、弧线和纪事（`relationship_scan_state`、`relationship_episodes`、`relationship_arcs`、`relationship_journal`），她存下的地方和穿着（`chat_scene_state`），以及这位角色在每个[群](group-chat.zh.md)里的席位；角色的故事摘要（`persona_story_insights.digest`）会被清空 —— 这些留着会渗进下一段对话。归档请求到达时仍在运行的回合不会把它们写回去：它对好感度、关系层记忆以及 character 与 user insight 的写入发现 session 已归档，什么都不写；进行中的关系扫描发现扫描状态已不在，不再写入任何东西；链还在跑的[场景秘书](model-config.zh.md#tasksscene_extraction--场景秘书opt-in)也不写。**不会删的：** `chat_messages`。聊天记录留着，所以那些按 session id 引用的审计表（`companion_decision_events`、`character_insights_events`、`chat_vision_events`、`chat_images_events`、`chat_scene_events`）仍然指得到可读的东西。场景秘书的行作为审计留着，没有任何东西读回它们：同一实例上的新对话开始时没有存下的地方，也没有存下的穿着，所以两个任务都没有 `[上次所在]`，没有 prompt 带 `刚才所在` 或 `[刚才所在]`，服装管家也没有 `[上次穿着]`。已归档会话里的一张图，在它剩下的 45 分钟里，在同一实例的新对话里仍算她的上一张图（见[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)），因为它在 `chat_images_events` 里的那一行留着：被接受的 `topless` 那一行的下半身，和要留着她换上那一身的一起下水的事件，仍然读它。`relationship_scan_events` 也留着（只有计数和 id）。`companion_memories` 的画像层（`instance_id IS NULL`）也留着 —— 那是关于这个用户的跨角色事实。之后在同一个实例上开始的对话会从新的扫描状态和新的初识开始，初识日期取它第一行未归档的聊天。
+**会删掉的：** `companion_affinity`（连同它的 events，走 cascade）、`companion_memories` 里这个角色的私有行（用户告诉过她的处境和健康，以及逐轮原文）、这些会话里的行给用户的观念提供的[证据](insights.zh.md#删除观念消息或关系)（`user_view_evidence`）、关系扫描的状态、片段、弧线和纪事（`relationship_scan_state`、`relationship_episodes`、`relationship_arcs`、`relationship_journal`），她存下的地方和穿着（`chat_scene_state`），以及这位角色在每个[群](group-chat.zh.md)里的席位；角色的故事摘要（`persona_story_insights.digest`）会被清空 —— 这些留着会渗进下一段对话。归档请求到达时仍在运行的回合不会把它们写回去：它对好感度和记忆的写入发现 session 已归档，什么都不写；进行中的关系扫描发现扫描状态已不在，不再写入任何东西；链还在跑的[场景秘书](model-config.zh.md#tasksscene_extraction--场景秘书opt-in)也不写。**不会删的：** `chat_messages`。聊天记录留着，所以那些按 session id 引用的审计表（`companion_decision_events`、`chat_vision_events`、`chat_images_events`、`chat_scene_events`）仍然指得到可读的东西。场景秘书的行作为审计留着，没有任何东西读回它们：同一实例上的新对话开始时没有存下的地方，也没有存下的穿着，所以两个任务都没有 `[上次所在]`，没有 prompt 带 `刚才所在` 或 `[刚才所在]`，服装管家也没有 `[上次穿着]`。已归档会话里的一张图，在它剩下的 45 分钟里，在同一实例的新对话里仍算她的上一张图（见[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)），因为它在 `chat_images_events` 里的那一行留着：被接受的 `topless` 那一行的下半身，和要留着她换上那一身的一起下水的事件，仍然读它。`relationship_scan_events` 也留着（只有计数和 id）。`companion_memories` 的共享层（`instance_id IS NULL`）也留着，用户在这段关系里说过的也在内 —— 每个角色都读它。用户的观念同样留着：只依据这段关系的观念保留句子，列为 `past`，不进任何 prompt。已归档会话里还没被观念抽取读过的行，不会再读。之后在同一个实例上开始的对话会从新的扫描状态和新的初识开始，初识日期取它第一行未归档的聊天。
 
 调用之后这些 session 在各处都不可见：history、affinity、session 列表、chat 与语音 turn 路由要么 404 要么直接不返回，`POST /comp/chat/start` 会新建 session 而不是恢复已归档的那个。
 
@@ -2886,39 +2789,23 @@ session 403）。
 
 ## 服務端點
 
-`/svc/v1/*` 下是服务间路由。以共享 secret header 放行而非用户 JWT。这些路由分成四棵子树，各自由自己的 secret 把守，消费方只持有它所调用的路由对应的凭据；某棵子树的 secret 没有配置时，它**不会挂载**——未配置的子树对其路径的响应与任何未知路径一致：不会是 `403`，也不会是 `200`。secret 会 trim，空白视为未设置，少于 32 字节则拒绝启动。
+`/svc/v1/*` 下是服务间路由。以共享 secret header 放行而非用户 JWT。这些路由分成四棵子树，各自由自己的 secret 把守，消费方只持有它所调用的路由对应的凭据；某棵子树既没有配置自己的 secret，也没有配置能覆盖它的主密钥时，它**不会挂载**——未配置的子树对其路径的响应与任何未知路径一致，都是 `404`：不会是 `403`，也不会是 `200`。已挂载的子树，secret 缺失或错误是 `403`。secret 会 trim，空白视为未设置，少于 32 字节则拒绝启动。
 
 | Secret | Header | 路由 |
 |---|---|---|
-| `INSIGHTS_EXPORT_SECRET` | `x-insights-export-secret` | [`insights/changes`](#get-svcv1insightschanges)、[`memories/changes`](#get-svcv1memorieschanges)、[`insights/deletions`](#get-svcv1insightsdeletions) |
-| `FACTS_EXPORT_SECRET` | `x-facts-export-secret` | [`facts/changes`](#get-svcv1factschanges)、[`facts/deletions`](#get-svcv1factsdeletions) |
-| 以上两者任一 | 任一对应 header | [`rows/deletions`](#get-svcv1rowsdeletions) |
+| `INSIGHTS_EXPORT_SECRET` | `x-insights-export-secret` | [`memories/changes`](#get-svcv1memorieschanges)、[`insights/deletions`](#get-svcv1insightsdeletions) |
+| `VIEWS_EXPORT_SECRET` | `x-views-export-secret` | [`views/changes`](#get-svcv1viewschanges)、[`views/deletions`](#get-svcv1viewsdeletions) |
+| 以上两者任一 | 各自的 header | [`rows/deletions`](#get-svcv1rowsdeletions) |
 | `USER_ERASE_SECRET` | `x-user-erase-secret` | [`POST users/{user_id}/erase`](#post-svcv1usersuser_iderase) |
 | `GENOME_WRITE_SECRET` | `x-genome-write-secret` | [`POST genomes`](#post-svcv1genomes)、[`PUT genomes/{id}`](#put-svcv1genomesid) |
 
-`SUPER_SECRET` 可以代替以上任何一个 secret，填在同一个 header 里，并且单独设置它就会挂载全部子树。`ADMIN_SECRET` 同样如此，但不包括用户抹除这棵子树（[部署](deploying.zh.md)）。
+`SUPER_SECRET` 可以代替以上任何一个 secret，填在同一个 header 里，并且单独设置它就会挂载全部子树。`ADMIN_SECRET` 同样如此，但不包括用户抹除这棵子树（[部署](deploying.zh.md)）。两者都覆盖观念子树：设置了其中任何一个的部署，不设 `VIEWS_EXPORT_SECRET` 也会提供 `views/changes` 和 `views/deletions`。观念有单独的 secret，是因为 `world` 类观念包含政治与宗教立场。
 
-所有的流都用同样的方式 keyset 分页；它们背后的流水线见[洞察](insights.zh.md#导出与删除)。
-
-### `GET /svc/v1/insights/changes`
-
-自某個 keyset 游標以來有變動的 `human_insights` 行，給維護對話推導畫像只讀鏡像的下游服務用。需要 `x-insights-export-secret: <INSIGHTS_EXPORT_SECRET>`（缺失或錯誤回 403）。讀的是活表，不是快照歸檔。
-
-| Query | 默認 | 含義 |
-|---|---|---|
-| `since` | Unix epoch | RFC 3339；嚴格晚於 `(since, after_user)` 的行 |
-| `after_user` | nil UUID | `since` 內的 tie-break——傳 `next.user_id` |
-| `limit` | 500 | 夾在 1..=1000 |
-
-响应是 `{"profiles": [...], "next": {"updated_at": "…", "user_id": "…"}}`；`profiles` 每一项带有 [`GET /comp/user/{user_id}/profile`](#get-compuseruser_idprofile) 的画像字段，**但不含 `kinks`、`ideology`、`mental_health`，这三个字段从不导出**，其中 `updated_at` 一定有值。`updated_at` 在一次重建替换画像时移动。用户被抹除后，该行会从这条流里无声消失；请读 [`insights/deletions`](#get-svcv1insightsdeletions) 得知这件事。
-
-行按 `(updated_at, user_id)` 排序。頁滿時才有 `next`；同一次遍歷內，把它的兩個字段原樣傳回 `since` 與 `after_user`——保留微秒精度、URL 編碼——`next` 為 `null` 即結束。截斷時間戳的客戶端（JavaScript `Date` 只到毫秒）在 1000 行共享同一個 `now()` 時會無限重取同一頁。
-
-**下一次輪詢從哪裡開始。** 記住收到的最後一行的 `(updated_at, user_id)` 作為續點；空頁則沿用上一個。每次新輪詢從它*往前*幾秒開始：`since = last.updated_at − 5s`，不傳 `after_user`。`updated_at` 在寫入開始時打上，但行要到提交才可見，晚提交的行可能帶著你已經走過的時間戳；重疊窗口把它撿回來。重複回來的行無害——每行都是該用戶當前的畫像，以 `user_id` 為鍵。只傳 `since` 會刻意把恰好在該時刻的行再回一次（nil UUID 排在所有真實 UUID 之前）。
+所有的流都用同样的方式 keyset 分页。它们背后是什么，见[洞察](insights.zh.md#导出与删除)。
 
 ### `GET /svc/v1/memories/changes`
 
-自某个 keyset 游标以来新写入的画像层抽取记忆，即关系扫描写下的关于某个用户的事实，供基于这些事实构建的下游服务使用。导出的是 `companion_memories` 里没有角色实例、带 `category` 的行；原始对话行和关系层的行不导出，embedding 也不导出。关系扫描的片段、弧线和纪事从不导出。密钥与画像导出相同（`x-insights-export-secret`，缺失或错误回 403）。
+自某个 keyset 游标以来新写入的[共享记忆](memory-layers.zh.md#共享与私有)，供基于这些记忆构建的下游服务使用。导出的是 `companion_memories` 里没有角色实例、带 `category` 的行。私有记忆（用户告诉某一个角色的处境或健康）不在任何导出里；逐轮原文行、embedding，以及关系扫描的片段、弧线和纪事也不导出。需要 `x-insights-export-secret: <INSIGHTS_EXPORT_SECRET>`（缺失或错误回 403）。
 
 | Query | 默认 | 含义 |
 |---|---|---|
@@ -2937,9 +2824,9 @@ curl -H "x-insights-export-secret: $INSIGHTS_EXPORT_SECRET" \
     {
       "id": "3c2a…",
       "user_id": "8d1f…",
-      "content": "用户目前正在找工作",
+      "content": "用户每天早上跑步",
       "category": "fact",
-      "metadata": { "domain": "career", "confidence": "high" },
+      "metadata": { "domain": "everyday", "confidence": "high" },
       "created_at": "2026-10-13T12:00:00.123456Z"
     }
   ],
@@ -2947,15 +2834,17 @@ curl -H "x-insights-export-secret: $INSIGHTS_EXPORT_SECRET" \
 }
 ```
 
-`metadata` 原样是抽取写下的内容，没写时为 `null`。行按 `(created_at, id)` 排序，分页与画像导出相同：页满时才有 `next`；把它的两个字段原样传回 `since` 与 `after_id`，保留微秒精度，直到 `next` 为 `null`。
+`metadata` 原样是抽取写下的内容，没写时为 `null`。
+
+行按 `(created_at, id)` 排序。页满时才有 `next`；同一次遍历内，把它的两个字段原样传回 `since` 与 `after_id`——保留微秒精度、URL 编码——`next` 为 `null` 即结束。截断时间戳的客户端（JavaScript `Date` 只到毫秒）在 1000 行共享同一个 `now()` 时，会一直重取同一页。
 
 **下一次轮询从哪里开始。** 记住最后一行的 `(created_at, id)`；每次新轮询从它往前几秒开始，`since = last.created_at − 5s`，不传 `after_id`。`created_at` 是插入事务开始的时刻，行要到提交才可见；engine 的插入事务都很短，重叠窗口足以覆盖这段间隔。重复回来的行无害：行写入后不再变，按 `id` 去重即可。
 
-**行会离开。** 用户本人可以删除一行（[`DELETE …/memories/{memory_id}`](#delete-v2compuseruser_idmemoriesmemory_id)），之后它以 `kind: memory` 出现在 [`rows/deletions`](#get-svcv1rowsdeletions)。抹除会删掉用户的全部行，出现在 [`insights/deletions`](#get-svcv1insightsdeletions)。随 session 一起消失的行（硬删除级联）两边都不报告。
+**行会离开。** 用户本人可以删除一行（[`DELETE …/memories/{memory_id}`](#delete-v2compuseruser_idmemoriesmemory_id)），之后它以 `kind: memory` 出现在 [`rows/deletions`](#get-svcv1rowsdeletions)。被迁移 `0105` 移到私有层或删除的行也是。抹除会删掉用户的全部行，出现在 [`insights/deletions`](#get-svcv1insightsdeletions)。随 session 一起消失的行（硬删除级联）两边都不报告。
 
 ### `GET /svc/v1/insights/deletions`
 
-自某个 keyset 游标以来，引擎抹除过数据的用户，供画像与记忆的镜像照着丢弃。需要 `x-insights-export-secret`（缺失或错误回 403）。它与 [`facts/deletions`](#get-svcv1factsdeletions) 是同一条流，可用 insights secret 读取，所以该镜像不需要第二份凭据。这条流是用户级的；用户本人逐条删除的行在 [`rows/deletions`](#get-svcv1rowsdeletions)。
+自某个 keyset 游标以来，引擎抹除过数据的用户，供记忆的镜像照着丢弃。需要 `x-insights-export-secret`（缺失或错误回 403）。它与 [`views/deletions`](#get-svcv1viewsdeletions) 是同一条流，可用 insights secret 读取，所以该镜像不需要第二份凭据。这条流是用户级的；用户本人逐条删除的行在 [`rows/deletions`](#get-svcv1rowsdeletions)。
 
 | Query | 默认 | 含义 |
 |---|---|---|
@@ -2972,11 +2861,11 @@ curl -H "x-insights-export-secret: $INSIGHTS_EXPORT_SECRET" \
 }
 ```
 
-行按 `(erased_at, user_id)` 排序；页满时才有 `next`，把它原样传回 `since` 与 `after_user`，直到它为 `null`。**镜像必须丢弃它在这里读到的每个 `user_id` 名下的全部内容**：抹除会删掉该用户的画像、记忆和事实行，任何 changes 流都无法报告这件事。对同一用户重复抹除会把 `erased_at` 往前移，所以用户可能在流里再次出现；丢弃一个已经丢弃过的用户是空操作。续接方式与其他流相同：记住最后的 `(erased_at, user_id)`，下一次轮询从它往前几秒开始。
+行按 `(erased_at, user_id)` 排序；页满时才有 `next`，把它原样传回 `since` 与 `after_user`，直到它为 `null`。**镜像必须丢弃它在这里读到的每个 `user_id` 名下的全部内容**：抹除会删掉该用户的记忆和观念，任何 changes 流都无法报告这件事。对同一用户重复抹除会把 `erased_at` 往前移，所以用户可能在流里再次出现；丢弃一个已经丢弃过的用户是空操作。续接方式与其他流相同：记住最后的 `(erased_at, user_id)`，下一次轮询从它往前几秒开始。
 
-### `GET /svc/v1/facts/changes`
+### `GET /svc/v1/views/changes`
 
-自某个 keyset 游标以来首次出现或再次出现的账本事实，供镜像引擎对每个用户挖出的内容的下游服务使用（见[洞察](insights.zh.md#事实账本)）。需要 `x-facts-export-secret: <FACTS_EXPORT_SECRET>`（缺失或错误回 403）。
+自某个 keyset 游标以来有变动的[观念](insights.zh.md)，供镜像「每个用户怎样看待人和事」的下游服务使用。需要 `x-views-export-secret`（缺失或错误回 403）。
 
 | Query | 默认 | 含义 |
 |---|---|---|
@@ -2985,47 +2874,41 @@ curl -H "x-insights-export-secret: $INSIGHTS_EXPORT_SECRET" \
 | `limit` | 500 | 夹在 1..=1000 |
 
 ```bash
-curl -H "x-facts-export-secret: $FACTS_EXPORT_SECRET" \
-  "http://localhost:8080/svc/v1/facts/changes?limit=1"
+curl -H "x-views-export-secret: $VIEWS_EXPORT_SECRET" \
+  "http://localhost:8080/svc/v1/views/changes?limit=1"
 ```
 
 ```json
 {
-  "facts": [
+  "views": [
     {
-      "id": "5b7e…",
+      "id": "7d0f…",
       "user_id": "8d1f…",
-      "content": "用户养了一只猫",
-      "category": "fact",
-      "domain": "lifestyle",
-      "evidence_type": "explicit_statement",
-      "temporality": "current",
-      "persistence": "ongoing",
-      "confidence": "high",
-      "occurrences": 3,
-      "session_count": 2,
-      "recurrence": "repeated_across_sessions",
-      "first_seen_at": "2026-10-13T12:00:00.123456Z",
-      "last_seen_at": "2026-10-20T09:30:00.654321Z"
+      "category": "values",
+      "statement": "用户看重说到做到",
+      "level": "mid",
+      "updated_at": "2026-12-21T21:40:03.518204Z"
     }
   ],
-  "next": { "last_seen_at": "2026-10-20T09:30:00.654321Z", "id": "5b7e…" }
+  "next": { "updated_at": "2026-12-21T21:40:03.518204Z", "id": "7d0f…" }
 }
 ```
 
-`recurrence` 是 `once`、`repeated_in_session` 或 `repeated_across_sessions`；六个标签取自引擎的封闭词表。session、消息和 run 的指针留在引擎内部。行按 `(last_seen_at, id)` 排序，分页与画像导出相同：页满时才有 `next`；把它的两个字段原样传回 `since` 与 `after_id`，保留微秒精度，直到 `next` 为 `null`。
+七个类别和四个档位全部导出，包括 `low` 和 `past`。场景与 `net` 留在引擎内部。部署没有 `[tasks.view_extraction]` 段时，`level` 为 `null`。行按 `(updated_at, id)` 排序，分页与 [`memories/changes`](#get-svcv1memorieschanges) 相同。观念每变动一次就会再出现一次；按 `id` 去重，以最后一次为准。
 
-一次复现会移动 `last_seen_at`，所以每当计数器变化，该行就会再出现一次；按 `id` 去重，以最后一次为准。行在用户本人删除它时（[`rows/deletions`](#get-svcv1rowsdeletions)，`kind: fact`）或用户被抹除时（[`facts/deletions`](#get-svcv1factsdeletions)）离开账本。
+**镜像里的 `level` 可能滞后。** 陈述改动或新增证据时，`updated_at` 前移。证据因删除消息或归档关系而减少时，它不动，所以镜像里的档位停在原来的值，直到这条观念再次被改动。阈值改变、任务段增删时它也不动：这之后要从头重新遍历这条流。
 
-**下一次轮询从哪里开始。** 记住最后一行的 `(last_seen_at, id)`；每次新轮询从它*之前*开始，不传 `after_id`。`last_seen_at` 由写账本的那条语句自己打上（`now()`；复现时只进不退），只比提交早一条短语句：重叠几秒就够。
+**镜像还要读另外两条流。** 这条流无法报告一行已经不存在。用户被抹除，看 [`views/deletions`](#get-svcv1viewsdeletions)；单条观念被删，看 [`rows/deletions`](#get-svcv1rowsdeletions) 里 `kind: view` 的行。抹除不写行墓碑，所以这两条流谁也代替不了谁（见[洞察 → 导出与删除](insights.zh.md#导出与删除)）。
 
-### `GET /svc/v1/facts/deletions`
+**下一次轮询从哪里开始。** 记住最后一行的 `(updated_at, id)`；每次新轮询从它往前几秒开始，`since = last.updated_at − 5s`，不传 `after_id`。`updated_at` 是写入事务开始的时刻，行要到提交才可见，重叠窗口足以覆盖这段间隔。
 
-与 [`insights/deletions`](#get-svcv1insightsdeletions) 是同一条抹除流——相同的 query、相同的响应、相同的含义——用 `x-facts-export-secret` 放行，供事实的镜像使用。持有事实的镜像必须丢弃它在这里读到的每个 `user_id`。
+### `GET /svc/v1/views/deletions`
+
+与 [`insights/deletions`](#get-svcv1insightsdeletions) 是同一条抹除流——相同的 query、相同的响应、相同的含义——用 `x-views-export-secret` 放行，供观念的镜像使用。持有观念的镜像必须丢弃它在这里读到的每个 `user_id`。
 
 ### `GET /svc/v1/rows/deletions`
 
-自某个 keyset 游标以来，因用户本人删除而离开记忆导出或事实导出的单行。两个读取 secret 任一都能放行：`x-insights-export-secret` 对上 `INSIGHTS_EXPORT_SECRET`，或 `x-facts-export-secret` 对上 `FACTS_EXPORT_SECRET`（没有任何一个 header 对上它自己的 secret 时回 403）。两者至少配置一个时挂载。
+自某个 keyset 游标以来，已经不在的单条记忆和单条观念，只有 id。两个读取 secret 任一都能放行：`x-insights-export-secret` 对上 `INSIGHTS_EXPORT_SECRET`，或 `x-views-export-secret` 对上 `VIEWS_EXPORT_SECRET`（没有任何一个 header 对上它自己的 secret 时回 403）。两棵子树至少有一棵挂载时，它就挂载。
 
 | Query | 默认 | 含义 |
 |---|---|---|
@@ -3034,20 +2917,25 @@ curl -H "x-facts-export-secret: $FACTS_EXPORT_SECRET" \
 | `limit` | 500 | 夹在 1..=1000 |
 
 ```bash
-curl -H "x-facts-export-secret: $FACTS_EXPORT_SECRET" \
+curl -H "x-views-export-secret: $VIEWS_EXPORT_SECRET" \
   "http://localhost:8080/svc/v1/rows/deletions?limit=1"
 ```
 
 ```json
 {
   "deletions": [
-    { "kind": "fact", "id": "5b7e…", "deleted_at": "2026-11-10T12:00:00.123456Z" }
+    { "kind": "view", "id": "7d0f…", "deleted_at": "2026-12-22T12:00:00.123456Z" }
   ],
-  "next": { "deleted_at": "2026-11-10T12:00:00.123456Z", "id": "5b7e…" }
+  "next": { "deleted_at": "2026-12-22T12:00:00.123456Z", "id": "7d0f…" }
 }
 ```
 
-`kind` 是 `memory`（[`memories/changes`](#get-svcv1memorieschanges) 导出过的行）或 `fact`（[`facts/changes`](#get-svcv1factschanges) 导出过的行）；不认识的 `kind` 跳过即可。`id` 是被删行的 id。行按 `(deleted_at, id)` 排序，分页与其他流相同。
+| `kind` | 这一行为什么不在了 |
+|---|---|
+| `memory` | 用户本人删除了它，或迁移 `0105` 把它移到了私有层或删除了它。用户删除私有记忆也在这里，尽管从没有哪个导出带过那个 id。 |
+| `view` | 用户本人删除了它，或观念抽取淘汰了它、把它并入了另一条 |
+
+两个 secret 读到的是同一条流：消费方要跳过自己不认识的 `kind` 和 `id`。[抹除](#post-svcv1usersuser_iderase)和[归档一段关系](#delete-compinstanceinstance_idsessions)都不在这里写东西。`id` 是被删行的 id。行按 `(deleted_at, id)` 排序，分页与其他流相同。
 
 **镜像删掉该 id 的行，并记住这个 id。** 删除前一刻取到的 changes 页可能晚于墓碑到达；记得墓碑 id 的镜像就不会把这行再插回去。被删的 id 不会再出现：再次抽取出同一句话，是一条新 id 的新行。
 
@@ -3066,16 +2954,28 @@ curl -X POST -H "x-user-erase-secret: $USER_ERASE_SECRET" \
 {
   "user_id": "8d1f…",
   "erased_at": "2026-10-13T12:00:00.123456Z",
-  "deleted": { "human_facts": 41, "human_insights": 1, "human_profile_state": 1, "user_metadata": 1, "companion_memories": 63, "user_insights": 2, "relationship_journal": 9, "…": 0 },
-  "blanked": { "human_insights_events": 87, "companion_affinity": 2, "…": 0 }
+  "deleted": {
+    "chat_scene_state": 2, "companion_insights_snapshot": 0, "companion_memories": 63,
+    "persona_friths": 0, "persona_philia_events": 0, "persona_philias": 0,
+    "persona_story_events": 0, "persona_story_insights": 0, "persona_story_memories": 0,
+    "relationship_arcs": 2, "relationship_episodes": 12, "relationship_journal": 9,
+    "relationship_scan_state": 2, "user_metadata": 1, "user_views": 37,
+    "world_enrollments": 0, "world_memories": 0, "world_posts": 0,
+    "world_states": 0
+  },
+  "blanked": {
+    "chat_images_events": 18, "chat_scene_events": 0, "chat_sessions": 3,
+    "chat_video_events": 0, "chat_vision_events": 0, "companion_affinity": 2,
+    "companion_affinity_events": 240, "companion_decision_events": 412
+  }
 }
 ```
 
-`deleted` 统计被移除的行，`blanked` 统计内容被清空但保留的行（id 与时间戳保留），都按表名列出。每张覆盖到的表都会列出（示例做了省略），没有可做的就是 `0`；`blanked` 只统计仍然带有内容的行。这些表列在[洞察 → 抹除](insights.zh.md#抹除)。聊天 session 与消息归调用方，不会被触碰。
+`deleted` 统计被移除的行，`blanked` 统计内容被清空但保留的行（id 与时间戳保留），都按表名列出。每张覆盖到的表都会列出，没有可做的就是 `0`；`blanked` 只统计仍然带有内容的行。每一项具体清除什么，见[洞察 → 抹除](insights.zh.md#抹除)。聊天 session 与消息归调用方：session 只会失去冻结在它上面的语音 bootstrap，计在 `blanked.chat_sessions` 里；消息不会被触碰。[抹除留下什么](insights.zh.md#抹除留下什么)列出了它不碰的表，以及各自何时消失。
 
 - **幂等。** 重复调用报告它还找到的行，什么都不剩时各处报 `0`，并把 `erased_at` 往前移。
-- **请在删除该用户的 session 或角色实例之前调用。** 按关系分开的 insight 表和关系扫描的表只以实例为键，只有实例行还在时才够得着它们。
-- **永久，而且守得住。** 从第一次调用起，引擎不再派生任何关于该用户的东西：不写事实、画像、记忆、insight、关系扫描和 fame，也不存地方和穿着，dreaming 回填也跳过调用方保留下来的聊天历史。该用户之后发来的消息照常回复；那一轮的审计行带有内容，再调用一次抹除即可清空。抹除那一刻正在进行中的写入仍可能落库，再调用一次即可删掉。没有任何路由能撤销抹除（[洞察 → 抹除](insights.zh.md#抹除)）。
+- **请在删除该用户的 session 或角色实例之前调用。** 她存下的地方和穿着、角色之间的关系，以及关系扫描的表只以实例为键，只有实例行还在时才够得着它们。
+- **永久，而且守得住。** 从第一次调用起，引擎不再派生任何关于该用户的东西：不写观念、记忆、关系扫描和 fame，也不存地方、穿着和语音 bootstrap，两个回填也都跳过调用方保留下来的聊天历史。该用户之后发来的消息照常回复；那一轮的审计行带有内容，再调用一次抹除即可清空。抹除那一刻正在进行中的写入仍可能落库，再调用一次即可删掉。没有任何路由能撤销抹除（[洞察 → 抹除](insights.zh.md#抹除)）。
 
 ### `POST /svc/v1/genomes`
 
@@ -3140,7 +3040,7 @@ curl -X PUT -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: a
 |--------|------|------|
 | 400 | `bad_request` | handler 检查后拒绝的值（游标不对、`prompt_traits` 不对……）。无法解析的请求体或路径得到的是框架的纯文本拒绝 |
 | 401 | — | JWT 缺失 / 格式错 / 过期 / 密钥不符。响应体为空：认证层在任何 handler 之前就作答 |
-| 403 | `forbidden` | 路徑 user 跟 JWT user 不匹配，或想讀別人的 session；或 `/svc/v1/*` 的某个 secret header（`x-insights-export-secret`、`x-facts-export-secret`、`x-user-erase-secret`、`x-genome-write-secret`）缺失或錯誤 |
+| 403 | `forbidden` | 路徑 user 跟 JWT user 不匹配，或想讀別人的 session；或 `/svc/v1/*` 的某个 secret header（`x-insights-export-secret`、`x-views-export-secret`、`x-user-erase-secret`、`x-genome-write-secret`）缺失或錯誤 |
 | 404 | `not_found` | session / 人格 / 消息 id 不存在 |
 | 409 | `conflict` | 资源当前的状态不允许这个操作。reaction 路由、改图和视频提示词路由在收到群 session 时返回它，`message` 里含 `wrong_channel`。1:1 的流式与异步发送、`/open`、`/events`、`/effects` 和生活选择路由拒绝群 session 时改用带代码的响应体（`code: wrong_channel`），群路由拒绝非群 session 时也一样。[约会](activities.zh.md)的拒绝不论来自哪条路由，同样用带代码的响应体：`activity_in_progress`、`activity_ended`、`activity_settling`、`choice_pending`，以及 `activity_not_found`（`404`） |
 | 422 | `unprocessable` | 格式正确、但取值不可接受的请求 |
@@ -3151,7 +3051,7 @@ curl -X PUT -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: a
 
 ## 源码
 
-- `crates/eros-engine-server/src/routes/companion.rs`——对话生命周期 / 画像 handler
+- `crates/eros-engine-server/src/routes/companion.rs`——对话生命周期 handler、会话列表与归档
 - `crates/eros-engine-server/src/routes/companion_stream.rs`——流式对话轮（`message/stream`），含动作 + `image_url` 处理
 - `crates/eros-engine-server/src/routes/companion_async.rs`——只入队的对话轮（`v2/comp/session/{session_id}/message/async`）
 - `crates/eros-engine-server/src/routes/session_open.rs`——角色先开口：生日、节日开场白与调用方指定的场合（`v2/comp/session/{session_id}/open`）
@@ -3162,7 +3062,6 @@ curl -X PUT -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: a
 - `crates/eros-engine-server/src/routes/group.rs`——群管理与群发送路由（`v2/comp/group*`）
 - `crates/eros-engine-server/src/routes/reaction.rs`——消息 reaction：设置、撤销与允许列表（`v2/comp/session/{session_id}/message/{message_id}/reaction`、`v2/comp/reactions`）；她自己的 reaction（`chat_reaction` 任务）在 `crates/eros-engine-server/src/pipeline/reaction.rs`
 - `crates/eros-engine-server/src/routes/video_compose.rs`——视频提示词任务：启动与读取（`v2/comp/session/{session_id}/message/{message_id}/video/compose`）；任务读什么、怎么走模型链在 `crates/eros-engine-server/src/pipeline/video.rs`
-- `crates/eros-engine-server/src/routes/insight.rs`——按关系分开的 v2 画像端点（`v2/comp/instance/{instance_id}/insight/character`、`.../insight/user`）
 - `crates/eros-engine-server/src/pipeline/chat_queue.rs`——异步对话轮队列 worker
 - `crates/eros-engine-server/src/routes/voice.rs`——语音频道轮（`voice/{session_id}/turn/stream`）
 - `crates/eros-engine-server/src/routes/persona.rs`——独立图片提示词合成（`/persona/{instance_id}/image/compose`）
@@ -3174,6 +3073,6 @@ curl -X PUT -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: a
 - `crates/eros-engine-server/src/routes/bff/affinity.rs`——BFF `/bff/v1/comp/affinity/*`
 - `crates/eros-engine-server/src/routes/svc.rs`——服務間導出（`/svc/v1/*`）
 - `crates/eros-engine-server/src/routes/genomes.rs`——genome 创建与更新（`/svc/v1/genomes`）
-- `crates/eros-engine-server/src/routes/user_rows.rs`——用户本人的事实与记忆列表和删除
+- `crates/eros-engine-server/src/routes/user_rows.rs`——用户本人的记忆与观念列表和删除
 - `crates/eros-engine-server/src/routes/health.rs`——`/healthz`
 - `crates/eros-engine-server/src/openapi.rs`——Scalar UI spec 元数据

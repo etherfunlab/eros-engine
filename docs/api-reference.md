@@ -122,15 +122,15 @@ The generation is detached from the connection: if the client disconnects mid-tu
 
 Frame fields worth noting:
 
-- **`meta`** — `message_id`, `action_type`, `model` (the configured id of the hop that answers, or its display name; may be omitted), and `continues_from` (optional — the previous message id when this turn continues a retry chain). `action_type` is one of `reply` | `ghost` | `reply_image` | `reply_text_image` | `product_qa` (a plain-text reply is reported as `reply`, not `reply_text` — there is no `reply_text` on the wire). `product_qa` marks an out-of-character product answer routed by the PDE judge (see [model-config.md](model-config.md)); it is excluded from companion context/memory but reported the same way on both the live stream and replay. Clients must tolerate unknown `action_type` values (new ones may be added without a major-version bump).
+- **`meta`** — `message_id`, `action_type`, `model` (the configured id of the hop that answers, or its display name; may be omitted), and `continues_from` (optional — the previous message id when this turn continues a retry chain). `action_type` is one of `reply` | `ghost` | `reply_image` | `reply_text_image` | `product_qa` (a plain-text reply is reported as `reply`, not `reply_text` — there is no `reply_text` on the wire). `product_qa` marks an out-of-character product answer, which the judge routes under [`mode = "legacy"`](model-config.md#mode--legacy) only; it is excluded from companion context/memory but reported the same way on both the live stream and replay. Clients must tolerate unknown `action_type` values (new ones may be added without a major-version bump).
 - **`done`** — `truncated`, `usage` (after `OPENROUTER_USAGE_HIDDEN_KEYS` filtering; always present — `null` when not applicable), `generation_id` (OpenRouter id; always present — `null` when not applicable), and `ghost_fallback` (bool; omitted when `false`). `ghost_fallback: true` marks a reply that resolved empty and was delivered as a silent fallback — this is **not** an `action_type=ghost` turn, and it leaves the ghost counters untouched. The cause is recorded on the persisted row's `metadata.fallback_reason`. A turn that promises a photo (`action_type=reply_text_image`) is exempt: an empty text half is an image-only reply, not silence, so it reports `ghost_fallback: false`, carries no `fallback_reason`, and the trailing `image_request` still fires.
-- **`final`** — turn summary: `filtered` (bool — was the reply output-filtered), `prompt_injected` (array of the trait tags that injected this turn, or `null`), `tier` (echo of the request `tier`, or `null`), `retries_chat` (zero-based index of the chat attempt that succeeded), `retries_filter` (index of the filter-model attempt that served), and — since v1.4.0 — `llm_attempts` / `gateway_errors` (both **omitted when empty**; see below). No profile/lead signal rides this frame — `lead_score`, `should_show_cta`, and `agent_training_level` were removed (companion_insights teardown, spec 2026-08-11); read profile state from `GET /comp/user/{user_id}/profile` instead.
+- **`final`** — turn summary: `filtered` (bool — was the reply output-filtered), `prompt_injected` (array of the trait tags that injected this turn, or `null`), `tier` (echo of the request `tier`, or `null`), `retries_chat` (zero-based index of the chat attempt that succeeded), `retries_filter` (index of the filter-model attempt that served), and — since v1.4.0 — `llm_attempts` / `gateway_errors` (both **omitted when empty**; see below). No profile or lead signal rides this frame.
 - **`speaker_session_id`** (on `meta`, group turns only) — the member session that speaks this message; omitted on 1:1 turns, so 1:1 frames are unchanged.
 - **`cast`**, **`speaker_error`** — group turns only; see [group-chat.md](group-chat.md#one-turn). A 1:1 stream never emits them.
-- **`reasoning`** — `content`: a piece of the PDE judge's reasoning text (`{"type":"reasoning","content":"…"}`). Zero or more, sent first, ahead of `action_response`, `body_state` and the first `meta`. They appear whenever the judge's model returns reasoning; a body rule can turn reasoning on, and `reasoning = { enabled = false }` or `{ exclude = true }` turns it off (see [model-config.md](model-config.md)). When the judge returns none, the 1:1 frame sequence is unchanged. The content is display-only and decides nothing; whether to show it in full, collapsed or as a "thinking" indicator is the client's choice. When the judge falls back to another model, that model's reasoning keeps appending; no reset frame is sent. A group turn's director streams the same frame before `cast`. The judge's and the director's frames carry no `message_id`.
+- **`reasoning`** — `content`: a piece of the PDE judge's reasoning text (`{"type":"reasoning","content":"…"}`). Zero or more, sent first, ahead of `action_response`, `body_state` and the first `meta`. They appear only on a turn that asks the judge, and only when its model returns reasoning. Under `mode = "decisions"` (the default) the judge is asked about an action no rule or roll settled, and about a picture on an ordinary turn that can have one; under `"legacy"` it is asked on every turn. A body rule can turn reasoning on, and `reasoning = { enabled = false }` or `{ exclude = true }` turns it off (see [model-config.md](model-config.md)). When the judge returns none, the 1:1 frame sequence is unchanged. The content is display-only and decides nothing; whether to show it in full, collapsed or as a "thinking" indicator is the client's choice. When the judge falls back to another model, that model's reasoning keeps appending; no reset frame is sent. A group turn's director streams the same frame before `cast`. The judge's and the director's frames carry no `message_id`.
 - **`reasoning` with `message_id`** — the reply's own reasoning: `{"type":"reasoning","message_id":"01K…","content":"…"}`, where `message_id` is that reply's, as on its `meta` and `delta`. It appears whenever the chat model returns reasoning (a body rule controls it, per tone if wanted; see [model-config.md](model-config.md)). A reply's reasoning normally comes before its first `delta`: after its `meta`, or ahead of it on a turn whose output filter holds the reply text until generation ends. A provider that sends reasoning after text still has it forwarded. When an attempt fails and the chain falls back, the next attempt's frames carry the next attempt's `message_id`; an attempt that fails before its `meta` leaves reasoning under an id no other frame names, so a client drops reasoning still pending when `final` arrives. Display only, not stored, not re-sent on a replay.
 - **`action_response`** — on a turn that carries an `action` only: `user_message_id` and `response` (`"accept"` | `"refuse"`). Sent once, before the first `meta`, and re-sent on an idempotent replay (`reasoning` frames are not persisted and are not re-sent). Clients must tolerate frame types they do not know. A turn that then ends in `error` did not take effect, and history carries no `response` for it.
-- **`body_state`** — the persona's state this turn's reply was written with: `user_message_id`; `effects`, the accepted gives still at work, newest first, each `{item, name?, quantity, level, phase, step, steps}` (`level` 1–4, `phase` `rising` | `peak` | `fading`, `step` of `steps`), `[]` when none; and `needs`, her needs and feelings as ten keys, each `low` | `mid` | `high`: the four needs `social`, `emotional`, `outing` and `indulgence`, which rest at `mid` (`indulgence` at `high` for a persona with a habit), and the six feelings `anxiety`, `dejection`, `irritability`, `fear`, `elation` and `play`, which rest at `low`; `null` when her state is not known (it exists only with the LLM judge, from her first judged turn on; see [model-config.md](model-config.md#taskspde_decision--opt-in-llm-pde-judge) and [life-events-needs.md](life-events-needs.md)). Sent once, when effects are at work or her state is known, after `action_response` (if any) and before the first `meta`, and re-sent on an idempotent replay. With the LLM judge configured, every text turn that reaches the judge carries it, also when no effect is at work and every level is at rest; a turn that ghosts before the judge carries none.
+- **`body_state`** — the persona's state this turn's reply was written with: `user_message_id`; `effects`, the accepted gives still at work, newest first, each `{item, name?, quantity, level, phase, step, steps}` (`level` 1–4, `phase` `rising` | `peak` | `fading`, `step` of `steps`), `[]` when none; and `needs`, her needs and feelings as ten keys, each `low` | `mid` | `high`: the four needs `social`, `emotional`, `outing` and `indulgence`, which rest at `mid` (`indulgence` at `high` for a persona with a habit), and the six feelings `anxiety`, `dejection`, `irritability`, `fear`, `elation` and `play`, which rest at `low`; `null` when her state is not known (it is kept only on a deployment with a [judge prompt](model-config.md#her-needs-and-feelings), from her first turn on; see [life-events-needs.md](life-events-needs.md)). Sent once, when effects are at work or her state is known, after `action_response` (if any) and before the first `meta`, and re-sent on an idempotent replay. On a deployment with a judge prompt, under either `mode`, every 1:1 turn that gets past the offline and goodwill ghosts carries it, whether or not the judge was asked, also when no effect is at work and every level is at rest. A turn ghosted while she is offline, or on goodwill, carries none.
 
 **A failed turn in history.** A turn that ends in `error` did not take effect: affinity did not move, and an action turn's user row carries no `response`. It usually also leaves a `system_error` notice whose `user_message_id` names that user row. It leaves none when a failed reply attempt was already saved before the turn failed: the reply chain ran out with no fallback phrase to serve (none is configured, or the chain is BYOK-only, see [byok.md](byok.md)), or the turn timed out after a hop had already failed. The queue row then settles `done`, and history keeps each failed attempt's assistant row: empty, or the partial text it streamed. An async turn runs the same pipeline but gets up to `CHAT_QUEUE_MAX_ATTEMPTS` attempts: one that fails before any reply attempt was saved is retried, and only its last attempt is settled as above. One that fails after a reply attempt was saved is not retried.
 
@@ -314,18 +314,18 @@ values:
 
 | Value | Injected |
 |-------|----------|
-| `full` | Full user profile (the neutral fields plus the intimate ones) + relationship memory |
-| `neutral_and_relationship` | Neutral user profile + relationship memory **(default)** |
-| `relationship_only` | Relationship memory only; no profile |
-| `neutral_only` | Neutral profile only; no relationship memory |
-| `insights_only` | Full user profile only; no relationship memory |
+| `full` | Views of every category + shared memory + relationship memory |
+| `neutral_and_relationship` | Neutral views + shared memory + relationship memory **(default)** |
+| `relationship_only` | Relationship memory only; no views, no shared memory |
+| `neutral_only` | Neutral views only |
+| `insights_only` | Views of every category only |
 | `none` | No memory injection |
 
-Relationship memory means the recalled relationship-layer lines plus, on 1:1 prompts, the relationship's arc, latest episodes, nearest journal moments and anniversary lines ([Memory layers → Relationship memory](memory-layers.md#relationship-memory)).
+- **Views** are how the user regards people and things. The neutral ones are `values`, `life`, `friendship`, `world` and `taste`; `love` and `kink` need `full` or `insights_only` ([Insights](insights.md#chat-prompt)).
+- **Shared memory** is what the user told any of their personas, except their situation and health: memories recalled by similarity, and the [limits](memory-layers.md#limits) they stated.
+- **Relationship memory** is this persona's own: recalled lines of the user plus, on 1:1 prompts, what the user told her about their situation, the relationship's arc, latest episodes, nearest journal moments and anniversary lines ([Memory layers](memory-layers.md#relationship_memories)).
 
-The neutral profile is 职业, 教育, 学历, MBTI, 意识形态, 作息, 社交模式, 性格特质 and 未来计划. The full profile adds 感情观, 感情经历, 兴趣, 情感需求, 家庭, 经济状况, 性癖 and 心理健康. See [Insights](insights.md#chat-prompt).
-
-`memory_scope` is a ceiling. Within it, the relationship's affinity narrows what is injected: each intimate field needs a tier on its own affinity line, and how many profile-layer and relationship memories are recalled grows with the higher tier. A new relationship gets the neutral profile and one relationship memory. The arc, episodes and journal are not gated: they render at every tier. See [Memory layers → Affinity gate](memory-layers.md#affinity-gate).
+`memory_scope` is a ceiling. Within it, the relationship's affinity narrows what is injected: `love` and `kink` views need a tier on the chemistry line, and how many shared memories and lines of the user are recalled grows with the higher tier. A new relationship gets the views that have no affinity gate, the user's limits, what the user told this persona about their situation, and one line of the user's; it recalls no shared memory. The limits, the situation lines, the arc, the episodes and the journal are not gated: they render at every tier. See [Memory layers → Affinity gate](memory-layers.md#affinity-gate).
 
 > **Important (#40 mitigation):** The default `neutral_and_relationship` is
 > intentionally narrower than the pre-#40 behavior (which injected everything).
@@ -525,7 +525,7 @@ A turn is a user message of the text session or of one of its dates' sub-session
 
 **Asking her to change.** `ask_wear` asks her to change into an outfit: a `style`, `custom` with the outfit in the user's own `name`, or, without a style, whatever she likes. A style is checked against the action's own list: a style name that is only a dance style is an unknown style on `ask_wear`, and one that is only a wear style is an unknown style on a dance, each a `422`; `folk` (民族舞 on a dance, 民族服装 on `ask_wear`) and `custom` are valid on both. A `name` without `custom` and an `ask_wear` sent with a non-blank `outfit` (one of the two dresses her) are `422`s too. Each style is in an action group, which sets its rules as a together action's group does: `underwear`, `towel`, `leaves`, `leaf` (a few leaves over her and nothing else) and `naked_apron` are naturism (the `naturism` key rolls, or for `underwear` the `underwear` key when it is `love` or `dislike`; her reply is `emotional`), `lingerie` and `sexy_pajamas` are passion (refused before the judge for a pair that is not romance-compatible, by the test `strip` uses and with no bypass but chemistry tier 5; past that gate `lingerie` is rolled on the `underwear` key when it is `love` or `dislike`; her reply is `emotional`), `topless` is thrill (the `risky` key rolls), and every other style, `custom` and no style are general. A refusal drops chemistry, or bond for `topless`. In `unclothed` every `ask_wear`, with a style or without, is refused before the judge and costs nothing ([a world without clothes](life-events-needs.md#a-world-without-clothes)). Three more worlds refuse, the same way, the styles their rule leaves out: `no_underwear` refuses `underwear` and `lingerie`; `no_outerwear` every style but `underwear`, `lingerie`, `sexy_pajamas`, `swimsuit`, `bathrobe` and `towel`; `leaf_clothes` every style but `leaves` and `leaf`. `custom` is refused under the last two, an ask without a style under none, and with several of them among her worlds only the styles every rule leaves remain ([world rules](life-events-needs.md#world-rules)). It places no event, and an accepted one is not an `erotic` moment. Accepted with image capability, the turn comes back as her picture, dressed for the ask over any event under way. Her later replies carry what she changed into for up to 45 minutes, until a newer picture stores another outfit, and a swimsuit, a towel or, into a hot spring or a sauna, a bathrobe or a yukata stays on through a swim, sunbathing, scuba dive, surf, windsurf, hot spring or sauna together the user starts in that time (what she wears in the water, below). With `fkk: true` she wears the outfit half undressed on the accepted turn (fkk, below). The history routes return `style` and `name` as sent. The styles' words and groups are in [life-events-needs.md](life-events-needs.md#asking-her-to-change); who writes what she wears in the picture is in [model-config.md](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in).
 
-**Asking her to put something on.** `ask_wear_accessory` asks her to put one accessory on over what she wears: `mask` (口罩), `necklace` (项链), `earrings` (耳环), `lipstick` (口红), `shoes` (鞋子), `socks` (袜子), `stockings` (丝袜), `hat` (帽子) or `tattoo_sticker` (纹身贴纸). Her clothes stay as they are. It is in the general group: no world refuses it, `unclothed` and the clothing rules included, and a refusal drops chemistry. One card key rolls it: `art_metadata.jewelry`, when it is `love` or `dislike`, on a `necklace` or `earrings` (what she loves and dislikes, below). The judge reads the ask with the accessory's own verb, 想让你戴上项链, 想让你涂上口红, 想让你穿上鞋子 (袜子, 丝袜), 想让你戴上帽子, 想让你贴上纹身贴纸, with that verb for an accept (戴上, 涂上, 穿上, 贴上) and 不戴, 不涂, 不穿 or 不贴 for a refusal. It places no event and needs no item she owns. Accepted with image capability, the turn comes back as her picture. Accepted, with or without a picture, her clothing this turn is a base followed by the accessory: 女仆装，戴着项链 (涂着口红, 穿着鞋子, 穿着袜子, 穿着丝袜, 戴着帽子, 贴着纹身贴纸). The base is the first of the engine's clothing for the turn (the water, a naked event, a passion act, a world without clothes), her stored outfit from the last 45 minutes, the judge's clothing and the wardrobe steward's answer; over her stored outfit the steward is not asked. A base that already has the phrase is left as it is, and without a base no line is written. The picture stores the line as any picture does, so later replies and pictures carry the accessory for as long as they carry that outfit; a second accessory is added after the first, and a later `ask_wear` replaces the line. An accessory over the engine's clothing for an event lasts that turn only. An `ask_wear_accessory` sent with a non-blank `outfit` is a `422` (`action ask_wear_accessory takes no outfit`). The history routes return `accessory` as sent.
+**Asking her to put something on.** `ask_wear_accessory` asks her to put one accessory on over what she wears: `mask` (口罩), `necklace` (项链), `earrings` (耳环), `lipstick` (口红), `shoes` (鞋子), `socks` (袜子), `stockings` (丝袜), `hat` (帽子) or `tattoo_sticker` (纹身贴纸). Her clothes stay as they are. It is in the general group: no world refuses it, `unclothed` and the clothing rules included, and a refusal drops chemistry. One card key rolls it: `art_metadata.jewelry`, when it is `love` or `dislike`, on a `necklace` or `earrings` (what she loves and dislikes, below). The judge reads the ask with the accessory's own verb, 想让你戴上项链, 想让你涂上口红, 想让你穿上鞋子 (袜子, 丝袜), 想让你戴上帽子, 想让你贴上纹身贴纸, with that verb for an accept (戴上, 涂上, 穿上, 贴上) and 不戴, 不涂, 不穿 or 不贴 for a refusal. It places no event and needs no item she owns. Accepted with image capability, the turn comes back as her picture. Accepted, with or without a picture, her clothing this turn is a base followed by the accessory: 女仆装，戴着项链 (涂着口红, 穿着鞋子, 穿着袜子, 穿着丝袜, 戴着帽子, 贴着纹身贴纸). The base is the first of the engine's clothing for the turn (the water, a naked event, a passion act, a world without clothes), her stored outfit from the last 45 minutes, the `legacy` judge's clothing and the wardrobe steward's answer; over her stored outfit the steward is not asked. A base that already has the phrase is left as it is, and without a base no line is written. The picture stores the line as any picture does, so later replies and pictures carry the accessory for as long as they carry that outfit; a second accessory is added after the first, and a later `ask_wear` replaces the line. An accessory over the engine's clothing for an event lasts that turn only. An `ask_wear_accessory` sent with a non-blank `outfit` is a `422` (`action ask_wear_accessory takes no outfit`). The history routes return `accessory` as sent.
 
 **Dance styles.** `ask_dancing`, `dance_together` and `dance_naked_together` may say which dance, with `style` (and `name` for `custom`). The style is wording only: it is named to the judge and to her (想和你一起跳探戈, 想看你跳「竹竿舞」), on the dance's event while it lasts and in the picture's state, and it changes no rule. The history routes return `style` and `name` as sent. The style's words are in [life-events-needs.md](life-events-needs.md#dance-styles).
 
@@ -619,7 +619,7 @@ Starting it ends an incident under way and leaves a background going. None takes
 | `ask_wear` from any other pair, or of `topless` or `leaf` | ignored: the ask is the plain one |
 | `sex_together` | its own table, below |
 
-A half undress goes over what she wears: her `[此刻穿着]`, in the picture and in her reply's outfit line, reads `{base}，解开了一半`. The base is what she would wear without `fkk`: the swimsuit or towel the water gives her, an outfit she kept into it, or, on a dry kind, the clothing the judge, the request's `outfit`, the wardrobe steward or her carried outfit gives; it reads 衣服 when none does, and a base that is already 什么都没穿 (the swim ladder's top step) stays as it is. Both naked reads 什么都没穿 over every source, the sauna's line included. The pair's compatibility is the one `strip` reads, from the request's own scopes: a half undress takes a pair that is romance-compatible or at chemistry tier 5, both naked takes any pair. That line is the one place a picture is told of a half undress, and it is hers: nothing in the payload says what the partner wears, and the composer dresses the partner for the activity. The line reaches a text model, which has to turn it into a concrete garment state for the image model: the built-in composer prompt does, and a deployment with its own composer prompt needs the same sentence ([model-config.md](model-config.md#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns)).
+A half undress goes over what she wears: her `[此刻穿着]`, in the picture and in her reply's outfit line, reads `{base}，解开了一半`. The base is what she would wear without `fkk`: the swimsuit or towel the water gives her, an outfit she kept into it, or, on a dry kind, the clothing the request's `outfit`, the wardrobe steward, her carried outfit or the `legacy` judge gives; it reads 衣服 when none does, and a base that is already 什么都没穿 (the swim ladder's top step) stays as it is. Both naked reads 什么都没穿 over every source, the sauna's line included. The pair's compatibility is the one `strip` reads, from the request's own scopes: a half undress takes a pair that is romance-compatible or at chemistry tier 5, both naked takes any pair. That line is the one place a picture is told of a half undress, and it is hers: nothing in the payload says what the partner wears, and the composer dresses the partner for the activity. The line reaches a text model, which has to turn it into a concrete garment state for the image model: the built-in composer prompt does, and a deployment with its own composer prompt needs the same sentence ([model-config.md](model-config.md#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns)).
 
 An fkk action and event take a suffix in what the models read. Both naked is `（天体，两人都不穿衣服）` for every reader: the judge's `[用户动作]` and `[近期事件]`, her reply's account of the action, the history rows and the event's label (her state block and a picture's `[此刻状态]`). A half undress is worded for who reads it. The judge's `[用户动作]` and `[近期事件]` read `（天体，衣服还穿着，只解开一半）`. Her reply reads `（天体）` on the action marker of its history rows, on its account of the action and on the event's label in her state block; her outfit line says the rest. A picture's `[此刻状态]` and `[对方最新消息]`, the wardrobe steward's included, and every transcript (the judge's, a picture's `[最近场景]` and a date's) read the plain action with no suffix. The dreaming scan and the story director read the plain activity: memory keeps the activity, not the undress. The event row points at the user's message that asked and reads `fkk` back from it, so every later turn and picture of the event is worded and dressed the same way while it lasts. That holds for a group speaker's reply and picture and for her own proactive message too, each by the pair's own compatibility: the speaker's `member_scopes` entry in a group, the request's `affinity_scope` on a proactive message. For a kind with a naturism counterpart, the picture's audit `inputs.clothing` and her stored outfit keep the base, never the half-undressed line, which is added when the line is read. For `sex_together` with `remain_clothing: true` the line is the engine's own clothing for her, with `fkk` or without, so `inputs.clothing` records it as shown with `clothing_source` `engine`, and her stored outfit does not hold it. An accepted `ask_wear` on a turn of an fkk event dresses that turn as asked: neither line applies, and `[此刻状态]` drops the suffix on that turn.
 
@@ -642,13 +642,13 @@ What she had on is read from the event under way at the user's message that aske
 
 **An intimate event can end early.** Every naturism kind but `showering_together` and `bathing_together` (`streaking_together`, `skinny_dipping_together`, `free_diving_together`, `naked_surfing_together`, `naked_horse_riding_together`, `naked_yoga_together`, `naked_hiking_together`, `naked_skiing_together`, `naked_hot_spring_together`, `naked_dancing_together`, `naked_massaging_together`, `naked_catching_fish_together`, `body_washing_together`, `hot_tub_together`) and `having_sex_together`, whoever asked for them, end when the chemistry tier falls from something the user did after the event started: a refused action, a graded turn that carries chemistry across a tier edge, her ask that the user declines, or an accepted break-up (below). Its `ends_at` becomes that moment. Nothing is told and no message is written; a background and her cycle go on. A fall that time decay alone made, the turn that placed the event, an earlier turn whose write lands late, a bond drop, a move between chemistry tier 1 and tier −1, a turn inside a date and a date's settlement end nothing. A client that scheduled anything on one of these events' `ends_at` re-reads events after a turn ([`GET …/effects`](#get-v2compsessionsession_ideffects)).
 
-**What she wears in the water.** While a picture's state holds a naturism kind, `having_sex_together`, `swimming_together`, `sunbathing_together`, `scuba_diving_together`, `surfing_together`, `windsurfing_together`, `hot_spring_together` or `sauna_together`, the engine writes the composer's `[此刻穿着]` itself, over the judge's `clothing` and a named `outfit`: 什么都没穿 for a naturism kind and for sex (a 1:1 chat picture of sex reads the act's clothing instead); in a swim, sunbathing or a hot spring, a swimsuit that follows the persona's `art_metadata.gender`, the pair's romance compatibility, her virginity and the chemistry tier, nothing on from chemistry 0.95; in a sauna, a ladder over the pair's compatibility and the chemistry tier, from a bathrobe (身上只穿着一件浴袍) through a towel and a loose towel to nothing on for a romance-compatible pair at tier 5; a hot spring wears a towel when her gender is neither `female` nor `male`, 身上只松松地裹着一条浴巾 for a romance-compatible pair and 身上只裹着一条浴巾 otherwise. A pair that is not romance-compatible, at chemistry tier 5, is dressed as a compatible pair at tier 3 ([a pair at chemistry tier 5](life-events-needs.md#a-pair-at-chemistry-tier-5)). The tables are in [life-events-needs.md](life-events-needs.md#what-she-wears-in-the-water). The pair is read from the request's own scopes: the turn's `affinity_scope`, a group speaker's `member_scopes`, an event request's `affinity_scope`. The accepted turn's own picture counts, and so does a picture drawn in a date, where the kind is her state for that turn only. On a 1:1 chat turn her reply's clothing line names the same; her wardrobe is not touched, and no other kind is, bar an event the user's `fkk` undresses (above) and her own `doing_makeup` or `changing_clothes`, which half undo her line for any pair, makeup aside for a persona whose `art_metadata.decorum` is `love` ([doing her makeup, changing clothes](life-events-needs.md#doing-her-makeup-changing-clothes); [the composer](model-config.md#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns)). A persona whose `art_metadata.fear_cold` is `true` keeps a coat on where the engine has her naked in a together event on dry land, sunbathing aside: the line reads 身上只披着一件外套，里面什么都没穿, still counts as naked, and shows in her reply, the picture's `[此刻穿着]` and the picture's audit `inputs.clothing`, until an accepted `ask_strip` or `strip` during the event takes it off for the rest of it ([the coat](life-events-needs.md#the-coat)). When she changed first, a swim, sunbathing, scuba dive, surf, windsurf, hot spring or sauna together keeps what she changed into instead: a swimsuit or a towel in all seven, a bathrobe or a yukata in a hot spring or a sauna. The engine reads it from her newest picture in the 45 minutes before the user's message that placed the event, so it holds for the whole event, and an `ask_wear` accepted during the event dresses its own picture only ([when she changed first](life-events-needs.md#when-she-changed-first)). In `unclothed` none of these lines is written: she wears 什么都没穿 in every picture and reply, with no coat ([a world without clothes](life-events-needs.md#a-world-without-clothes)).
+**What she wears in the water.** While a picture's state holds a naturism kind, `having_sex_together`, `swimming_together`, `sunbathing_together`, `scuba_diving_together`, `surfing_together`, `windsurfing_together`, `hot_spring_together` or `sauna_together`, the engine writes the composer's `[此刻穿着]` itself, over the `legacy` judge's `clothing` and a named `outfit`: 什么都没穿 for a naturism kind and for sex (a 1:1 chat picture of sex reads the act's clothing instead); in a swim, sunbathing or a hot spring, a swimsuit that follows the persona's `art_metadata.gender`, the pair's romance compatibility, her virginity and the chemistry tier, nothing on from chemistry 0.95; in a sauna, a ladder over the pair's compatibility and the chemistry tier, from a bathrobe (身上只穿着一件浴袍) through a towel and a loose towel to nothing on for a romance-compatible pair at tier 5; a hot spring wears a towel when her gender is neither `female` nor `male`, 身上只松松地裹着一条浴巾 for a romance-compatible pair and 身上只裹着一条浴巾 otherwise. A pair that is not romance-compatible, at chemistry tier 5, is dressed as a compatible pair at tier 3 ([a pair at chemistry tier 5](life-events-needs.md#a-pair-at-chemistry-tier-5)). The tables are in [life-events-needs.md](life-events-needs.md#what-she-wears-in-the-water). The pair is read from the request's own scopes: the turn's `affinity_scope`, a group speaker's `member_scopes`, an event request's `affinity_scope`. The accepted turn's own picture counts, and so does a picture drawn in a date, where the kind is her state for that turn only. On a 1:1 chat turn her reply's clothing line names the same; her wardrobe is not touched, and no other kind is, bar an event the user's `fkk` undresses (above) and her own `doing_makeup` or `changing_clothes`, which half undo her line for any pair, makeup aside for a persona whose `art_metadata.decorum` is `love` ([doing her makeup, changing clothes](life-events-needs.md#doing-her-makeup-changing-clothes); [the composer](model-config.md#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns)). A persona whose `art_metadata.fear_cold` is `true` keeps a coat on where the engine has her naked in a together event on dry land, sunbathing aside: the line reads 身上只披着一件外套，里面什么都没穿, still counts as naked, and shows in her reply, the picture's `[此刻穿着]` and the picture's audit `inputs.clothing`, until an accepted `ask_strip` or `strip` during the event takes it off for the rest of it ([the coat](life-events-needs.md#the-coat)). When she changed first, a swim, sunbathing, scuba dive, surf, windsurf, hot spring or sauna together keeps what she changed into instead: a swimsuit or a towel in all seven, a bathrobe or a yukata in a hot spring or a sauna. The engine reads it from her newest picture in the 45 minutes before the user's message that placed the event, so it holds for the whole event, and an `ask_wear` accepted during the event dresses its own picture only ([when she changed first](life-events-needs.md#when-she-changed-first)). In `unclothed` none of these lines is written: she wears 什么都没穿 in every picture and reply, with no coat ([a world without clothes](life-events-needs.md#a-world-without-clothes)).
 
 **Bed and a proposal.** `sex_together`, `fall_asleep_together` and `propose` ask her to bed, to fall asleep together and to marry the user: her own `sleep_together`, `fall_asleep_together` and `propose` asks ([life choices](#post-v2compsessionsession_idlife-choiceschoice_id)) made the other way round. Once she has accepted the user's `sex_together` in a session, or in a date of it, she never asks `sleep_together` in that session herself, and once she has accepted the user's `fall_asleep_together`, never `fall_asleep_together`; a refused one settles nothing, and an ask of hers already pending stays as it is. While the pair is in the water or in bed (a `swimming_together`, `scuba_diving_together`, `surfing_together`, `windsurfing_together`, `hot_spring_together`, `sauna_together`, `showering_together`, `bathing_together`, `body_washing_together`, `hot_tub_together`, `skinny_dipping_together`, `free_diving_together`, `naked_surfing_together`, `naked_hot_spring_together` or `having_sex_together` under way) she does not ask `sleep_together`: nothing is settled and no cooldown starts, so the next judged turn after it ends may ask. Her own `bathe_together` is asked only after sex together: the `having_sex_together` that an accepted `sex_together`, or the user's yes to her `sleep_together`, places ([life choices](#post-v2compsessionsession_idlife-choiceschoice_id)). An accepted `sex_together` outside a date places `having_sex_together`, which ends her virginity as the draw sees it ([events](#post-v2compsessionsession_idevents)). The user may ask any of them again; the judge decides each time.
 
-**The relationship status.** `propose` and `break_up` move the pair's [relationship status](affinity-model.md#relationship-status). Neither is a together action: they place no event and are not picture turns (a picture the judge chose still goes out), and a refusal drops no line. Before the judge, `propose` is refused unless the status is `dating`, `fwb` or `situationship`, and `break_up` unless the status is breakable (`dating`, `partner`, `fwb`, `situationship`, `engaged`): whatever the judge answers and with or without the LLM judge, the response is `refuse` and nothing changes. Otherwise the judge decides. An accepted `propose` makes the pair `engaged`. For `break_up` the response says whether she agrees to it, 同意分手 or 不同意分手: accepted, the pair is `ex`, a cold war ends, and the chemistry line lands in tier −1 (with a chemistry score at `0` or above, both its axes at `−0.075`; a score already below `0` stays, and bond is not touched; [what a break-up costs](affinity-model.md#what-a-break-up-costs)); refused, the status stays and a cold war starts unless one is on. The status moves when the answer is stored, on this session, or on a date on the session the invitation was sent in; the snapshot routes then report it. On a BYOC instance no status moves: `propose` goes to the judge from any status and moves nothing, and `break_up` is always refused.
+**The relationship status.** `propose` and `break_up` move the pair's [relationship status](affinity-model.md#relationship-status). Neither is a together action: they place no event and are not picture turns (a picture the `legacy` judge chose still goes out), and a refusal drops no line. Before the judge, `propose` is refused unless the status is `dating`, `fwb` or `situationship`, and `break_up` unless the status is breakable (`dating`, `partner`, `fwb`, `situationship`, `engaged`): whatever the judge answers and with or without the LLM judge, the response is `refuse` and nothing changes. Otherwise the judge decides. An accepted `propose` makes the pair `engaged`. For `break_up` the response says whether she agrees to it, 同意分手 or 不同意分手: accepted, the pair is `ex`, a cold war ends, and the chemistry line lands in tier −1 (with a chemistry score at `0` or above, both its axes at `−0.075`; a score already below `0` stays, and bond is not touched; [what a break-up costs](affinity-model.md#what-a-break-up-costs)); refused, the status stays and a cold war starts unless one is on. The status moves when the answer is stored, on this session, or on a date on the session the invitation was sent in; the snapshot routes then report it. On a BYOC instance no status moves: `propose` goes to the judge from any status and moves nothing, and `break_up` is always refused.
 
-**A photo she lets you take.** An accepted `photo` on a turn whose request carries `image`, in a deployment with `[tasks.chat_image_prompt_compose]` configured, is answered as `reply_text_image`: her words, then one `image_request` built on her face reference, composed from the scene. This holds with or without the LLM judge. An accepted `strip` or `ask_strip` is answered the same way, and so is an accepted `ask_dancing` (the user asks her to dance for them; the picture is of her dancing), an accepted `ask_wear` (the picture is of her in what she changed into) and any accepted together action. A refused `photo`, `strip`, `ask_strip`, `ask_dancing`, `ask_wear` or together action, or one without that image capability, is a text reply, even when the judge proposed a picture. `image.force = true` still makes the turn `reply_image`, and on a refusal the picture follows the refusal.
+**A photo she lets you take.** An accepted `photo` on a turn whose request carries `image`, in a deployment with `[tasks.chat_image_prompt_compose]` configured, is answered as `reply_text_image`: her words, then one `image_request` built on her face reference, composed from the scene. This holds with or without the LLM judge. An accepted `strip` or `ask_strip` is answered the same way, and so is an accepted `ask_dancing` (the user asks her to dance for them; the picture is of her dancing), an accepted `ask_wear` (the picture is of her in what she changed into) and any accepted together action. A refused `photo`, `strip`, `ask_strip`, `ask_dancing`, `ask_wear` or together action, or one without that image capability, is a text reply, even when the `legacy` judge proposed a picture. `image.force = true` still makes the turn `reply_image`, and on a refusal the picture follows the refusal.
 
 **Emotional replies.** While the deployment has
 [`tones.emotional`](model-config.md#tones--chat-tones-chat-task-only) above 0, a turn carrying
@@ -658,7 +658,7 @@ What she had on is read from the event under way at the user's message that aske
 `hot_spring_naked_together`, `dance_naked_together`, `massage_naked_together`, `catch_fish_naked_together`, `sex_together`),
 `quarrel_together`, an `ask_wear` of `underwear`, `towel`, `leaves`, `leaf`, `naked_apron`, `lingerie` or `sexy_pajamas`, `propose`, `break_up`, `threaten` or `tip` is answered in
 the `emotional` tone, accepted or refused: the reply is written from the persona, the action and
-her response, without the chat history, the user profile or the affinity conclusions. The
+her response, without the chat history, the `[user_profile]` section or the affinity conclusions. The
 response itself is decided as above. The reply's rows carry `metadata.tone = "emotional"`. A
 turn without an action may draw a tone instead
 ([tones](model-config.md#tones--chat-tones-chat-task-only)); its assistant rows carry
@@ -754,12 +754,14 @@ client-supplied `gift` and settle a refused one itself.
 typically an entry of her wardrobe (see the items routes below); it is not
 checked against it. 1–64 chars after trim, no line-break or control
 characters (`422` otherwise); blank reads as absent. With an outfit, the
-reply and any picture this turn wear it whatever the judge decides; without
-one, the judge dresses her, preferring her wardrobe. With the
+reply and any picture this turn wear it. Without one, the
 [wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)
-on, the steward dresses her in a picture in place of the judge, and her reply
+dresses her in a picture when it is on, and her reply
 wears her stored outfit, when it was stored in the last 45 minutes and the
-steward dressed it. With the steward on or off, a reply without clothing of
+steward dressed it. With the steward off, only the `legacy` judge can supply
+clothing, preferring her wardrobe; under `mode = "decisions"` nothing does but
+the engine's own cases above, and a picture is composed without an outfit. With
+the steward on or off, a reply without clothing of
 its own also wears her stored outfit when it is what she changed into for an
 accepted `ask_wear` (above). An `ask_wear` or `ask_wear_accessory` sent with a non-blank
 `outfit` is a `422`. A persona whose `art_metadata.setting` is `"unclothed"`,
@@ -796,9 +798,14 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 **Optional: companion image reply.** The body may include an `image` object —
 `ImageReplyParams` — to request or force a companion-generated image this turn.
 The `image` block is also the per-turn opt-in: **omit it to suppress image
-generation for the turn** (the PDE may then only `reply_text` / `ghost`), or
+generation for the turn** (the turn is then answered in text or not at all), or
 send `image: {}` to enable it with the engine's built-in defaults. This lets a caller's own
-per-turn policy gate images independently of the PDE's content decision.
+per-turn policy gate images independently of the judge's decision.
+
+In a deployment with `[tasks.chat_image_prompt_compose]`, an ordinary turn that
+carries `image` is one the judge is asked about, so with a judge prompt
+configured its reply waits for that call. A client that sends `image` on every
+turn waits on every ordinary turn.
 
 ```bash
 curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/json" \
@@ -824,12 +831,12 @@ is live, so the picture agrees with it ([model-config.md](model-config.md#tasksc
 
 | Field | Type | Default | Notes |
 |---|---|---|---|
-| `force` | `bool` | `false` | Override the PDE decision for this turn — the turn is always `reply_image` (image only, no text reply), even while the persona is offline. Requires `[tasks.chat_image_prompt_compose]` to be configured (`422` otherwise), and `content` follows the ordinary non-empty rule. When `false` the PDE decides. A leftover `mode` key from the pre-1.0.1 contract deserializes and is silently ignored. |
+| `force` | `bool` | `false` | Skip the decision for this turn: it is always `reply_image` (image only, no text reply), even while the persona is offline. Requires `[tasks.chat_image_prompt_compose]` to be configured (`422` otherwise), and `content` follows the ordinary non-empty rule. When `false` the judge decides whether an ordinary turn has a picture; without a judge it has none. A leftover `mode` key from the pre-1.0.1 contract deserializes and is silently ignored. |
 | `style` | `"realistic"` \| `"semi_realistic"` \| `"anime"` | `"realistic"` | One of the three engine-owned style presets; `"realistic"` is the engine's built-in default. |
-| `aspect_ratio` | `String` | none | Allowed: `1:1`, `3:4`, `4:3`, `9:16`, `16:9`; absent when omitted (PDE plan → request → absent). Returns `422` if invalid. |
+| `aspect_ratio` | `String` | none | Allowed: `1:1`, `3:4`, `4:3`, `9:16`, `16:9`; absent when omitted (the judge's answer → request → absent). Returns `422` if invalid. |
 | `prompt_variant` | `String` | none | Selects a `[tasks.chat_image_prompt_compose].filter_prompt` variant: an index (`"0"`, `"1"`) or a key (`"a"`, `"b"`), depending on how that task is configured (see [model-config.md](model-config.md)). `"raw"` carries no special meaning: it selects a prompt only if the deployment configures a variant under that literal key, exactly like any other name. An index/key that doesn't match — `"raw"` included — falls back to the engine's built-in composer prompt, never a `422` or other error. Ignored when the task isn't configured, or configures a single plain prompt. |
 
-**Reference selection (`image_ref`).** The PDE verdict carries `image_ref`
+**Reference selection (`image_ref`).** The judge's answer carries `image_ref`
 (`"face"` | `"previous"`, default `"face"`) and rides on the `image_request`
 frame (below) — the chat stream never resolves it to a URL itself. The
 `previous`-with-no-image → `face` fallback, and the `face_ref_url` /
@@ -883,12 +890,12 @@ data: {"type":"image_request","message_id":"01J...","composed_prompt":"5YaZ5a6e.
 - image-only: `meta(reply_image) → done → image_request → final`
 - text + image: `meta(reply_text_image) → delta* → done → image_request → final`
 - `ghost`: `meta(action_type=ghost) → done → final` — no `delta`, no `model` in `meta`, `usage` and `generation_id` are `null` in `done`. The companion stayed silent this turn; no chat model was called.
-- reasoning: when the judge returned reasoning, `reasoning*` precedes every shape in this list, ahead of `action_response` and `body_state`: `reasoning* → meta(reply) → delta* → done → final`
+- reasoning: on a turn that asked the judge and got reasoning back, `reasoning*` precedes every shape in this list, ahead of `action_response` and `body_state`: `reasoning* → meta(reply) → delta* → done → final`
 - action turn: the same shapes with `action_response` ahead of the first `meta` — `action_response → meta(reply) → delta* → done → final`; never `ghost` or `product_qa`
 - an accepted `photo`, `strip`, `ask_strip`, `ask_dancing`, `ask_wear`, `ask_wear_accessory` or together action with image capability: `action_response → meta(reply_text_image) → delta* → done → image_request → final`
 - an accepted `date`: `action_response → meta(reply) → delta* → done → final`, with `activity` on `final`
-- a turn with lingering effects, and every turn that reaches the LLM judge: `body_state` sits ahead of the first `meta`, after `action_response` when both are sent — e.g. `action_response → body_state → meta(reply) → delta* → done → final`
-- `product_qa`: `meta(action_type=product_qa) → delta* → done → final` — same shape as a normal text reply, streamed by an independent model chain (`[tasks.chat_product_qa]`) instead of `chat_companion`; persisted with `channel='product_qa'` and reported as `product_qa` again on replay.
+- a turn with lingering effects, and every 1:1 turn past the offline and goodwill ghosts on a deployment with a judge prompt: `body_state` sits ahead of the first `meta`, after `action_response` when both are sent — e.g. `action_response → body_state → meta(reply) → delta* → done → final`
+- `product_qa`: `meta(action_type=product_qa) → delta* → done → final` — same shape as a normal text reply, streamed by an independent model chain (`[tasks.chat_product_qa]`) instead of `chat_companion`; under `mode = "legacy"` only; persisted with `channel='product_qa'` and reported as `product_qa` again on replay.
 
 The engine never draws and no draw-lifecycle frames exist: the consumer
 receives `image_request` and calls its own image vendor.
@@ -998,7 +1005,9 @@ consumer draws it, exactly as for a chat image turn.
   new image row hangs off it instead of inheriting the source's turn. History
   then replays the exchange: user instruction → assistant picture. The row is
   a real user message — visible to companion context, memory extraction and
-  later affinity evaluation like anything else the user said.
+  later affinity evaluation like anything else the user said. It carries
+  `metadata.image_edit = true`, and the [views reader](insights.md#what-is-read)
+  passes it over.
 - `evaluate_affinity` — default `false`. When set, the turn goes through the
   standard per-turn affinity judge: the instruction is what the user said, the
   new picture's caption is what the character answered. Detached — the response
@@ -1009,7 +1018,7 @@ consumer draws it, exactly as for a chat image turn.
 - `reply_with_text` — absent by default; `0.0`–`1.0`, else 422. Requires
   `persist_instruction` (silently inert without it). When present, the edit is
   a **full chat turn**: the whole post-turn pipeline runs afterward — affinity,
-  memory, insights, exactly as after a chat turn — and the value is the
+  memory, the views reader, exactly as after a chat turn — and the value is the
   probability that the character also says something with the picture. `0`
   never (`reply_image` every time), `1` always (`reply_text_image` every
   time), in between the engine rolls — the dice stand in for the PDE, which
@@ -1075,7 +1084,7 @@ The new message is an ordinary image turn: it appears in history with
 `metadata.image` additionally carries `edit_of`. An edit can itself be edited.
 
 Nothing else about a turn runs on this call by default: no PDE decision, no
-affinity movement, no insight or memory extraction. Two opt-ins widen that:
+affinity movement, no memory or views extraction. Two opt-ins widen that:
 `evaluate_affinity` runs the affinity pass alone, nothing else; and
 `reply_with_text` turns the whole call into a full chat turn (see above).
 Without `persist_instruction` the
@@ -1684,7 +1693,7 @@ The draw:
   at most once a week, and a `body` state at most once a fortnight, whichever
   kind. Any offline kind starts at most once every 12 hours, whichever kind.
 - **Her needs weight the pick** within a category, when the deployment runs the
-  LLM judge and her state is known (from her first judged turn on): a high `outing` favours
+  LLM judge and her state is known (from her first turn on): a high `outing` favours
   `want_to_go_out` and `want_to_see_sea`, a low one `want_to_go_home`, and a high `indulgence`
   favours `want_to_go_out` and `irritable`, and `drinking`, `smoking` and
   `smoking_weed` more strongly (the full table is in
@@ -1829,7 +1838,7 @@ deployment's ghosting switch off (`ghosting = false`) no offline kind is drawn
 and one already under way no longer silences turns, and none is drawn in a
 session with fewer than 10 user messages; a caller that does not want them
 leaves them out of `kinds`. A message ghosted this way carries no read receipt
-(no judge read it), and it still carries none after the persona explains. Once
+(she has not seen it), and it still carries none after the persona explains. Once
 the event is over, in a session where the user's messages were ghosted, the
 persona's next message — a reply, an `/open` greeting or an event message —
 explains it in the kind's words: she had a nap, or she was busy, in the thick of a hard
@@ -1889,7 +1898,7 @@ reply does not count. Her other sessions never carry it.
 
 ### `GET /v2/comp/session/{session_id}/effects`
 
-The persona's lingering state from accepted gives, her needs and feelings, her sleep and the events under way, as a text turn sent now would carry them: for a page that opens on a conversation, and for async callers, which receive no frames. Right after the turn that accepted a consumable, this route already lists it at step 1, while that turn's `body_state` frame does not list it: the frame describes the reply just written, the route the persona as she is now. `needs` is her needs and feelings as they read now (the same ten keys as on the `body_state` frame), or `null` before her first judged turn or without the LLM judge. `sleep` is her night's sleep, `{"asleep", "until"}`, or `null` for a persona who does not sleep (below). `event` is the incident under way now and `background_event` the background under way now, a trip or an illness (the same shape as on the events route), each `null` when there is none. An offline kind under way is reported as `event`, like any other incident, with `"offline": true`. `cycle_event` is her period, or a late period (`period_scare`), under way now, in the same shape with `"offline": false`, or `null`; a period her cycle derived has `"message_id": null`. Her period is never `background_event` ([her cycle](life-events-needs.md#her-cycle)).
+The persona's lingering state from accepted gives, her needs and feelings, her sleep and the events under way, as a text turn sent now would carry them: for a page that opens on a conversation, and for async callers, which receive no frames. Right after the turn that accepted a consumable, this route already lists it at step 1, while that turn's `body_state` frame does not list it: the frame describes the reply just written, the route the persona as she is now. `needs` is her needs and feelings as they read now (the same ten keys as on the `body_state` frame), or `null` before her first turn or without the LLM judge. `sleep` is her night's sleep, `{"asleep", "until"}`, or `null` for a persona who does not sleep (below). `event` is the incident under way now and `background_event` the background under way now, a trip or an illness (the same shape as on the events route), each `null` when there is none. An offline kind under way is reported as `event`, like any other incident, with `"offline": true`. `cycle_event` is her period, or a late period (`period_scare`), under way now, in the same shape with `"offline": false`, or `null`; a period her cycle derived has `"message_id": null`. Her period is never `background_event` ([her cycle](life-events-needs.md#her-cycle)).
 
 `changes_at` is the earliest time at which this response changes with no new turn and no new event: the next change of a level in `needs`, `sleep.until`, the `ends_at` of `event`, `background_event` or `cycle_event`, or the start of her next period, whichever comes first. The next change of a level is looked for in quarter-hour steps from `as_of`, up to 72 hours ahead. It is `null` when nothing changes on its own. Lingering effects move only with turns and do not count. `as_of` is the server time the response was computed for: the instant the carried needs and `changes_at` derive from. A client that keeps a copy of the response re-reads it after a turn, after an event draw, and when `changes_at - as_of` has elapsed since it received the response: the duration, not the absolute time, so the device clock does not matter.
 
@@ -2393,20 +2402,24 @@ with `0` and an existing stamp is never pushed forward. Call it on every mount
 without inventing an event.
 
 One role is out of reach here: the one the user writes. A `user` row carries
-the engine's own stamp — set the instant the turn handed the message to its
-first model, which is the *delivered* tick and not that model's
-acknowledgement. A row she ghosted on [goodwill](affinity-model.md#goodwill) is
-stamped too, with no model called: she saw it and let it go
-([ghost-mechanics.md](ghost-mechanics.md#ghosting-on-goodwill)).
+the engine's own stamp, set when she has the message in hand; it says nothing
+about whether she answers. When that is depends on
+[`[tasks.pde_decision] mode`](model-config.md#taskspde_decision--opt-in-llm-pde-judge):
+
+| `mode` | A 1:1 text row is stamped |
+|---|---|
+| `"decisions"` (default) | Once the turn gets past the offline ghost, with or without a judge prompt. A turn she then leaves unanswered, on [goodwill](affinity-model.md#goodwill) or on the [score roll](ghost-mechanics.md#the-roll), is stamped too: she saw it and let it go. |
+| `"legacy"` | When the judge starts, or when she ghosts it on goodwill |
 
 Voice sessions are accepted, and their `assistant` rows are stamped like any
 other — only the engine's own writer is text-only, so it is voice **`user`**
 rows that stay unstamped.
 
-**Read `read_at: absent` as "no receipt", never as "not yet read."** Voice
-`user` rows, a `user` row ghosted during an offline stretch (no judge
-read it), and — on a deployment running without the PDE judge — every `user`
-row stay unstamped permanently.
+**Read `read_at: absent` as "no receipt", never as "not yet read."** These
+`user` rows stay unstamped permanently: those of a voice or a group session,
+an image-edit instruction, those ghosted [while she is offline](ghost-mechanics.md#ghosting-the-engine-imposes),
+and, under `legacy` on a deployment without a judge prompt, all but the ones
+ghosted on goodwill.
 
 See [2026-08-19-chat-message-read-at-design.md](superpowers/specs/2026-08-19-chat-message-read-at-design.md).
 
@@ -2505,28 +2518,38 @@ affinity (bond/chemistry tiers) + this turn's **recall block**. History is
 the 8 messages (4 exchanges) ending at this turn's own user row — shorter
 than the chat path's window,
 since the bootstrap and recall carry the longer-range memory instead. A
-voice **turn** writes no memories (no insight extraction, no vector
-writes), but it counts toward its relationship's scan, which reads the call
-with the text rows of the same relationship and writes profile memories, an
+voice **turn** writes no memories and starts no extraction, but its lines are
+read later. It counts toward its relationship's scan, which reads the call
+with the text rows of the same relationship and writes memories, an
 episode and journal moments from it, so later calls and text chats can recall
-it. Operators opt out with `DREAMING_VOICE_DISABLED=1` — see
-[memory-layers.md](memory-layers.md#voice-turns).
+it; operators opt out with `DREAMING_VOICE_DISABLED=1` — see
+[memory-layers.md](memory-layers.md#voice-turns). The
+[views reader](insights.md#when-it-runs) takes what the user said in the call
+with the user's other unread lines, after a later text or group turn or once
+they have gone idle.
 
 **Bootstrap snapshot** (first turn only, then frozen into
 `chat_sessions.metadata.voice_bootstrap` and replayed on every later turn —
-the provider is stateless, so there is no "inject once" on the wire): a
-`[关于他]` block of `human_insights` bullets (Neutral tier by default; see
-`memory_scope` below) plus a `[你们的故事]` block, the relationship's opening
-and arc (only once the relationship has an arc, and only when that turn's
-`memory_scope` keeps relationship memory), plus a `[上次通话]` block, the
-previous voice call's last 8 messages rendered as a transcript, plus a
-`[身体状态]` block, the lingering effects of the text session the call reads
-its relationship line from and the persona's needs at the call's start (her
-feelings are on the `body_state` frame and not in the prompt). The
-call keeps that state and does not advance it. The five parts
-degrade independently and silently — a failed assembly leaves the marker unwritten
-so the next turn retries. Each turn filters the `[关于他]` bullets through the
-[affinity gate](memory-layers.md#affinity-gate) with that turn's tiers.
+the provider is stateless, so there is no "inject once" on the wire). It has
+seven parts:
+
+| Part | Block |
+|---|---|
+| The user's [views](insights.md#voice), those the first turn's `memory_scope` admits | `[关于他]` |
+| What the user told this persona about their situation | `[他告诉过你的事]` |
+| The relationship's opening and arc, once it has an arc | `[你们的故事]` |
+| The previous voice call's last 8 messages, as a transcript | `[上次通话]` |
+| The lingering effects of the text session the call reads its relationship line from | `[身体状态]` |
+| The persona's needs at the call's start (her feelings are on the `body_state` frame and not in the prompt) | `[身体状态]` |
+| The [limits](memory-layers.md#limits) the user stated | `[limits]` |
+
+The call keeps her effects and needs as they were and does not advance them. The
+parts degrade independently and silently — a failed assembly leaves the marker unwritten
+so the next turn retries. Two of them are filtered again on every turn: the
+views, by that turn's `memory_scope` and the
+[affinity gate](memory-layers.md#affinity-gate) with that turn's tiers, and
+`[limits]`, by that turn's `memory_scope`. The others are sent as frozen. The
+copy outlives the call ([memory-layers.md](memory-layers.md#voice-turns)).
 
 **Per-turn recall** (every turn, read-only): a small vector-search pass over
 the same `companion_memories` layers the chat path uses, gated by
@@ -2576,10 +2599,11 @@ Body fields:
 - `memory_scope` (optional) — same field name, enum, and default
   (`"neutral_and_relationship"`) as the
   [chat message stream](#post-compchatsession_idmessagestream). On the
-  session's **first successfully-assembling** turn, the resolved insight
-  tier picks the bootstrap snapshot's `[关于他]` tier and is frozen for the
-  rest of the call; every turn it also gates that turn's recall block.
-  Later turns cannot change the snapshot's tier.
+  session's **first successfully-assembling** turn it decides what the
+  snapshot holds: which categories of views, whether the situation lines and
+  the arc, and whether the limits. On every turn it gates the frozen views,
+  `[limits]` and that turn's recall block. A later turn can narrow the views
+  and the limits; it cannot add what the first turn left out.
 
 ```bash
 curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/json" \
@@ -2981,47 +3005,54 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
   http://localhost:8080/persona/{instance_id}/image/compose
 ```
 
-## Profile
+## The user's data
 
 ### `GET /comp/chat/{user_id}/sessions`
 
 All chat sessions for `user_id`. The path's `user_id` MUST match the JWT's user_id; otherwise 403. Returns `{ "sessions": [...] }`, each entry carrying `session_id`, `instance_id`, `is_converted`, `last_active_at`, and `channel`. Group sessions are not listed; they come from `GET /v2/comp/groups`. A date's sub-session is not listed either: it is reached through its parent's history and effects ([activities.md](activities.md)).
 
-### `GET /comp/user/{user_id}/profile`
+### `GET /v2/comp/user/{user_id}/views`
 
-The flat, typed `human_insights` row for this user — the profile the engine derives from the user's fact ledger and rebuilds on a schedule (see [Insights](insights.md#the-derived-profile)). Same `user_id` equality check as above.
+The user's [views](insights.md): how the engine reads the user's regard for people and things, one sentence each, so that the user can see them and delete one. The path's `user_id` MUST match the JWT's user_id; otherwise 403. Every level is listed, the newest created first, in one response without paging.
 
 ```json
 {
-  "user_id": "8a1f0c2e-4b6d-4f8a-9c31-2d5e7f0a1b3c",
-  "occupation": "graphic designer",
-  "mbti_guess": "INFP",
-  "love_values": null,
-  "emotional_needs": null,
-  "life_rhythm": null,
-  "interests": ["jazz", "long walks"],
-  "personality_traits": [],
-  "deal_breakers": [],
-  "education": null,
-  "education_level": "bachelor",
-  "education_status": "graduated",
-  "family": null,
-  "relationship_history": null,
-  "social_pattern": null,
-  "future_plans": null,
-  "finance_status": null,
-  "kinks": [],
-  "ideology": null,
-  "mental_health": null,
-  "updated_at": "2026-08-11T12:00:00Z"
+  "views": [
+    {
+      "id": "7d0f3c52-3c1e-4a7e-9a53-0f6f5a1c2b10",
+      "category": "values",
+      "statement": "用户看重说到做到",
+      "level": "mid",
+      "net": 2,
+      "created_at": "2026-12-18T09:12:44.120331Z",
+      "updated_at": "2026-12-21T21:40:03.518204Z",
+      "scenes": [
+        { "instance_id": "b2a1c9de-…", "session_id": null, "day": "2026-12-21", "strength": "strong", "stance": "support" },
+        { "instance_id": null, "session_id": "4c8e7f10-…", "day": "2026-12-17", "strength": "weak", "stance": "support" }
+      ]
+    }
+  ]
 }
 ```
 
-`education_level` is one of `secondary_or_below`, `associate`, `bachelor`, `master`, `doctorate`, or `null`; `education_status` is `enrolled`, `graduated`, or `null`. `kinks`, `ideology` and `mental_health` are returned here because this is the user's own data; the service export never carries them. `updated_at` is when the last rebuild replaced the row. `updated_at: null` means the user has no `human_insights` row yet — no rebuild has landed — and every other field is `null`/`[]` in that response. There is no aggregate "training level" score anymore; `agent_training_level` and the raw `companion_insights` JSONB were removed with the companion_insights teardown (spec 2026-08-11) — the typed fields above are the whole surface now.
+| Field | Meaning |
+|---|---|
+| `category` | `values`, `love`, `life`, `friendship`, `world`, `kink` or `taste` |
+| `level` | `high`, `mid`, `low` or `past`, computed from the scenes as the list is read ([how](insights.md#how-far-a-view-is-trusted)). Only `high` and `mid` views enter a prompt. |
+| `net` | Supporting scenes minus opposing scenes, after the cap per persona |
+| `scenes` | Every scene behind the view, the newest day first, without that cap: one persona on one UTC day. `instance_id` is the persona; a scene in a group carries the group's `session_id` in its place. `strength` is `weak`, `strong` or `stated`, `stance` is `support` or `oppose`. |
 
-### `GET /v2/comp/user/{user_id}/facts`
+`level` and `net` are both `null` when the deployment has no [`[tasks.view_extraction]`](model-config.md#tasksview_extraction--views-opt-in) section. The stored views are listed all the same.
 
-The user's ledger facts ([Insights](insights.md#the-fact-ledger)), newest first, so the user can see what the engine mined and delete a row. Same `user_id` equality check as above.
+### `DELETE /v2/comp/user/{user_id}/views/{view_id}`
+
+Delete one view. `204` when it went; `404 not_found` when no such view belongs to the user (an unknown id, another user's view, or one already deleted, so a repeat is `404`). Same `user_id` equality check as above.
+
+The delete writes a `view` tombstone to [`GET /svc/v1/rows/deletions`](#get-svcv1rowsdeletions). The chat lines behind the view stay. Lines the reader has already read are not read again, and button presses made before the delete are not counted again; what the user does afterwards, and lines typed before the delete that had not been read yet, can bring the view back, as a new row with a new id. A voice call in progress keeps the views it froze. See [Insights → Deleting a view, a message, a relationship](insights.md#deleting-a-view-a-message-a-relationship).
+
+### `GET /v2/comp/user/{user_id}/memories`
+
+The user's extracted memories of both [layers](memory-layers.md#shared-and-private), newest first. Raw lines are not listed. Same `user_id` equality check as above.
 
 | Query | Default | Meaning |
 |---|---|---|
@@ -3031,170 +3062,44 @@ The user's ledger facts ([Insights](insights.md#the-fact-ledger)), newest first,
 
 ```json
 {
-  "facts": [
-    {
-      "id": "5b7e…",
-      "content": "用户养了一只猫",
-      "category": "fact",
-      "domain": "lifestyle",
-      "evidence_type": "explicit_statement",
-      "temporality": "current",
-      "persistence": "ongoing",
-      "confidence": "high",
-      "occurrences": 3,
-      "session_count": 2,
-      "recurrence": "repeated_across_sessions",
-      "first_seen_at": "2026-10-13T12:00:00.123456Z",
-      "last_seen_at": "2026-10-20T09:30:00.654321Z",
-      "group_id": "9d41…"
-    }
-  ],
-  "next": { "first_seen_at": "2026-10-13T12:00:00.123456Z", "id": "5b7e…" }
-}
-```
-
-A row has the fields of [`GET /svc/v1/facts/changes`](#get-svcv1factschanges) without `user_id`, plus `group_id`, the row's [fact group](insights.md#fact-groups). A row not placed yet is a group of its own, and its `group_id` changes if it later joins another group. Rows are ordered by `(first_seen_at, id)` descending; `first_seen_at` never changes, so a walk neither repeats nor skips a row that exists throughout it. `next` is present iff the page is full; pass both fields back verbatim as `before` and `before_id`, at full microsecond precision, until `next` is `null`. Sending one of `before` and `before_id` without the other is `400 bad_request`.
-
-### `GET /v2/comp/user/{user_id}/fact-groups`
-
-The user's ledger facts as [fact groups](insights.md#fact-groups): one item per group of facts that state the same thing, with the facts behind it, so a client can show each fact once. Same query parameters and `user_id` equality check as the facts list.
-
-```json
-{
-  "groups": [
-    {
-      "group_id": "9d41…",
-      "content": "用户养了一只猫",
-      "roleplay": false,
-      "occurrences": 4,
-      "session_count": 3,
-      "recurrence": "repeated_across_sessions",
-      "first_seen_at": "2026-10-13T12:00:00.123456Z",
-      "last_seen_at": "2026-10-22T18:05:00.000001Z",
-      "facts": [
-        { "id": "5b7e…", "content": "用户养了一只猫", "occurrences": 3, "group_id": "9d41…", "…": "…" },
-        { "id": "a210…", "content": "用户家里有只猫", "occurrences": 1, "group_id": "9d41…", "…": "…" }
-      ]
-    }
-  ],
-  "next": { "first_seen_at": "2026-10-13T12:00:00.123456Z", "group_id": "9d41…" }
-}
-```
-
-- `facts` holds every member as the facts list returns it, the representative first: the member seen most often, ties going to the earliest. `content` is the representative's.
-- `occurrences` and `session_count` are sums over the members, and `recurrence` is derived from the sums. `first_seen_at` is the earliest member's, `last_seen_at` the latest's.
-- `roleplay` is true for a group of roleplay expressions; a group never mixes them with real facts.
-- A fact the sweeper has not placed yet is a group of its own.
-
-Groups are ordered by `(first_seen_at, group_id)` descending. `next` is present iff the page is full; pass `next.first_seen_at` back as `before` and `next.group_id` as `before_id`. A group whose earliest fact is deleted alone moves in that order, so a walk at that moment can skip or repeat it.
-
-### `GET /v2/comp/user/{user_id}/memories`
-
-The user's extracted profile-layer memories: the rows [`GET /svc/v1/memories/changes`](#get-svcv1memorieschanges) exports, with its fields minus `user_id` (`id`, `content`, `category`, `metadata`, `created_at`). Raw-turn and relationship-layer rows are not listed. Same query, ownership check and paging as the facts list, ordered by `(created_at, id)` descending.
-
-```json
-{
   "memories": [
     {
       "id": "3c2a…",
+      "instance_id": "b2a1c9de-…",
       "content": "用户目前正在找工作",
       "category": "fact",
-      "metadata": { "domain": "career", "confidence": "high" },
-      "created_at": "2026-10-13T12:00:00.123456Z"
+      "domain": "circumstance",
+      "metadata": { "domain": "circumstance", "confidence": "high" },
+      "created_at": "2026-12-20T12:00:00.123456Z"
+    },
+    {
+      "id": "91fe…",
+      "instance_id": null,
+      "content": "用户每天早上跑步",
+      "category": "fact",
+      "domain": "everyday",
+      "metadata": { "domain": "everyday", "confidence": "high" },
+      "created_at": "2026-12-18T09:30:00.654321Z"
     }
   ],
   "next": null
 }
 ```
 
-### `DELETE /v2/comp/user/{user_id}/facts/{fact_id}`
+- `instance_id` names the persona a private memory belongs to. `null` is a shared memory, which every persona of the user reads.
+- `domain` is `romance`, `everyday`, `limit`, `circumstance`, `health` or `other`, as the engine reads the stored label ([the table](memory-layers.md#dreaming)). A stored label the engine does not write (`kink`, `politics` and the like) comes back as itself.
+- `metadata` is what the extraction wrote, verbatim, or `null` when it wrote none.
 
-Delete one ledger fact. `204` when it went; `404 not_found` when no such fact belongs to the user (an unknown id, another user's fact, or one already deleted, so a repeat is `404`). Same `user_id` equality check as above.
-
-The delete writes a tombstone to [`GET /svc/v1/rows/deletions`](#get-svcv1rowsdeletions) and marks the user's profile due: the next profile-rebuild sweep (every five minutes by default) rebuilds it without the fact, and clears it when what is left supports no profile. The fact's wording stays in the extraction audit and the daily snapshots until the user is erased. If the same statement is extracted again later, it comes back as a new row with a new id. See [Insights → Deleting one fact or memory](insights.md#deleting-one-fact-or-memory).
-
-### `DELETE /v2/comp/user/{user_id}/fact-groups/{group_id}`
-
-Delete a fact group: every fact in it as the call runs, including one placed into it after the client read the list. `204` when it went; `404 not_found` when no fact of this user has that group id (an unknown id, another user's group, one already deleted, or a one-fact group whose fact has since joined another group: reload the list to find it there). Same `user_id` equality check as above.
-
-Each deleted fact gets its own `fact` tombstone on [`GET /svc/v1/rows/deletions`](#get-svcv1rowsdeletions), and the profile is marked due once, as for a single fact delete. See [Insights → Deleting one fact or memory](insights.md#deleting-one-fact-or-memory).
+Rows are ordered by `(created_at, id)` descending. `created_at` never changes, so a walk neither repeats nor skips a row that exists throughout it. `next` (`{created_at, id}`) is present iff the page is full; pass both fields back verbatim as `before` and `before_id`, at full microsecond precision, until `next` is `null`. Sending one of `before` and `before_id` without the other is `400 bad_request`.
 
 ### `DELETE /v2/comp/user/{user_id}/memories/{memory_id}`
 
-Delete one extracted profile memory, a row the memories list returns. `204` or `404 not_found`, as for facts; a raw-turn or relationship-layer row is also `404`. The delete writes a tombstone to [`GET /svc/v1/rows/deletions`](#get-svcv1rowsdeletions); the memory is no longer recalled.
-
-### `GET /comp/instance/{instance_id}/profile`
-
-The flat, typed `character_insights` row for one relationship (`persona_instances.id`) — the AI character's own conversation-derived profile, the mirror of the human profile above. The instance's `owner_uid` MUST match the JWT's user_id; otherwise 403. An unknown or archived (`status <> 'active'`) instance is 404. Experimental (v1.3.0) — see [2026-08-15-character-insights-design.md](superpowers/specs/2026-08-15-character-insights-design.md).
-
-```json
-{
-  "instance_id": "8a1f0c2e-4b6d-4f8a-9c31-2d5e7f0a1b3c",
-  "location": "the office, working late",
-  "occupation": null,
-  "current_situation": null,
-  "desires": null,
-  "vulnerabilities": null,
-  "habits": null,
-  "personal_values": null,
-  "likes": [],
-  "dislikes": [],
-  "relationships": [],
-  "updated_at": "2026-08-15T12:00:00Z"
-}
-```
-
-`updated_at: null` means this instance has no `character_insights` row yet — the character extraction chain has not produced a result — and every other field is `null`/`[]` in that response, same convention as the human profile above. Four of these fields — `current_situation`, `occupation`, `location`, `relationships` — are read back into the chat prompt as the `[character_state]` block, except that `location` and `current_situation` are not while the [scene director](model-config.md#taskspde_scene--the-scene-director-opt-in) is on (this route and its v2 equivalent still return them, and they still count toward the fill level), and the fill level of all ten sizes the injected history window (see [Deploying → Operational notes](deploying.md#operational-notes)); the other six are database-only.
-
-This route is v1 and frozen — it keeps working and is not going away. The v2
-equivalent, with the same fields under the v2 path convention, is
-`GET /v2/comp/instance/{instance_id}/insight/character` (below).
-
-### `GET /v2/comp/instance/{instance_id}/insight/character`
-
-`CharacterInsightResponse` — the `character_insights` row, under the v2 API
-convention (the entity segment before the id names what the id belongs to;
-`insight` replaces v1's overloaded `profile`). Same fields as v1's
-[`GET /comp/instance/{instance_id}/profile`](#get-compinstanceinstance_idprofile)
-above. `GET`, authenticated, keyed on the relationship rather than the user:
-the instance's `owner_uid` must equal the JWT's user_id, else `403`; an
-unknown or archived (`status <> 'active'`) instance is `404`; no row yet is
-`200` with every field `null`/`[]` and `updated_at: null` — same convention
-as the v1 routes.
-
-```json
-{
-  "instance_id": "8a1f0c2e-4b6d-4f8a-9c31-2d5e7f0a1b3c",
-  "location": null,
-  "occupation": null,
-  "current_situation": null,
-  "desires": null,
-  "vulnerabilities": null,
-  "habits": null,
-  "personal_values": null,
-  "likes": [],
-  "dislikes": [],
-  "relationships": [],
-  "updated_at": null
-}
-```
-
-### `GET /v2/comp/instance/{instance_id}/insight/user`
-
-`UserInsightResponse` — the `user_insights` row, the real user's profile
-*inside this one relationship*. Same ten fields, same shape, same ownership/
-404/no-row rules as `.../insight/character` above. **This is not
-`human_insights`**, the global profile served at
-[`GET /comp/user/{user_id}/profile`](#get-compuseruser_idprofile) above:
-`user_insights` is per-relationship, database-only, and record-only —
-nothing reads it back into any chat, voice, or PDE prompt. Experimental
-(v1.6.0) — see
-[2026-08-22-user-insights-and-api-v2-design.md](superpowers/specs/2026-08-22-user-insights-and-api-v2-design.md).
+Delete one extracted memory of either layer, a row the memories list returns. `204`, or `404 not_found` when no such memory belongs to the user, one already deleted included; a raw line is also `404`. Same `user_id` equality check as above. The delete writes a `memory` tombstone to [`GET /svc/v1/rows/deletions`](#get-svcv1rowsdeletions), and the memory is not recalled again; a voice call in progress keeps the copy it froze. The lines it came from, the arc, the episodes and the journal can still hold the same thing ([Memory layers](memory-layers.md#archive-and-erasure)).
 
 ### `GET /v2/comp/instance/{instance_id}/items`
 
-The persona's items and wardrobe for this instance. Same gate as the insight
-routes: `404` for an unknown or archived instance, `403` for another user's.
+The persona's items and wardrobe for this instance. `404` for an unknown or
+archived instance, `403` for another user's.
 
 ```json
 {"items": [
@@ -3276,7 +3181,7 @@ the same instance twice, or a [BYOC](byoc.md) instance.
 
 ### `DELETE /comp/instance/{instance_id}/sessions`
 
-Soft-delete every session this user holds with one persona instance. The instance's `owner_uid` MUST match the JWT's user_id; otherwise 403. An unknown instance is 404 — unlike the profile route above, a dormant (`status <> 'active'`) instance is accepted, because a client may clear the conversations of a relationship it has already marked over.
+Soft-delete every session this user holds with one persona instance. The instance's `owner_uid` MUST match the JWT's user_id; otherwise 403. An unknown instance is 404 — unlike the items routes above, a dormant (`status <> 'active'`) instance is accepted, because a client may clear the conversations of a relationship it has already marked over.
 
 ```json
 {
@@ -3287,7 +3192,7 @@ Soft-delete every session this user holds with one persona instance. The instanc
 
 `archived_sessions` counts the sessions flipped by *this* call, so a repeat call returns `200` with `0`. Every channel is archived, voice and a date's sub-sessions included — the unit is the relationship, not one client's view of it. A date under way ends with it, and a date not settled yet is never settled.
 
-**What is deleted:** `companion_affinity` (and its events, by cascade), the relationship layer of `companion_memories`, `character_insights`, `user_insights`, the relationship scan's state, episodes, arc and journal (`relationship_scan_state`, `relationship_episodes`, `relationship_arcs`, `relationship_journal`), her stored place and outfit (`chat_scene_state`), and the persona's seat in every [group](group-chat.md); the persona's story digest (`persona_story_insights.digest`) is cleared — the state that would otherwise carry into the next conversation. A turn still running when the archive request arrives writes none of it back: its affinity, relationship-memory and character and user insight writes find the session archived and write nothing, and a relationship scan in flight finds its scan state gone and writes nothing further; neither does a [scene secretary](model-config.md#tasksscene_extraction--the-scene-secretary-opt-in) whose chain is still running. **What is not:** `chat_messages`. The transcript stays, so the audit tables that reference a session by id (`companion_decision_events`, `character_insights_events`, `chat_vision_events`, `chat_images_events`, `chat_scene_events`) still point at something readable. The scene secretary's rows stay as audit, and nothing reads them back: a new conversation on the same instance starts with no stored place and no stored outfit, so neither task has a `[上次所在]`, no prompt carries `刚才所在` or `[刚才所在]`, and the steward has no `[上次穿着]`. A picture from the archived session still counts as her last picture ([the wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)) in a new conversation on the same instance for the rest of its 45 minutes, since its `chat_images_events` row is kept: it still dresses the lower half of an accepted `topless`'s line and a wet together event that keeps what she changed into. `relationship_scan_events` stays too (counts and ids only). The profile layer of `companion_memories` (`instance_id IS NULL`) also stays — those are cross-persona facts about the user. A conversation started on the same instance later begins a new scan state and a new first meeting, dated by its first non-archived row.
+**What is deleted:** `companion_affinity` (and its events, by cascade), this persona's private rows of `companion_memories` (what the user told her about their situation and health, and the raw lines), the [evidence](insights.md#deleting-a-view-a-message-a-relationship) the sessions' lines gave to the user's views (`user_view_evidence`), the relationship scan's state, episodes, arc and journal (`relationship_scan_state`, `relationship_episodes`, `relationship_arcs`, `relationship_journal`), her stored place and outfit (`chat_scene_state`), and the persona's seat in every [group](group-chat.md); the persona's story digest (`persona_story_insights.digest`) is cleared — the state that would otherwise carry into the next conversation. A turn still running when the archive request arrives writes none of it back: its affinity and memory writes find the session archived and write nothing, and a relationship scan in flight finds its scan state gone and writes nothing further; neither does a [scene secretary](model-config.md#tasksscene_extraction--the-scene-secretary-opt-in) whose chain is still running. **What is not:** `chat_messages`. The transcript stays, so the audit tables that reference a session by id (`companion_decision_events`, `chat_vision_events`, `chat_images_events`, `chat_scene_events`) still point at something readable. The scene secretary's rows stay as audit, and nothing reads them back: a new conversation on the same instance starts with no stored place and no stored outfit, so neither task has a `[上次所在]`, no prompt carries `刚才所在` or `[刚才所在]`, and the steward has no `[上次穿着]`. A picture from the archived session still counts as her last picture ([the wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)) in a new conversation on the same instance for the rest of its 45 minutes, since its `chat_images_events` row is kept: it still dresses the lower half of an accepted `topless`'s line and a wet together event that keeps what she changed into. `relationship_scan_events` stays too (counts and ids only). The shared layer of `companion_memories` (`instance_id IS NULL`) also stays, what the user said in this relationship included: every persona reads it. So do the user's views: a view that rested on this relationship alone keeps its sentence, is listed as `past` and enters no prompt. Lines of the archived sessions that the views reader had not read yet are never read. A conversation started on the same instance later begins a new scan state and a new first meeting, dated by its first non-archived row.
 
 Afterwards the sessions are invisible everywhere: history, affinity, the session list, the chat and voice turn routes all return 404 or omit them, and `POST /comp/chat/start` creates a new session rather than resuming an archived one.
 
@@ -3737,63 +3642,23 @@ form of the route above, for a client rendering one row per companion. The
 
 ## Service endpoints
 
-Service-to-service routes under `/svc/v1/*`. They are admitted by a shared secret header, not a user JWT. The routes form four sub-trees, each behind its own secret so a consumer holds only the credential for the routes it calls, and each **not mounted** unless the deployment configured its secret — an unconfigured sub-tree answers exactly as it does for any unknown path: never `403`, never `200`. A secret is trimmed, blank counts as unset, and fewer than 32 bytes refuses to boot.
+Service-to-service routes under `/svc/v1/*`. They are admitted by a shared secret header, not a user JWT. The routes form four sub-trees, each behind its own secret so a consumer holds only the credential for the routes it calls, and each **not mounted** unless the deployment configured its secret or a master secret that covers it — an unconfigured sub-tree answers exactly as it does for any unknown path: `404`, never `403`, never `200`. On a mounted one a missing or wrong secret is `403`. A secret is trimmed, blank counts as unset, and fewer than 32 bytes refuses to boot.
 
 | Secret | Header | Routes |
 |---|---|---|
-| `INSIGHTS_EXPORT_SECRET` | `x-insights-export-secret` | [`insights/changes`](#get-svcv1insightschanges), [`memories/changes`](#get-svcv1memorieschanges), [`insights/deletions`](#get-svcv1insightsdeletions) |
-| `FACTS_EXPORT_SECRET` | `x-facts-export-secret` | [`facts/changes`](#get-svcv1factschanges), [`facts/deletions`](#get-svcv1factsdeletions) |
-| either of the two above | either header | [`rows/deletions`](#get-svcv1rowsdeletions) |
+| `INSIGHTS_EXPORT_SECRET` | `x-insights-export-secret` | [`memories/changes`](#get-svcv1memorieschanges), [`insights/deletions`](#get-svcv1insightsdeletions) |
+| `VIEWS_EXPORT_SECRET` | `x-views-export-secret` | [`views/changes`](#get-svcv1viewschanges), [`views/deletions`](#get-svcv1viewsdeletions) |
+| either of the two above | its own header | [`rows/deletions`](#get-svcv1rowsdeletions) |
 | `USER_ERASE_SECRET` | `x-user-erase-secret` | [`POST users/{user_id}/erase`](#post-svcv1usersuser_iderase) |
 | `GENOME_WRITE_SECRET` | `x-genome-write-secret` | [`POST genomes`](#post-svcv1genomes), [`PUT genomes/{id}`](#put-svcv1genomesid) |
 
-`SUPER_SECRET` is accepted in place of any of these secrets, in the same header, and mounts every sub-tree by itself. `ADMIN_SECRET` does the same for every sub-tree except user erase ([Deploying](deploying.md#operational-notes)).
+`SUPER_SECRET` is accepted in place of any of these secrets, in the same header, and mounts every sub-tree by itself. `ADMIN_SECRET` does the same for every sub-tree except user erase ([Deploying](deploying.md#operational-notes)). Both cover the views sub-tree: a deployment that has either of them set serves `views/changes` and `views/deletions` without `VIEWS_EXPORT_SECRET`. Views have a secret of their own because `world` views hold political and religious positions.
 
-All the streams are keyset-paged the same way; the pipeline behind them is in [Insights](insights.md#exports-and-deletions).
-
-### `GET /svc/v1/insights/changes`
-
-`human_insights` rows changed since a keyset cursor, for a downstream service that mirrors the conversation-derived profile. Requires `x-insights-export-secret: <INSIGHTS_EXPORT_SECRET>` (403 when missing or wrong). Reads the live table, not the snapshot archive.
-
-| Query | Default | Meaning |
-|---|---|---|
-| `since` | Unix epoch | RFC 3339 timestamp; rows strictly after `(since, after_user)` |
-| `after_user` | nil UUID | tie-break within `since` — pass `next.user_id` |
-| `limit` | 500 | clamped to 1..=1000 |
-
-```bash
-curl -H "x-insights-export-secret: $INSIGHTS_EXPORT_SECRET" \
-  "http://localhost:8080/svc/v1/insights/changes?limit=1"
-```
-
-```json
-{
-  "profiles": [
-    {
-      "user_id": "8d1f…",
-      "occupation": null, "mbti_guess": null, "love_values": null,
-      "emotional_needs": null, "life_rhythm": null,
-      "interests": ["jazz", "hiking"], "personality_traits": ["calm"],
-      "deal_breakers": ["smoking"],
-      "education": null, "education_level": "master", "education_status": "enrolled",
-      "family": null, "relationship_history": null,
-      "social_pattern": null, "future_plans": null, "finance_status": null,
-      "updated_at": "2026-10-13T12:00:00Z"
-    }
-  ],
-  "next": { "updated_at": "2026-10-13T12:00:00Z", "user_id": "8d1f…" }
-}
-```
-
-A row has the profile fields of [`GET /comp/user/{user_id}/profile`](#get-compuseruser_idprofile) **except `kinks`, `ideology` and `mental_health`, which are never exported**. `updated_at` moves when a rebuild replaces the profile. A user's erasure removes the row without a trace in this feed; read [`insights/deletions`](#get-svcv1insightsdeletions) to learn of it.
-
-Rows are ordered by `(updated_at, user_id)`. `next` is present iff the page is full; within one walk, pass both of its fields back verbatim as `since` and `after_user` — at full microsecond precision, URL-encoded — and stop when `next` is `null`. A client that truncates the timestamp (JavaScript `Date` keeps milliseconds) can re-fetch the same full page forever once 1000 rows share one `now()`.
-
-**Resuming the next poll.** Keep the last row you received — its `(updated_at, user_id)` — as your resume point; on an empty page keep the previous one. Start each new poll a few seconds *before* it: `since = last.updated_at − 5s`, no `after_user`. `updated_at` is stamped when the write starts, but the row is visible only when it commits, so a late-committing row can carry a timestamp you have already walked past; the overlap window picks it up. Re-returned rows are harmless — each is the user's current profile, keyed by `user_id`. Passing `since` alone deliberately re-returns rows at exactly that timestamp (the nil UUID sorts below every real one).
+All the streams are keyset-paged the same way. What stands behind them is in [Insights](insights.md#exports-and-deletions).
 
 ### `GET /svc/v1/memories/changes`
 
-The extracted profile-layer memories created since a keyset cursor: the facts the relationship scan wrote about a user, for a downstream service that builds on them. These are the `companion_memories` rows with no persona instance and a `category`; raw-turn rows and relationship-layer rows are not exported, and neither are embeddings. The relationship scan's episodes, arcs and journal are never exported. Same secret as the insights export (`x-insights-export-secret`, 403 when missing or wrong).
+The extracted [shared memories](memory-layers.md#shared-and-private) created since a keyset cursor, for a downstream service that builds on them. These are the `companion_memories` rows with no persona instance and a `category`. Private memories (what the user told one persona about their situation or health) are in no export, and neither are raw lines, embeddings, or the relationship scan's episodes, arcs and journal. Requires `x-insights-export-secret: <INSIGHTS_EXPORT_SECRET>` (403 when missing or wrong).
 
 | Query | Default | Meaning |
 |---|---|---|
@@ -3812,9 +3677,9 @@ curl -H "x-insights-export-secret: $INSIGHTS_EXPORT_SECRET" \
     {
       "id": "3c2a…",
       "user_id": "8d1f…",
-      "content": "用户目前正在找工作",
+      "content": "用户每天早上跑步",
       "category": "fact",
-      "metadata": { "domain": "career", "confidence": "high" },
+      "metadata": { "domain": "everyday", "confidence": "high" },
       "created_at": "2026-10-13T12:00:00.123456Z"
     }
   ],
@@ -3822,15 +3687,17 @@ curl -H "x-insights-export-secret: $INSIGHTS_EXPORT_SECRET" \
 }
 ```
 
-`metadata` is what the extraction wrote, verbatim, or `null` when it wrote none. Rows are ordered by `(created_at, id)`, and paging works as on the insights export: `next` is present iff the page is full; pass both of its fields back verbatim as `since` and `after_id`, at full microsecond precision, until `next` is `null`.
+`metadata` is what the extraction wrote, verbatim, or `null` when it wrote none.
+
+Rows are ordered by `(created_at, id)`. `next` is present iff the page is full; within one walk, pass both of its fields back verbatim as `since` and `after_id` — at full microsecond precision, URL-encoded — and stop when `next` is `null`. A client that truncates the timestamp (JavaScript `Date` keeps milliseconds) can re-fetch the same full page forever once 1000 rows share one `now()`.
 
 **Resuming the next poll.** Keep the last row's `(created_at, id)`; start each new poll a few seconds before it, `since = last.created_at − 5s` with no `after_id`. `created_at` is the inserting transaction's start time and the row is visible only at its commit; the engine's insert transactions are short, so the overlap covers that gap. Re-returned rows are harmless: a row never changes, so deduplicate by `id`.
 
-**Rows can leave.** The owner can delete a row ([`DELETE …/memories/{memory_id}`](#delete-v2compuseruser_idmemoriesmemory_id)), and the row then appears on [`rows/deletions`](#get-svcv1rowsdeletions) with `kind: memory`. An erase removes all of a user's rows and appears on [`insights/deletions`](#get-svcv1insightsdeletions). A row that goes away with its session (a hard delete cascades) is reported on neither.
+**Rows can leave.** The owner can delete a row ([`DELETE …/memories/{memory_id}`](#delete-v2compuseruser_idmemoriesmemory_id)), and the row then appears on [`rows/deletions`](#get-svcv1rowsdeletions) with `kind: memory`. So does a row that migration `0105` moved to the private layer or deleted. An erase removes all of a user's rows and appears on [`insights/deletions`](#get-svcv1insightsdeletions). A row that goes away with its session (a hard delete cascades) is reported on neither.
 
 ### `GET /svc/v1/insights/deletions`
 
-The users whose data the engine erased since a keyset cursor, for a mirror of profiles and memories to drop in turn. Requires `x-insights-export-secret` (403 when missing or wrong). It is the same stream as [`facts/deletions`](#get-svcv1factsdeletions), readable with the insights secret so that mirror needs no second credential. The stream is user-level; single rows the owner deletes are on [`rows/deletions`](#get-svcv1rowsdeletions).
+The users whose data the engine erased since a keyset cursor, for a mirror of memories to drop in turn. Requires `x-insights-export-secret` (403 when missing or wrong). It is the same stream as [`views/deletions`](#get-svcv1viewsdeletions), readable with the insights secret so that mirror needs no second credential. The stream is user-level; single rows the owner deletes are on [`rows/deletions`](#get-svcv1rowsdeletions).
 
 | Query | Default | Meaning |
 |---|---|---|
@@ -3847,11 +3714,11 @@ The users whose data the engine erased since a keyset cursor, for a mirror of pr
 }
 ```
 
-Rows are ordered by `(erased_at, user_id)`; `next` is present iff the page is full, and is passed back verbatim as `since` and `after_user` until it is `null`. **A mirror must drop everything it holds for each `user_id` it reads here**: an erase deletes the user's profile, memory and fact rows, which none of the changes feeds can report. A repeat erase of the same user moves `erased_at` forward, so a user can reappear in the stream; dropping an already-dropped user is a no-op. Resume as on the other feeds: keep the last `(erased_at, user_id)` and start the next poll a few seconds before it.
+Rows are ordered by `(erased_at, user_id)`; `next` is present iff the page is full, and is passed back verbatim as `since` and `after_user` until it is `null`. **A mirror must drop everything it holds for each `user_id` it reads here**: an erase deletes the user's memories and views, which no changes stream can report. A repeat erase of the same user moves `erased_at` forward, so a user can reappear in the stream; dropping an already-dropped user is a no-op. Resume as on the other feeds: keep the last `(erased_at, user_id)` and start the next poll a few seconds before it.
 
-### `GET /svc/v1/facts/changes`
+### `GET /svc/v1/views/changes`
 
-Ledger facts first seen or seen again since a keyset cursor, for a downstream service that mirrors what the engine mined about each user ([Insights](insights.md#the-fact-ledger)). Requires `x-facts-export-secret: <FACTS_EXPORT_SECRET>` (403 when missing or wrong).
+[Views](insights.md) changed since a keyset cursor, for a downstream service that mirrors how each user regards people and things. Requires `x-views-export-secret` (403 when missing or wrong).
 
 | Query | Default | Meaning |
 |---|---|---|
@@ -3860,47 +3727,41 @@ Ledger facts first seen or seen again since a keyset cursor, for a downstream se
 | `limit` | 500 | clamped to 1..=1000 |
 
 ```bash
-curl -H "x-facts-export-secret: $FACTS_EXPORT_SECRET" \
-  "http://localhost:8080/svc/v1/facts/changes?limit=1"
+curl -H "x-views-export-secret: $VIEWS_EXPORT_SECRET" \
+  "http://localhost:8080/svc/v1/views/changes?limit=1"
 ```
 
 ```json
 {
-  "facts": [
+  "views": [
     {
-      "id": "5b7e…",
+      "id": "7d0f…",
       "user_id": "8d1f…",
-      "content": "用户养了一只猫",
-      "category": "fact",
-      "domain": "lifestyle",
-      "evidence_type": "explicit_statement",
-      "temporality": "current",
-      "persistence": "ongoing",
-      "confidence": "high",
-      "occurrences": 3,
-      "session_count": 2,
-      "recurrence": "repeated_across_sessions",
-      "first_seen_at": "2026-10-13T12:00:00.123456Z",
-      "last_seen_at": "2026-10-20T09:30:00.654321Z"
+      "category": "values",
+      "statement": "用户看重说到做到",
+      "level": "mid",
+      "updated_at": "2026-12-21T21:40:03.518204Z"
     }
   ],
-  "next": { "last_seen_at": "2026-10-20T09:30:00.654321Z", "id": "5b7e…" }
+  "next": { "updated_at": "2026-12-21T21:40:03.518204Z", "id": "7d0f…" }
 }
 ```
 
-`recurrence` is `once`, `repeated_in_session` or `repeated_across_sessions`; the six labels are the engine's closed vocabularies. The session, message and run pointers stay inside the engine. Rows are ordered by `(last_seen_at, id)`, and paging works as on the insights export: `next` is present iff the page is full; pass both fields back verbatim as `since` and `after_id`, at full microsecond precision, until `next` is `null`.
+All seven categories and all four levels are exported, `low` and `past` included. The scenes and `net` stay inside the engine. `level` is `null` when the deployment has no `[tasks.view_extraction]` section. Rows are ordered by `(updated_at, id)`, and paging works as on [`memories/changes`](#get-svcv1memorieschanges). A view reappears whenever it changes; deduplicate by `id`, last one wins.
 
-A repeat moves `last_seen_at`, so a row reappears each time its counters change; deduplicate by `id`, last one wins. A row leaves the ledger when its owner deletes it ([`rows/deletions`](#get-svcv1rowsdeletions), `kind: fact`) or when the user is erased ([`facts/deletions`](#get-svcv1factsdeletions)).
+**A mirrored `level` can lag.** `updated_at` moves when the statement changes or evidence is added. It does not move when evidence goes, with a deleted message or an archived relationship, so the mirrored level stays as it was until the view is next touched. It does not move either when the thresholds change or the task section is added or removed: after that, walk the stream again from the start.
 
-**Resuming the next poll.** Keep the last row's `(last_seen_at, id)`; start each new poll *before* it with no `after_id`. `last_seen_at` is stamped by the ledger write itself (`now()`; a recurrence never moves it backwards), so it precedes the commit by one short statement: an overlap of a few seconds is enough.
+**A mirror reads two more streams.** This stream cannot report a row that is gone. Drop the user on [`views/deletions`](#get-svcv1viewsdeletions), and the single view on [`rows/deletions`](#get-svcv1rowsdeletions) with `kind: view`. An erase writes no row tombstones, so neither stream replaces the other ([Insights → Exports and deletions](insights.md#exports-and-deletions)).
 
-### `GET /svc/v1/facts/deletions`
+**Resuming the next poll.** Keep the last row's `(updated_at, id)`; start each new poll a few seconds before it, `since = last.updated_at − 5s` with no `after_id`. `updated_at` is the writing transaction's start and the row is visible only at its commit, so the overlap covers that gap.
 
-The same erasure stream as [`insights/deletions`](#get-svcv1insightsdeletions) — same query, same response, same meaning — admitted with `x-facts-export-secret`, for the mirror of facts. A mirror that holds facts must drop every `user_id` it reads here.
+### `GET /svc/v1/views/deletions`
+
+The same erasure stream as [`insights/deletions`](#get-svcv1insightsdeletions) — same query, same response, same meaning — admitted with `x-views-export-secret`, for the mirror of views. A mirror that holds views must drop every `user_id` it reads here.
 
 ### `GET /svc/v1/rows/deletions`
 
-Single rows that left the memories or facts export because their owner deleted them, since a keyset cursor. Admitted by either read secret: `x-insights-export-secret` matching `INSIGHTS_EXPORT_SECRET`, or `x-facts-export-secret` matching `FACTS_EXPORT_SECRET` (403 when neither header matches its own secret). Mounted when at least one of the two is configured.
+Single memories and views that are gone, since a keyset cursor, ids only. Admitted by either read secret: `x-insights-export-secret` matching `INSIGHTS_EXPORT_SECRET`, or `x-views-export-secret` matching `VIEWS_EXPORT_SECRET` (403 when neither header matches its own secret). Mounted when at least one of the two sub-trees is.
 
 | Query | Default | Meaning |
 |---|---|---|
@@ -3909,20 +3770,25 @@ Single rows that left the memories or facts export because their owner deleted t
 | `limit` | 500 | clamped to 1..=1000 |
 
 ```bash
-curl -H "x-facts-export-secret: $FACTS_EXPORT_SECRET" \
+curl -H "x-views-export-secret: $VIEWS_EXPORT_SECRET" \
   "http://localhost:8080/svc/v1/rows/deletions?limit=1"
 ```
 
 ```json
 {
   "deletions": [
-    { "kind": "fact", "id": "5b7e…", "deleted_at": "2026-11-10T12:00:00.123456Z" }
+    { "kind": "view", "id": "7d0f…", "deleted_at": "2026-12-22T12:00:00.123456Z" }
   ],
-  "next": { "deleted_at": "2026-11-10T12:00:00.123456Z", "id": "5b7e…" }
+  "next": { "deleted_at": "2026-12-22T12:00:00.123456Z", "id": "7d0f…" }
 }
 ```
 
-`kind` is `memory` (a row [`memories/changes`](#get-svcv1memorieschanges) exported) or `fact` (a row [`facts/changes`](#get-svcv1factschanges) exported); skip a `kind` you do not know. `id` is the deleted row's id. Rows are ordered by `(deleted_at, id)`; paging works as on the other streams.
+| `kind` | The row went because |
+|---|---|
+| `memory` | Its owner deleted it, or migration `0105` moved it to the private layer or deleted it. An owner's delete of a private memory is here too, though no export ever carried that id. |
+| `view` | Its owner deleted it, or the reader evicted it or merged it into another |
+
+The stream is the same under both secrets: a consumer skips a `kind` and an `id` it does not know. An [erase](#post-svcv1usersuser_iderase) and the [archiving of a relationship](#delete-compinstanceinstance_idsessions) write nothing here. `id` is the deleted row's id. Rows are ordered by `(deleted_at, id)`; paging works as on the other streams.
 
 **A mirror drops the row with that id and keeps the id.** A changes page fetched just before a delete can arrive after its tombstone; a mirror that remembers tombstoned ids does not re-insert the row. A deleted id never comes back: the same statement extracted again is a new row with a new id.
 
@@ -3941,16 +3807,28 @@ curl -X POST -H "x-user-erase-secret: $USER_ERASE_SECRET" \
 {
   "user_id": "8d1f…",
   "erased_at": "2026-10-13T12:00:00.123456Z",
-  "deleted": { "human_facts": 41, "human_insights": 1, "human_profile_state": 1, "user_metadata": 1, "companion_memories": 63, "user_insights": 2, "relationship_journal": 9, "…": 0 },
-  "blanked": { "human_insights_events": 87, "companion_affinity": 2, "…": 0 }
+  "deleted": {
+    "chat_scene_state": 2, "companion_insights_snapshot": 0, "companion_memories": 63,
+    "persona_friths": 0, "persona_philia_events": 0, "persona_philias": 0,
+    "persona_story_events": 0, "persona_story_insights": 0, "persona_story_memories": 0,
+    "relationship_arcs": 2, "relationship_episodes": 12, "relationship_journal": 9,
+    "relationship_scan_state": 2, "user_metadata": 1, "user_views": 37,
+    "world_enrollments": 0, "world_memories": 0, "world_posts": 0,
+    "world_states": 0
+  },
+  "blanked": {
+    "chat_images_events": 18, "chat_scene_events": 0, "chat_sessions": 3,
+    "chat_video_events": 0, "chat_vision_events": 0, "companion_affinity": 2,
+    "companion_affinity_events": 240, "companion_decision_events": 412
+  }
 }
 ```
 
-`deleted` counts rows removed and `blanked` counts rows kept with their content cleared (ids and timestamps stay), each by table name. Every covered table is listed (the example abbreviates), with `0` when it had nothing to do; `blanked` counts only rows that still carried content. The tables are listed in [Insights → Erasure](insights.md#erasure). Chat sessions and messages belong to the caller and are not touched.
+`deleted` counts rows removed and `blanked` counts rows kept with their content cleared (ids and timestamps stay), each by table name. Every covered table is listed, with `0` when it had nothing to do; `blanked` counts only rows that still carried content. What each entry covers is in [Insights → Erasure](insights.md#erasure). Chat sessions and messages belong to the caller: a session loses only the voice bootstrap frozen on it, which `blanked.chat_sessions` counts, and a message is not touched. [What an erase leaves](insights.md#what-an-erase-leaves) lists the tables it does not touch and when each goes.
 
 - **Idempotent.** A repeat reports what it still found, `0` everywhere when nothing is left, and moves `erased_at` forward.
-- **Call it before deleting the user's sessions or persona instances.** The per-relationship insight tables and the relationship scan's tables key on the instance alone and are reachable only while the instance row exists.
-- **Permanent, and it holds.** From the first call on, the engine derives nothing more about the user: no fact, profile, memory, insight, relationship scan, fame, stored place or stored outfit is written, and the dreaming backfill skips the chat history the caller kept. A turn the user still sends is answered; its audit rows carry content until a repeat call blanks them. A write already in flight at the instant of the erase can still land, and a repeat call removes it. No route undoes an erasure ([Insights → Erasure](insights.md#erasure)).
+- **Call it before deleting the user's sessions or persona instances.** Her stored place and outfit, the relations between personas and the relationship scan's tables key on the instance alone and are reachable only while the instance row exists.
+- **Permanent, and it holds.** From the first call on, the engine derives nothing more about the user: no view, memory, relationship scan, fame, stored place, stored outfit or voice bootstrap is written, and both backfills skip the chat history the caller kept. A turn the user still sends is answered; its audit rows carry content until a repeat call blanks them. A write already in flight at the instant of the erase can still land, and a repeat call removes it. No route undoes an erasure ([Insights → Erasure](insights.md#erasure)).
 
 ### `POST /svc/v1/genomes`
 
@@ -4020,7 +3898,7 @@ on whichever route it comes from, as does the caller-secret refusal
 |--------|------|------|
 | 400 | `bad_request` | A value the handler checks and rejects (a bad cursor, bad `prompt_traits`, …). A body or path that fails to parse gets the framework's plain-text rejection instead |
 | 401 | — | Missing / malformed / expired / wrong-secret JWT. The body is empty: the auth layer answers before any handler |
-| 403 | `forbidden` | Path-user vs JWT-user mismatch, or trying to read a session you don't own; or a `/svc/v1/*` secret header (`x-insights-export-secret`, `x-facts-export-secret`, `x-user-erase-secret`, `x-genome-write-secret`) missing or wrong |
+| 403 | `forbidden` | Path-user vs JWT-user mismatch, or trying to read a session you don't own; or a `/svc/v1/*` secret header (`x-insights-export-secret`, `x-views-export-secret`, `x-user-erase-secret`, `x-genome-write-secret`) missing or wrong |
 | 404 | `not_found` | Unknown session / persona / message id |
 | 409 | `conflict` | The resource's state does not permit the action. The reaction route, image edit and the video prompt routes return it for a group session, with a `message` containing `wrong_channel`. The 1:1 stream and async send routes, `/open`, `/events`, `/effects` and the life-choice route refuse a group session with the coded body instead (`code: wrong_channel`), as the group routes refuse a non-group session. A [date](activities.md)'s refusals use the coded body too, on whichever route they come from: `activity_in_progress`, `activity_ended`, `activity_settling`, `choice_pending`, and `activity_not_found` (a `404`) |
 | 422 | `unprocessable` | A well-formed request whose values are not acceptable |
@@ -4031,7 +3909,7 @@ on whichever route it comes from, as does the caller-secret refusal
 
 ## Source
 
-- `crates/eros-engine-server/src/routes/companion.rs` — chat-lifecycle / profile handlers
+- `crates/eros-engine-server/src/routes/companion.rs` — chat-lifecycle handlers, the session list and the archive
 - `crates/eros-engine-server/src/routes/companion_stream.rs` — streaming chat turn (`message/stream`), incl. actions + `image_url` handling
 - `crates/eros-engine-server/src/routes/companion_async.rs` — enqueue-only chat turn (`v2/comp/session/{session_id}/message/async`)
 - `crates/eros-engine-server/src/routes/session_open.rs` — the persona speaking first: birthday and holiday greetings and caller-named occasions (`v2/comp/session/{session_id}/open`)
@@ -4042,7 +3920,6 @@ on whichever route it comes from, as does the caller-secret refusal
 - `crates/eros-engine-server/src/routes/group.rs` — group management and the group send route (`v2/comp/group*`)
 - `crates/eros-engine-server/src/routes/reaction.rs` — message reactions: set, clear and the allowlist (`v2/comp/session/{session_id}/message/{message_id}/reaction`, `v2/comp/reactions`); `crates/eros-engine-server/src/pipeline/reaction.rs` holds her own reaction, the `chat_reaction` task
 - `crates/eros-engine-server/src/routes/video_compose.rs` — the video prompt job: start and read (`v2/comp/session/{session_id}/message/{message_id}/video/compose`); `crates/eros-engine-server/src/pipeline/video.rs` holds what the job reads and its model chain
-- `crates/eros-engine-server/src/routes/insight.rs` — v2 relationship-scoped insight profiles (`v2/comp/instance/{instance_id}/insight/character`, `.../insight/user`)
 - `crates/eros-engine-server/src/pipeline/chat_queue.rs` — async chat-turn queue worker
 - `crates/eros-engine-server/src/routes/voice.rs` — voice-channel turn (`voice/{session_id}/turn/stream`)
 - `crates/eros-engine-server/src/routes/persona.rs` — standalone image-prompt composition (`/persona/{instance_id}/image/compose`)
@@ -4054,6 +3931,6 @@ on whichever route it comes from, as does the caller-secret refusal
 - `crates/eros-engine-server/src/routes/bff/affinity.rs` — BFF `/bff/v1/comp/affinity/*`
 - `crates/eros-engine-server/src/routes/svc.rs` — service-to-service export (`/svc/v1/*`)
 - `crates/eros-engine-server/src/routes/genomes.rs` — genome create and update (`/svc/v1/genomes`)
-- `crates/eros-engine-server/src/routes/user_rows.rs` — the owner's fact and memory lists and deletes
+- `crates/eros-engine-server/src/routes/user_rows.rs` — the owner's memory and view lists and deletes
 - `crates/eros-engine-server/src/routes/health.rs` — `/healthz`
 - `crates/eros-engine-server/src/openapi.rs` — Scalar UI spec metadata

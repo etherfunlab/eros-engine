@@ -36,27 +36,35 @@
                         計算 ConversationSignals
        │
        ▼
-PDE 決策                eros_engine_core::pde::decide(&input) → ActionPlan
-                        （默认规则型；可通过
-                         [tasks.pde_decision].filter_prompt 启用 LLM 判断器，
-                         失败时回退到规则引擎；判断器以流式调用，模型返回的
-                         任何推理都会以 `reasoning` 帧到达客户端；判断结果
-                         记录到 companion_decision_events——payload = 模型
-                         返回的，inputs = 引擎供给它看的状态；可选的场景主管
-                         [tasks.pde_scene] 与判断器并行，在回复路径之前汇合
-                         ——定这一轮她在哪，记录到 chat_scene_events；她的场景
-                         状态，即存在 chat_scene_state 里的地方和穿着，在场景
-                         主管开始之前读一次）
+判官                    先定沉默：离线类事件会 ghost 这一轮，其次 goodwill 低时
+                        可能 ghost，再次按分数掷骰（ghost_chance，默认 0）。
+                        由引擎定，判官定不了
+                        再定用户的动作：规则和掷骰能定的先定
+                        最后才是可选的 LLM 判官，
+                        [tasks.pde_decision].filter_prompt，只在还有问题的回合
+                        问一个问题：接不接受动作，或者附不附图。没开、失败或
+                        没有回答时，动作按接受处理，不附图。判官以流式调用，
+                        模型返回的任何推理都会以 `reasoning` 帧到达客户端
+                        越过前两种 ghost 的每一轮都记录到
+                        companion_decision_events——payload = 判官的回答，
+                        inputs = 引擎算出的状态和掷骰
+                        （mode = "legacy"：判官每轮都提出整个动作，失败时回退
+                         到规则引擎 eros_engine_core::pde::decide）
+                        可选的场景主管 [tasks.pde_scene] 与判官并行，在回复
+                        路径之前汇合——定这一轮她在哪，记录到
+                        chat_scene_events；她的场景状态，即存在
+                        chat_scene_state 里的地方和穿着，在场景主管开始之前读
+                        一次
        │
        ▼
-本轮事实                由判定、场景主管的场景、场景状态和这一轮的事件一次
+本轮事实                由决策、场景主管的场景、场景状态和这一轮的事件一次
                         构建 TurnFacts：回复、服装管家、图片合成器和场景秘书
                         读的都是这一份事实
        │
        ▼
 action 分派             run_stream 里的 inline `match plan.action_type`：
                         Ghost     → 标记该行 ghosted + record_ghost（不调 LLM）
-                        ProductQa → 独立的产品问答执行器
+                        ProductQa → 独立的产品问答执行器（仅 legacy）
                         其余      → 回复路径构建 ChatRequest
        │
        ▼
@@ -75,23 +83,24 @@ spawn post_process     tokio::spawn——跟返回響應並行：
                         - affinity 寫入（LLM 判官报档位 →
                           引擎写入管线 → DB）
                         - memory   （Voyage embed → pgvector upsert）
-                        - insight  （LLM 抽事实 → human_facts 账本；
-                          由按计划的重建从账本派生
-                          human_insights 画像，绝不逐轮）
-                        - character insight（LLM 抽 AI 角色自身的事实 →
-                          character_insights UPSERT，实验特性）
-                        - user insight（LLM 抽真人用户的事实，按这段关系分开
-                          → user_insights UPSERT，实验特性——不是
-                          human_insights，不会被注入任何 prompt）
                         - 场景秘书（可选的 [tasks.scene_extraction]：LLM 记下
                           她此刻在哪 → chat_scene_events，并在同一个事务里把
                           地方存进 chat_scene_state，供下一轮读取）
                         - reaction（可选的 [tasks.chat_reaction]：掷骰掷中时，
                           LLM 给用户这条消息挑一个 emoji → 写在那条用户行的
                           reaction 上，供下一轮读取）
-                        （七个 future 经 tokio::join! 并发执行）
-                        - 关系扫描：本轮先于这七个计入所在关系；待扫轮数到
+                        - turn signal（可选的 [tasks.turn_signal]：LLM 给用户
+                          这条消息贴标签 → 记进那条用户行上她的状态，供下一轮
+                          读取）
+                        - 图片描述（回复模型自己看了用户发的图时，回复发出后由
+                          [tasks.chat_vision] 描述这张图；场景秘书和 reaction
+                          等它的结果）
+                        （六个 future 经 tokio::join! 并发执行）
+                        - 关系扫描：本轮先于这六个计入所在关系；待扫轮数到
                           20 时，在它们之后就地扫描（dreaming）
+                        - 观念抽取（可选的 [tasks.view_extraction]），排在最
+                          后：用户未读的行达到 batch_lines 时运行一次
+                          → user_views + user_view_evidence
 ```
 
 **群聊轮次**（`pipeline::group::run_group_turn`）通过 `[tasks.group_director]` 调用选出发言者，再让每位发言者走同一条回复路径；详见 [group-chat.zh.md](group-chat.zh.md)。
@@ -100,20 +109,29 @@ spawn post_process     tokio::spawn——跟返回響應並行：
 
 **离线。** 角色的离线类生活事件（`away_from_phone`、`busy`、`in_battle`、`napping`、两个聚会、`having_sex`、女性角色的 `out_shopping`，以及存量的分开）进行期间，不带用户动作、也不带 `image.force` 的文字轮在 PDE 之前就被 ghost（除非部署关掉了 ghosting，即 `[tasks.pde_decision]` 上 `ghosting = false`）：该行被标记为已 ghost，发出 ghost 帧，判官和 `record_ghost` 都不运行。她夜里的睡眠不是离线类事件：她睡着时发来的消息会把她叫醒，这一轮和别的轮次一样走。见 [ghost-mechanics.zh.md](ghost-mechanics.zh.md#engine-强制的-ghost)。
 
-**PDE 动作列表。** 判断器（或规则引擎）每轮给出的 action 是以下之一：
+**PDE 动作列表。** 一轮的 action 是以下之一：
 `reply_text` | `ghost` | `reply_image` | `reply_text_image` | `product_qa`。
-其中三个是有条件可用的：`reply_image` 和 `reply_text_image` **同时**要求请求带
-`image` 块**且** `[tasks.chat_image_prompt_compose]` 已配置——判断器不再写
-image-prompt 种子之后，合成器是唯一能产出图片 prompt 的东西，缺了这个任务
-图片轮次就不可用；`product_qa` 要求 `[tasks.chat_product_qa]` 已配置（且 LLM
-PDE 已启用）。各自在不可用时降级为 `reply_text`——只降级、绝不升级。带用户动作的轮次里，`ghost` 和 `product_qa` 同样降级为 `reply_text`。
-`product_qa` 会短路整条伴侣链路（不注入人格 prompt、不跑 post-process）：
-它路由到一个独立的产品问答执行器，而不是回复路径。各动作的启用门槛见
-[model-config.zh.md](model-config.zh.md)。
+每一种由谁选，取决于 `[tasks.pde_decision] mode`：
+
+| 动作 | `"decisions"`（默认） | `"legacy"` |
+|---|---|---|
+| `reply_text` | 下面几种都不成立时 | 判官或规则引擎，以及所有降级的提议 |
+| `ghost` | 引擎：离线类事件、goodwill 低，或按分数掷骰 | 前两种，或判官，或规则引擎按分数判定 |
+| `reply_image`、`reply_text_image` | 判官，被问到要不要附图时 | 判官 |
+| `product_qa` | 不可用 | 判官 |
+
+两种 `mode` 下，被接受且带图的动作由引擎改为 `reply_text_image`，`image.force`
+则改为 `reply_image`。判官要发图，**同时**要求请求带 `image` 块**且**
+`[tasks.chat_image_prompt_compose]` 已配置：能产出图片 prompt 的只有合成器。
+`product_qa` 要求 `[tasks.chat_product_qa]` 已配置，且判官已开启。`legacy` 下，
+不可用的提议降级为 `reply_text`——只降级、绝不升级；带用户动作的轮次里，`ghost`
+和 `product_qa` 同样降级。`product_qa` 会短路整条伴侣链路（不注入人格 prompt、
+不跑 post-process）：它路由到一个独立的产品问答执行器，而不是回复路径。两种
+`mode` 见 [model-config.zh.md](model-config.zh.md#taskspde_decision--opt-in-llm-pde-判断器)。
 
 ## Auth
 
-中间件（`auth::middleware::require_auth`）保护除 `/healthz`（在 auth 层之外合并）、`/docs`（在 `main.rs` 里合并）和 `/svc/v1/*`（四棵子树，各以自己的共享 secret header 放行，各自只在设置了那个 secret 时挂载）以外的一切——目前即 `/comp/*`、`/v2/comp/*`、`/bff/v1/*`、`/world/*`、`/persona/*`。该层挂在 `routes/mod.rs` 的合并子路由上，而不是某个路径前缀上，所以新增命名空间（如 `/persona/*`）不需要任何额外的鉴权接线。它讀 `Authorization: Bearer …` 頭，調 `state.auth.validate(token)`，把 `AuthUser(user_id)` 作為 extension 注入請求。每個受保護的 handler 讀 `Extension(AuthUser(user_id))`；請求體裡的 `user_id` 永不被信任。同一个子路由上还有第二层 `auth::middleware::require_caller_secret`，先于它运行：设置了 `CALLER_SECRET` 时，没带匹配 `x-caller-secret` header 的请求直接被拒为 `403 caller_forbidden`，根本不会去看它的 JWT；未设置时这一层全部放行。
+中间件（`auth::middleware::require_auth`）保护除 `/healthz`（在 auth 层之外合并）、`/docs`（在 `main.rs` 里合并）和 `/svc/v1/*`（四棵子树，各以自己的共享 secret header 放行，各自只在设置了那个 secret 或覆盖它的主密钥时挂载）以外的一切——目前即 `/comp/*`、`/v2/comp/*`、`/bff/v1/*`、`/world/*`、`/persona/*`。该层挂在 `routes/mod.rs` 的合并子路由上，而不是某个路径前缀上，所以新增命名空间（如 `/persona/*`）不需要任何额外的鉴权接线。它讀 `Authorization: Bearer …` 頭，調 `state.auth.validate(token)`，把 `AuthUser(user_id)` 作為 extension 注入請求。每個受保護的 handler 讀 `Extension(AuthUser(user_id))`；請求體裡的 `user_id` 永不被信任。同一个子路由上还有第二层 `auth::middleware::require_caller_secret`，先于它运行：设置了 `CALLER_SECRET` 时，没带匹配 `x-caller-secret` header 的请求直接被拒为 `403 caller_forbidden`，根本不会去看它的 JWT；未设置时这一层全部放行。
 
 默认验证器是 `SupabaseJwtValidator`；它依 token 的 `alg` 头派发，优先用基于 JWKS 的非对称验证（ES256/RS256/EdDSA）——这是 Supabase 自 2025 年 JWT Signing Keys 上线后的默认机制——来源是 `SUPABASE_JWKS_URL` 或由 `SUPABASE_URL` 推导；未迁移的项目则回退到用 `SUPABASE_JWT_SECRET` 的旧版 HS256。自部署用其他 IdP 的話實現 `AuthValidator` trait，把實例注入 `AppState.auth` 即可。
 
@@ -144,24 +162,23 @@ eros-engine-server :8080
                        relationship_arcs / relationship_journal /
                        relationship_scan_events
                        persona_genomes / persona_instances / persona_instance_items
-                       human_facts / human_profile_state / human_insights
-                       user_erasures
+                       user_views / user_view_evidence / user_metadata
+                       user_erasures / row_deletions
                        companion_decision_events
+                       view_extraction_events
                        chat_images_events / chat_vision_events /
                        chat_video_events
                        chat_scene_events / chat_scene_state
                        llm_generations（每次 LLM 调用，审计）
 ```
 
-insight 这一步把每轮的事实记进每个用户各一份的账本，按计划的画像重建（累积 20 条新事实，或闲置一段时间后）再从账本派生出 `human_insights` 行；见 [insights.zh.md](insights.zh.md)。
-
-post-process spawn 返回 `()` 是 fire-and-forget 設計——用戶面前的響應不會被 affinity / memory / insight 寫入阻塞。它們任何一個失敗，對話回覆還是會落地；失敗會記日誌但不會冒給用戶。
+post-process spawn 返回 `()` 是 fire-and-forget 設計——用戶面前的響應不會被 affinity / memory / views 寫入阻塞。它們任何一個失敗，對話回覆還是會落地；失敗會記日誌但不會冒給用戶。
 
 **`chat_messages.channel`**：`NULL` = 普通文本；`'voice'` = 语音频道；
 `'product_qa'` = 出戏产品问答——非 NULL 的行会被排除在短期回忆、对话信号、
-好感度评估、insight 抽取之外，但在实时流、重放和客户端历史记录里完全可见。
-关系扫描（dreaming）是例外：它默认也会读 `'voice'` 的行，和同一段关系的文字行一起读（可用
-`DREAMING_VOICE_DISABLED` 关掉），但仍然排除 `'product_qa'`。
+好感度评估之外，但在实时流、重放和客户端历史记录里完全可见。
+另有两处也读 `'voice'` 的行，但仍然排除 `'product_qa'`：关系扫描（dreaming）默认会把它们和同一段关系的文字行一起读（可用
+`DREAMING_VOICE_DISABLED` 关掉）；观念抽取（[insights.zh.md](insights.zh.md)）读其中用户说的话。
 
 **频道归属在写入侧双向强制。** `companion_stream` 拒绝语音或群 session，`voice`
 拒绝非语音 session，群发送路由拒绝非群 session，都在落库任何一行之前返回 `409 wrong_channel`。少了
@@ -200,6 +217,7 @@ crates/
 │       ├── ghost.rs          # 評分公式 + 4 層保護
 │       ├── group.rs          # 群聊导演输出规整、兜底点名、转录角色映射
 │       ├── drives.rs         # 她的需求和情绪的动力学：衰减，消息、标签和时间各自的作用，折算
+│       ├── memory_domain.rs  # 记忆的 domain，以及各自进哪一层
 │       ├── needs.rs          # 她的需求和情绪的档位、她的习惯，give、动作和事件对她状态的作用
 │       ├── pde.rs            # 規則型動作決策
 │       ├── persona.rs        # PersonaGenome + Instance + CompanionPersona
@@ -207,7 +225,8 @@ crates/
 │       ├── scope.rs          # 逐请求注入范围（InsightMode / MemoryScope）
 │       ├── sleep.rs          # 她什么时候睡：卡上钟表的六个小时、安静半小时、把她叫醒的消息
 │       ├── tone.rs           # 一轮聊天抽到的语气（default / emotional / focused / erotic / mean / drowsy）
-│       └── types.rs          # ActionType / Event / DecisionInput / ConversationSignals
+│       ├── types.rs          # ActionType / Event / DecisionInput / ConversationSignals
+│       └── views.rs          # 观念的词表、由证据算出的档位、对抽取操作的检查
 ├── eros-engine-llm/
 │   └── src/
 │       ├── openrouter.rs     # ChatRequest / ChatResponse / fallback 重試
@@ -223,15 +242,10 @@ crates/
 │       ├── life_choices.rs   # LifeChoiceRepo（角色的生活选择：选择行、待回答、结算、连续起算点）
 │       ├── activity.rs       # ActivityRepo（约会：开启、结算的认领、约会的对话记录）
 │       ├── affinity.rs       # AffinityRepo（persist_with_event、record_ghost、persist_life_choice_drop_in_tx、关系状态与冷战）
-│       ├── memory.rs         # MemoryRepo（Profile / Relationship 兩層）
-│       ├── insight.rs        # InsightEventRepo（human_insights_events 审计行）
-│       ├── human_fact.rs     # HumanFactRepo（用户的事实账本：去重写入、导出 keyset）
-│       ├── profile_state.rs  # ProfileStateRepo（重建计数器、到期标记、认领令牌、结果）
+│       ├── memory.rs         # MemoryRepo（共享层与私有层）
+│       ├── user_view.rs      # UserViewRepo（观念与证据，抽取用的行、游标与认领，导出）
 │       ├── erasure.rs        # ErasureRepo（用户抹除、删除流）
-│       ├── row_deletion.rs   # RowDeletionRepo（逐条删除的记忆与事实的墓碑及其流）
-│       ├── human_insight.rs  # HumanInsightRepo（类型化画像列，由重建整行替换）
-│       ├── character_insight.rs # CharacterInsightRepo + 事件/快照 repo（AI 角色自己的画像，实验特性）
-│       ├── user_insight.rs   # UserInsightRepo + 事件/快照 repo（真人用户按关系分开的画像，实验特性）
+│       ├── row_deletion.rs   # RowDeletionRepo（逐条删除的记忆与观念的墓碑及其流）
 │       ├── scan_state.rs     # ScanStateRepo（关系扫描的游标、待扫轮数、认领、回填窗口）
 │       ├── episode.rs        # EpisodeRepo（片段摘要、扫描的分段读取）
 │       ├── arc.rs            # ArcRepo（关系弧线）
@@ -240,13 +254,13 @@ crates/
 │       └── persona.rs        # PersonaRepo（upsert_genome 給 seed 用；create_genome / update_genome 给 genome 路由用）
 └── eros-engine-server/
     └── src/
-        ├── main.rs           # serve | migrate | seed-personas | print-openapi | backfill-dreaming 子命令
+        ├── main.rs           # serve | migrate | seed-personas | print-openapi | backfill-dreaming | backfill-views 子命令
         ├── state.rs          # AppState（pool / auth / openrouter / embed / config）
         ├── error.rs          # AppError → axum IntoResponse
         ├── auth/             # AuthValidator trait + Supabase 實現 + 中間件
-        ├── pipeline/         # stream（run_stream）/ group + group_director / reasoning_call / handlers / post_process / dreaming / …
+        ├── pipeline/         # stream（run_stream）/ group + group_director / reasoning_call / handlers / post_process / signal / view_extraction / dreaming / …
         ├── prompt.rs         # system prompt 構造（affinity → 行為指令）
-        ├── routes/           # health / companion / companion_stream / companion_async / insight / image_edit / video_compose / voice / persona / session_open / session_events / session_effects / life_choices / activities / persona_items / user_rows / reaction / group / world_town / svc（服务间导出，`/svc/v1/*`）/ genomes（genome 写入，`/svc/v1/genomes`）/ bff / dto / mod
+        ├── routes/           # health / companion / companion_stream / companion_async / image_edit / video_compose / voice / persona / session_open / session_events / session_effects / life_choices / activities / persona_items / user_rows / reaction / group / world_town / svc（服务间导出，`/svc/v1/*`）/ genomes（genome 写入，`/svc/v1/genomes`）/ bff / dto / mod
         └── openapi.rs        # utoipa ApiDoc 元數據
 ```
 
@@ -257,6 +271,6 @@ crates/
 - [群聊](group-chat.zh.md)——一位用户加至多七位角色、导演、发言者接力
 - [生活事件与需求](life-events-needs.zh.md)——角色的需求和情绪、她的睡眠、事件抽取、背景事件、离线类、虚惊、生活选择与冷战
 - [活动：约会](activities.zh.md)——作为子会话的约会：邀约与门槛、约会回合、暂停的东西、结算、留下的记忆
-- [記憶層](memory-layers.zh.md)——profile vs relationship、Voyage、pgvector 檢索
+- [記憶層](memory-layers.zh.md)——共享层与私有层的记忆、dreaming、embedding、检索
 - [部署](deploying.zh.md)——Docker、自带 Postgres / IdP
 - [API 參考](api-reference.zh.md)——每個 `/comp/*` 端點
