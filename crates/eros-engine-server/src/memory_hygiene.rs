@@ -142,7 +142,7 @@ fn keep_item(raw: &str, kept: &mut Vec<String>) -> bool {
 }
 
 /// Dedup recalled memories before they enter the prompt. Profile groups are
-/// processed first (they inject before `[shared_memories]` in `build_prompt`),
+/// processed first (they inject before `[relationship_memories]` in `build_prompt`),
 /// so a fact present in both layers is kept in the profile and dropped from
 /// the relationship layer. Order-preserving. Pure; no I/O.
 pub fn prune_recalled(

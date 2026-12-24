@@ -2,7 +2,7 @@
 //! The relationship's own memory in the chat prompt (spec 2026-10-28
 //! memory-2-dreaming-plus §6): the arc, the latest episodes and the journal
 //! moments of one persona instance, loaded per 1:1 turn and rendered into the
-//! relationship part of `[shared_memories]`.
+//! relationship part of `[relationship_memories]`.
 
 use chrono_tz::Tz;
 use eros_engine_store::arc::{ArcRepo, ArcRow};
@@ -12,8 +12,8 @@ use uuid::Uuid;
 
 use crate::state::AppState;
 
-/// Characters the relationship part of `[shared_memories]` may take (§6.2).
-pub(crate) const SHARED_MEMORIES_BUDGET_CHARS: usize = 1_200;
+/// Characters the relationship part of `[relationship_memories]` may take (§6.2).
+pub(crate) const RELATIONSHIP_MEMORIES_BUDGET_CHARS: usize = 1_200;
 /// Episodes rendered per turn, the newest by `ended_at`.
 const RECENT_EPISODES: i64 = 3;
 /// Journal rows recalled per turn by cosine over the turn's query embedding.
@@ -116,7 +116,7 @@ pub(crate) async fn load_recent_episodes(
     })
 }
 
-/// Render the relationship part of `[shared_memories]` (§6.2): the arc
+/// Render the relationship part of `[relationship_memories]` (§6.2): the arc
 /// paragraph (`{opening}\n{arc}`), then one `- {date}：{summary}` line per
 /// episode (oldest first, dated by `started_at` in `date_tz`), then the
 /// journal hits (`（扮演）` marks a roleplay row), then the raw recalled rows
@@ -129,7 +129,7 @@ pub(crate) async fn load_recent_episodes(
 /// `None` when the context adds nothing of its own (no context, or one with
 /// no arc row, episode or journal hit): the caller then renders the raw rows
 /// as it always has, unbudgeted, placeholder included.
-pub(crate) fn render_shared_memories(
+pub(crate) fn render_relationship_memories(
     ctx: Option<&RelationshipContext>,
     raw: &[String],
     date_tz: Tz,
@@ -263,11 +263,11 @@ mod tests {
             recurring: vec![],
         };
         let raw = vec!["用户：今天好累".to_string(), "一起看过电影".to_string()];
-        let text = render_shared_memories(
+        let text = render_relationship_memories(
             Some(&ctx),
             &raw,
             chrono_tz::Asia::Taipei,
-            SHARED_MEMORIES_BUDGET_CHARS,
+            RELATIONSHIP_MEMORIES_BUDGET_CHARS,
         );
         assert_eq!(
             text.as_deref(),
@@ -287,7 +287,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            render_shared_memories(Some(&ctx), &[], chrono_tz::UTC, 1_200).as_deref(),
+            render_relationship_memories(Some(&ctx), &[], chrono_tz::UTC, 1_200).as_deref(),
             Some("后来常常聊到深夜")
         );
     }
@@ -302,7 +302,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            render_shared_memories(Some(&ctx), &[], chrono_tz::UTC, 1_200).as_deref(),
+            render_relationship_memories(Some(&ctx), &[], chrono_tz::UTC, 1_200).as_deref(),
             Some("- 2026-08-15（扮演）：在城堡里求婚\n- 2026-09-01：说好一起去海边")
         );
     }
@@ -336,7 +336,8 @@ mod tests {
         let r1 = format!("- {}", "x".repeat(100));
         let r2 = format!("- {}", "y".repeat(100));
         let r3 = format!("- {}", "z".repeat(100));
-        let render = |budget| render_shared_memories(Some(&ctx), &raw, chrono_tz::UTC, budget);
+        let render =
+            |budget| render_relationship_memories(Some(&ctx), &raw, chrono_tz::UTC, budget);
 
         // 1,999 chars in all. The two oldest episodes go first; the newest
         // stays.
@@ -354,7 +355,7 @@ mod tests {
         let survivors = [paragraph.as_str(), &j1, &j2, &r1].join("\n");
         assert_eq!(survivors.chars().count(), 1_151);
         assert_eq!(
-            render(SHARED_MEMORIES_BUDGET_CHARS).as_deref(),
+            render(RELATIONSHIP_MEMORIES_BUDGET_CHARS).as_deref(),
             Some(survivors.as_str())
         );
 
@@ -375,12 +376,12 @@ mod tests {
     #[test]
     fn render_none_when_empty() {
         assert_eq!(
-            render_shared_memories(None, &[], chrono_tz::UTC, 1_200),
+            render_relationship_memories(None, &[], chrono_tz::UTC, 1_200),
             None
         );
         let empty = RelationshipContext::default();
         assert_eq!(
-            render_shared_memories(Some(&empty), &[], chrono_tz::UTC, 1_200),
+            render_relationship_memories(Some(&empty), &[], chrono_tz::UTC, 1_200),
             None
         );
 
@@ -394,7 +395,7 @@ mod tests {
         };
         for ctx in [None, Some(&empty), Some(&recurring_only)] {
             assert_eq!(
-                render_shared_memories(ctx, &raw, chrono_tz::UTC, 1_200),
+                render_relationship_memories(ctx, &raw, chrono_tz::UTC, 1_200),
                 None
             );
         }

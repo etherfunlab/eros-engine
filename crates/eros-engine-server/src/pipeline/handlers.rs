@@ -1719,7 +1719,7 @@ pub(crate) async fn build_reply_request_with(
 
     // Spec 2026-10-28 memory-2-dreaming-plus §6: the relationship's arc,
     // latest episodes and journal moments join the already gated and pruned
-    // raw rows in [shared_memories]. 1:1 prompts only. A group seat, a turn
+    // raw rows in [relationship_memories]. 1:1 prompts only. A group seat, a turn
     // with the layer off, or a relationship with none of the three yet gets
     // `None` and renders the block as before.
     let relationship_ctx = match group {
@@ -1734,16 +1734,16 @@ pub(crate) async fn build_reply_request_with(
             .await
         }
     };
-    let shared_memories = crate::relationship_context::render_shared_memories(
+    let relationship_memories = crate::relationship_context::render_relationship_memories(
         relationship_ctx.as_ref(),
         &relationship_facts,
         now.user_timezone.unwrap_or(chrono_tz::UTC),
-        crate::relationship_context::SHARED_MEMORIES_BUDGET_CHARS,
+        crate::relationship_context::RELATIONSHIP_MEMORIES_BUDGET_CHARS,
     )
     // Likewise for the relationship: empty text leaves the block out.
     .or_else(|| (relationship_found && relationship_facts.is_empty()).then(String::new));
     // Spec §5.4: the recurring journal rows that fall on the user's local
-    // day, under `[now]` whether or not `[shared_memories]` has new content.
+    // day, under `[now]` whether or not `[relationship_memories]` has new content.
     // Needs the request timezone, like the holiday line.
     let today = now
         .user_timezone
@@ -1809,7 +1809,7 @@ pub(crate) async fn build_reply_request_with(
             facts.body_state.as_deref(),
             facts.needs.as_deref(),
             Some(&event_lines),
-            shared_memories.as_deref(),
+            relationship_memories.as_deref(),
             &anniversaries,
             facts.own,
         )
@@ -1834,7 +1834,7 @@ pub(crate) async fn build_reply_request_with(
             facts.body_state.as_deref(),
             facts.needs.as_deref(),
             Some(&event_lines),
-            shared_memories.as_deref(),
+            relationship_memories.as_deref(),
             &anniversaries,
             facts.own,
         )
@@ -1983,11 +1983,11 @@ pub(crate) async fn build_emotional_system_request(
     let (_, _, y_on) = memory_scope.resolve();
     let episodes =
         crate::relationship_context::load_recent_episodes(state, instance_id, y_on).await;
-    let shared_memories = crate::relationship_context::render_shared_memories(
+    let relationship_memories = crate::relationship_context::render_relationship_memories(
         episodes.as_ref(),
         &[],
         now.user_timezone.unwrap_or(chrono_tz::UTC),
-        crate::relationship_context::SHARED_MEMORIES_BUDGET_CHARS,
+        crate::relationship_context::RELATIONSHIP_MEMORIES_BUDGET_CHARS,
     );
 
     // Digest only: fragment and episode recall ride on a query embedding,
@@ -2051,7 +2051,7 @@ pub(crate) async fn build_emotional_system_request(
             facts.body_state.as_deref(),
             facts.needs.as_deref(),
             Some(&event_lines),
-            shared_memories.as_deref(),
+            relationship_memories.as_deref(),
             &input.affinity,
             affinity_scope,
             facts.own.woken,
@@ -2070,7 +2070,7 @@ pub(crate) async fn build_emotional_system_request(
             facts.body_state.as_deref(),
             facts.needs.as_deref(),
             Some(&event_lines),
-            shared_memories.as_deref(),
+            relationship_memories.as_deref(),
             facts.own.woken,
         )
     };
@@ -6308,9 +6308,9 @@ mod tests {
         );
     }
 
-    // ─── build_reply_request: relationship memory in [shared_memories] ───
+    // ─── build_reply_request: relationship memory in [relationship_memories] ───
 
-    /// One turn on a relationship, for the [shared_memories] tests.
+    /// One turn on a relationship, for the [relationship_memories] tests.
     #[derive(Default)]
     struct RelationshipTurn<'a> {
         memory_scope: MemoryScope,
@@ -6569,11 +6569,11 @@ mod tests {
     /// Today's block for `raw`: every row, in recall order, unbudgeted.
     fn todays_block(raw: &[String]) -> String {
         let lines: Vec<String> = raw.iter().map(|r| format!("- {r}")).collect();
-        format!("[shared_memories]\n{}\n", lines.join("\n"))
+        format!("[relationship_memories]\n{}\n", lines.join("\n"))
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn shared_memories_block_carries_arc_for_text_turn(pool: PgPool) {
+    async fn relationship_memories_block_carries_arc_for_text_turn(pool: PgPool) {
         let system = relationship_turn_system(
             &pool,
             RelationshipTurn {
@@ -6584,7 +6584,7 @@ mod tests {
         .await;
         assert!(
             system.contains(
-                "[shared_memories]\n在咖啡店认识\n后来常常聊到深夜\n- 2026-10-12：一起挑了猫粮"
+                "[relationship_memories]\n在咖啡店认识\n后来常常聊到深夜\n- 2026-10-12：一起挑了猫粮"
             ),
             "the arc paragraph, then the episode dated in the user's timezone: {system}"
         );
@@ -6606,7 +6606,7 @@ mod tests {
         )
         .await;
         assert!(
-            system.contains("[shared_memories]\n在咖啡店认识\n后来常常聊到深夜"),
+            system.contains("[relationship_memories]\n在咖啡店认识\n后来常常聊到深夜"),
             "{system}"
         );
         assert!(!system.contains(NO_MEMORY_YET), "{system}");
@@ -6626,7 +6626,7 @@ mod tests {
         assert!(!system.contains("在咖啡店认识"), "{system}");
         assert!(!system.contains("一起挑了猫粮"), "{system}");
         assert!(
-            system.contains(&format!("[shared_memories]\n{NO_MEMORY_YET}")),
+            system.contains(&format!("[relationship_memories]\n{NO_MEMORY_YET}")),
             "{system}"
         );
     }
@@ -6652,7 +6652,7 @@ mod tests {
     /// A group seat loads no relationship context: its raw rows render as
     /// before, unbudgeted, and the seat's arc stays out.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn group_seat_shared_memories_unchanged(pool: PgPool) {
+    async fn group_seat_relationship_memories_unchanged(pool: PgPool) {
         let raw = raw_rows_over_budget();
         let system = relationship_turn_system(
             &pool,
@@ -6702,7 +6702,7 @@ mod tests {
             },
         )
         .await;
-        assert!(!system.contains("[shared_memories]"), "{system}");
+        assert!(!system.contains("[relationship_memories]"), "{system}");
         assert!(!system.contains(NO_MEMORY_YET), "{system}");
     }
 
@@ -6728,14 +6728,14 @@ mod tests {
         let short = vec!["用户：好呀～".to_string()];
         for turn in [of_group, turn(&short)] {
             let system = relationship_turn_system(&pool, turn).await;
-            assert!(!system.contains("[shared_memories]"), "{system}");
+            assert!(!system.contains("[relationship_memories]"), "{system}");
             assert!(!system.contains(NO_MEMORY_YET), "{system}");
         }
     }
 
     /// The first meeting's monthly line lands in `[now]` right after the
     /// birthday line, on the user's local date, with no relationship memory
-    /// to put in `[shared_memories]`.
+    /// to put in `[relationship_memories]`.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn anniversary_line_renders_under_now(pool: PgPool) {
         let system = relationship_turn_system(
@@ -6752,7 +6752,7 @@ mod tests {
             "{now_block}"
         );
         assert!(
-            system.contains(&format!("[shared_memories]\n{NO_MEMORY_YET}")),
+            system.contains(&format!("[relationship_memories]\n{NO_MEMORY_YET}")),
             "{system}"
         );
     }
@@ -7353,7 +7353,7 @@ mod tests {
                 .find(needle)
                 .unwrap_or_else(|| panic!("{needle} must render: {system}"))
         };
-        assert!(at("[shared_memories]") < at("EP-2"));
+        assert!(at("[relationship_memories]") < at("EP-2"));
         assert!(at("EP-2") < at("EP-3") && at("EP-3") < at("EP-4"));
         for gone in ["EP-1", "ARC-OPENING", "ARC-BODY", "RAW-ROW"] {
             assert!(!system.contains(gone), "{gone} must not render: {system}");
@@ -7382,7 +7382,7 @@ mod tests {
         let system = &req.messages[0].content;
         assert!(!system.contains("EP-"), "{system}");
         assert!(
-            system.contains("[shared_memories]\n（还没有专属记忆，慢慢来）"),
+            system.contains("[relationship_memories]\n（还没有专属记忆，慢慢来）"),
             "{system}"
         );
     }

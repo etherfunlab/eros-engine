@@ -86,7 +86,7 @@ fn render_recall_block(
         parts.push(format!("[user_profile]\n{p}"));
     }
     if let Some(r) = rel_sec {
-        parts.push(format!("[shared_memories]\n{r}"));
+        parts.push(format!("[relationship_memories]\n{r}"));
     }
     if parts.is_empty() {
         None
@@ -1671,7 +1671,7 @@ mod tests {
         .expect("both sections present");
         assert_eq!(
             block,
-            "[user_profile]\n[客观事实]\n- 住在上海\n\n[shared_memories]\n- 一起看过电影"
+            "[user_profile]\n[客观事实]\n- 住在上海\n\n[relationship_memories]\n- 一起看过电影"
         );
     }
 
@@ -1700,10 +1700,10 @@ mod tests {
              You two are still getting to know each other; keep it light and natural. \
              A faint, unspoken spark exists between you. Keep it subtle — light teasing \
              is allowed, but do not lean into romance or seduction yet.\n\n\
-             [user_profile]\n[偏好]\n- 喜欢猫\n\n[shared_memories]\n- 聊到深夜"
+             [user_profile]\n[偏好]\n- 喜欢猫\n\n[relationship_memories]\n- 聊到深夜"
         );
         assert!(
-            p.ends_with("[shared_memories]\n- 聊到深夜"),
+            p.ends_with("[relationship_memories]\n- 聊到深夜"),
             "the recall block must be the final segment: {p}"
         );
     }
@@ -1719,7 +1719,7 @@ mod tests {
         .expect("profile only");
         assert_eq!(only_profile, "[user_profile]\n[偏好]\n- 喜欢猫");
         let only_rel = render_recall_block(vec![], vec!["聊到深夜".to_string()]).expect("rel only");
-        assert_eq!(only_rel, "[shared_memories]\n- 聊到深夜");
+        assert_eq!(only_rel, "[relationship_memories]\n- 聊到深夜");
     }
 
     /// Both sections empty ⇒ no block at all, and the prompt is BYTE-identical
@@ -1840,7 +1840,7 @@ mod tests {
     }
 
     /// Deduplication runs before rendering: a fact present in both layers is
-    /// kept in the profile section and dropped from `[shared_memories]`.
+    /// kept in the profile section and dropped from `[relationship_memories]`.
     #[test]
     fn recall_block_prunes_cross_layer_duplicates() {
         let block = render_recall_block(
@@ -1850,7 +1850,7 @@ mod tests {
         .expect("a block");
         assert_eq!(
             block,
-            "[user_profile]\n[偏好]\n- 喜欢猫\n\n[shared_memories]\n- 聊到深夜"
+            "[user_profile]\n[偏好]\n- 喜欢猫\n\n[relationship_memories]\n- 聊到深夜"
         );
     }
 
@@ -4949,7 +4949,7 @@ data: [DONE]\n\n";
             "recall block present: {sys}"
         );
         assert!(
-            !sys.contains("[shared_memories]"),
+            !sys.contains("[relationship_memories]"),
             "recall block present: {sys}"
         );
         // …and never the text path's placeholders in its place.
@@ -4958,7 +4958,7 @@ data: [DONE]\n\n";
     }
 
     /// The happy path: this turn's utterance is embedded, the pgvector hits are
-    /// rendered under `[user_profile]` / `[shared_memories]`, and the block is
+    /// rendered under `[user_profile]` / `[relationship_memories]`, and the block is
     /// the LAST thing in the system prompt — after the relationship line.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn run_voice_turn_recall_snippets_appear_in_wire_prompt(pool: sqlx::PgPool) {
@@ -4993,7 +4993,7 @@ data: [DONE]\n\n";
             "profile section missing: {sys}"
         );
         assert!(
-            sys.contains("[shared_memories]\n- 上次约好一起去东京"),
+            sys.contains("[relationship_memories]\n- 上次约好一起去东京"),
             "relationship section missing: {sys}"
         );
         // Dynamic content last: after the relationship line, and at the very
@@ -5007,7 +5007,7 @@ data: [DONE]\n\n";
             "the recall block must follow the relationship line: {sys}"
         );
         assert!(
-            sys.ends_with("[shared_memories]\n- 上次约好一起去东京"),
+            sys.ends_with("[relationship_memories]\n- 上次约好一起去东京"),
             "the recall block must be the final segment: {sys}"
         );
     }
@@ -5041,7 +5041,7 @@ data: [DONE]\n\n";
 
         let sys = system_prompt_of(&last_request_body(&mock).await);
         assert!(
-            sys.contains("[shared_memories]\n- 上次约好一起去东京"),
+            sys.contains("[relationship_memories]\n- 上次约好一起去东京"),
             "relationship memory missing: {sys}"
         );
         assert!(!sys.contains("[user_profile]"), "{sys}");
