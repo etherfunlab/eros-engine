@@ -785,7 +785,7 @@ idle period; the third in a row skips the stretch. An arc row that is not
 **An arc rewrite can take two calls.** A reply the engine refuses is asked for
 once more in the same run ([memory-layers.md](memory-layers.md#the-arc)). `reject`
 keeps the first refusal even when the second reply passes, so an `ok` row with a
-`reject` is a rewrite the retry saved. Each call has its own row in
+`reject` is a rewrite the retry saved. Each answered call has its own row in
 `llm_generations`, and `generation_id` belongs to the last, so the first is found
 only by task and time. When the second call fails, the row is `failed`, with a
 `reject` and no `generation_id`.

@@ -364,7 +364,7 @@ secret 会 trim，空白视为未设置，少于 32 字节拒绝启动。没有�
 | `chat_scene_events` | `scene`、`payload`（通过该用户的角色实例限定范围）；行保留失败列 |
 | `companion_affinity` | `feeling_clause`、`feeling_clause_at`；数值是关系，不是人 |
 | `companion_affinity_events` | `context` |
-| `chat_sessions` | `metadata` 里的 `voice_bootstrap` 键：语音会话冻结的快照，含观念、处境行、界限、关系弧线与上次通话的末尾文字。行的其余部分保留。 |
+| `chat_sessions` | `metadata` 里的 `voice_bootstrap` 键：语音会话冻结的快照，含观念、处境行、界限、关系弧线、上次通话的末尾文字，以及她的余留影响与需求。行的其余部分保留。 |
 
 **写入：** 向 `engine.user_erasures (user_id, erased_at)` upsert 一行，它为两条用户抹除路由供数据，也标记该用户已不在（见下）。
 
@@ -384,6 +384,7 @@ secret 会 trim，空白视为未设置，少于 32 字节拒绝启动。没有�
 | 表 | 内容 | 何时消失 |
 |----|------|----------|
 | `chat_sessions`（`voice_bootstrap` 键除外） | 会话及其 metadata | 调用方删除它，或删除它的角色实例 |
+| `chat_session_members` | 群聊里坐着哪些成员 session：两个 session id 和 `joined_at`，没有文字 | 两个 session 中任一个被删除 |
 | `chat_messages` | 聊天历史 | 所属会话被删除 |
 | `activities` | 一次约会，含 `place` 与 `content` | 所属会话被删除 |
 | `life_choices` | 她提出过什么、结果如何 | 所属会话被删除 |
@@ -394,7 +395,7 @@ secret 会 trim，空白视为未设置，少于 32 字节拒绝启动。没有�
 | `persona_instance_items` | 她的物品与衣服，含名称 | 她的角色实例被删除。删除消息只清空指针。 |
 | `world_worldviews` | 用户自己写的世界观文字 | 调用方删除它。它没有外键，引擎只读取它。 |
 | `llm_generations` | 每次调用的模型、用量与耗时，没有原文 | 不会消失。删除会话会清空 `session_id`。 |
-| `relationship_scan_events`、`view_extraction_events` | 计数与 id | 不会消失，指针会被清空。 |
+| `relationship_scan_events`、`view_extraction_events` | 计数与 id | 不会消失。指向会话、消息或角色实例的指针在目标被删除时清空；`generation_id` 保留。 |
 | `row_deletions` | 被删除的行的 id | 不会消失 |
 
 ## 审计

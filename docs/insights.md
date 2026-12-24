@@ -364,7 +364,7 @@ Neither a deleted message nor an archive moves `updated_at`, so an [exported lev
 | `chat_scene_events` | `scene`, `payload` (scoped through the user's persona instances); the row keeps its failure columns |
 | `companion_affinity` | `feeling_clause`, `feeling_clause_at`; the numbers are the relationship, not the person |
 | `companion_affinity_events` | `context` |
-| `chat_sessions` | The `voice_bootstrap` key of `metadata`: the snapshot a voice session froze, with views, situation lines, limits, the relationship's arc and the tail of the previous call's transcript. The rest of the row stays. |
+| `chat_sessions` | The `voice_bootstrap` key of `metadata`: the snapshot a voice session froze, with views, situation lines, limits, the relationship's arc, the tail of the previous call's transcript, and her lingering effects and needs. The rest of the row stays. |
 
 **Written:** an upsert into `engine.user_erasures (user_id, erased_at)`, which feeds both user-erasure routes and marks the user as gone (below).
 
@@ -384,6 +384,7 @@ The erase does not touch these tables. Some of them hold text. Most go by their 
 | Table | Holds | Goes when |
 |-------|-------|-----------|
 | `chat_sessions` (apart from the `voice_bootstrap` key) | The session and its metadata | The caller deletes it, or its persona instance |
+| `chat_session_members` | Which member sessions a group seats: two session ids and `joined_at`, no text | Either session is deleted |
 | `chat_messages` | The chat history | Its session is deleted |
 | `activities` | A date, with its `place` and `content` | Its session is deleted |
 | `life_choices` | What she asked, and how it ended | Its session is deleted |
@@ -393,8 +394,8 @@ The erase does not touch these tables. Some of them hold text. Most go by their 
 | `persona_events` | Her life events | Her instance is deleted. Deleting a session or a message only clears the pointer. |
 | `persona_instance_items` | Her items and clothes, with their names | Her instance is deleted. Deleting the message only clears the pointer. |
 | `world_worldviews` | The owner's own worldview text | The caller deletes it. It has no foreign key, and the engine only reads it. |
-| `llm_generations` | Model, usage and timing of each call, no text | Never. Deleting the session clears `session_id`. |
-| `relationship_scan_events`, `view_extraction_events` | Counts and ids | Never. The pointers are cleared. |
+| `llm_generations` | Model, usage and timing of each call, no text | Never. Deleting its session clears `session_id`. |
+| `relationship_scan_events`, `view_extraction_events` | Counts and ids | Never. A pointer to a session, message or instance is cleared when that target is deleted; `generation_id` stays. |
 | `row_deletions` | Ids of deleted rows | Never |
 
 ## Audit

@@ -694,7 +694,7 @@ tones = { emotional = 0.05, focused = 1.0, erotic = 1.0, mean = 1.0, drowsy = 1.
 - `[relationship_memories]` 只放这段关系最近的三个 episode；这一轮的 `memory_scope` 关掉私有层时一个都没有。
   `[user_profile]` 里用户的观念，以及共享层里除 `[limits]` 之外的记忆，都不放。
 
-**`erotic` 回复**是 `emotional` 回复再加两样东西。上面说的都对它成立：没有历史、没有画像、保留和去掉的块相同、
+**`erotic` 回复**是 `emotional` 回复再加两样东西。上面说的都对它成立：没有历史、没有 `[user_profile]`、保留和去掉的块相同、
 三个 episode、`[reply_length]` 在最低一档。
 
 - `[relationship]` 照默认 prompt 的写法渲染，取这条消息的亲密度和 scope：用户是她的什么人。
@@ -710,7 +710,7 @@ tones = { emotional = 0.05, focused = 1.0, erotic = 1.0, mean = 1.0, drowsy = 1.
 
 她对被接受的邀请的回复也这样构造：system prompt 加上答复的提示作为唯一一条 user 消息。
 
-**`drowsy` 回复**照 `erotic` 回复的方式构造，换一行话：没有历史、没有画像、渲染 `[relationship]`、`[reply_length]` 在最低一档。
+**`drowsy` 回复**照 `erotic` 回复的方式构造，换一行话：没有历史、没有 `[user_profile]`、渲染 `[relationship]`、`[reply_length]` 在最低一档。
 `[this_turn]` 只放一行，由这一对的 chemistry 档位决定；这一行同时说明两人刚一起睡醒，因为 prompt 里别处不提：
 
 | chemistry 档位 | 这一行 |
@@ -729,7 +729,7 @@ tones = { emotional = 0.05, focused = 1.0, erotic = 1.0, mean = 1.0, drowsy = 1.
   `[character_state]`、`[relationship]`、`[mood]`、`[inner_state]`、`[quote]`、`[now]`、各条铁律、按 `reply_mode`
   写出的铁律 ①、`[output]`、`[limits]` 和 `[reactions]`。
 
-**`mean` 回复**照 `focused` 回复的方式构造，换一行话：保留历史、画像、记忆和 `[relationship]`（冷战时它会写明正在冷战），
+**`mean` 回复**照 `focused` 回复的方式构造，换一行话：保留历史、`[user_profile]`、记忆和 `[relationship]`（冷战时它会写明正在冷战），
 去掉 `[feelings]` 和 `[emotional_context]`，`[reply_length]` 在最低一档，不掷 nudge。`[mood]` 里不放她 `irritability`
 的那一行，因为那一行说的是她的火气不冲着用户。`[this_turn]` 只放一行，由这一轮的起因决定。冷战时看这一对的 bond 档位，
 两人越亲近，她解释得越少：

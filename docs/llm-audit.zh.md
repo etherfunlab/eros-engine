@@ -663,7 +663,7 @@ GROUP BY status ORDER BY runs DESC;
 
 `failed` 或 `parse_error` 的实时扫描游标不动，隔一个闲置周期重试；连续第三次跳过这一截。不是 `ok` 也不是 `empty` 的 `arc` 行计入这段关系的三振上限。
 
-**一次弧线改写可能调用两次。** 被引擎拒绝的回复，会在同一次运行里再要一次（见 [memory-layers.zh.md](memory-layers.zh.md#关系弧线)）。即使第二份通过，`reject` 仍保留第一次的拒绝原因，所以带 `reject` 的 `ok` 行就是靠重试救回来的改写。两次调用在 `llm_generations` 里各有一行，`generation_id` 属于最后一次，第一次只能按任务和时间去找。第二次调用失败时，这一行是 `failed`，带 `reject`，没有 `generation_id`。
+**一次弧线改写可能调用两次。** 被引擎拒绝的回复，会在同一次运行里再要一次（见 [memory-layers.zh.md](memory-layers.zh.md#关系弧线)）。即使第二份通过，`reject` 仍保留第一次的拒绝原因，所以带 `reject` 的 `ok` 行就是靠重试救回来的改写。每次拿到回复的调用在 `llm_generations` 里各有一行，`generation_id` 属于最后一次，第一次只能按任务和时间去找。第二次调用失败时，这一行是 `failed`，带 `reject`，没有 `generation_id`。
 
 ```sql
 SELECT status, reject, count(*) AS runs
