@@ -1,6 +1,7 @@
 # Dreaming scan. One call per relationship segment returns three
-# things: profile memories (written to companion_memories as profile-layer rows),
-# one episode summary, and 0-3 dated journal moments. The server sends the
+# things: memories of the user (written to companion_memories, to the shared
+# or the private layer as each one's `domain` says), one episode summary, and
+# 0-3 dated journal moments. The server sends the
 # segment transcript as a separate user message, one line per message prefixed
 # `[#序号 YYYY-MM-DD HH:MM]`.
 # The preset's fallbacks keep the scan alive when the primary's provider is

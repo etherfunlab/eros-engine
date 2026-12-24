@@ -29,6 +29,17 @@ top_p = 0.9
 frequency_penalty = 0.4
 presence_penalty = 0.2
 max_tokens = 1600
+# The rows of history sent, this turn's included; the exchange before it is
+# always whole; 1 to 60. Default 3. An emotional, erotic or drowsy reply sends
+# none, and a group seat keeps its own window. Task-level.
+#history_rows = 3
+# Deadlines, in seconds (1 to 3600). `timeout_secs` limits one streamed attempt
+# after it opened, and a reply that is not streamed as a whole call.
+# `open_timeout_secs` is the wait for any streamed reply to open, whichever task
+# streams it. Every other LLM task reads `timeout_secs` too; what it covers is in
+# docs/model-config.md, "Deadlines".
+#timeout_secs = 120
+#open_timeout_secs = 20
 # Controls the `model` value sent to clients in chat `meta` frames. Affects ONLY
 # the client display — never the OpenRouter call or the persisted row. Omit this
 # line and the field defaults to `false` (the model name is NOT sent). Four forms:
@@ -62,8 +73,9 @@ model_name_display_override = true
 #   propose, break_up, threaten or tip, accepted or refused, and
 #   the start message of twenty-five life-event kinds, are ALWAYS emotional,
 #   whatever the value (see docs/model-config.md, "tones").
-# An emotional reply is written without the chat history, the user profile or
-# the affinity conclusions, in at most one sentence and 40 characters.
+# An emotional reply is written without the chat history, the user's views, the
+# shared memory but for the user's limits, or the affinity conclusions, in at
+# most one sentence and 40 characters.
 # With `focused` above 0, a 1:1 text turn without a user action that did not
 # come up `emotional` is `focused` with that probability while she is at
 # work (a temp_work incident, or a business_trip with no incident under
@@ -138,7 +150,7 @@ model_name_display_override = true
 # Deterministic per-model regex strips for the assistant reply. Task-level only
 # (no per-tier override). Each rule deletes (or replaces) matches in replies
 # produced by any model in `models`. Applied BEFORE the client sees the reply,
-# before any LLM output_filter, and before memory/insight/affinity extract — so
+# before any LLM output_filter, and before memory and affinity read it — so
 # the matched text reaches neither the client nor the stored history/memory. The
 # raw reply is kept on the row's pre_filter_content (filter_model = "<regex>").
 # Uses the Rust `regex` crate: NO lookaround/backreferences — anchor with $, ^,
@@ -176,7 +188,8 @@ model_name_display_override = true
 #
 # The filter only runs if BOTH output_filter is true AND this table exists with
 # a non-blank filter_prompt; otherwise it is inert. Only the FILTERED text is
-# shown/stored; extract (memory/insight/affinity) reads the original by default.
+# shown/stored; affinity reads the original by default, and memory is extracted
+# from the stored text.
 #
 # ── Recommended models for chat_output_filter ────────────────────────────
 # Primary: openai/gpt-5.4-nano — fast, stable filtered output.
