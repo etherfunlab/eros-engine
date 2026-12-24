@@ -275,7 +275,6 @@ pub(crate) async fn call_director<T>(
     let mut next = Some(req.clone());
     for _ in 0..2 {
         let Some(attempt) = next else { break };
-        let started = std::time::Instant::now();
         let call = state.openrouter.execute(attempt);
         let served = match tokio::time::timeout(limit, call).await {
             Ok(Ok(raw)) => {
@@ -289,7 +288,7 @@ pub(crate) async fn call_director<T>(
                         served_model: raw.model.as_deref(),
                         usage: raw.usage.as_ref(),
                         first_token_ms: None,
-                        duration_ms: Some(super::elapsed_ms(started)),
+                        duration_ms: Some(raw.duration_ms),
                     },
                 )
                 .await;

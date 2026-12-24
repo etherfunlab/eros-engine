@@ -650,7 +650,6 @@ async fn judge(
     };
     // On elapse the date settles as a failed call.
     let timeout = state.model_config.deadline(ACTIVITY_JUDGE_TASK);
-    let started = std::time::Instant::now();
     match tokio::time::timeout(timeout, state.openrouter.execute(req)).await {
         Ok(Ok(resp)) => {
             let generation_id = super::record_generation(
@@ -663,7 +662,7 @@ async fn judge(
                     served_model: resp.model.as_deref(),
                     usage: resp.usage.as_ref(),
                     first_token_ms: None,
-                    duration_ms: Some(super::elapsed_ms(started)),
+                    duration_ms: Some(resp.duration_ms),
                 },
             )
             .await;

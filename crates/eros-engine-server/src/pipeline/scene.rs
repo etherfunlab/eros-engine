@@ -431,7 +431,6 @@ async fn run_chain<T>(
             Budget::Whole(total) => (total, started + total),
             Budget::PerAttempt(each) => (each, tokio::time::Instant::now() + each),
         };
-        let started = std::time::Instant::now();
         let resp = match tokio::time::timeout_at(deadline, state.openrouter.execute(req)).await {
             Ok(Ok(r)) => r,
             Ok(Err(e)) => {
@@ -463,7 +462,7 @@ async fn run_chain<T>(
                 served_model: resp.model.as_deref(),
                 usage: resp.usage.as_ref(),
                 first_token_ms: None,
-                duration_ms: Some(super::elapsed_ms(started)),
+                duration_ms: Some(resp.duration_ms),
             },
         )
         .await;

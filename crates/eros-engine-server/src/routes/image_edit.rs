@@ -452,7 +452,6 @@ async fn generate_reply_text(
     chat_req.tone = Some(eros_engine_core::tone::Tone::Default.as_str().into());
     let model_for_audit = chat_req.model.clone();
     let limit = state.model_config.task_timeout(CHAT_TASK);
-    let started = std::time::Instant::now();
     let called = crate::pipeline::within(limit, state.openrouter.execute(chat_req)).await;
     // A chain error already carries every hop; anything else, an elapsed
     // deadline included, becomes one recorded attempt — same salvage as the
@@ -496,7 +495,7 @@ async fn generate_reply_text(
                     served_model: resp.model.as_deref(),
                     usage: resp.usage.as_ref(),
                     first_token_ms: None,
-                    duration_ms: Some(crate::pipeline::elapsed_ms(started)),
+                    duration_ms: Some(resp.duration_ms),
                 },
             )
             .await;

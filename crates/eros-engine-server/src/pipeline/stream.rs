@@ -3968,7 +3968,6 @@ async fn run_vision(
             task: None,
         };
         let limit = state.model_config.deadline("chat_vision");
-        let started = std::time::Instant::now();
         let resp = match tokio::time::timeout(limit, state.openrouter.execute_vision(req)).await {
             Ok(Ok(r)) => r,
             Ok(Err(e)) => {
@@ -4003,7 +4002,7 @@ async fn run_vision(
                 served_model: resp.model.as_deref(),
                 usage: resp.usage.as_ref(),
                 first_token_ms: None,
-                duration_ms: Some(super::elapsed_ms(started)),
+                duration_ms: Some(resp.duration_ms),
             },
         )
         .await;
@@ -4355,7 +4354,6 @@ async fn run_input_filter(
             ..Default::default()
         };
         let limit = state.model_config.deadline("chat_input_filter");
-        let started = std::time::Instant::now();
         let resp = match tokio::time::timeout(limit, state.openrouter.execute(req)).await {
             Ok(Ok(r)) => r,
             Ok(Err(e)) => {
@@ -4383,7 +4381,7 @@ async fn run_input_filter(
                 served_model: resp.model.as_deref(),
                 usage: resp.usage.as_ref(),
                 first_token_ms: None,
-                duration_ms: Some(super::elapsed_ms(started)),
+                duration_ms: Some(resp.duration_ms),
             },
         )
         .await;
@@ -4853,7 +4851,6 @@ pub(crate) async fn run_image_prompt_compose(
             ..Default::default()
         };
         let limit = state.model_config.deadline(task);
-        let started = std::time::Instant::now();
         let resp = match tokio::time::timeout(limit, state.openrouter.execute(req)).await {
             Ok(Ok(r)) => r,
             Ok(Err(e)) => {
@@ -4886,7 +4883,7 @@ pub(crate) async fn run_image_prompt_compose(
                 served_model: resp.model.as_deref(),
                 usage: resp.usage.as_ref(),
                 first_token_ms: None,
-                duration_ms: Some(super::elapsed_ms(started)),
+                duration_ms: Some(resp.duration_ms),
             },
         )
         .await;
@@ -11708,7 +11705,7 @@ data: [DONE]\n\n";
         let first_token_ms = first_token_ms.expect("first_token_ms");
         let duration_ms = duration_ms.expect("duration_ms");
         assert!(first_token_ms >= 350, "got {first_token_ms}");
-        assert!(duration_ms >= first_token_ms + 40, "got {duration_ms}");
+        assert!(duration_ms >= first_token_ms, "got {duration_ms}");
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

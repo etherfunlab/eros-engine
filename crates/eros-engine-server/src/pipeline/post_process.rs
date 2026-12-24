@@ -1572,7 +1572,6 @@ async fn evaluate_affinity(
     // event. On elapse we fall back to rule-only deltas (the spec §4.5
     // "timeout → default" path).
     let limit = state.model_config.deadline(AFFINITY_TASK);
-    let started = std::time::Instant::now();
     let (raw, generation_id, recovered) =
         match tokio::time::timeout(limit, state.openrouter.execute(req)).await {
             Ok(Ok(resp)) => {
@@ -1586,7 +1585,7 @@ async fn evaluate_affinity(
                         served_model: resp.model.as_deref(),
                         usage: resp.usage.as_ref(),
                         first_token_ms: None,
-                        duration_ms: Some(super::elapsed_ms(started)),
+                        duration_ms: Some(resp.duration_ms),
                     },
                 )
                 .await;
@@ -1694,7 +1693,6 @@ async fn summarize_feeling(
         ..Default::default()
     };
     let limit = state.model_config.deadline(SUMMARY_TASK);
-    let started = std::time::Instant::now();
     let resp = match tokio::time::timeout(limit, state.openrouter.execute(req)).await {
         Ok(Ok(resp)) => resp,
         Ok(Err(e)) => {
@@ -1716,7 +1714,7 @@ async fn summarize_feeling(
             served_model: resp.model.as_deref(),
             usage: resp.usage.as_ref(),
             first_token_ms: None,
-            duration_ms: Some(super::elapsed_ms(started)),
+            duration_ms: Some(resp.duration_ms),
         },
     )
     .await;
@@ -1922,7 +1920,6 @@ async fn extract_facts(
         ..Default::default()
     };
 
-    let started = std::time::Instant::now();
     let (raw, generation_id) = match llm.execute(req).await {
         Ok(resp) => {
             let generation_id = super::record_generation(
@@ -1935,7 +1932,7 @@ async fn extract_facts(
                     served_model: resp.model.as_deref(),
                     usage: resp.usage.as_ref(),
                     first_token_ms: None,
-                    duration_ms: Some(super::elapsed_ms(started)),
+                    duration_ms: Some(resp.duration_ms),
                 },
             )
             .await;
@@ -2177,7 +2174,6 @@ async fn extract_character_facts(
         ..Default::default()
     };
 
-    let started = std::time::Instant::now();
     let (raw, generation_id) = match state.openrouter.execute(req).await {
         Ok(resp) => {
             let generation_id = super::record_generation(
@@ -2190,7 +2186,7 @@ async fn extract_character_facts(
                     served_model: resp.model.as_deref(),
                     usage: resp.usage.as_ref(),
                     first_token_ms: None,
-                    duration_ms: Some(super::elapsed_ms(started)),
+                    duration_ms: Some(resp.duration_ms),
                 },
             )
             .await;
@@ -2269,7 +2265,6 @@ async fn structure_character_insights(
         ..Default::default()
     };
 
-    let started = std::time::Instant::now();
     let (raw, generation_id) = match state.openrouter.execute(req).await {
         Ok(r) => {
             let generation_id = super::record_generation(
@@ -2282,7 +2277,7 @@ async fn structure_character_insights(
                     served_model: r.model.as_deref(),
                     usage: r.usage.as_ref(),
                     first_token_ms: None,
-                    duration_ms: Some(super::elapsed_ms(started)),
+                    duration_ms: Some(r.duration_ms),
                 },
             )
             .await;
@@ -2499,7 +2494,6 @@ async fn extract_user_facts(
         ..Default::default()
     };
 
-    let started = std::time::Instant::now();
     let (raw, generation_id) = match state.openrouter.execute(req).await {
         Ok(resp) => {
             let generation_id = super::record_generation(
@@ -2512,7 +2506,7 @@ async fn extract_user_facts(
                     served_model: resp.model.as_deref(),
                     usage: resp.usage.as_ref(),
                     first_token_ms: None,
-                    duration_ms: Some(super::elapsed_ms(started)),
+                    duration_ms: Some(resp.duration_ms),
                 },
             )
             .await;
@@ -2586,7 +2580,6 @@ async fn structure_user_insights(
         ..Default::default()
     };
 
-    let started = std::time::Instant::now();
     let (raw, generation_id) = match state.openrouter.execute(req).await {
         Ok(r) => {
             let generation_id = super::record_generation(
@@ -2599,7 +2592,7 @@ async fn structure_user_insights(
                     served_model: r.model.as_deref(),
                     usage: r.usage.as_ref(),
                     first_token_ms: None,
-                    duration_ms: Some(super::elapsed_ms(started)),
+                    duration_ms: Some(r.duration_ms),
                 },
             )
             .await;

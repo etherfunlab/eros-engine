@@ -402,6 +402,10 @@ pub struct ChatResponse {
     /// first one said, which used to leave no trace anywhere.
     #[serde(default)]
     pub failures: Vec<crate::failure::AttemptFailure>,
+    /// The time of the hop that answered, from sending its request to its end;
+    /// earlier failed hops are excluded.
+    #[serde(default)]
+    pub duration_ms: u64,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -941,9 +945,10 @@ impl OpenRouterClient {
         // Latest recoverable byte-BPE garble seen while walking the chain, kept
         // separately from `failures` so a LATER non-garble failure (transport /
         // status / decode) can't discard a repairable earlier garble. Tuple:
-        // (model, raw, finish_reason).
-        let mut last_garbled: Option<(String, String, Option<String>)> = None;
+        // (model, raw, finish_reason, duration_ms).
+        let mut last_garbled: Option<(String, String, Option<String>, u64)> = None;
         for (i, model) in candidates.iter().enumerate() {
+            let started = std::time::Instant::now();
             match self
                 .call_once(
                     model,
@@ -962,6 +967,7 @@ impl OpenRouterClient {
             {
                 Ok(mut resp) => {
                     resp.failures = failures;
+                    resp.duration_ms = started.elapsed().as_millis() as u64;
                     return Ok(resp);
                 }
                 Err(e) => {
@@ -975,8 +981,12 @@ impl OpenRouterClient {
                         // length-truncated garble is incomplete; repairing it would
                         // hand partial content to a structured caller as if complete.
                         if finish_reason.as_deref() != Some("length") {
-                            last_garbled =
-                                Some((model.clone(), raw.clone(), finish_reason.clone()));
+                            last_garbled = Some((
+                                model.clone(),
+                                raw.clone(),
+                                finish_reason.clone(),
+                                started.elapsed().as_millis() as u64,
+                            ));
                         }
                     }
                     // A garble is a content verdict — the call succeeded and
@@ -1020,7 +1030,7 @@ impl OpenRouterClient {
         // recoverable garble, repair it and return clean (if imperfect) text
         // rather than surfacing a hard failure or raw glyphs — even when a later
         // candidate failed differently. generation_id/usage are unavailable here.
-        if let Some((model, raw, finish_reason)) = last_garbled {
+        if let Some((model, raw, finish_reason, duration_ms)) = last_garbled {
             tracing::error!(
                 %model,
                 "openrouter: all candidates failed; returning repaired last garbled attempt"
@@ -1035,6 +1045,7 @@ impl OpenRouterClient {
                 // downstream validity gates still see the safety signal.
                 finish_reason,
                 failures: failures.clone(),
+                duration_ms,
             });
         }
         Err(LlmError::Chain { failures })
@@ -1058,8 +1069,8 @@ impl OpenRouterClient {
         let task = req.task.as_deref().unwrap_or(VISION_TASK);
         // Latest recoverable garble, kept separate so a later non-garble failure
         // can't discard a repairable earlier garble (mirrors `execute`). Tuple:
-        // (model, raw, finish_reason).
-        let mut last_garbled: Option<(String, String, Option<String>)> = None;
+        // (model, raw, finish_reason, duration_ms).
+        let mut last_garbled: Option<(String, String, Option<String>, u64)> = None;
         for model in &candidates {
             let (bare_model, ep) = match self.resolve_endpoint(model) {
                 Ok(v) => v,
@@ -1090,6 +1101,7 @@ impl OpenRouterClient {
             if let Some(h) = ep.headers {
                 builder = builder.headers(h.clone());
             }
+            let started = std::time::Instant::now();
             let resp = match builder.json(&body).send().await {
                 Ok(r) => r,
                 Err(e) => {
@@ -1149,7 +1161,8 @@ impl OpenRouterClient {
                 // length-truncated garble is incomplete, so repairing it would
                 // hand partial JSON to the caller as if it were whole.
                 if finish_reason.as_deref() != Some("length") {
-                    last_garbled = Some((model.to_string(), raw, finish_reason));
+                    let duration_ms = started.elapsed().as_millis() as u64;
+                    last_garbled = Some((model.to_string(), raw, finish_reason, duration_ms));
                 }
                 continue;
             }
@@ -1173,13 +1186,14 @@ impl OpenRouterClient {
                 usage: parsed.usage,
                 finish_reason,
                 failures,
+                duration_ms: started.elapsed().as_millis() as u64,
             });
         }
         // Exhausted with no clean describe. If any candidate returned recoverable
         // garble, repair it so `run_vision` can still parse a describe JSON
         // (Ġ/Ċ-only garble round-trips to valid JSON) instead of dropping to the
         // text-only path — even when a later candidate failed differently.
-        if let Some((model, raw, finish_reason)) = last_garbled {
+        if let Some((model, raw, finish_reason, duration_ms)) = last_garbled {
             tracing::error!(
                 %model,
                 "openrouter: all vision candidates failed; returning repaired last garbled attempt"
@@ -1194,6 +1208,7 @@ impl OpenRouterClient {
                 // run_vision's validity gate still sees the safety signal.
                 finish_reason,
                 failures: failures.clone(),
+                duration_ms,
             });
         }
         Err(LlmError::Chain { failures })
@@ -1325,6 +1340,8 @@ impl OpenRouterClient {
             usage: parsed.usage,
             finish_reason,
             failures: Vec::new(),
+            // Timed by `execute`, around this call.
+            duration_ms: 0,
         })
     }
 
@@ -2351,6 +2368,43 @@ mod tests {
             .await
             .expect("fallback succeeds");
         assert_eq!(resp.reply, "ok");
+    }
+
+    #[tokio::test]
+    async fn a_fallback_answer_reports_its_own_hop_duration() {
+        let server = MockServer::start().await;
+        Mock::given(path("/api/v1/chat/completions"))
+            .and(wiremock::matchers::body_partial_json(
+                serde_json::json!({"model": "p"}),
+            ))
+            .respond_with(
+                ResponseTemplate::new(500).set_delay(std::time::Duration::from_millis(300)),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(path("/api/v1/chat/completions"))
+            .and(wiremock::matchers::body_partial_json(
+                serde_json::json!({"model": "f1"}),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(ok_response()))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let client = OpenRouterClient::with_base_url(
+            "test-key".into(),
+            format!("{}/api/v1/chat/completions", server.uri()),
+        );
+        let resp = client
+            .execute(ChatRequest {
+                model: "p".into(),
+                fallback_model: vec!["f1".into()],
+                ..Default::default()
+            })
+            .await
+            .expect("fallback succeeds");
+        assert!(resp.duration_ms < 250, "got {}", resp.duration_ms);
     }
 
     #[tokio::test]

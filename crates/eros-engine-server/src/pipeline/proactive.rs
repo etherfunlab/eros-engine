@@ -1329,7 +1329,6 @@ pub(crate) async fn greet(state: &AppState, g: Greeting) -> Result<Option<ChatMe
     let prep = prepare(state, &g).await?;
     let model_for_audit = prep.chat_req.model.clone();
     let limit = state.model_config.task_timeout(CHAT_TASK);
-    let started = std::time::Instant::now();
     let call = state.openrouter.execute(prep.chat_req.clone());
     let resp = match super::within(limit, call).await {
         Ok(Ok(r)) => r,
@@ -1372,7 +1371,7 @@ pub(crate) async fn greet(state: &AppState, g: Greeting) -> Result<Option<ChatMe
             served_model: resp.model.as_deref(),
             usage: resp.usage.as_ref(),
             first_token_ms: None,
-            duration_ms: Some(crate::pipeline::elapsed_ms(started)),
+            duration_ms: Some(resp.duration_ms),
         },
     )
     .await;

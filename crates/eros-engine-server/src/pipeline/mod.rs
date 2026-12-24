@@ -121,7 +121,10 @@ pub(crate) struct GenerationRecord<'a> {
     /// From sending the attempt's request to the first frame carrying body
     /// text; `None` on a non-streamed call.
     pub first_token_ms: Option<u64>,
-    /// From sending the attempt's request to its end.
+    /// Non-streamed call: the time of the hop that answered
+    /// (`ChatResponse::duration_ms`). Streamed call: from sending the attempt's
+    /// request to the end of its stream, which includes time the stream spends
+    /// suspended while frames are forwarded to the client.
     pub duration_ms: Option<u64>,
 }
 

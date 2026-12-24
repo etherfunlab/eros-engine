@@ -204,7 +204,6 @@ pub(crate) async fn scan_segment(
         ..Default::default()
     };
     let limit = state.model_config.deadline(DREAMING_SCAN_TASK);
-    let started = std::time::Instant::now();
     let resp = match tokio::time::timeout(limit, state.openrouter.execute(req)).await {
         Ok(Ok(resp)) => resp,
         Ok(Err(e)) => {
@@ -226,7 +225,7 @@ pub(crate) async fn scan_segment(
             served_model: resp.model.as_deref(),
             usage: resp.usage.as_ref(),
             first_token_ms: None,
-            duration_ms: Some(crate::pipeline::elapsed_ms(started)),
+            duration_ms: Some(resp.duration_ms),
         },
     )
     .await;
@@ -459,7 +458,6 @@ pub(crate) async fn rewrite_arc(state: &AppState, instance_id: Uuid) {
         ..Default::default()
     };
     let limit = state.model_config.deadline(ARC_REWRITE_TASK);
-    let started = std::time::Instant::now();
     match tokio::time::timeout(limit, state.openrouter.execute(req)).await {
         Err(_elapsed) => {
             tracing::warn!(%instance_id, "arc rewrite: LLM call timed out after {limit:?}")
@@ -476,7 +474,7 @@ pub(crate) async fn rewrite_arc(state: &AppState, instance_id: Uuid) {
                     served_model: resp.model.as_deref(),
                     usage: resp.usage.as_ref(),
                     first_token_ms: None,
-                    duration_ms: Some(crate::pipeline::elapsed_ms(started)),
+                    duration_ms: Some(resp.duration_ms),
                 },
             )
             .await;
