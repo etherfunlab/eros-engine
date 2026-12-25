@@ -491,10 +491,11 @@ and the habit keys add no sentence.
 
 ## Versions
 
-The current version is 1.7.4: [eros-character-v1.7.4.md](eros-character-v1.7.4.md).
-It adds the `chronotype` key, which six hours of her day she sleeps. The
-engine reads a card of every version by 1.7.4's rules: a card that sets a valid
-`timezone` sleeps ([her sleep](eros-character-v1.7.4.md#her-sleep)), the
+The current version is 1.7.5: [eros-character-v1.7.5.md](eros-character-v1.7.5.md).
+[1.7.4](eros-character-v1.7.4.md) added the `chronotype` key, which six hours of
+her day she sleeps; 1.7.5 adds the premise `no_contraception`. The
+engine reads a card of every version by 1.7.5's rules: a card that sets a valid
+`timezone` sleeps ([her sleep](eros-character-v1.7.5.md#her-sleep)), the
 life-event kind of a nap is `napping`, in `prefer_events` above too, and
 `moody` above also lets a `mean` turn be drawn outside a cold war
 ([the migrating guide](../migrating/v3-2-0-need-system-2-0-and-sleep.md)).

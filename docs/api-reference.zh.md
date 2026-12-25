@@ -281,11 +281,12 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 | `relationship_only` | 仅关系记忆；不含观念和共享记忆 |
 | `neutral_only` | 仅中性观念 |
 | `insights_only` | 仅观念，全部类别 |
-| `none` | 不注入任何记忆 |
+| `none` | 除界限外，不注入任何记忆 |
 
 - **观念**是用户怎样看待人和事。中性的有 `values`、`life`、`friendship`、`world`、`taste`；`love` 和 `kink` 要 `full` 或 `insights_only`（见[洞察](insights.zh.md#聊天-prompt)）。
-- **共享记忆**是关系扫描从用户与任何一个角色的对话里抽取、归入共享层的内容：按相似度召回的记忆，以及他说过的[界限](memory-layers.zh.md#limits)。扫描标成处境或健康的，作为记忆只属于听到它的那个角色。[去向只看标签](memory-layers.zh.md#dreaming)，而[世界系统](memory-layers.zh.md#还有谁读共享层)仍可能把其中的一些带给其他角色。
+- **共享记忆**是关系扫描从用户与任何一个角色的对话里抽取、归入共享层、按相似度召回的记忆。扫描标成处境或健康的，作为记忆只属于听到它的那个角色。[去向只看标签](memory-layers.zh.md#dreaming)，而[世界系统](memory-layers.zh.md#还有谁读共享层)仍可能把其中的一些带给其他角色。
 - **关系记忆**只属于这个角色：召回的用户原话，在 1:1 prompt 上还包括用户告诉过她的处境、这段关系的弧线、最新的片段、最相近的纪事和纪念日行（见[记忆层](memory-layers.zh.md#relationship_memories)）。
+- 用户说过的**[界限](memory-layers.zh.md#limits)**在每个取值下都注入，`none` 也一样。
 
 `memory_scope` 是上限。在它之内，这段关系的亲密度会再收窄注入的内容：`love` 和 `kink` 两类观念要 chemistry 线达到某一档，共享记忆和用户原话召回多少条也随较高的那一档增加。刚开始的关系拿到的是不受亲密度门控的观念、用户的界限、用户告诉过这个角色的处境，以及一条用户原话；共享记忆一条也不召回。界限、处境行、弧线、片段和纪事不受门控，在任何档位都会渲染。见 [记忆层 → 亲密度门控](memory-layers.zh.md#亲密度门控)。
 
@@ -552,7 +553,7 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 
 **用用户自己的话一起做。** `custom_together` 带一个 `text`，请她和用户一起做这件事。判官之前没有任何规则把它判掉，被拒时降 chemistry。被接受时写入一个 `custom_together` 事件，它的 `message_id` 是发出请求的那条用户消息，而她讲出来的事件的 `message_id` 是她自己的消息。用户的一起做的动作写下的每个事件同样如此，不论哪个种类；`dancing_together` 和 `naked_dancing_together` 的 `text` 是舞风的措辞（没有舞风的舞是 `null`）。用户的话从那条消息（`metadata.action.text`）里读，别处不存：事件视图以 `text` 带出（见下），她的状态块和图的 `[此刻状态]` 把它写成 和对方一起：「{text}」。那条消息没了，`text` 为 `null`，标签读作 和对方一起做一件事。按事件的 `message_id` 取消息或取 image request 的客户端，要跳过每个 `message_id` 是用户消息的种类（见[事件](#post-v2compsessionsession_idevents)）。
 
-**激情组。** 只有 `sex_together` 一种。它的字段全部可选。其中三个只进提示词和她的图，别处不用：`name`（或 `name_base64`）写做什么，`active` 写谁主动，`remain_clothing` 写双方各自还穿着什么。带 `name` 的 `sex_together` 被拒时降 bond 和 chemistry，不带的降 chemistry。engine 不自带任何名称；客户端每次请求时传它自己的，像 `{"type": "sex_together", "name": "姿势甲"}` 这样的例子里用的是占位。`name` 和 `name_base64` 同时出现、base64 解不开、解出来的字节不是 UTF-8、名称或自定义文字解码后不在 1–100 字符之内，都返回 `422`；`remain_clothing` 对象里出现未知的键也一样。`ignore_orientation: true` 让请求越过性向门槛（仍由判官决定），用于调试，不改变任何代价。`protection: false` 表示不戴套；不写或为 `true` 就是戴套，这个动作和以前完全一样。不戴套、而且前面的规则（性向门槛、她的经期）没有拒掉它时，engine 在判官之前对她的 `risky` 和 `is_virgin` 掷一次，掷法和[她爱什么、不爱什么](life-events-needs.zh.md#她爱什么不爱什么)的那几个键一样：`risky: "love"` 三次里两次直接答应，`is_virgin: true` 或 `risky: "dislike"` 三次里两次直接拒绝，代价照被拒算，`love` 加 `is_virgin: true` 则不掷。其余情况，以及两个键都没有时，由判官决定，判官读到的那一行写明了是不戴套。不戴套而被接受时，在她有状态的部署里，它在自己那一回合抬高她的 `play`（见 [give 会改动需求](life-events-needs.zh.md#give-会改动需求)）。没写 `active` 时，`user_gender` 是男性、角色是女性则用户主动，`user_gender` 是女性、角色是男性则角色主动，其余情形用户主动。判官和回复读到的标记是 想和你上床，带名称时是 想和你上床：「{name}」；不戴套时是 想和你上床，不戴套 和 想和你上床，不戴套：「{name}」。1:1 聊天的图里，名称写进 `[此刻状态]` 的标签（和对方上床：「{name}」），`remain_clothing` 里她那一方写进她的 `[此刻穿着]`，另有一段 `[亲密]` 写谁主动、用户穿着什么；群聊和事件的图读作 什么都没穿 和不带名称的标签。`art_metadata.fear_cold` 为 `true` 的角色，什么都没穿 读作 身上只披着一件外套，里面什么都没穿（见下）；带 `remain_clothing: true` 时不另外披外套，她原来披着的那件留着（见上）。动作和其他动作一样存在用户行上，被接受时写下的 `having_sex_together` 事件以那条用户消息为 `message_id`，所以事件里之后的图读同一个名称。两个历史路由都把名称返回为 `name_base64`、自定义穿着返回为 `custom_base64`，从不返回纯文本，不管请求怎么发，`protection` 只在不戴套的那一行上以 `false` 返回；事件视图不带名称（`text` 为 `null`）。`protection` 不给图加任何段落：`[此刻穿着]` 和 `[亲密]` 与戴套时相同，合成器只在 `[最近场景]` 和 `[对方最新消息]` 引用用户那一行的地方读到这几个字。规则见 [life-events-needs.zh.md](life-events-needs.zh.md#激情组)。
+**激情组。** 只有 `sex_together` 一种。它的字段全部可选。其中三个只进提示词和她的图，别处不用：`name`（或 `name_base64`）写做什么，`active` 写谁主动，`remain_clothing` 写双方各自还穿着什么。带 `name` 的 `sex_together` 被拒时降 bond 和 chemistry，不带的降 chemistry。engine 不自带任何名称；客户端每次请求时传它自己的，像 `{"type": "sex_together", "name": "姿势甲"}` 这样的例子里用的是占位。`name` 和 `name_base64` 同时出现、base64 解不开、解出来的字节不是 UTF-8、名称或自定义文字解码后不在 1–100 字符之内，都返回 `422`；`remain_clothing` 对象里出现未知的键也一样。`ignore_orientation: true` 让请求越过性向门槛（仍由判官决定），用于调试，不改变任何代价。`protection: false` 表示不戴套；不写或为 `true` 就是戴套，这个动作和以前完全一样。不戴套、而且前面的规则（性向门槛、她的经期）没有拒掉它时，engine 在判官之前对她的 `risky` 和 `is_virgin` 掷一次，掷法和[她爱什么、不爱什么](life-events-needs.zh.md#她爱什么不爱什么)的那几个键一样：`risky: "love"` 三次里两次直接答应，`is_virgin: true` 或 `risky: "dislike"` 三次里两次直接拒绝，代价照被拒算，`love` 加 `is_virgin: true` 则不掷。其余情况，以及两个键都没有时，由判官决定，判官读到的那一行写明了是不戴套。不戴套而被接受时，在她有状态的部署里，它在自己那一回合抬高她的 `play`（见 [give 会改动需求](life-events-needs.zh.md#give-会改动需求)）。没写 `active` 时，`user_gender` 是男性、角色是女性则用户主动，`user_gender` 是女性、角色是男性则角色主动，其余情形用户主动。判官和回复读到的标记是 想和你上床，带名称时是 想和你上床：「{name}」；不戴套时是 想和你上床，不戴套 和 想和你上床，不戴套：「{name}」。1:1 聊天的图里，名称写进 `[此刻状态]` 的标签（和对方上床：「{name}」），`remain_clothing` 里她那一方写进她的 `[此刻穿着]`，另有一段 `[亲密]` 写谁主动、用户穿着什么；群聊和事件的图读作 什么都没穿 和不带名称的标签。`art_metadata.fear_cold` 为 `true` 的角色，什么都没穿 读作 身上只披着一件外套，里面什么都没穿（见下）；带 `remain_clothing: true` 时不另外披外套，她原来披着的那件留着（见上）。动作和其他动作一样存在用户行上，被接受时写下的 `having_sex_together` 事件以那条用户消息为 `message_id`，所以事件里之后的图读同一个名称。两个历史路由都把名称返回为 `name_base64`、自定义穿着返回为 `custom_base64`，从不返回纯文本，不管请求怎么发，`protection` 只在不戴套的那一行上以 `false` 返回；事件视图不带名称（`text` 为 `null`）。`protection` 不给图加任何段落：`[此刻穿着]` 和 `[亲密]` 与戴套时相同，合成器只在 `[最近场景]` 和 `[对方最新消息]` 引用用户那一行的地方读到这几个字。她的世界里有 `"no_contraception"` 时，engine 在存下动作之前清掉 `protection`，所以不管请求怎么写，`sex_together` 都按戴套收下、也按戴套返回（见[世界规则](life-events-needs.zh.md#世界规则)）。规则见 [life-events-needs.zh.md](life-events-needs.zh.md#激情组)。
 
 **亲密的事件可以提前结束。** 除 `showering_together` 和 `bathing_together` 外的每个天然组种类（`streaking_together`、`skinny_dipping_together`、`free_diving_together`、`naked_surfing_together`、`naked_horse_riding_together`、`naked_yoga_together`、`naked_hiking_together`、`naked_skiing_together`、`naked_hot_spring_together`、`naked_dancing_together`、`naked_massaging_together`、`naked_catching_fish_together`、`body_washing_together`、`hot_tub_together`）和 `having_sex_together`，不论是谁提的，在用户于事件开始之后做的某件事让 chemistry 档位下降时结束：被拒的动作、让 chemistry 跨过档位边界的[窗口](affinity-model.zh.md#窗口)收口、用户拒绝了她的请求，或被接受的分手（见下）。它的 `ends_at` 变成那一刻。不会讲出来，也不写消息；背景和她的周期继续。只由时间衰减造成的下降、让这个事件开出来的那一回合、写入来得晚的更早的回合、bond 的下降、chemistry 在第 1 档与第 −1 档之间的挪动、约会里的回合和约会的结算都不会结束它。按这些事件的 `ends_at` 排过任何东西的客户端，每个回合之后重读事件（[`GET …/effects`](#get-v2compsessionsession_ideffects)）。
 
@@ -1299,7 +1300,7 @@ engine 抽一种事件，或者什么都不抽，然后角色用一条主动消�
   | `employed` | `"free"`、`"part_time"`（默认）、`"full_time"` | 她的一天有多少是工作：`temp_work`、`business_trip`，以及点名上级或客户的八种（`want_quarrel_superior`、`want_quarrel_client`、`scolded_by_superior`、`scolded_by_client`、`hit_superior`、`hit_client`、`got_hit_by_superior`、`got_hit_by_client`）在各自类别内被抽到的概率分别是原来的三分之一 / 一倍 / 三倍，`free` 的角色不会抽到 `want_to_quit_job`；其他值按 `part_time` 读。`full_time` 还表示有事业心：[`tones.focused`](model-config.zh.md#tones--聊天语气仅限-chat-任务) 大于 0 时，可以抽语气、不在上班、也没有插曲在进行的回合，有八分之一用 `focused` 语气回复（见[上班时](life-events-needs.zh.md#上班时)） |
   | `outdoorsy` | `"outdoor"`、`"neutral"`（默认）、`"indoor"` | `outdoor`：户外种类在各自类别内被抽到的概率是原来的 3 倍，室内种类是三分之一；`indoor` 反过来。可能让她离线的种类算中性，不受影响；每种的场所见 [life-events-needs.zh.md](life-events-needs.zh.md#户外还是室内)。它也是她怎么对待户外组的一起做的动作，和喜好键一样掷：`outdoor` 读作 `love`，`indoor` 读作 `dislike`，排在动作自己的键后面（见[她爱什么、不爱什么](life-events-needs.zh.md#她爱什么不爱什么)）；其他值按 `neutral` 读 |
   | `moody` | `true` / `false` / 不写 | 十三种冲突类种类（`want_quarrel`、`want_quarrel_stranger`、`want_quarrel_superior`、`want_quarrel_client`、`scolded_by_stranger`、`scolded_by_superior`、`scolded_by_client`、`hit_stranger`、`hit_superior`、`hit_client`、`got_hit_by_stranger`、`got_hit_by_superior`、`got_hit_by_client`）在各自类别内被抽到的概率是原来的三倍 / 三分之一；`got_bumped` 是意外，不受影响；不是布尔值的按不写读。`tones.emotional` 打开时，`moody` 还决定日常回复用 `emotional` 语气的频率（见 [`tones`](model-config.zh.md#tones--聊天语气仅限-chat-任务)） |
-  | `setting` | `"modern"`（默认）以及另外八十一个，见[角色卡](eros-character/eros-character-v1.7.4.md#the-worlds)，或由其中几个组成的数组，最多五个地点、八个前提 | 她生活的世界，或她同时生活的几个世界（见下）。它只说她生活在哪一种背景里，不说更细的：没有哪个值是今天的某个国家或城市，具体的地方、学校或作品写在卡的 `backstory` 里。五十七个值是地点，每个属于五个大类之一（`modern`、`fantasy`、`scifi`、`cyber`、`nature`），大类带着它那些世界共有的那部分清单；每个世界有一份清单，列出三十二个绑定世界的种类里它有哪些（见[她的世界](life-events-needs.zh.md#她的世界)）；二十五个值是前提，单独写时读 `modern` 的清单，只有 `ancient`（`fantasy` 大类的基础清单加 `watching_show`）、`nature`（`nature` 大类的基础清单），以及 `uncanny_powers` 和 `crime_city`（`modern` 的清单加 `fighting_together`）例外。她的世界没有的种类不管 `kinds` 或 `prefer_events` 怎么写都不会抽到；用户的 `fight_together`、`cycle_together`、`disco_together`、`hot_tub_together`、`view_house_together`、`high_speed_rail_together` 和 `buy_car_together`，她的世界没有对应事件时她拒绝（见[上文](#post-compchatsession_idmessagestream)）。大类只由 `setting` 推出，不在请求和响应里。`"unclothed"` 从不抽 `strip`、`streaking`、`changing_clothes` 和 `saw_clothes`，每张图、每条回复里她都是 什么都没穿，用户的 `ask_wear`、`strip`、`ask_strip` 和送衣服的 `gift` 在判官之前被拒、不降档（见[没有衣服的世界](life-events-needs.zh.md#没有衣服的世界)）。`"battle_maidens"` 把为 `neutral` 或不写的 `naturism` 读作 `love`；`fighting_together` 或 `sparring_together` 进行期间，图和回复里她的穿着一行读作 `{那一行}，在战斗中被撕破了大半`（没有那一行时是 `衣服在战斗中被撕破了大半`）（见[美斗士的世界](life-events-needs.zh.md#美斗士的世界)）。另有一些世界各带一条规则（见[世界规则](life-events-needs.zh.md#世界规则)）：`"no_toilets"` 没有厕所，所以 `using_toilet` 从不被抽到，用户的 `toilet_together` 在判官之前被拒、不降档；`"undersea"` 没有天气，也没有海可看，所以 `raining`、`snowing`、`thundering` 和 `want_to_see_sea` 从不被抽到；`"no_firearms"` 以同样的方式拒收递来的 `gun`，`"atlantis"` 拒收递来的 `knife` 或 `gun`，也拒绝用户的 `fight_together`；`"outbreak"` 把不写的 `hygienic` 读作 `true`，`"boom_years"` 把 `loves_money` 读作 `true`（卡上写了 `false` 的除外），`"body_cult"` 把为 `neutral` 或不写的 `naturism` 读作 `love`，`"drinkers"` 把不写的 `alcoholic` 读作 `true`，`"eros_first"` 把不写的 `sex_addict` 读作 `true`，`"crime_city"` 把为 `neutral` 或不写的 `risky` 读作 `love`、把 `loves_stealing` 读作 `true`（卡上写了 `false` 的除外）；`"uncanny_powers"` 和 `"crime_city"` 叠在哪个地点上都带来 `fighting_together`，她的世界里有 `"atlantis"` 时除外；`"no_underwear"`、`"no_outerwear"` 和 `"leaf_clothes"` 各给服装管家一行，并拒掉规矩不留的款式的 `ask_wear`；`"always_raining"` 让 `raining` 的权重变成 3 倍、从不抽 `snowing`，`"artists"` 让 `flash_of_inspiration` 和 `creating` 的权重变成 3 倍。`nature` 大类的地点（`"steppe"`、`"seaside"`、`"remote_island"`、`"wild_west"`、`"drowned_world"`、`"frozen"`），以及叠在任何地点上的前提 `"nature"`，给服装管家一行，并给她的回复 prompt 加一句。其他值按 `modern` 读。数组写的是她同时生活的几个世界：engine 丢掉不认识的词、不是字符串的值和重复的词，按卡上的顺序留下前五个地点和前八个前提，两边分开数；只剩一个时和直接写那个词一样，一个都不剩时读作 `modern`。其中任何一个地点有某个绑定世界的种类，她就有；前提不添种类，只有 `uncanny_powers` 和 `crime_city` 带来并肩作战；全是前提时，有 `ancient` 就是 `ancient` 的清单，没有 `ancient` 而有 `nature` 就是 `nature` 的，否则是 `modern` 的。里面有一条禁令（没有衣服、没有厕所、没有天气、没有热兵器、没有武器、穿衣规矩），就对全部成立；上面各个键的读法、权重和 nature 大类的效果，里面有那个世界就成立（见[多个世界](life-events-needs.zh.md#多个世界)） |
+  | `setting` | `"modern"`（默认）以及另外八十二个，见[角色卡](eros-character/eros-character-v1.7.5.md#the-worlds)，或由其中几个组成的数组，最多五个地点、八个前提 | 她生活的世界，或她同时生活的几个世界（见下）。它只说她生活在哪一种背景里，不说更细的：没有哪个值是今天的某个国家或城市，具体的地方、学校或作品写在卡的 `backstory` 里。五十七个值是地点，每个属于五个大类之一（`modern`、`fantasy`、`scifi`、`cyber`、`nature`），大类带着它那些世界共有的那部分清单；每个世界有一份清单，列出三十二个绑定世界的种类里它有哪些（见[她的世界](life-events-needs.zh.md#她的世界)）；二十六个值是前提，单独写时读 `modern` 的清单，只有 `ancient`（`fantasy` 大类的基础清单加 `watching_show`）、`nature`（`nature` 大类的基础清单），以及 `uncanny_powers` 和 `crime_city`（`modern` 的清单加 `fighting_together`）例外。她的世界没有的种类不管 `kinds` 或 `prefer_events` 怎么写都不会抽到；用户的 `fight_together`、`cycle_together`、`disco_together`、`hot_tub_together`、`view_house_together`、`high_speed_rail_together` 和 `buy_car_together`，她的世界没有对应事件时她拒绝（见[上文](#post-compchatsession_idmessagestream)）。大类只由 `setting` 推出，不在请求和响应里。`"unclothed"` 从不抽 `strip`、`streaking`、`changing_clothes` 和 `saw_clothes`，每张图、每条回复里她都是 什么都没穿，用户的 `ask_wear`、`strip`、`ask_strip` 和送衣服的 `gift` 在判官之前被拒、不降档（见[没有衣服的世界](life-events-needs.zh.md#没有衣服的世界)）。`"battle_maidens"` 把为 `neutral` 或不写的 `naturism` 读作 `love`；`fighting_together` 或 `sparring_together` 进行期间，图和回复里她的穿着一行读作 `{那一行}，在战斗中被撕破了大半`（没有那一行时是 `衣服在战斗中被撕破了大半`）（见[美斗士的世界](life-events-needs.zh.md#美斗士的世界)）。另有一些世界各带一条规则（见[世界规则](life-events-needs.zh.md#世界规则)）：`"no_toilets"` 没有厕所，所以 `using_toilet` 从不被抽到，用户的 `toilet_together` 在判官之前被拒、不降档；`"undersea"` 没有天气，也没有海可看，所以 `raining`、`snowing`、`thundering` 和 `want_to_see_sea` 从不被抽到；`"no_firearms"` 以同样的方式拒收递来的 `gun`，`"atlantis"` 拒收递来的 `knife` 或 `gun`，也拒绝用户的 `fight_together`；`"outbreak"` 把不写的 `hygienic` 读作 `true`，`"boom_years"` 把 `loves_money` 读作 `true`（卡上写了 `false` 的除外），`"body_cult"` 把为 `neutral` 或不写的 `naturism` 读作 `love`，`"drinkers"` 把不写的 `alcoholic` 读作 `true`，`"eros_first"` 把不写的 `sex_addict` 读作 `true`，`"crime_city"` 把为 `neutral` 或不写的 `risky` 读作 `love`、把 `loves_stealing` 读作 `true`（卡上写了 `false` 的除外）；`"uncanny_powers"` 和 `"crime_city"` 叠在哪个地点上都带来 `fighting_together`，她的世界里有 `"atlantis"` 时除外；`"no_underwear"`、`"no_outerwear"` 和 `"leaf_clothes"` 各给服装管家一行，并拒掉规矩不留的款式的 `ask_wear`；`"always_raining"` 让 `raining` 的权重变成 3 倍、从不抽 `snowing`，`"artists"` 让 `flash_of_inspiration` 和 `creating` 的权重变成 3 倍，`"no_contraception"` 让 `pregnancy_scare` 的权重变成 3 倍，并把每个 `sex_together` 按戴套收下。`nature` 大类的地点（`"steppe"`、`"seaside"`、`"remote_island"`、`"wild_west"`、`"drowned_world"`、`"frozen"`），以及叠在任何地点上的前提 `"nature"`，给服装管家一行，并给她的回复 prompt 加一句。其他值按 `modern` 读。数组写的是她同时生活的几个世界：engine 丢掉不认识的词、不是字符串的值和重复的词，按卡上的顺序留下前五个地点和前八个前提，两边分开数；只剩一个时和直接写那个词一样，一个都不剩时读作 `modern`。其中任何一个地点有某个绑定世界的种类，她就有；前提不添种类，只有 `uncanny_powers` 和 `crime_city` 带来并肩作战；全是前提时，有 `ancient` 就是 `ancient` 的清单，没有 `ancient` 而有 `nature` 就是 `nature` 的，否则是 `modern` 的。里面有一条禁令（没有衣服、没有厕所、没有天气、没有热兵器、没有武器、穿衣规矩），就对全部成立；上面各个键的读法、权重、nature 大类的效果，以及 `"no_contraception"` 对 `sex_together` 的处理，里面有那个世界就成立（见[多个世界](life-events-needs.zh.md#多个世界)） |
   | `smoking`、`alcoholic`、`drug`、`coffee`、`gluttony`、`sugar`、`salty`、`spicy`、`hotpot`、`ice`、`milk_tea`、`cooking` | 各为 `true` / `false` / 不写 | 她抽不抽烟、喝不喝酒、用不用大麻、喝不喝咖啡、贪不贪吃、爱不爱吃甜、口味重不重咸、爱不爱吃辣、爱不爱吃火锅、爱不爱吃冰的、爱不爱喝奶茶、爱不爱下厨：为 `true` 的越多，她的 `indulgence` 回到 `high` 越快，进而给抽取加权；为 `false` 的键可能让她拒收递来的这样东西（`sugar` 对应 `dessert`；`ice` 对应 `ice_treat`；`milk_tea` 对应 `milk_tea`；`salty`、`spicy`、`cooking` 不对应任何物品），或拒绝对应的一起做的动作（`smoking` 对应 `smoke_together`、`drug` 对应 `smoke_weed_together`、`alcoholic` 对应 `drink_together`、`hotpot` 对应 `hotpot_together`、`gluttony` 对应 `treat_meal`、`ask_treat_meal`、`bbq_together` 和 `seafood_together`、`milk_tea` 对应 `treat_milk_tea` 和 `ask_treat_milk_tea`、`cooking` 对应 `cook_together`）（见[上文](#post-compchatsession_idmessagestream)）；`smoking`、`alcoholic`、`drug` 为 `true` 时她才会抽到 `smoking`、`drinking`、`smoking_weed`。在 `"drinkers"` 里不写的 `alcoholic` 读作 `true` |
   | `diet` | `true` / `false` / 不写 | `true`：她在节食，可能拒收递来的 `food`、`cuisine`、`dessert` 或 `ice_treat`，以及拒绝 `hotpot_together`、`treat_meal`、`ask_treat_meal`、`cook_together`、`bbq_together` 或 `seafood_together`（见[上文](#post-compchatsession_idmessagestream)）；饮品（包括 `milk_tea`）不受影响；它不是习惯，不影响 `indulgence` |
   | `dance`、`naturism`、`risky` | 各为 `"love"` / `"neutral"`（默认）/ `"dislike"` | 她怎么对待一支舞（`ask_dancing`、`dance_together`）、天然组的一起做的动作或 `underwear`（`underwear` 键为 `neutral` 时）、`towel`、`leaves`、`leaf`、`naked_apron` 的 `ask_wear`，以及刺激组的一起做的动作、冲浪、玩帆板或水肺潜水（`sea_activities` 和 `outdoorsy` 都为 `neutral` 时）、`topless` 的 `ask_wear` 或 `bet`：`love` 时三次里有两次在判官之前就答应，`dislike` 时三次里有两次直接拒绝（见[上文](#post-compchatsession_idmessagestream)）；不戴套的 `sex_together` 也这样读 `risky`，和 `is_virgin` 合起来算；在 `"crime_city"` 里，`neutral` 或不写的 `risky` 读作 `love`；生活事件不读它们 |
@@ -1838,7 +1839,7 @@ session 必须是**语音频道** session（否则 `409 wrong_channel`）——�
 开启的：model config 里没有 `[tasks.chat_voice]` 块时，该端点返回
 `501 voice_disabled`。实例是 BYOC 实例的 session 返回 `400 byoc_unsupported`。
 
-prompt 精简但不失忆：人格 + 语音指令 + 首轮生成、此后每轮都发（其中两部分每轮重新过滤）的
+prompt 精简但不失忆：人格 + 语音指令 + 首轮生成、此后每轮都发（其中观念每轮重新过滤）的
 **引导快照（bootstrap snapshot）** + 一行由该 session 好感度推导出的关系描述
 （bond/chemistry 档位）+ 本轮的**召回块**。历史窗口是以本轮用户消息收尾的
 8 条消息（4 个来回）——比聊天路径的窗口短，因为更长程的记忆改由引导快照和召回承担。语音
@@ -1863,8 +1864,8 @@ prompt 精简但不失忆：人格 + 语音指令 + 首轮生成、此后每轮�
 | 用户说过的[界限](memory-layers.zh.md#limits) | `[limits]` |
 
 整通电话保持她的余效和需求不变，不推进。各部分独立、静默降级——组装失败时标记位不落，下一轮重试。
-其中两部分每轮都要再过滤一次：观念按当轮的 `memory_scope`，以及当轮档位下的[亲密度门控](memory-layers.zh.md#亲密度门控)；
-`[limits]` 按当轮的 `memory_scope`。其余按冻结时的样子发送。通话结束后，这份副本仍然留着
+其中观念每轮都要再过滤一次，按当轮的 `memory_scope`，以及当轮档位下的[亲密度门控](memory-layers.zh.md#亲密度门控)。
+其余按冻结时的样子发送，`[limits]` 不看任何一轮的 scope。通话结束后，这份副本仍然留着
 （见 [memory-layers.zh.md](memory-layers.zh.md#语音轮次)）。
 
 **每轮召回**（每轮都跑，只读）：对聊天路径同样的 `companion_memories` 分层
@@ -1906,8 +1907,8 @@ Body 字段：
   （`"neutral_and_relationship"`）都与
   [聊天消息流](#post-compchatsession_idmessagestream) 相同。session 里
   **首个成功组装快照的轮次**中，它决定快照里放什么：哪些类别的观念，有没有处境行和
-  弧线，有没有界限。每一轮它还会门控冻结的观念、`[limits]` 和当轮的召回块。
-  之后的轮次可以把观念和界限收窄，但补不回首轮没放进去的。
+  弧线。界限不管 scope 是什么都在快照里。每一轮它还会门控冻结的观念和当轮的召回块。
+  之后的轮次可以把观念收窄，但补不回首轮没放进去的。
 
 ```bash
 curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/json" \
@@ -2076,7 +2077,7 @@ curl -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/json"
 
 ## 自带角色（BYOC）
 
-BYOC 实例是一个角色引擎从不存储的角色实例。两个路由负责创建；之后 stream、compose 和图片编辑路由在 `character` 字段里接受封装好的角色卡（见上面 stream 端点的「自带角色」段落）。两个路由都需要 bearer token 和 `X-Byoc-Caller-Secret`，后者必须与部署的 `BYOC_CALLER_SECRET` 相符。它们的拒绝响应使用流前错误的响应体 `{code, message, user_message}`。流程、封装格式和记录的内容见 [byoc.zh.md](byoc.zh.md)；卡片格式见 [eros-character-v1.7.4.md](eros-character/eros-character-v1.7.4.md)。
+BYOC 实例是一个角色引擎从不存储的角色实例。两个路由负责创建；之后 stream、compose 和图片编辑路由在 `character` 字段里接受封装好的角色卡（见上面 stream 端点的「自带角色」段落）。两个路由都需要 bearer token 和 `X-Byoc-Caller-Secret`，后者必须与部署的 `BYOC_CALLER_SECRET` 相符。它们的拒绝响应使用流前错误的响应体 `{code, message, user_message}`。流程、封装格式和记录的内容见 [byoc.zh.md](byoc.zh.md)；卡片格式见 [eros-character-v1.7.5.md](eros-character/eros-character-v1.7.5.md)。
 
 ### `POST /v2/comp/byoc/init`
 
@@ -2984,7 +2985,7 @@ curl -X POST -H "x-user-erase-secret: $USER_ERASE_SECRET" \
 
 ### `POST /svc/v1/genomes`
 
-用一张 [eros-character](eros-character/eros-character-v1.7.4.md) 卡片创建一个角色 genome，供自己编写角色的下游服务器使用，这样它不必直接写 `engine.persona_genomes`。需要 `x-genome-write-secret: <GENOME_WRITE_SECRET>`（缺失或错误回 403）。请求里没有用户，engine 不做归属检查：归属由调用方自己负责。
+用一张 [eros-character](eros-character/eros-character-v1.7.5.md) 卡片创建一个角色 genome，供自己编写角色的下游服务器使用，这样它不必直接写 `engine.persona_genomes`。需要 `x-genome-write-secret: <GENOME_WRITE_SECRET>`（缺失或错误回 403）。请求里没有用户，engine 不做归属检查：归属由调用方自己负责。
 
 ```bash
 curl -X POST -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: application/json" \
@@ -2992,14 +2993,14 @@ curl -X POST -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: 
         "id": "5b7e0c1a-3d2f-4a6b-9c8d-1e2f3a4b5c6d",
         "card": {
           "spec": "eros-character",
-          "spec_version": "1.7.4",
+          "spec_version": "1.7.5",
           "data": { "name": "Aria", "system_prompt": "You are Aria …", "tip_personality": null, "art_metadata": {} }
         }
       }' \
   "http://localhost:8080/svc/v1/genomes"
 ```
 
-`id` 可选。不带时由 engine 生成；带上时用这个 id 创建。`card` 是整份文档，由打开 BYOC 卡片的同一个函数校验：`spec` 为 `"eros-character"`，`spec_version` 为 `"1"`、`"1.1"`、`"1.2"`、`"1.3"`、`"1.4"`、`"1.5"`、`"1.6"`、`"1.6.1"`、`"1.6.2"`、`"1.7"`、`"1.7.1"`、`"1.7.2"`、`"1.7.3"` 或 `"1.7.4"`，`data` 里只有 `name`、`system_prompt`、`tip_personality`、`art_metadata`。序列化后至多 64 KiB。请求体里的其他字段一律回 `400`。
+`id` 可选。不带时由 engine 生成；带上时用这个 id 创建。`card` 是整份文档，由打开 BYOC 卡片的同一个函数校验：`spec` 为 `"eros-character"`，`spec_version` 为 `"1"`、`"1.1"`、`"1.2"`、`"1.3"`、`"1.4"`、`"1.5"`、`"1.6"`、`"1.6.1"`、`"1.6.2"`、`"1.7"`、`"1.7.1"`、`"1.7.2"`、`"1.7.3"`、`"1.7.4"` 或 `"1.7.5"`，`data` 里只有 `name`、`system_prompt`、`tip_personality`、`art_metadata`。序列化后至多 64 KiB。请求体里的其他字段一律回 `400`。
 
 | 状态码 | 响应体 | 何时 |
 |---|---|---|
@@ -3016,7 +3017,7 @@ curl -X POST -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: 
 
 ```bash
 curl -X PUT -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: application/json" \
-  -d '{ "card": { "spec": "eros-character", "spec_version": "1.7.4", "data": { "name": "Aria", "system_prompt": "You are Aria …" } } }' \
+  -d '{ "card": { "spec": "eros-character", "spec_version": "1.7.5", "data": { "name": "Aria", "system_prompt": "You are Aria …" } } }' \
   "http://localhost:8080/svc/v1/genomes/5b7e0c1a-3d2f-4a6b-9c8d-1e2f3a4b5c6d"
 ```
 

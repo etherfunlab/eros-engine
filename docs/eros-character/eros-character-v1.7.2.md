@@ -477,11 +477,12 @@ and the habit keys add no sentence.
 
 ## Versions
 
-The current version is 1.7.4: [eros-character-v1.7.4.md](eros-character-v1.7.4.md).
+The current version is 1.7.5: [eros-character-v1.7.5.md](eros-character-v1.7.5.md).
 [1.7.3](eros-character-v1.7.3.md) added six taste keys, `sea_activities`,
 `water`, `charity`, `tv`, `radio` and `jewelry`, and two values of `setting`,
-the premise `undersea` and the place `video_game`; 1.7.4 adds the `chronotype`
-key. The engine reads a card of every version with 1.7.4's world
+the premise `undersea` and the place `video_game`;
+[1.7.4](eros-character-v1.7.4.md) added the `chronotype` key; 1.7.5 adds the
+premise `no_contraception`. The engine reads a card of every version with 1.7.5's world
 lists, in which three more life-event kinds, `watching_tv`,
 `listening_to_radio` and `reading_newspaper`, are bound to a world, and
 `loves_stealing` above also brings the police more often and can end in an

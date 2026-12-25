@@ -192,11 +192,17 @@
 | `duplicate` | `add` 的句子在该类别里已有一模一样的。 |
 | `view` | 编号对不上任何已存的观念。 |
 | `merge` | 编号对不上任何已存的观念，或就是这条观念自己。 |
-| `full` | 列表已到 `max_views`，`add` 又没有可淘汰的。 |
+| `full` | 列表已到 `max_views`，又没有哪条观念可以为这个 `add` 淘汰（见[下文](#操作与检查)）。 |
 
 同一行在一条观念的同一侧被引用两次时，保留较强的强度。运行途中所在会话被归档的行不会成为证据；没有任何行可引用的 `add` 不写入。引用的行全部失效的 `revise` 也不生效，它带的 `merge` 同样不生效。
 
-**淘汰。** 列表已有 `max_views` 条时，`add` 会移除 `low` 或 `past` 观念中最新证据最旧的那一条。如果每条都是 `mid` 或 `high`，这个 `add` 以 `full` 被拒绝。
+**淘汰。** 列表已有 `max_views` 条时，`add` 要先腾出位置，依次是：
+
+1. 移除 `low` 或 `past` 观念中最新证据最旧的那一条，不管它是哪一类。
+2. 每条都是 `mid` 或 `high` 时，按类别数一遍列表，同一份回复里先前新增的也算。如果这个 `add` 的类别比最大的类别至少少两条，就从最大的类别里移除档位最低的那一条，档位相同的取最新证据最旧的。有几个类别并列最大时，在它们全部之中挑。
+3. 否则这个 `add` 以 `full` 被拒绝。
+
+「至少少两条」保证换过之后，较小的类别仍不会变成较大的那个，所以两个条数相近的类别不会轮流淘汰对方。被移除的观念，证据一并删除。同一份回复里先前新增的观念也可能是被移除的那一条。
 
 这些检查只管格式。一句陈述是不是对所引各行的合理解读，由模型判断。
 
@@ -224,7 +230,7 @@
 - 似乎：用户觉得工作只是谋生
 ```
 
-只发送 `high` 和 `mid` 的观念。`high` 在前；同一档位内，证据最新的在前。`mid` 观念以 `似乎：` 开头。所有行共用 `prompt_chars` 个字符的预算，放不下的行跳过，继续试下一行。
+只发送 `high` 和 `mid` 的观念。`mid` 观念以 `似乎：` 开头。这一轮能用的观念按类别轮流取：第一轮取每一类的第一条，第二轮取每一类的第二条，直到各类都取完。同一类之内、同一轮取到的各条之间，都是 `high` 排在 `mid` 前面；同一档位内，证据最新的在前，其次是创建较晚的，再次是 id 较大的。各行按取到的顺序写进 prompt。所有行共用 `prompt_chars` 个字符的预算，放不下的行跳过，继续试下一行。
 
 请求的 `memory_scope` 决定这一轮能用哪一组类别：
 
@@ -249,7 +255,7 @@
 
 ### 语音
 
-语音会话的第一轮把观念冻结进 `chat_sessions.metadata.voice_bootstrap`：该轮 `memory_scope` 放行的行（已排好序），以及预算。同一份快照里还有处境与健康行、界限、关系弧线、上次通话的末尾文字，以及她的余留影响与需求。之后每一轮只发送冻结的观念里被当轮的 `memory_scope` 和当时的亲密度放行的那些，放在 `[关于他]` 下。界限也按每一轮的 `memory_scope` 重新判断。处境行和弧线不会：之后的每一轮都按冻结时的样子发送，不管当轮的 `memory_scope` 是什么（见 [memory-layers.zh.md](memory-layers.zh.md#语音轮次)）。
+语音会话的第一轮把观念冻结进 `chat_sessions.metadata.voice_bootstrap`：该轮 `memory_scope` 放行的行（已排好序），以及预算。同一份快照里还有处境与健康行、界限、关系弧线、上次通话的末尾文字，以及她的余留影响与需求。之后每一轮只发送冻结的观念里被当轮的 `memory_scope` 和当时的亲密度放行的那些，放在 `[关于他]` 下。界限、处境行和弧线不再重新判断：之后的每一轮都按冻结时的样子发送，不管当轮的 `memory_scope` 是什么（见 [memory-layers.zh.md](memory-layers.zh.md#语音轮次)）。
 
 冻结的观念不跟随之后的变化。通话期间被改写或删除的观念，仍按冻结时的样子发送，直到这通电话结束。通话结束后，这份副本留在会话的 metadata 里；其中的观念或记忆被删除、关系被归档，它都还在，只有[抹除](#抹除)会移除它。
 
@@ -440,7 +446,7 @@ ORDER BY e.created_at DESC;
 |----|--------|--------|------|
 | `filter_prompt` | 见文件 | | system 消息。空白拒绝启动。 |
 | `batch_lines` | `60` | 是 | 一次调用读的行数，也是触发轮后运行所需的未读行数。至少 1。 |
-| `max_views` | `60` | 是 | 一个用户的列表最多有多少条观念。至少 1。 |
+| `max_views` | `99` | 否 | 一个用户的列表最多有多少条观念。至少 1。 |
 | `statement_max_chars` | `60` | 是 | 陈述的最大长度，按字符计。至少 1。示例 prompt 里写的是同一个数。 |
 | `scenes_per_persona` | `2` | 是 | 一个角色在每一侧最多计入的场景数。至少 1。 |
 | `mid_from` | `2` | 是 | 净值从多少起是 `mid`。至少 1。 |
@@ -520,4 +526,4 @@ eros-engine backfill-views [--user UUID]... [--dry-run] [--skip-history]
 - `crates/eros-engine-store/src/chat.rs` —— `set_voice_bootstrap`、`action_presses`
 - `crates/eros-engine-store/migrations/0106_user_views.sql`，以及加入 `views_presses_after` 的 `0108`
 - `examples/model_config.d/views.toml` —— `[tasks.view_extraction]`
-- 设计：[2026-12-24-insight-3-0-views-design.md](superpowers/specs/2026-12-24-insight-3-0-views-design.md)
+- 设计：[2026-12-24-insight-3-0-views-design.md](superpowers/specs/2026-12-24-insight-3-0-views-design.md)；prompt 里各行的顺序，以及列表满时怎么腾位置：[2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md](superpowers/specs/2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md)

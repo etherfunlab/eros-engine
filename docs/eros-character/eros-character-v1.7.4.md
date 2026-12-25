@@ -535,6 +535,9 @@ and the habit keys add no sentence.
 
 ## Versions
 
+The current version is 1.7.5: [eros-character-v1.7.5.md](eros-character-v1.7.5.md).
+It adds one value of `setting`, the premise `no_contraception`.
+
 - **1.7.4** adds the `chronotype` key, `normal` or `nightowl`: which six
   hours of her day she sleeps. A card that sets a valid `timezone` sleeps
   ([her sleep](#her-sleep)), whatever its version, at `normal` hours when it

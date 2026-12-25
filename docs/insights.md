@@ -192,11 +192,17 @@ Each operation is checked on its own. A bad one is dropped and counted under its
 | `duplicate` | The sentence of an `add` is already held in that category. |
 | `view` | The number names no stored view. |
 | `merge` | The number names no stored view, or the view itself. |
-| `full` | An `add` at `max_views` with nothing to evict. |
+| `full` | An `add` at `max_views` when no view may be evicted for it ([below](#operations-and-checks)). |
 
 When one line is cited twice for one side of a view, the stronger strength stays. A line whose session was archived while the run was in flight becomes no evidence, and an `add` left with nothing to cite is not written. A `revise` whose cited lines all fell away is not applied either, nor is its `merge`.
 
-**Eviction.** With `max_views` views on the list, an `add` removes the `low` or `past` view whose newest evidence is oldest. When every view is `mid` or `high`, the `add` is rejected as `full`.
+**Eviction.** With `max_views` views on the list, an `add` has to find room, in this order:
+
+1. The `low` or `past` view whose newest evidence is oldest is removed, whatever its category.
+2. When every view is `mid` or `high`, the list is counted by category, views added earlier in the same reply included. If the category of the `add` holds at least two views fewer than the largest category, the largest gives up its view of the lowest level, and among those the one whose newest evidence is oldest. When several categories are the largest, the choice is made across all of them.
+3. Otherwise the `add` is rejected as `full`.
+
+"At least two fewer" means that after the exchange the smaller category is still not the larger, so two categories of nearly equal size do not evict each other in turn. The evidence of a removed view goes with it. A view added earlier in the same reply can be the one removed.
 
 These checks cover form. Whether a sentence is a fair reading of the lines it cites is the model's judgement.
 
@@ -224,7 +230,7 @@ Views stand first in the `[user_profile]` section, ahead of the shared memories:
 - 似乎：用户觉得工作只是谋生
 ```
 
-Only `high` and `mid` views are sent, `high` first, and within a level the ones with the newest evidence first. A `mid` view opens with `似乎：`. The lines share a budget of `prompt_chars` characters. A line that does not fit is skipped and the next one is tried.
+Only `high` and `mid` views are sent. A `mid` view opens with `似乎：`. The views the turn may use are taken by category in turn: a first round takes the first view of every category, a second round the second, until no category has one left. Within a category, and among the views of one round, `high` comes before `mid`; within a level the newest evidence comes first, then the later created, then the larger id. The lines stand in the prompt in the order taken. They share a budget of `prompt_chars` characters. A line that does not fit is skipped and the next one is tried.
 
 The request's `memory_scope` decides which set of categories a turn may use:
 
@@ -249,7 +255,7 @@ A reply in the `emotional`, `erotic` or `drowsy` tone has no `[user_profile]` se
 
 ### Voice
 
-The first turn of a voice session freezes the views into `chat_sessions.metadata.voice_bootstrap`: the ordered lines that turn's `memory_scope` admits, and the budget. The same snapshot holds the situation and health lines, the limits, the relationship's arc, the tail of the previous call's transcript, and her lingering effects and needs. Each turn of the call then sends those of the frozen views, under `[关于他]`, that its own `memory_scope` and the affinity at that moment admit. The limits are checked against each turn's scope too. The situation lines and the arc are not: every later turn sends them as frozen, whatever its scope ([memory-layers.md](memory-layers.md#voice-turns)).
+The first turn of a voice session freezes the views into `chat_sessions.metadata.voice_bootstrap`: the ordered lines that turn's `memory_scope` admits, and the budget. The same snapshot holds the situation and health lines, the limits, the relationship's arc, the tail of the previous call's transcript, and her lingering effects and needs. Each turn of the call then sends those of the frozen views, under `[关于他]`, that its own `memory_scope` and the affinity at that moment admit. The limits, the situation lines and the arc are not checked again: every later turn sends them as frozen, whatever its scope ([memory-layers.md](memory-layers.md#voice-turns)).
 
 The frozen views do not follow later changes. A view revised or deleted during a call is still sent as it was frozen until the call ends. The copy stays in the session's metadata after the call, also when a view or a memory in it is deleted or the relationship is archived. Only an [erase](#erasure) removes it.
 
@@ -440,7 +446,7 @@ The example values are starting points. Those marked "replayed" were run on a pr
 |-----|---------|----------|---------|
 | `filter_prompt` | see the file | | The system message. A blank one refuses boot. |
 | `batch_lines` | `60` | yes | Lines read by one call, and the unread lines that start an inline run. At least 1. |
-| `max_views` | `60` | yes | The most views a user's list holds. At least 1. |
+| `max_views` | `99` | no | The most views a user's list holds. At least 1. |
 | `statement_max_chars` | `60` | yes | The longest statement accepted, in characters. At least 1. The example prompt names the same number. |
 | `scenes_per_persona` | `2` | yes | The most scenes one persona adds to each side of a view. At least 1. |
 | `mid_from` | `2` | yes | The net from which a view is `mid`. At least 1. |
@@ -520,4 +526,4 @@ The subcommand handles the history a deployment already has when it adds the sec
 - `crates/eros-engine-store/src/chat.rs` — `set_voice_bootstrap`, `action_presses`
 - `crates/eros-engine-store/migrations/0106_user_views.sql`, and `0108` for `views_presses_after`
 - `examples/model_config.d/views.toml` — `[tasks.view_extraction]`
-- Design: [2026-12-24-insight-3-0-views-design.md](superpowers/specs/2026-12-24-insight-3-0-views-design.md)
+- Design: [2026-12-24-insight-3-0-views-design.md](superpowers/specs/2026-12-24-insight-3-0-views-design.md); the order of the lines in a prompt and room on a full list: [2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md](superpowers/specs/2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md)

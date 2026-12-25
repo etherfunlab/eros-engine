@@ -174,7 +174,7 @@ structured LLM call:
 | Previous world seed | `world_states.seed` (opaque JSONB; the engine never interprets it) |
 | Active roster (cap 8) | `persona_instances` with `status = 'active'` and a genome, the most recently chatted-with first (by the newest activity of her unarchived one-to-one sessions); those with no session come last, earliest-created first. A character that leaves the eight has no digest from the next round on, and returns with the user's next chat; her own story is untouched. A [BYOC](byoc.md) instance has no genome and never joins |
 | Relations (roster of two or more) | `persona_friths` and `persona_philias` of the pairs in the roster: labels, the last three meetings, the asks open this round ([below](#relations-between-personas)) |
-| Memory feedback (K=15) | Most recent **extracted** shared-layer `companion_memories` (the relationship scan's memories — never raw chat) |
+| Memory feedback (K=15) | Most recent **extracted** shared-layer `companion_memories` (the relationship scan's memories — never raw chat); where the deployment lists its [recalled domains](memory-layers.md#recall), the listed ones and the user's limits only |
 
 | Output | Where it goes |
 |--------|---------------|

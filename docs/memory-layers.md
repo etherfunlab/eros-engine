@@ -45,8 +45,8 @@ And what reaches a 1:1 prompt:
 
 How much of it reaches the prompt is set by the request's `memory_scope` and,
 within that, by the relationship's affinity ([Affinity gate](#affinity-gate)),
-except for parts a voice call froze at its first turn
-([Voice turns](#voice-turns)).
+except for `[limits]`, which every scope carries, and parts a voice call froze
+at its first turn ([Voice turns](#voice-turns)).
 
 ## Shared and private
 
@@ -104,7 +104,8 @@ typed.
 For a user enrolled in the [world system](world-system.md#the-director-round),
 each round of the world director reads the 15 newest shared memories, limits
 included. No affinity gate and no `memory_scope` applies to that read. It takes
-no private memory.
+no private memory. Where the deployment lists its
+[recalled domains](#recall), the read takes the listed ones and the limits only.
 
 What the director writes in that round reaches the personas in three ways:
 
@@ -302,14 +303,25 @@ alone decides, so a situation the model labels `other`, or with a name the
 engine does not know, is shared. The filed name is stored as `metadata.domain`;
 the other keys of the memory are stored as written, except `basis`.
 
+**What a memory rests on.** A scan prompt may ask each memory to name the rows of
+the transcript it rests on, in an array `basis`; the example prompt does. A
+memory whose `basis` is a non-empty array is written only when every element
+names a row of the user's that the scan was shown, a button press shown as one
+included. Row 3 is named by `"#3"`, `"3"` or the integer `3`. One element that
+names a row of the persona's, names a row that is not there or is anything else
+drops the memory. A memory with no `basis`, with an empty array or with
+something other than an array is not checked, nor are the episode and the
+journal. `basis` is never stored. The check does not stop a memory that cites the
+user's row and misstates it.
+
 **Repeats.** A `circumstance`, `health` or `limit` memory whose cosine
 similarity to a stored row of the same layer and domain is 0.96 or more is not
 written. These domains are read whole, so a repeat would take the room of
 another row. Memories of the other domains are not compared.
 
 The log line `dreaming scan: memories` counts, per scan, the memories written,
-how many of them are private, the repeats skipped and the memories dropped for
-their label.
+how many of them are private, the repeats skipped, the memories dropped for
+their label and, as `uncited`, those dropped for their `basis`.
 
 A failed call, an unparsable reply, a failed embedding call or a database
 error before the writes leaves the cursor where it was, and the sweeper
@@ -419,8 +431,8 @@ the context from these sources:
   categories a turn may use ([insights.md](insights.md#chat-prompt)).
 - **Shared layer.** Extracted memories recalled by similarity and grouped by
   `category`, after the views in `[user_profile]`, and the user's limits in
-  [`[limits]`](#limits). Both need a scope that keeps the shared layer
-  (`full` / `neutral_and_relationship`).
+  [`[limits]`](#limits). The recalled memories need a scope that keeps the shared
+  layer (`full` / `neutral_and_relationship`); the limits are read in every scope.
 - **Private layer.** The user's raw lines to this persona, recalled by
   similarity to the current turn, plus, on 1:1 prompts, what the user told it
   about their situation and the relationship's arc, latest episodes, nearest
@@ -433,9 +445,9 @@ A reply in the `emotional`, `erotic` or `drowsy` tone has no `[user_profile]`
 section and recalls nothing by similarity. Of memory it carries the latest
 episodes and `[limits]`.
 
-`memory_scope = none` skips the injection of both layers, `[limits]` included.
-On a voice call the parts frozen at its first turn are the exception: a later
-turn under `none` still carries them, all but the views and `[limits]`
+`memory_scope = none` skips the injection of both layers, all but `[limits]`.
+On a voice call the parts frozen at its first turn are an exception too: a later
+turn under `none` still carries them, all but the views
 ([Voice turns](#voice-turns)).
 **`memory_scope` gates the prompt, never memory writes:** under `none` the
 raw-turn writer still stores the turn, the turn still counts toward dreaming,
@@ -491,6 +503,29 @@ window left out stays recallable.
 
 **Extracted rows** fill a quota by default: the nearest 2 of each category on
 text, 1 on voice, however far they are.
+
+**Recalled domains (opt-in).**
+[`recall_domains`](model-config.md#tasksembedding--active) lists the shared
+domains that chat, and the [world director](#who-else-reads-the-shared-layer),
+may recall, out of `romance`, `everyday` and `other`. Without the key every
+shared row can be recalled. With it, a shared row outside the list is a row that
+does not exist: it takes no place in the per-category recall or in the single
+ranking, and a user whose rows are all outside the list reads as one who has
+none. The [affinity gate](#affinity-gate) and the floors below apply to what is
+left, so a listed `romance` still waits for its chemistry tier.
+
+- A stored label is read as [the scan files it](#dreaming): `hobby` is
+  `everyday`, and an unknown label or none is `other`.
+- A row under one of the seven labels of subjects memory does not keep
+  (`sexuality`, `kink` and the others [the table](#dreaming) marks as not
+  written), and a shared row that reads
+  as `circumstance` or `health`, is never returned, whatever the list. Migration
+  `0105` left the latter in the shared layer when their session had no persona.
+  A list of all three names is therefore not the same as no key.
+- An empty list recalls no shared row.
+- The list does not govern `limit`: `[limits]` reads those rows whole, and the
+  director's read keeps them. Nor does it change what the scan writes, the
+  private layer, or the routes that list, export and delete a user's memories.
 
 **Similarity floors (opt-in).** With
 [`[tasks.embedding.recall_floors]`](model-config.md#tasksembeddingrecall_floors--similarity-floors-for-recall-opt-in)
@@ -575,8 +610,9 @@ one is tried.
 
 The block is appended to the finished prompt of a reply or of a message she
 sends on her own, in every tone and on group seats, and is part of the
-[voice bootstrap](#voice-turns). Its one condition is a `memory_scope` that
-keeps the shared layer (`full` / `neutral_and_relationship`).
+[voice bootstrap](#voice-turns). It is there under all six values of
+`memory_scope`, `none` included, whenever the user has a limit: a caller cannot
+switch it off by scope.
 
 ### Anniversary lines
 
@@ -602,8 +638,7 @@ affinity row is tier 1 on both lines. It only removes — it never adds what the
 scope excludes — and it applies on every injection path: text turns, each group
 seat (with that seat's own affinity), voice, and the text half of an image
 edit. The parts a voice call froze at its first turn, the views apart, pass
-neither a later turn's scope nor this gate; `[limits]` still needs the scope
-([Voice turns](#voice-turns)).
+neither a later turn's scope nor this gate ([Voice turns](#voice-turns)).
 
 - **Views** are gated by category ([insights.md](insights.md#chat-prompt)).
 - **Shared layer.** K follows the higher of the two tiers: tier 1 recalls
@@ -648,13 +683,13 @@ the request and [model-config.md](model-config.md) for `[tasks.chat_voice]`.
   | The previous voice call's last 8 messages, as a plain transcript | `[上次通话]` | |
   | The lingering effects of the text session the call reads its relationship line from ([API reference](api-reference.md#get-v2compsessionsession_ideffects)) | `[身体状态]` | |
   | The persona's needs at the call's start | `[身体状态]` | |
-  | The limits, at most 400 characters | `[limits]` | The shared layer |
+  | The limits, at most 400 characters | `[limits]` | |
 
   Each part degrades on its own, and a failed assembly leaves the marker
-  unwritten so the next turn retries. Two parts are filtered again on every
-  turn: the views, by that turn's `memory_scope` and tiers, and `[limits]`,
-  which is sent only when that turn's scope keeps the shared layer. The others
-  are sent as frozen on every turn of the call, whatever its scope. A situation
+  unwritten so the next turn retries. The views are filtered again on every
+  turn, by that turn's `memory_scope` and tiers. The other parts, `[limits]`
+  among them, are sent as frozen on every turn of the call, whatever its scope. A
+  situation
   memory or a limit deleted during a call is still sent until the call ends. The
   copy stays in the session's metadata after the call, also when the memory is
   deleted or the relationship archived; an [erase](insights.md#erasure) removes
@@ -734,6 +769,7 @@ the request and [model-config.md](model-config.md) for `[tasks.chat_voice]`.
 - [2026-08-09-voice-dreaming-ingestion-design.md](superpowers/specs/2026-08-09-voice-dreaming-ingestion-design.md) — voice rows in dreaming
 - [2026-12-22-memory-recall-cleanup-design.md](superpowers/specs/2026-12-22-memory-recall-cleanup-design.md) — what recall skips, the single ranking and the similarity floors
 - [2026-11-12-activity-sub-session-design.md](superpowers/specs/2026-11-12-activity-sub-session-design.md) — a date's one episode and journal rows, and date turns kept out of raw-turn memory and dreaming
+- [2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md](superpowers/specs/2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md) — the recalled domains, limits in every scope, the check of `basis`
 
 ## Source
 

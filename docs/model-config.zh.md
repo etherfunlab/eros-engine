@@ -1291,7 +1291,7 @@ v3.2 的契约，在 v3.4 移除。每个越过离线 ghost 和 goodwill ghost �
 | 段 | 正文 |
 |---|---|
 | `[人物外观]` | `art_metadata.appearance`，与 composer 收到的相同 |
-| `[穿搭设定]` | `art_metadata.clothing`，她的穿搭设定（见[角色卡](eros-character/eros-character-v1.7.4.md#art_metadata)） |
+| `[穿搭设定]` | `art_metadata.clothing`，她的穿搭设定（见[角色卡](eros-character/eros-character-v1.7.5.md#art_metadata)） |
 | `[幸运色]` | `art_metadata.lucky_color`，她的幸运色，去掉首尾空白。卡片上没有时没有这一段 |
 | `[穿衣倾向]` | `art_metadata.fear_cold: true`（`怕冷`）、`fear_heat: true`（`怕热`）、`decorum`（`"love"` 是 `爱体面`，`"dislike"` 是 `不在乎体面`）和 `underwear`（`"love"` 是 `爱穿好看的内衣`，`"dislike"` 是 `不爱穿内衣`）各一行，按这个顺序；她的世界里有 `no_underwear` 时不写 `underwear` 那一行。几个都不说什么时没有这一段；卡片上没有它们时，载荷和原来一样 |
 | `[世界规则]` | 她的世界给穿着的那几行（见[世界规则](life-events-needs.zh.md#世界规则)）：`no_underwear` 是 `这个世界没有人穿内衣`，`no_outerwear` 是 `这个世界的人只穿内衣、泳装、浴袍、浴巾或性感睡衣，不穿外衣`，`leaf_clothes` 是 `这个世界的衣服只有树叶做的`，nature 大类的地点或前提 `nature` 是 `她生活在大自然里：穿着耐用、方便干活，跟着天气和时令走`。有几行时按卡上的顺序用 `；` 连接，nature 大类的那一行不管卡上写了几个它的成员都只写一次。她的世界都没有这样一行时没有这一段；卡片上没有时，载荷和原来一样 |
@@ -1326,7 +1326,7 @@ v3.2 的契约，在 v3.4 移除。每个越过离线 ghost 和 goodwill ghost �
 
 [改图端点](#taskschat_image_edit_compose--图片-edit-合成器可选)既不问服装管家，也不改变带入的穿着：它的文字回复没有穿着一行，改好的图也不记穿着。独立的 compose 端点同样不问它。
 
-**卡片键。** `art_metadata.clothing`（[角色卡 1.7.4](eros-character/eros-character-v1.7.4.md)）只在这里读，作为 `[穿搭设定]`。它不进任何别的提示词——回复、判官、composer 都不进——不开服装管家时它不起任何作用。`art_metadata.lucky_color` 在这里读，作为 `[幸运色]`；1:1 回合、群聊发言人和她主动发的消息的 reply prompt 也读它，接在她的身份那句之后（`你的幸运色是{lucky_color}。`）；语音提示词、判官和 composer 都不读。`art_metadata.fear_cold`、`fear_heat`、`decorum` 和 `underwear` 在这里读，作为 `[穿衣倾向]`；同样那几种 reply prompt 也读它们，各是接在她身份之后的一句（见[特质句](eros-character/eros-character-v1.7.4.md#the-trait-sentences)）；她的世界里有 `no_underwear` 时，两处都不读 `underwear`。不开服装管家时它们不给她定穿着：穿着衣服的图看不出其中任何一个。`fear_cold` 还让 engine 在陆地上把她写成光着身子时，她身上留着一件外套（见[那件外套](life-events-needs.zh.md#那件外套)）；那是 engine 写的那一行，不问服装管家。`art_metadata.setting` 在这里读，用来写 `[世界规则]`：服装管家对她的世界只知道这一段，她的世界没有穿着那一行时不发这一段。存下的穿着和卡片自己的 `clothing` 文字照原样发，不管那一行怎么写。nature 大类的地点或前提 `nature` 还给同样那几种 reply prompt 加一句，排在特质句的最后（`你靠土地和时令过日子，看重实在的东西：收成、手艺、身边的人。`）；语音提示词不带任何特质句。
+**卡片键。** `art_metadata.clothing`（[角色卡 1.7.5](eros-character/eros-character-v1.7.5.md)）只在这里读，作为 `[穿搭设定]`。它不进任何别的提示词——回复、判官、composer 都不进——不开服装管家时它不起任何作用。`art_metadata.lucky_color` 在这里读，作为 `[幸运色]`；1:1 回合、群聊发言人和她主动发的消息的 reply prompt 也读它，接在她的身份那句之后（`你的幸运色是{lucky_color}。`）；语音提示词、判官和 composer 都不读。`art_metadata.fear_cold`、`fear_heat`、`decorum` 和 `underwear` 在这里读，作为 `[穿衣倾向]`；同样那几种 reply prompt 也读它们，各是接在她身份之后的一句（见[特质句](eros-character/eros-character-v1.7.5.md#the-trait-sentences)）；她的世界里有 `no_underwear` 时，两处都不读 `underwear`。不开服装管家时它们不给她定穿着：穿着衣服的图看不出其中任何一个。`fear_cold` 还让 engine 在陆地上把她写成光着身子时，她身上留着一件外套（见[那件外套](life-events-needs.zh.md#那件外套)）；那是 engine 写的那一行，不问服装管家。`art_metadata.setting` 在这里读，用来写 `[世界规则]`：服装管家对她的世界只知道这一段，她的世界没有穿着那一行时不发这一段。存下的穿着和卡片自己的 `clothing` 文字照原样发，不管那一行怎么写。nature 大类的地点或前提 `nature` 还给同样那几种 reply prompt 加一句，排在特质句的最后（`你靠土地和时令过日子，看重实在的东西：收成、手艺、身边的人。`）；语音提示词不带任何特质句。
 
 **审计。** 每次得到回答的尝试都在 `engine.llm_generations` 里记一行，任务名为 `pde_wardrobe`。这张图在 `chat_images_events` 里的那一行，以 `inputs.clothing_source` 记下是谁定的穿着（开不开服装管家都记），以 `inputs.wear` 记下被接受的 `ask_wear` 或穿进水里的那一身的款式，以 `inputs.accessory` 记下被接受的 `ask_wear_accessory` 的配饰，以 `inputs.wardrobe` 记下服装管家这次调用，其中 `inputs.wardrobe.asked` 是它的 `[对方想让她换上]`，`inputs.wardrobe.lucky_color` 是它的 `[幸运色]`，`inputs.wardrobe.fear_cold`（`true`）、`inputs.wardrobe.fear_heat`（`true`）、`inputs.wardrobe.decorum` 和 `inputs.wardrobe.underwear`（各为 `"love"` 或 `"dislike"`）是它的 `[穿衣倾向]`，各自只在那一行发出时才有，`inputs.wardrobe.world_rules` 是它的 `[世界规则]`，只在载荷里有这一段时才有，`inputs.wardrobe.reply`（`true`）表示这一轮的回复生成时已经读到服装管家的结论，否则没有这个键（见 [LLM audit](llm-audit.zh.md#enginechat_images_events)）；加上这一行的其他输入，服装管家的整个请求都在里面。服装管家失败的尝试并入这张图的 `llm_attempts` / `gateway_errors`，`task = "pde_wardrobe"`。服装管家不写原始提示词日志；带入的那一行是 reply prompt 的一部分，随它一起记录。这个任务名在 engine 已知的任务名之列，所以点名它的 [`[[providers.<name>.body]]`](#providersnamebody--自定义-body-参数) 规则不会触发未知任务名的警告。
 
@@ -1349,7 +1349,7 @@ v3.2 的契约，在 v3.4 移除。每个越过离线 ghost 和 goodwill ghost �
 
 | 段 | 正文 |
 |---|---|
-| `[角色]` | 她的名字、性别和年龄，写法与判官 `[角色人格]` 的首行相同，后面接她的世界：`{名字}，{性别}，{年龄}岁；世界：现代`（或 `世界：奇幻`，或八十二个世界里其他世界的措辞，见[她的世界](life-events-needs.zh.md#她的世界)）。写了多个世界的卡，在一个 `世界：` 后面按卡上的顺序把它们全部列出，用 ` + ` 连接：`世界：酒池肉林的商朝 + 没有衣服存在的纪元`（见[多个世界](life-events-needs.zh.md#多个世界)）。卡片缺的部分略去；只有 `art_metadata.setting` 是这八十二个词之一，或是至少含其中一个词的数组时，才写世界。场景任务对她的世界只读这一行：写在卡片 `backstory` 里的地方到不了这里 |
+| `[角色]` | 她的名字、性别和年龄，写法与判官 `[角色人格]` 的首行相同，后面接她的世界：`{名字}，{性别}，{年龄}岁；世界：现代`（或 `世界：奇幻`，或八十三个世界里其他世界的措辞，见[她的世界](life-events-needs.zh.md#她的世界)）。写了多个世界的卡，在一个 `世界：` 后面按卡上的顺序把它们全部列出，用 ` + ` 连接：`世界：酒池肉林的商朝 + 没有衣服存在的纪元`（见[多个世界](life-events-needs.zh.md#多个世界)）。卡片缺的部分略去；只有 `art_metadata.setting` 是这八十三个词之一，或是至少含其中一个词的数组时，才写世界。场景任务对她的世界只读这一行：写在卡片 `backstory` 里的地方到不了这里 |
 | `[上次所在]` | 存下的地方（见下）和它距今多久：不到一小时按整分钟写 `{场景}（{n} 分钟前）`，48 小时以内按整小时四舍五入写 `（{n} 小时前）`，再往后按整天四舍五入写 `（{n} 天前）`；没有时为 `（无）`。这里不设截止：旧的地方就读作旧的 |
 | `[此刻状态]` | 这一轮开始时进行中的事件，写法与 composer 的 `[此刻状态]` 相同；没有时不出现这一段 |
 | `[刚才]` | reply prompt 里 `刚才` 那一行的内容；回复没有这一行时不出现这一段 |
@@ -1493,7 +1493,7 @@ v3.2 的契约，在 v3.4 移除。每个越过离线 ghost 和 goodwill ghost �
 
 **那件外套。** `art_metadata.fear_cold` 为 `true` 的角色，engine 在陆地上的一起做的事里本来写 `什么都没穿` 的地方，改写 `身上只披着一件外套，里面什么都没穿`：天然组种类、被用户的 `fkk` 脱到两人都不穿的种类，或她光着身子的 `having_sex_together`，在水里的种类和晒日光浴除外。这件事进行期间被接受的 `ask_strip` 或 `strip` 让她在余下的时间里脱掉外套。1:1 聊天图里带 `remain_clothing: true` 的 `sex_together` 不另外披外套：这一行是她原来穿的，她在这次动作之前披着外套时就是外套那一行，这次动作期间被接受的 `ask_strip` 或 `strip` 把它脱掉。`[此刻状态]` 里事件的标签，连同 `fkk` 的后缀，仍然说她光着（见[那件外套](life-events-needs.zh.md#那件外套)）。内置提示词在管 `什么都没穿` 的那句之后为它加了一句：`When [此刻穿着] says the character has only a coat draped over the shoulders and nothing under it (身上只披着一件外套，里面什么都没穿), draw exactly that: the coat open and draped over the shoulders, the body bare beneath it. This outranks the sentence above and any [此刻状态] that says the character is naked: the coat is the one garment a naked state leaves the character.` 它管 `[此刻状态]` 的那句让状态盖过她的穿着，外套除外。自定义的 `filter_prompt` 需要同样一句；不加的话，状态可能占上风，图里的她就没有外套。审计行的 `inputs.clothing` 记下外套那一行，`clothing_source` 为 `engine`。
 
-**外观里的穿着。** 最终的图片 prompt 由三部分组成：风格预设、原样的卡片 `appearance`、合成器给出的主体（`pipeline/handlers.rs` 里的 `compose_image_prompt`）。内置提示词不让外观里写的穿着进主体：它把外观当作她的脸、头发、身体和体格，穿着只写一次，按 `[此刻穿着]` 和盖过它的那几段来定，只在外观里出现的衣物、腿上穿的和鞋都不写，她什么都没穿（`什么都没穿`）时写成全裸，只有 `[此刻穿着]` 为 `（无）` 时才用外观里的那身穿着。自定义的 `filter_prompt` 应写上同样的规则。这条规则只管主体：卡片 `appearance` 里写了的穿着，每张图都照样送到画图模型那里，不管 `[此刻穿着]` 写的是什么。卡片的 `appearance` 只写脸、头发、身体和体格，她的衣服写进 `clothing` 和 `wardrobe`，由[服装管家](#taskspde_wardrobe--服装管家opt-in)读取（见[角色卡 1.7.4](eros-character/eros-character-v1.7.4.md#art_metadata)）。
+**外观里的穿着。** 最终的图片 prompt 由三部分组成：风格预设、原样的卡片 `appearance`、合成器给出的主体（`pipeline/handlers.rs` 里的 `compose_image_prompt`）。内置提示词不让外观里写的穿着进主体：它把外观当作她的脸、头发、身体和体格，穿着只写一次，按 `[此刻穿着]` 和盖过它的那几段来定，只在外观里出现的衣物、腿上穿的和鞋都不写，她什么都没穿（`什么都没穿`）时写成全裸，只有 `[此刻穿着]` 为 `（无）` 时才用外观里的那身穿着。自定义的 `filter_prompt` 应写上同样的规则。这条规则只管主体：卡片 `appearance` 里写了的穿着，每张图都照样送到画图模型那里，不管 `[此刻穿着]` 写的是什么。卡片的 `appearance` 只写脸、头发、身体和体格，她的衣服写进 `clothing` 和 `wardrobe`，由[服装管家](#taskspde_wardrobe--服装管家opt-in)读取（见[角色卡 1.7.5](eros-character/eros-character-v1.7.5.md#art_metadata)）。
 
 `[此刻状态]` 是有事件进行时她此刻在做什么：依次是背景、她的经期或月经推迟、进行中的插曲的标签（每种事件一个固定的中文名），用 `；` 连接，如 `短途旅游；在坐火车`；`custom_together` 读作 和对方一起：「{用户的话}」，两人都不穿的天体事件，标签末尾带 `（天体，两人都不穿衣服）`（被接受的 `ask_wear` 的图里没有）；让她解开一半的天体事件读作不带后缀的标签，只有 `[此刻穿着]` 说到它，`doing_makeup` 和 `changing_clothes`（在化妆、在换衣服）也一样。被接受的 `ask_wear` 的图上，这一段末尾有一句引擎写的话 `刚换上对方想看的这一身，正在给对方看`，排在各标签之后、用同样的方式连接，没有进行中的事件时这一段就只有这句话；这张图的 `[最近场景]` 是 `（无）`，因为它本来要放的每一行都在换衣服之前。被接受的 `ask_wear_accessory` 的图同样以一句结尾，`刚戴上对方想看的项链，正在给对方看`，用的是这样配饰自己的动词和叫法（口红是 `刚涂上对方想看的口红`，丝袜是 `刚穿上对方想看的丝袜`），天体标签和 `[最近场景]` 照常保留。它排在 `[身体状态]` 之后、`[最近场景]` 之前，出现在聊天流水线画的每一张图里：聊天回合的图（判官选的、强制的，或被接受的 `photo`、`strip`、`ask_strip`、`ask_dancing`、`ask_wear`、`ask_wear_accessory`、一起做的动作所出的图）、事件消息自己的图，以及群聊回合的图（写发言人自己的状态）。正在开始的事件即使还没落库也算进行中，所以事件消息的图，以及被接受的一起做的动作的图，画的就是它们开始的那个事件。约会中被接受的一起做的动作不开始事件，它的种类只作为那一张图里她的状态。没有进行中的事件时载荷里没有这一段，被接受的 `ask_wear` 或 `ask_wear_accessory` 的图除外。独立的 compose 端点和改图端点不发这一段。在这些种类之外引擎不改写 `[此刻穿着]`：内置提示词点出这一段，要求图里必须画出它，并说明状态与她的穿着冲突时以状态为准，那件外套除外（见上）。自定义的 `filter_prompt` 应补一句相应的话；不补的话，模型仍会读到这一段，却没人告诉它怎么用。审计行的 `inputs` 以 `current_state` 记录它（[LLM audit → 图片链路事件表](llm-audit.zh.md#图片链路事件表)）。穿着要看这一对时，按请求自己的 scope 读（这一轮的 `affinity_scope`、群聊发言人的 `member_scopes`、事件请求的 `affinity_scope`；没带就按性向不相容读），审计行的 `inputs.clothing` 记下发出去的穿着（[规则](life-events-needs.zh.md#她在水里穿什么)）。
 
@@ -1781,6 +1781,7 @@ model = "voyage-4-lite"                       # ≡ "voyage-4-lite@voyage"
 # model = "voyage-3-lite"                     # 遗留写法显式钉住（Voyage 官方已不再推荐）
 # model = "openai/text-embedding-3-small@openrouter"
 # model = "bge-m3@local"                      # 第三方，OpenRouter 兼容 wire
+# recall_domains = ["everyday"]               # 可选：允许召回的共享 domain
 
 # 或者：拆分 read/write——仅限 voyage-4 系列及以上。
 #[tasks.embedding]
@@ -1800,6 +1801,7 @@ model = "voyage-4-lite"                       # ≡ "voyage-4-lite@voyage"
 | `model` | 单个固定字符串 | 裸 id ⇒ `@voyage`；`@openrouter` / `@<custom>` 路由到 OpenRouter 兼容 wire；与 read/write 对互斥 |
 | `model_read` | `Option<String>` | 仅限 read/write 对使用，仅限 Voyage，N ≥ 4（见下方的 gate）；服务 `embed_query` |
 | `model_write` | `Option<String>` | 仅限 read/write 对使用，仅限 Voyage，N ≥ 4；服务 `embed_document` / `embed_documents` |
+| `recall_domains` | `Option<Vec<String>>` | 聊天和世界导演可以召回的共享 domain（见[记忆层 → 召回](memory-layers.zh.md#召回)）；不写 ⇒ 召回不按 domain 限制，`[]` ⇒ 一条共享行都不召回。名称只能是 `romance`、`everyday`、`other`；写了别的（`limit`、`circumstance`、`health`，或 `hobby` 这样的旧标签）、同一个名称写两次，或把这个键写在别的任务下，都拒绝启动 |
 | `top_p` / `frequency_penalty` / `presence_penalty` / `repetition_penalty` | `f32` | **拒绝启动。** embedding 不接受任何 chat 形态的采样参数，这个 key 不可能产生任何效果——删掉它。参见 issue #246。 |
 
 按后缀路由，由 `ModelConfig::resolve_embedding()` 解析：
@@ -1879,7 +1881,7 @@ model_preset = "analysis"
 temperature = 0.2
 max_tokens = 4096
 batch_lines = 60
-max_views = 60
+max_views = 99
 statement_max_chars = 60
 scenes_per_persona = 2
 mid_from = 2
@@ -1909,7 +1911,7 @@ filter_prompt = """…七个类别、四种操作、JSON 契约…"""
 | `prompt_chars` | 是 | 不小于 `statement_max_chars` + 5 | 聊天 prompt 里观念的预算，按字符计 |
 | `only_users` | 否 | 用户 id 列表 | 只读这些用户 |
 
-代码块里的数值来自示例配置，只是起点。`batch_lines`、`max_views`、`statement_max_chars`、`scenes_per_persona`、`mid_from`、`high_from` 和 `high_strong_share` 作为一组在一个生产部署的历史上回放过；`stated_floor`、`context_chars`、`idle_secs`、`idle_min_lines` 和 `prompt_chars` 没有。
+代码块里的数值来自示例配置，只是起点。`batch_lines`、`statement_max_chars`、`scenes_per_persona`、`mid_from`、`high_from` 和 `high_strong_share` 作为一组在一个生产部署的历史上回放过；`max_views`、`stated_floor`、`context_chars`、`idle_secs`、`idle_min_lines` 和 `prompt_chars` 没有。
 
 - `only_users` 只限制抽取，不管 prompt，也不管路由。拼错的键与任何未知键一样被忽略，所以 `only_users` 拼错时会读所有人，而启动时不会把解析后的设置写进日志。`eros-engine backfill-views --dry-run` 不调用模型，会打印将读取多少用户；启动 `serve` 之前先核对这个数。
 - **示例配置里这个段是启用的。** 历史早于这个段的用户会从头读起，调用要付费。不想读历史，就先运行 `eros-engine backfill-views --skip-history`（见[回填](insights.zh.md#回填)）。
@@ -1939,7 +1941,7 @@ filter_prompt = """…三样产出的契约…"""
               "summary": "...", "source": "#12", "due": null}]}
 ```
 
-- **`memories`** —— 带 `content` 和 `category` 的对象（`fact`、`preference`、`event`、`emotion`、`relation`；其它值一律变成 `fact`）。`domain` 说明这条记忆关于什么，决定它写到哪里（见下）。除 `basis` 外，其余每个键原样存进 `companion_memories.metadata`。`basis` 留给要求每条记忆注明依据行的 prompt（`["#3", "#7"]`）：这些行号出了这次扫描就没有意义，所以不管什么形状都不存。
+- **`memories`** —— 带 `content` 和 `category` 的对象（`fact`、`preference`、`event`、`emotion`、`relation`；其它值一律变成 `fact`）。`domain` 说明这条记忆关于什么，决定它写到哪里（见下）。除 `basis` 外，其余每个键原样存进 `companion_memories.metadata`。`basis` 留给要求每条记忆注明依据行的 prompt（`["#3", "#7"]`），示例 prompt 就要求它：引用了用户的行以外的任何东西的记忆会被丢弃（见[一条记忆的依据](memory-layers.zh.md#dreaming)）。这些行号出了这次扫描就没有意义，所以这个键本身不管什么形状都不存。
 - **`episode`** —— 一个字符串（带 `summary` 键的对象也照样读）。空白或缺失就不写片段，其余照常使用。存成一行，截到 400 字。
 - **`journal`** —— 时刻数组；缺 `kind`、`occurred_at` 或 `summary` 的项丢弃。
   - `kind`：`confession`、`first_intimacy`、`conflict`、`reconciliation`、`promise`、`gift`、`shared_plan` 或 `user_shared_milestone`；其它值丢弃该项。
