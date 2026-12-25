@@ -1008,7 +1008,14 @@ dreaming 清扫器一次认领最多十段关系，轮到哪一段才刷新哪�
 
 `propose` 和 `break_up` 时，问题之前多一段 `[关系经过]`：这段关系的[弧线](memory-layers.zh.md#关系弧线)和最近三个片段，前提是这一轮的 `memory_scope` 保留关系记忆。判官不读[观念](insights.zh.md)、共享记忆和处境行。
 
-**回复拿到什么。** reply prompt 里没有 `[inner_state]`，也没有回复方式；每轮的掷骰（`[this_turn]`）在每个符合条件的回合都掷。动作的结果以 `[user_action]` 交给回复。
+**回复拿到什么。** reply prompt 里没有 `[inner_state]`，也没有回复方式；每轮的掷骰（`[this_turn]`）在每个符合条件的回合都掷。动作的结果以 `[user_action]` 交给回复。每条 1:1 文字回复，不论语气，system prompt 末尾还有两行：
+
+| 行 | 什么时候有 |
+|---|---|
+| `[亲密度] 当前档位=第 N 档` | 每轮都有，与判官读的是同一行；这一轮的 `affinity_scope` 为空时没有 |
+| `[本轮图片] 你这一轮的话后面会附上一张你的照片` | 只在她的话后面跟图时有，动作被接受而出的图也算 |
+
+没有图的回合不提图。群聊席位、语音、`/open`、事件消息和 `legacy` 都没有这两行。[风格](#风格)可以引用它们；在提示词里，风格排在它们前面。
 
 **她的穿着。** 判官不写穿着。没配[服装管家](#taskspde_wardrobe--服装管家opt-in)时，1:1 回合上她穿什么只看请求的 `outfit` 和引擎自己写的那几种情况，其余时候 composer 的 `[此刻穿着]` 是 `（无）`。群聊回合照用[群聊导演](group-chat.zh.md#导演)的 `clothing`。
 
@@ -1090,7 +1097,7 @@ dreaming 清扫器一次认领最多十段关系，轮到哪一段才刷新哪�
 
 只要还有被接受的 give 在起作用（被接受的 `smoke_together`、`smoke_weed_together`、`drink_together` 或 `hotpot_together` 算作给了 1 份 `cigarette`、`herb`、`alcohol` 或 `cuisine`，`treat_meal`、`ask_treat_meal`、`cook_together`、`bbq_together` 或 `seafood_together` 算作 1 份 `cuisine`，`treat_milk_tea` 或 `ask_treat_milk_tea` 算作 1 份 `milk_tea`），引擎还会在 `[用户动作]` 之前加一行 `[身体状态]`，写明角色身上带着的余效（例如 `[身体状态] 3 杯「威士忌」，微醺，还在往上走`；见[接口参考](api-reference.zh.md#post-compchatsession_idmessagestream)）；没有时这一行不出现。
 
-**一个回答意味着什么。** 两种 `mode` 下，对动作的回答都是 `accept` 或 `refuse`。拒绝会让该动作对应的亲密度线降一档（两条线都对应的动作两条都降，见 [affinity-model.zh.md](affinity-model.zh.md#被拒绝的动作)），`tip`、社交动作、`date`、`propose`、`break_up`、角色的世界排除掉的一起做的动作、只因她在交通工具上而被拒的一起做的动作，以及因她的经期被拒的一起做的动作除外（见 [affinity-model.zh.md](affinity-model.zh.md)）。`bluff`、`threaten`、`trick` 的回答表示她有没有中招，`challenge`、`bet`、`play_mahjong`、`play_poker`、`challenge_cooking` 的回答表示她接不接，`break_up` 的回答表示她同不同意分手，`[用户动作]` 一行会写明两种回答各自的意思，例如 `[用户动作] 对方威胁你（accept：你被吓到了；refuse：你没吃这一套）`、`[用户动作] 对方向你发起挑战（accept：你应战了；refuse：你没应战）`、`[用户动作] 对方想和你打麻将（accept：你答应打麻将；refuse：你没答应）` 或 `[用户动作] 对方向你提出分手（accept：你同意分手；refuse：你不同意分手）`。被接受的 `propose` 或 `break_up` 会挪动关系状态（见 [affinity-model.zh.md](affinity-model.zh.md#迁移)），被接受的 `break_up` 还让 chemistry 落进第 −1 档（见[分手的代价](affinity-model.zh.md#分手的代价)）。
+**一个回答意味着什么。** 两种 `mode` 下，对动作的回答都是 `accept` 或 `refuse`。被拒时，不论由谁定下，回复里 `[user_action]` 的结尾都是 `用你自己的话回应：怎么说随你的性子，吊着对方、含糊带过都行，但别说成你同意了。`：她可以含糊、可以吊着，只是不说成答应。`bluff`、`threaten`、`trick` 被拒，以及所有被接受的动作，结尾都是 `用你自己的话回应。`。拒绝会让该动作对应的亲密度线降一档（两条线都对应的动作两条都降，见 [affinity-model.zh.md](affinity-model.zh.md#被拒绝的动作)），`tip`、社交动作、`date`、`propose`、`break_up`、角色的世界排除掉的一起做的动作、只因她在交通工具上而被拒的一起做的动作，以及因她的经期被拒的一起做的动作除外（见 [affinity-model.zh.md](affinity-model.zh.md)）。`bluff`、`threaten`、`trick` 的回答表示她有没有中招，`challenge`、`bet`、`play_mahjong`、`play_poker`、`challenge_cooking` 的回答表示她接不接，`break_up` 的回答表示她同不同意分手，`[用户动作]` 一行会写明两种回答各自的意思，例如 `[用户动作] 对方威胁你（accept：你被吓到了；refuse：你没吃这一套）`、`[用户动作] 对方向你发起挑战（accept：你应战了；refuse：你没应战）`、`[用户动作] 对方想和你打麻将（accept：你答应打麻将；refuse：你没答应）` 或 `[用户动作] 对方向你提出分手（accept：你同意分手；refuse：你不同意分手）`。被接受的 `propose` 或 `break_up` 会挪动关系状态（见 [affinity-model.zh.md](affinity-model.zh.md#迁移)），被接受的 `break_up` 还让 chemistry 落进第 −1 档（见[分手的代价](affinity-model.zh.md#分手的代价)）。
 
 **规则或掷骰先定下什么。** 两种 `mode` 下，引擎的规则和掷骰都排在判官之前，它们的结果就是生效的回应。顺序是：排除动作的各条规则、经期掷骰、give 时的嗜好掷骰、喜好掷骰、goodwill 掷骰。下一段逐条说明，只有两样不在其中：她在[交通工具](life-events-needs.zh.md#交通工具)上时，除 `sex_together` 和 `custom_together` 外，一起做的动作一律拒绝，不付任何代价，除非别的规则已先拒绝了它；前面都没有定下的动作，除 `propose` 和 `break_up` 外，还要掷一次 [goodwill](affinity-model.zh.md#goodwill-改变什么)，可能接受，也可能拒绝。所以下一段说交给判官的动作，除这两个外，都先掷这一次。`decisions` 下，由其中任何一样定下的动作不再调用判官；问到判官的动作，`[用户动作]` 一行上没有结果。下一段引用的那些行尾，是 `legacy` 判官读到的，因为它照样会被问；[场景主管](#taskspde_scene--场景主管opt-in)在两种 `mode` 下也都读到。
 
