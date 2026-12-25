@@ -434,7 +434,7 @@ pub(crate) mod tests {
             gated_lines(&lines, InsightMode::Full, gate(5, 5), 11),
             ["甲", "丙", "戊"]
         );
-        // one category renders as before
+        // one category keeps the input order
         assert_eq!(
             gated_lines(&lines[..2], InsightMode::Full, gate(5, 5), 1000),
             ["甲", "乙"]
@@ -453,7 +453,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_gate_filters_before_the_turns() {
+    fn a_gated_category_takes_no_turn() {
         let lines = [l("kink", "甲"), l("kink", "乙"), l("life", "丙")];
         // chemistry 3: no kink
         assert_eq!(
