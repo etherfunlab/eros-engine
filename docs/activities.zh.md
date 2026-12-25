@@ -249,7 +249,7 @@ weight = min(turns, cap(duration)) × AFFINITY_ACTIVITY_TURN_SHARE
 让这条线正好落在上限上。跨过 `0` 的那一档是第 1 档与第 −1 档之间；已在最底一档的线最多掉到下限，第 5 档的线由 clamp 限住。被上限削掉的部分就没了：被限住的线在 `pending_deltas`
 里不留任何东西。
 
-加权是因为约会里的大多数回合单独看都不会挪动哪条线，而约会的结论是对所有轴的一次读数；设上限，是因为按全权重算，一个档位就可能把一条线带过好几档。
+设上限，是因为按全权重算，一个档位就可能把一条线带过好几档。
 
 **事件行。** 父会话好感度上的一行 `companion_affinity_events`，`event_type = 'activity'`，带着常规的增量、线增量、标签变化和状态快照，
 判官调用有失败的尝试时也记在这里。它的 `context` 带 `activity_id`、`turns`、`weight`、判官的 `reason`，以及 `capped`（被上限限住的线，

@@ -151,11 +151,12 @@ be judged.
 
 | Turn | Judged | Counts |
 |------|--------|--------|
-| A message the user typed, alone or with an action | levels, and each line that is due | yes |
+| A message of 4 characters or more, or one of any length sent with an action she accepted | levels, and each line that is due | yes |
 | An action that holds words of the user's (a `custom`, a `name` on a `give`, a `gift`, …) | the same | yes |
+| A message under 4 characters with no action | no: the eval is skipped (`short_user_msg`) | no |
 | An action with no words of the user's and no message (a button press) | levels only | no |
-| An action she refused, with or without words | [alone, at once](#refused-actions) | no |
-| A turn whose eval is skipped or fails | no | no |
+| An action she refused, with or without a message or words | [alone, at once](#refused-actions) | no |
+| Any other turn whose eval is skipped or fails | no | no |
 | A turn with no stored user message (an image edit whose instruction is not persisted) | levels only | no |
 
 A line closes when this turn and the counted turns since the line's last close
@@ -165,8 +166,8 @@ same weight.
 
 The last close is read from the event rows, not stored: the newest `message` row
 whose `context.grades` holds the line's axes without `graded_alone`. A row with
-all four grades is a close of both lines. A session with no such row counts from
-its start.
+all four grades and no `graded_alone` is a close of both lines. A session
+with no such row counts from its start.
 
 **The stretch.** A close reads the conversation after the line's last close, up
 to this turn: the user's messages, her answers to them, and what she said on her
@@ -179,8 +180,12 @@ earlier of the two starts, with a divider where each line's part begins. This
 turn stands apart at the end, as the only part `warmth`, `patience` and `reason`
 are read from.
 
-**Demo sessions** (`metadata.is_demo`) have no windows: all four axes are graded
-on every judged turn, button presses included, at the demo boost.
+**Demo sessions** (`metadata.is_demo`) are the one exception to everything on this
+page about windows. Every judged turn grades all four axes on that turn alone,
+button presses included, and commits at once at the demo boost; so does a rule
+nudge, on a skipped eval too. A refused action is graded the same way: a refused
+press can raise a line, and its row carries no `graded_alone`. Its tier drop is
+that of any session.
 
 If the window cannot be read, both lines hold and the turn still writes its
 levels and its event.
@@ -366,7 +371,7 @@ roll can refuse whatever the judge says
   the levels as on any turn. The action stays in the stretch the next closes are
   judged over. With words of the user's it counts toward the windows; a button
   press alone does not, and so closes none ([Windows](#windows)).
-- **Judged alone:** a refused action of any kind is judged at once, on this turn
+- **Judged alone:** outside a [demo session](#windows), a refused action of any kind is judged at once, on this turn
   only, on all four axes and both levels, at weight `1`. The turn does not count,
   closes no window and is left out of every stretch. A refused button press can
   only lower a line this way: its positive grades commit nothing. When the eval
@@ -439,14 +444,16 @@ roll can refuse whatever the judge says
   ([her cycle](life-events-needs.md#her-cycle)), and drops no line; the other third is judged as
   usual.
 - **An intimate event under way:** a fall of the Chemistry tier from something the user did after
-  it started, a close of the chemistry window, a refused action's drop and an accepted break-up's cost included, ends a naturism event other than
+  it started ends a naturism event other than
   a shower or a bath, or a passion event, at once
   (`streaking_together`, `skinny_dipping_together`, `free_diving_together`, `naked_surfing_together`,
   `naked_horse_riding_together`, `naked_yoga_together`, `naked_hiking_together`, `naked_skiing_together`,
   `naked_hot_spring_together`, `naked_dancing_together`, `naked_massaging_together`, `naked_catching_fish_together`,
   `body_washing_together`, `hot_tub_together`, `having_sex_together`;
   [life-events-needs.md](life-events-needs.md#when-chemistry-falls-the-intimate-event-ends)).
-  A move between tier 1 and tier −1 is no fall; a fall into tier −2 is.
+  A close of the chemistry window counts, and so do a refused action's drop, a refused action's
+  own verdict where it drops no tier (a refused `tip`), and an accepted break-up's cost. A move
+  between tier 1 and tier −1 is no fall; a fall into tier −2 is.
 - **Proposal and break-up:** a refused `propose` or `break_up` drops no line; the turn is
   judged alone, as above. Before the judge, a `propose` from a status other than `dating`,
   `fwb` or `situationship`, and a `break_up` from a status that is not breakable, are refused
@@ -506,7 +513,8 @@ a chat turn: no judge runs.
   writes a `relationship` row of its own ([Event rows](#event-rows)).
 - **The cold-war halving.** While the session's [cold war](#the-cold-war) is
   on, every positive committed delta on the four line axes is halved before it
-  is applied, on a close, a refused action's verdict and a date's settlement. Negative deltas
+  is applied: on a close, a refused action's verdict, a judged turn of a demo
+  session and a date's settlement. Negative deltas
   apply in full, and `warmth` and `patience` re-derive from the post-turn lines
   as always. The cut part is gone: it is not parked in the gate's balance.
   Nothing drops when a cold war starts. The flag is read as stored on the
@@ -1215,16 +1223,22 @@ live in `eros-engine-core/src/fame.rs` and are not knobs.
 ## `affinity.rs` vs `scope.rs`
 
 **What each is.** `crates/eros-engine-core/src/affinity.rs` is the model
-itself: the state struct, the write pipeline (`grade_turn`), the base-pair
-derivation, time decay, the Bond/Chemistry scores, tiers, labels.
+itself: the state struct, the stages of the write pipeline with the per-turn
+form of it that a demo session runs (`grade_turn`), the base-pair
+derivation, time decay, the Bond/Chemistry scores, tiers, labels. Every other
+session's turns run `grade_windowed`, in `affinity_window.rs` beside it.
 `crates/eros-engine-core/src/scope.rs` is the per-request injection gate:
 `AffinityScope` — six booleans, which axes may influence *this* request's
 prompt — plus `MemoryScope`. It gates prompt injection and `length_score`,
 and the `affinity_scope` a request records is what `romance_compatible` reads to decide
 whether a pair is eligible for the romantic life choices (and, per turn, which
-column of the [composed relation](#the-composed-relation) the prompt reads); post-process writes
-(the memory write, the affinity eval, her reaction, the scene, the label call and the views reader)
-are unaffected.
+column of the [composed relation](#the-composed-relation) the prompt reads).
+
+After the reply, the memory write, the affinity eval and the views reader do not read the scope.
+Her reaction, the label call and the scene secretary run under any scope, but the pair's
+compatibility, read from it, decides how some actions and events are worded in what they are given.
+The feeling clause is the one write the scope can switch off: it is rewritten from the axes the
+request asked for, and not at all when the scope has none.
 
 **What they share.** Both live in core. Both group the six axes into two
 named halves. The scope's veto/gating decisions and the model's cold
@@ -1286,7 +1300,8 @@ derivation over each row's lines.
 `pending_deltas` JSONB on `engine.companion_affinity` holds the line axes
 only, as of 4.0; a stale `warmth` key from an older row is ignored and
 drains naturally. `NULL` reads as all-zero. It keeps the rule nudges held
-between closes, and what a close left under `AFFINITY_DELTA_THRESHOLD`. A line's
+between closes, and what a close or a refused action's verdict left under
+`AFFINITY_DELTA_THRESHOLD`. A line's
 balance lands with its next close or a date's settlement; a tier drop clears it.
 
 ### Relationship columns
@@ -1334,8 +1349,8 @@ Each delta turn appends one row to `engine.companion_affinity_events`:
   `warmth`/`patience` are always `0.0` here, except on a `life_choice` row,
   whose `deltas` equal its `effective_deltas` ([above](#life-choice-drops-and-the-cold-war-halving)).
 - `effective_deltas` — the applied change, `after − before`; for the base
-  pair, the per-turn derivation delta. The line axes are `0` on a turn that
-  neither closed a line nor carried a refused action.
+  pair, the per-turn derivation delta. Outside a demo session the line
+  axes are `0` on a turn that neither closed a line nor carried a refused action.
 - `context` — `affinity_reason`, `eval_skip_reason`, the verbatim signed
   `grades`, the window keys (below), `pending_after`, and the endpoint audit: `warmth_grade`/
   `patience_grade` when read, `boost_warmth`/`boost_patience`,
@@ -1477,19 +1492,19 @@ line figures are `0` on most turns and arrive on closes; this turn closed both:
     "event_id": "…",
     "event_type": "message",
     "effective_deltas": {
-      "warmth": 0.06, "trust": 0.02, "intrigue": 0.0,
-      "intimacy": 0.0, "patience": 0.01, "tension": -0.02
+      "warmth": -0.010, "trust": 0.079, "intrigue": 0.0,
+      "intimacy": 0.0, "patience": 0.010, "tension": -0.080
     },
     "effective_deltas_computed": {
-      "bond": 0.01,
-      "chemistry": -0.01
+      "bond": 0.039,
+      "chemistry": -0.040
     },
     "label_changes": {
       "bond": { "from": "acquaintance", "to": "friend" }
     },
     "state_after": {
-      "warmth": 0.58, "trust": 0.21, "intrigue": 0.09,
-      "intimacy": 0.04, "patience": 0.44, "tension": 0.02,
+      "warmth": 0.25, "trust": 0.21, "intrigue": 0.09,
+      "intimacy": 0.04, "patience": 0.28, "tension": 0.02,
       "bond": 0.15, "chemistry": 0.03,
       "bond_tier": 2, "chem_tier": 1,
       "warmth_grade": 2, "patience_grade": 2, "goodwill": 0.0,
@@ -1502,8 +1517,8 @@ line figures are `0` on most turns and arrive on closes; this turn closed both:
 ```
 
 `effective_deltas_computed`, `label_changes`, and `state_after` are all
-stored directly on the event row; each is `null`/absent on rows written
-before its migration.
+stored directly on the event row; each is left out on rows written before its
+migration, and `label_changes` also when no label moved.
 
 ## Tuning knobs
 
@@ -1539,8 +1554,9 @@ env override could break. So are goodwill's eight constants
 
 ## Source map
 
-- `crates/eros-engine-core/src/affinity.rs` — types, `grade_turn` write
-  pipeline, endpoint derivation, time decay, bond/chemistry scores, tiers,
+- `crates/eros-engine-core/src/affinity.rs` — types, the write
+  pipeline's stages and its per-turn form `grade_turn` (demo sessions, relations
+  between personas), endpoint derivation, time decay, bond/chemistry scores, tiers,
   labels; a date's `grade_weighted`, `cap_line_shift` and
   `AffinityTuning::activity_weight`; `break_up_chemistry`
 - `crates/eros-engine-core/src/affinity_window.rs` — which turns count

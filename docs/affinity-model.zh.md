@@ -104,20 +104,21 @@ chemistry = (intimacy + tension) / 2    ∈ [−0.35, 1]
 
 | 回合 | 判什么 | 计数 |
 |------|--------|------|
-| 用户打了字的消息，带不带动作都一样 | 档，加上到期的线 | 是 |
+| 不少于 4 个字符的消息，或随她接受的动作发来的任何长度的文字 | 档，加上到期的线 | 是 |
 | 动作里有用户自己写的字（`custom`、带 `name` 的 `give`、`gift` 等） | 同上 | 是 |
+| 不到 4 个字符、也不带动作的消息 | 不判：评估跳过（`short_user_msg`） | 否 |
 | 动作里没有用户的字，也没有消息（只按了按钮） | 只判档 | 否 |
 | 被她拒绝的动作，有没有字都一样 | [当场单独判](#被拒绝的动作) | 否 |
-| 评估被跳过或失败的回合 | 不判 | 否 |
+| 其他评估被跳过或失败的回合 | 不判 | 否 |
 | 没有存下用户消息的回合（没有落库指令的改图） | 只判档 | 否 |
 
 当前回合加上这条线上次收口之后的计数回合，达到窗口长度就收口。窗口不会过期。收口失败的线仍然到期：下一个计数回合再问一次，看的一段更长，权重不变。
 
-上次收口从事件行里读，不另存：最新一条 `context.grades` 含这条线的轴、又没有 `graded_alone` 的 `message` 行。四个轴都有的行，两条线都算收口。没有这种行的 session 从开头数起。
+上次收口从事件行里读，不另存：最新一条 `context.grades` 含这条线的轴、又没有 `graded_alone` 的 `message` 行。四个轴都有、又没有 `graded_alone` 的行，两条线都算收口。没有这种行的 session 从开头数起。
 
 **看的一段。** 收口时判官读这条线上次收口之后、到当前回合为止的对话：用户的消息、她的回答，以及中间她主动说的话。被接受的按钮、很短的消息、失败的回合和她 ghost 掉的回合都在里面；被拒绝的动作和被接受的 `date` 邀约连同她的回答不在，`product_qa` 和语音的行也不在。最多读最新的 40 行，并写明省略了更早的多少行。两条线同时收口时，这一段只给一次，从较早的起点开始，每条线从哪里看起各有一道分隔。当前回合单独放在最后，`warmth`、`patience` 和 `reason` 只看它。
 
-**demo 会话**（`metadata.is_demo`）没有窗口：每个评过的回合四个轴都打分，只按了按钮的也算，并带 demo 加成。
+**demo 会话**（`metadata.is_demo`）是本页所有窗口规则的唯一例外：每个评过的回合都只看这一轮给四个轴打分，只按了按钮的也算，带 demo 加成，当轮提交；规则微调也当轮提交，评估跳过时同样如此。被拒绝的动作也这样打分：只按了按钮的被拒动作也能让线上升，它的行没有 `graded_alone`。降档和别的会话一样。
 
 窗口读取失败时，两条线都不动，这一轮照样写下档和事件。
 
@@ -241,7 +242,7 @@ PDE 判定的 ghost 回合从不进入写入管线：只有 `ghost_streak` / `to
 聊天回合可以带用户动作（见 [api-reference.zh.md](api-reference.zh.md) 的 `action` 字段）。PDE 判官在生成回复之前决定角色接不接受；没有明确拒绝时，engine 按接受处理。例外是递来角色不用的烟、酒、大麻、咖啡、一道菜、甜点、冰品或奶茶，或者在她不碰这些时请她一起抽烟、抽大麻、喝酒、吃火锅、下厨，请她吃饭、喝奶茶或让她请客（让她请客时，她爱钱也算）：掷一次可能就拒收，不管判官怎么说（见[角色设置](life-events-needs.zh.md#角色设置)）。喜好键，以及 [goodwill](#goodwill) 连同 [fame](#fame)，也可能在判官之前定下一个动作。
 
 - **接受：** affinity 判官从用户文本里看到这个动作，照常读这一轮的档。动作留在之后收口要看的那一段里。带有用户的字时计入窗口；只按了按钮的不计入，所以也不会收口（见[窗口](#窗口)）。
-- **单独判：** 任何被拒绝的动作都当场判，只看这一轮，四个轴和两个端点都判，权重 `1`。这一轮不计数、不收口，也不进任何一段。只按了按钮的被拒动作，这样判只会让线下降：为正的档位不提交。评估被跳过或失败时没有结论，两条线都不动。
+- **单独判：** 在 [demo 会话](#窗口)之外，任何被拒绝的动作都当场判，只看这一轮，四个轴和两个端点都判，权重 `1`。这一轮不计数、不收口，也不进任何一段。只按了按钮的被拒动作，这样判只会让线下降：为正的档位不提交。评估被跳过或失败时没有结论，两条线都不动。
 - **拒绝：** 在单独判之外，动作对应的每条线降一档，落在下一档内的相同相对位置：第 1 档的线落进第 −1 档（`0.10` 落到 `−0.05`），已在最底一档的线（bond 第 −3 档、chemistry 第 −2 档）落到下限。`give`、`gift`、刺激组的一起做的动作（`adventure_together`、`commit_crime_together`、`play_with_fire_together`、`fight_together`、`toilet_together`、`smoke_weed_together`、`ski_together`、`disco_together`、`rock_climb_together`、`mushroom_together`、`spar_together`、`hunt_together`）、户外组的 `scuba_dive_together`、`surf_together` 和 `windsurf_together`、洗浴类的 `shower_together`、`bath_together`、`hot_spring_together` 和 `sauna_together`、`topless` 的 `ask_wear`，以及户外的 `jog_together`、`hike_together`、`fish_together`、`cycle_together`、`ride_horse_together`、`camp_together`、`farm_together` 和 `catch_fish_together` 动 Bond；天然组的对应动作 `streak_together`、`hike_naked_together`、`ski_naked_together`、`ride_horse_naked_together` 和 `catch_fish_naked_together`，以及写明了做什么的 `sex_together`，两条线都动；`quarrel_together` 哪条线都不动；其余身体动作动 Chemistry（见[被拒的代价](life-events-needs.zh.md#被拒的代价)）。落点在 `0` 及以上时，这条线的两个轴按同一比例缩放，比例保持不变；落点在 `0` 以下时，两个轴挪同样的量，某个轴会越过所属线的下限时就停在下限，余下的从另一个轴扣。落点在行锁内按本轮之前的快照计算，取代判官本轮对这条线的打分；动作没碰到的线和 warmth / patience 档照那次结论走。被降的每条线的 `pending_deltas` 清零，事件行的 `context.tier_drop` 记下是哪条线，两条线都降时记 `both`。affinity 判官被跳过或调用失败时照样降档。
 
   [goodwill](#goodwill) 和 bond 会从这次降幅里减掉一部分。这条线落在 `full + relief × (score − full)`：`full` 是上面说的降一档的落点，`relief` 是 `0.5 × max(goodwill, 0)`，chemistry 线上另加 bond 第 3、4、5 档的 `0.1`、`0.2`、`0.3`，bond 线不加。两者都读同一份本轮之前的快照，所以同时降 bond 和 chemistry 的拒绝，读的是降之前的 bond 档位。goodwill 不高于 `0` 且 bond 在第 2 档及以下时，这条线降满一档。最多减掉 `0.8`，所以减免不会把降幅抵消掉。减过的降幅可能没有跨档：这时标签不变，本来会因 chemistry 落档而结束的亲密事件也继续（见 [life-events-needs.zh.md](life-events-needs.zh.md#亲密事件提前结束)）。`context.tier_drop` 照样记下这条线。
@@ -249,7 +250,7 @@ PDE 判定的 ghost 回合从不进入写入管线：只有 `ghost_streak` / `to
 - **社交动作：** 被拒的 `bluff`、`threaten`、`trick` 表示她识破了，被拒的 `challenge`、`bet`、`play_mahjong`、`play_poker`、`challenge_cooking` 表示她没接，同样不降档；这一轮同样单独判。
 - **脱衣服：** `affinity_scope` 性向不相容的一对发来的 `strip`，不管判官怎么说都判为拒绝，并像任何被拒的身体动作一样让 Chemistry 降一档。这样的一对发来的 `sex_together` 同样如此（除非带 `ignore_orientation`），降的是被拒的 `sex_together` 该降的线；这样的一对发来的 `body_wash_together` 或 `hot_tub_together`、`french_kiss`、`tease`、`lick`、`touch` 或 `ask_massage`（见[激情属性](life-events-needs.zh.md#激情属性)）、`ask_strip`，以及 `lingerie` 或 `sexy_pajamas` 的 `ask_wear`（见[请她换衣服](life-events-needs.zh.md#请她换衣服)）也一样，降 Chemistry；机器角色收到的 `toilet_together` 也一样。这一对的 Chemistry 到第 5 档时，上面因 scope 而拒的几种都不拒（见 [chemistry 到第 5 档的一对](life-events-needs.zh.md#chemistry-到第-5-档的一对)）。世界（`setting`）里没有对应事件的角色收到的 `fight_together`、`cycle_together`、`disco_together`、`hot_tub_together`、`view_house_together`、`high_speed_rail_together` 或 `buy_car_together`（见[她的世界](life-events-needs.zh.md#她的世界)），同样判为拒绝，但哪条线都不降；`unclothed` 里的 `ask_wear`、`strip`、`ask_strip` 和送衣服的 `gift` 也一样（见[没有衣服的世界](life-events-needs.zh.md#没有衣服的世界)），`no_toilets` 里的 `toilet_together`、`no_firearms` 里递来的 `gun`、`atlantis` 里递来的 `knife` 或 `gun`，以及 `no_underwear`、`no_outerwear`、`leaf_clothes` 里世界不让穿的款式的 `ask_wear` 也一样（见[世界规则](life-events-needs.zh.md#世界规则)）。其余一起做的动作，包括天然组的其他动作，没有这条规则。掷骰拒掉的 `smoke_together`、`drink_together`、`hotpot_together`、`treat_meal`、`treat_milk_tea`、`ask_treat_meal`、`ask_treat_milk_tea`、`cook_together`、`bbq_together` 或 `seafood_together` 同样降 Chemistry，不降 Bond；`smoke_weed_together` 是刺激组动作，降 Bond。
 - **经期：** 她的经期里，上面的规则没有拒掉的 `sex_together`，以及在水里做的一起做的动作（`swim_together`、`scuba_dive_together`、`surf_together`、`windsurf_together`、`hot_spring_together`、`sauna_together`、`shower_together`、`bath_together`、`body_wash_together`、`hot_tub_together`、`skinny_dip_together`、`free_dive_together`、`surf_naked_together`、`hot_spring_naked_together`），三次里有两次在判官之前由掷骰判为拒绝（见[她的周期](life-events-needs.zh.md#她的周期)），哪条线都不降；其余那一次照常由判官决定。
-- **进行中的亲密事件：** 用户在事件开始之后做的某件事让 Chemistry 档位下降，chemistry 窗口的收口、被拒动作的降档和被接受的分手的代价也算，就会立刻结束正在进行的天然组（淋浴和泡澡除外）或激情组事件（`streaking_together`、`skinny_dipping_together`、`free_diving_together`、`naked_surfing_together`、`naked_horse_riding_together`、`naked_yoga_together`、`naked_hiking_together`、`naked_skiing_together`、`naked_hot_spring_together`、`naked_dancing_together`、`naked_massaging_together`、`naked_catching_fish_together`、`body_washing_together`、`hot_tub_together`、`having_sex_together`；见[亲密事件提前结束](life-events-needs.zh.md#亲密事件提前结束)）。在第 1 档和第 −1 档之间挪动不算下降，掉进第 −2 档算。
+- **进行中的亲密事件：** 用户在事件开始之后做的某件事让 Chemistry 档位下降，chemistry 窗口的收口、被拒动作的降档、不降档的被拒动作（如 `tip`）自己的结论和被接受的分手的代价都算，就会立刻结束正在进行的天然组（淋浴和泡澡除外）或激情组事件（`streaking_together`、`skinny_dipping_together`、`free_diving_together`、`naked_surfing_together`、`naked_horse_riding_together`、`naked_yoga_together`、`naked_hiking_together`、`naked_skiing_together`、`naked_hot_spring_together`、`naked_dancing_together`、`naked_massaging_together`、`naked_catching_fish_together`、`body_washing_together`、`hot_tub_together`、`having_sex_together`；见[亲密事件提前结束](life-events-needs.zh.md#亲密事件提前结束)）。在第 1 档和第 −1 档之间挪动不算下降，掉进第 −2 档算。
 - **求婚与分手：** 被拒的 `propose` 或 `break_up` 不降档，这一轮同样单独判。关系状态不是 `dating`、`fwb` 或 `situationship` 时的 `propose`，以及关系状态不可分手时的 `break_up`，在判官之前就同样判为拒绝；被回答的则会挪动[关系状态](#关系状态)，被接受的 `break_up` 还会让 Chemistry 落进第 −1 档（见[分手的代价](#分手的代价)）。
 - **礼物：** 被接受时还会进入角色的持有物品或衣柜；被拒时什么也不进，并像被拒的 `give` 一样让 Bond 掉一档。
 - **约会：** 被拒的 `date` 邀约不降档，这一轮同样单独判。被接受的根本不打分：它开启约会，约会在结算时整场评一次（见[下文](#约会)）。
@@ -290,7 +291,7 @@ PDE 判定的 ghost 回合从不进入写入管线：只有 `ghost_streak` / `to
   这一行没有 `user_message_id`。逐轮 delta 路由
   `GET /bff/v1/comp/affinity/{session_id}/event` 从不返回它，和 `time_decay` 一样，它也不算被判官评过的回合。
   回答挪动了关系状态时，另写一行自己的 `relationship` 事件（见[事件行](#事件行)）。
-- **冷战减半。** 这个 session 的[冷战](#冷战)进行期间，四个线轴上每一个为正的已提交增量，在应用前减半，收口、被拒动作的结论和约会结算都是如此。
+- **冷战减半。** 这个 session 的[冷战](#冷战)进行期间，四个线轴上每一个为正的已提交增量，在应用前减半，收口、被拒动作的结论、demo 会话里评过的回合和约会结算都是如此。
   负增量全额应用，`warmth` 与 `patience` 照常从回合后的线值重新派生。被削掉的部分就没了：不会存进门的余额里。
   冷战开始时什么都不降。读的是 session 好感度行上存着的冷战标记；读取失败时按全速提交。
   被减半的回合，事件行带 `context.growth_scale`（`0.5`），全速时没有这个键，它的 `effective_deltas` 显示的是减半后的值。
@@ -698,12 +699,14 @@ fame 在带动作的 1:1 回合上、这一掷之前读一次；不带动作的�
 ## `affinity.rs` 与 `scope.rs`
 
 **各自是什么。** `crates/eros-engine-core/src/affinity.rs` 是模型本身：状态
-结构体、写入管线（`grade_turn`）、基础对派生、时间衰减、Bond/Chemistry 分数、
-档位、标签。`crates/eros-engine-core/src/scope.rs` 是逐请求的注入闸门：
+结构体、写入管线的各步和 demo 会话用的逐轮形式（`grade_turn`）、基础对派生、时间衰减、Bond/Chemistry 分数、
+档位、标签；其他会话的回合走旁边 `affinity_window.rs` 里的 `grade_windowed`。`crates/eros-engine-core/src/scope.rs` 是逐请求的注入闸门：
 `AffinityScope`（六个布尔量，决定哪些轴可以影响*这一次*请求的提示词）加
 `MemoryScope`；它管提示词注入与 `length_score` 的门控，请求记录下来的 `affinity_scope` 还是
-`romance_compatible` 判断一对关系有没有资格得到浪漫生活选择的依据（逐轮也决定提示词读[组合关系](#组合关系)的哪一列）。post-process 阶段
-的写入（记忆写入、好感度评估、她的表情、场景、标签调用和观念的读取）不受影响。
+`romance_compatible` 判断一对关系有没有资格得到浪漫生活选择的依据（逐轮也决定提示词读[组合关系](#组合关系)的哪一列）。
+
+回复之后，记忆写入、好感度评估和观念的读取都不读 scope。她的表情、标签调用和场景秘书在任何 scope 下都运行，只是从 scope 读出的性向相容，
+决定它们的输入里某些动作和事件怎么措辞。scope 能关掉的写入只有感受句（`feeling_clause`）：它按请求带的轴改写，scope 里一个轴都没有时不改写。
 
 **共享什么。** 两者都在 core 里；都把六轴分成两个命名的半区；scope 的否决与
 门控判定和模型侧的冷淡指令读同一套门槛，所以被否决的轴和冷淡的轴讲的是
@@ -750,7 +753,7 @@ fame 在带动作的 1:1 回合上、这一掷之前读一次；不带动作的�
 ### pending_deltas
 
 `pending_deltas` JSONB 只存线轴（4.0 起如此；旧行里残留的 `warmth` 键被
-忽略并自然排空）。`NULL` 读作全零。里面是收口之间存着的规则微调，以及收口后仍不到 `AFFINITY_DELTA_THRESHOLD` 的部分；
+忽略并自然排空）。`NULL` 读作全零。里面是收口之间存着的规则微调，以及收口或被拒动作的结论里不到 `AFFINITY_DELTA_THRESHOLD` 的部分；
 一条线的余额在它下次收口或约会结算时落地，降档时清零。
 
 ### 关系状态的两列
@@ -784,7 +787,7 @@ fame 在带动作的 1:1 回合上、这一掷之前读一次；不带动作的�
   `warmth`/`patience` 恒为 `0.0`，`life_choice` 行除外，它的 `deltas` 与
   `effective_deltas` 相同（见[上文](#生活选择的降档与冷战减半)）。
 - `effective_deltas`：实际应用的逐轴变化，`after − before`；基础对上它
-  就是本轮派生 delta。既没有收口、也没有被拒动作的回合，线轴都是 `0`。
+  就是本轮派生 delta。demo 会话之外，既没有收口、也没有被拒动作的回合，线轴都是 `0`。
 - `context`：`affinity_reason`、`eval_skip_reason`、判官原样的有符号
   `grades`、窗口键（见下）、门的 `pending_after`，以及端点审计（本轮实际读到时的
   `warmth_grade`/`patience_grade`、`boost_warmth`/`boost_patience`、
@@ -872,19 +875,19 @@ fame 在带动作的 1:1 回合上、这一掷之前读一次；不带动作的�
     "event_id": "…",
     "event_type": "message",
     "effective_deltas": {
-      "warmth": 0.06, "trust": 0.02, "intrigue": 0.0,
-      "intimacy": 0.0, "patience": 0.01, "tension": -0.02
+      "warmth": -0.010, "trust": 0.079, "intrigue": 0.0,
+      "intimacy": 0.0, "patience": 0.010, "tension": -0.080
     },
     "effective_deltas_computed": {
-      "bond": 0.01,
-      "chemistry": -0.01
+      "bond": 0.039,
+      "chemistry": -0.040
     },
     "label_changes": {
       "bond": { "from": "acquaintance", "to": "friend" }
     },
     "state_after": {
-      "warmth": 0.58, "trust": 0.21, "intrigue": 0.09,
-      "intimacy": 0.04, "patience": 0.44, "tension": 0.02,
+      "warmth": 0.25, "trust": 0.21, "intrigue": 0.09,
+      "intimacy": 0.04, "patience": 0.28, "tension": 0.02,
       "bond": 0.15, "chemistry": 0.03,
       "bond_tier": 2, "chem_tier": 1,
       "warmth_grade": 2, "patience_grade": 2, "goodwill": 0.0,
@@ -929,7 +932,7 @@ fame 在带动作的 1:1 回合上、这一掷之前读一次；不带动作的�
 
 ## 源码
 
-- `crates/eros-engine-core/src/affinity.rs`：类型、`grade_turn` 写入管线、
+- `crates/eros-engine-core/src/affinity.rs`：类型、写入管线的各步和逐轮形式 `grade_turn`（demo 会话、角色之间的关系用它）、
   端点派生、时间衰减、bond/chemistry 分数、档位、标签、`diff_labels`；约会用的
   `grade_weighted`、`cap_line_shift` 和 `AffinityTuning::activity_weight`；`break_up_chemistry`
 - `crates/eros-engine-core/src/affinity_window.rs`：哪些回合计数（`turn_kind`）、一个回合对一条线做什么（`LineTurn`）、按窗口的线数学（`grade_windowed`）

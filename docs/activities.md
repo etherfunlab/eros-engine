@@ -338,9 +338,7 @@ between tier 1 and tier −1; a line in its bottom tier can fall to its floor, a
 bounded by the clamp. What the cap cuts off is gone: the capped line
 keeps nothing in `pending_deltas`.
 
-The share is there because most of a date's turns, taken one by one, would move no line, while
-the date's verdict is one reading of all of them; the cap, because at full weight a single grade
-could carry a line across several tiers.
+The cap is there because at full weight a single grade could carry a line across several tiers.
 
 **The event row.** One `companion_affinity_events` row on the parent's affinity,
 `event_type = 'activity'`, with the usual deltas, line deltas, label changes and state

@@ -2665,7 +2665,8 @@ after the event started. The rule reads the kind, not who asked: a row her own a
 sexual meaning and are not ended this way, whoever asked for them.
 
 - **What counts.** A chat turn's affinity write, when the turn's user message was sent after the
-  event started: a refused action's tier drop is the common case, and a turn that closes the chemistry
+  event started: a refused action's tier drop is the common case. The verdict on a refused action that drops no tier, a
+  refused `tip` for one, counts when it carries chemistry across a tier edge, and a turn that closes the chemistry
   [window](affinity-model.md#windows) and carries the line across a tier edge counts the same: a
   hurtful message in between shows in `warmth` and `patience` at once, and ends the event only
   when the close lowers the tier. The drop of an ask of hers that the user
@@ -2675,7 +2676,8 @@ sexual meaning and are not ended this way, whoever asked for them.
 - **What does not.** A tier that time decay alone carried down; the turn that placed the event,
   and an earlier turn whose write lands late; a turn inside a date and a date's settlement; a drop on the bond line
   alone; a move between chemistry tier 1 and tier −1, which share a label (a fall on into tier −2
-  counts); a refusal her world, her period or the vehicle she rides ruled, which drops nothing. A shower, a bath, or a
+  counts); the refusal itself when her world, her period or the vehicle she rides
+  ruled it, which drops no tier (its verdict can still lower the line, as above). A shower, a bath, or a
   general, thrill or outdoor together event, a hot spring, a ski or a swim, is not ended this way.
 - **The effect.** The foreground event of one of these kinds under way ends there: its
   `ends_at` becomes the time of the write. A background and a cycle row keep running. Nothing is

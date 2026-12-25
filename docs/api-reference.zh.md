@@ -2640,19 +2640,19 @@ canonical `/comp/*` 路由永遠不會為了遷就前端而被改形狀——而
     "event_id": "…",
     "event_type": "message",
     "effective_deltas": {
-      "warmth": 0.03, "trust": 0.01, "intrigue": 0.0,
-      "intimacy": 0.0, "patience": 0.0, "tension": -0.01
+      "warmth": 0.005, "trust": 0.110, "intrigue": 0.055,
+      "intimacy": 0.0, "patience": 0.021, "tension": 0.037
     },
     "effective_deltas_computed": {
-      "bond": 0.013,
-      "chemistry": 0.006
+      "bond": 0.083,
+      "chemistry": 0.019
     },
     "label_changes": {
       "bond": { "from": "friend", "to": "close_friend" }
     },
     "state_after": {
-      "warmth": 0.31, "trust": 0.44, "intrigue": 0.40,
-      "intimacy": 0.19, "patience": 0.27, "tension": 0.17,
+      "warmth": 0.29, "trust": 0.44, "intrigue": 0.40,
+      "intimacy": 0.19, "patience": 0.35, "tension": 0.17,
       "bond": 0.42, "chemistry": 0.18,
       "bond_tier": 3, "chem_tier": 2,
       "warmth_grade": 2, "patience_grade": 2, "goodwill": 0.12,
@@ -2683,7 +2683,7 @@ time-decay），或最近一次事件早于 affinity migration `0014`。`event_t
 （被拒的动作除外）：约会在结算时整场评一次。
 
 - `effective_deltas_computed` —— 精确的每轮行增量，在持久化时从取下界前后的 bond/chemistry 分数计算得出，存储于事件行。单位为合成分增量——与快照的 `bond`/`chemistry` 同一刻度——适合在线动了的回合做 "+X bond / +Y chemistry" 脉冲显示，没动的线为 `0`。迁移前的旧行可能缺省。
-- `label_changes` —— 引擎权威的档位变化（本轮无档位跨越时为 `null` / 缺省）。前端无需自行计算变化。它记的是标签的变化，所以在第 1 档和第 −1 档之间挪动（两档同一个标签）时为 `null`；这种挪动由 `state_after` 里带符号的档位显示。
+- `label_changes` —— 引擎权威的档位变化（本轮没有标签变化时不带这个键）。前端无需自行计算变化。它记的是标签的变化，所以在第 1 档和第 −1 档之间挪动（两档同一个标签）时也不带；这种挪动由 `state_after` 里带符号的档位显示。
 - `state_after` —— 该轮结束时的绝对状态，读自事件行的存储列（migration `0049`
   之前写入的行没有这个字段）。它取代客户端的增量累加：每轮直接采用这个权威绝对
   值，而不是把 delta 加到本地 running total 上。它是**写入时**的快照——隔了一段

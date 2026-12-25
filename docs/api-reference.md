@@ -3436,19 +3436,19 @@ Query parameters (both optional):
     "event_id": "…",
     "event_type": "message",
     "effective_deltas": {
-      "warmth": 0.03, "trust": 0.01, "intrigue": 0.0,
-      "intimacy": 0.0, "patience": 0.0, "tension": -0.01
+      "warmth": 0.005, "trust": 0.110, "intrigue": 0.055,
+      "intimacy": 0.0, "patience": 0.021, "tension": 0.037
     },
     "effective_deltas_computed": {
-      "bond": 0.013,
-      "chemistry": 0.006
+      "bond": 0.083,
+      "chemistry": 0.019
     },
     "label_changes": {
       "bond": { "from": "friend", "to": "close_friend" }
     },
     "state_after": {
-      "warmth": 0.31, "trust": 0.44, "intrigue": 0.40,
-      "intimacy": 0.19, "patience": 0.27, "tension": 0.17,
+      "warmth": 0.29, "trust": 0.44, "intrigue": 0.40,
+      "intimacy": 0.19, "patience": 0.35, "tension": 0.17,
       "bond": 0.42, "chemistry": 0.18,
       "bond_tier": 3, "chem_tier": 2,
       "warmth_grade": 2, "patience_grade": 2, "goodwill": 0.12,
@@ -3492,10 +3492,10 @@ judged once, when it is settled.
   the stored event column. Composite-score units — the same scale as the
   snapshot's `bond`/`chemistry`. Good for a "+X bond / +Y chemistry" pulse on
   the turns a line moved; `0` for a line that did not. May be absent on pre-migration rows.
-- `label_changes` — engine-authoritative tier transition (`null` / absent when
-  no tier crossed this turn). Frontend stops computing this itself. It records
+- `label_changes` — engine-authoritative tier transition (left out when
+  no label moved this turn). Frontend stops computing this itself. It records
   label moves, so a move between tier 1 and tier −1, which share a label,
-  leaves it `null`; the signed tiers in `state_after` show that move.
+  leaves it out; the signed tiers in `state_after` show that move.
 - `state_after` — the post-turn absolute state, read from the stored event
   column (absent on rows written before migration `0049`). This replaces
   client-side accumulation: adopt it as the new absolute value each turn
