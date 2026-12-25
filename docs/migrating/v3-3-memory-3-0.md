@@ -11,7 +11,7 @@
 
 Migration `0105` belongs to this change. It deletes and moves stored memories, and runs with the other four of the release in one `migrate`.
 
-The other notes for this release: [views, and the end of the fact ledger and the profiles](v3-3-insight-3-0.md), [the judge, the reply's history, chat styles, and running with reasoning on](v3-3-pde-2-0.md).
+The other notes for this release: [views, and the end of the fact ledger and the profiles](v3-3-insight-3-0.md), [the judge, the reply's history, chat styles, and running with reasoning on](v3-3-pde-2-0.md), [affinity, judged over several turns](v3-3-affinity-5-2.md).
 
 **Design:** [`2026-12-24-memory-3-0-design.md`](../superpowers/specs/2026-12-24-memory-3-0-design.md)
 
