@@ -11,6 +11,7 @@
 use serde::Deserialize;
 use uuid::Uuid;
 
+use eros_engine_core::memory_domain::recall_filter;
 use eros_engine_llm::model_config::ResolvedWorldDirector;
 use eros_engine_llm::openrouter::{ChatMessage, ChatRequest};
 use eros_engine_store::story::StoryRepo;
@@ -400,8 +401,14 @@ async fn direct_world(
             .map_err(|e| format!("seed load failed: {e}"))?
             .unwrap_or_else(|| serde_json::json!({}))
     };
+    // The director reads the shared domains chat recalls (spec 2026-12-26-v3-3-2-
+    // recall-domains-view-rotation-scan-basis-and-no-contraception-design.md §5.1).
+    let only = state
+        .model_config
+        .recall_domains()
+        .map(|d| recall_filter(&d));
     let memories = repo
-        .recent_extracted_memories(owner, WORLD_FEEDBACK_K, None)
+        .recent_extracted_memories(owner, WORLD_FEEDBACK_K, only.as_ref())
         .await
         .map_err(|e| format!("memory feedback load failed: {e}"))?;
     // A background under way reaches the director straight from the event

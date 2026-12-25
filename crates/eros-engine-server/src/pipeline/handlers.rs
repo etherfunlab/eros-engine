@@ -9,6 +9,7 @@
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use eros_engine_core::memory_domain::{recall_filter, RecallFilter};
 use eros_engine_core::scope::{AffinityScope, MemoryScope, RecallGate};
 use eros_engine_core::types::{ActionPlan, DecisionInput, Event, LlmAudit, PromptTrait};
 use eros_engine_llm::model_config::RecallFloors;
@@ -455,6 +456,10 @@ pub(crate) struct RecallPlan {
     /// The domains the recall gate withholds, when the site knows its gate
     /// before it searches: such rows then take none of the candidates.
     pub withheld_domains: Vec<&'static str>,
+    /// `Some` ⇒ the shared layer holds only the rows this filter admits (spec
+    /// 2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-
+    /// contraception-design.md §5.1).
+    pub only: Option<RecallFilter>,
 }
 
 /// What one turn's memory recall fetched, before the recall gate. The
@@ -660,8 +665,8 @@ fn memory_domain(row: &MemoryRow) -> Option<&str> {
 }
 
 /// Embed `query_text` once, then delegate to `recall_memory_with_embedding`,
-/// with the deployment's recall floors. `gate` is the turn's recall gate when
-/// the caller already knows it.
+/// with the deployment's recall floors and recall domains. `gate` is the turn's
+/// recall gate when the caller already knows it.
 /// Returns an empty [`Recalled`] and `None` without hitting Voyage when both
 /// layers are off or the query is blank. Voyage failure also degrades
 /// silently to empty — recall failure must never block a chat reply (the
@@ -684,6 +689,10 @@ pub(crate) async fn recall_memory(
         tier,
         floors: state.model_config.recall_floors(),
         withheld_domains: gate.map_or(vec![], RecallGate::withheld_memory_domains),
+        only: state
+            .model_config
+            .recall_domains()
+            .map(|d| recall_filter(&d)),
     };
     if (!x_on && !y_on) || query_text.trim().is_empty() {
         return (Recalled::empty(&plan), None);
@@ -750,11 +759,11 @@ pub(crate) async fn recall_memory_with_embedding(
                 embedding,
                 &plan.withheld_domains,
                 RECALL_CANDIDATES,
-                None,
+                plan.only.as_ref(),
             )
             .await
         } else {
-            repo.search_profile_grouped(user_id, embedding, plan.tier.grouped_k, None)
+            repo.search_profile_grouped(user_id, embedding, plan.tier.grouped_k, plan.only.as_ref())
                 .await
         };
         or_none("profile-layer categorised", res)
@@ -1984,6 +1993,7 @@ pub(crate) async fn build_emotional_reply_request(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eros_engine_core::memory_domain::Domain;
 
     /// Recall without floors: the categorised rows by category.
     fn quota_plan(tier: RecallTier) -> RecallPlan {
@@ -1991,6 +2001,7 @@ mod tests {
             tier,
             floors: None,
             withheld_domains: vec![],
+            only: None,
         }
     }
 
@@ -2782,6 +2793,7 @@ mod tests {
             tier,
             floors,
             withheld_domains: g.withheld_memory_domains(),
+            only: None,
         };
         let emb = unit_embedding(7);
         recall_memory_with_embedding(pool, user_id, instance_id, &emb, true, true, &plan)
@@ -2996,6 +3008,7 @@ mod tests {
                         tier: TEXT_RECALL_TIER,
                         floors,
                         withheld_domains: g.withheld_memory_domains(),
+                        only: None,
                     };
                     let emb = unit_embedding(7);
                     let out = recall_memory_with_embedding(
@@ -3026,6 +3039,100 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    // ─── recall domains (spec 2026-12-26-v3-3-2-recall-domains-view-
+    // rotation-scan-basis-and-no-contraception-design.md §5.1) ───
+
+    /// A user with one shared row each of the everyday (甲), romance (乙) and
+    /// kink (丙) labels, every row on the query.
+    async fn seed_labelled_rows(pool: &PgPool) -> (Uuid, Uuid) {
+        let user_id = Uuid::new_v4();
+        let instance_id = seed_persona_instance(pool, user_id).await;
+        let session_id = make_session(pool, user_id, Some(instance_id)).await;
+        for (content, category, domain) in [
+            ("甲", "fact", "everyday"),
+            ("乙", "preference", "romance"),
+            ("丙", "event", "kink"),
+        ] {
+            seed_profile_row(
+                pool,
+                session_id,
+                user_id,
+                content,
+                7,
+                Some(category),
+                Some(serde_json::json!({ "domain": domain })),
+            )
+            .await;
+        }
+        (user_id, instance_id)
+    }
+
+    /// Text-tier recall under the list `only`, the gate known to the search.
+    async fn recall_listed(
+        pool: &PgPool,
+        (user_id, instance_id): (Uuid, Uuid),
+        only: Option<&[Domain]>,
+        floors: Option<RecallFloors>,
+        g: RecallGate,
+    ) -> Rendered {
+        let plan = RecallPlan {
+            floors,
+            withheld_domains: g.withheld_memory_domains(),
+            only: only.map(recall_filter),
+            ..quota_plan(TEXT_RECALL_TIER)
+        };
+        let emb = unit_embedding(7);
+        recall_memory_with_embedding(pool, user_id, instance_id, &emb, true, true, &plan)
+            .await
+            .render(g, no_lines())
+    }
+
+    fn sorted_items(groups: &[(String, Vec<String>)]) -> Vec<&str> {
+        let mut items = profile_items(groups);
+        items.sort_unstable();
+        items
+    }
+
+    /// With a list, a row outside it is no row.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn recall_returns_only_the_listed_domains(pool: PgPool) {
+        let who = seed_labelled_rows(&pool).await;
+        for floors in [Some(FLOORS), None] {
+            let out = recall_listed(&pool, who, Some(&[Domain::Everyday]), floors, OPEN_GATE).await;
+            assert_eq!(sorted_items(&out.profile_groups), ["甲"], "{floors:?}");
+
+            let out = recall_listed(&pool, who, None, floors, OPEN_GATE).await;
+            let mut want = ["甲", "乙", "丙"];
+            want.sort_unstable();
+            assert_eq!(sorted_items(&out.profile_groups), want, "{floors:?}");
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_empty_list_reads_as_a_user_with_no_shared_rows(pool: PgPool) {
+        let who = seed_labelled_rows(&pool).await;
+        for floors in [Some(FLOORS), None] {
+            let out = recall_listed(&pool, who, Some(&[]), floors, OPEN_GATE).await;
+            assert!(out.profile_groups.is_empty(), "{out:?}");
+            assert!(!out.profile_found, "{out:?}");
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_gate_still_holds_romance_inside_a_list(pool: PgPool) {
+        let who = seed_labelled_rows(&pool).await;
+        let listed: &[Domain] = &[Domain::Romance, Domain::Everyday];
+        for floors in [Some(FLOORS), None] {
+            let out = recall_listed(&pool, who, Some(listed), floors, gate(5, 1)).await;
+            assert_eq!(sorted_items(&out.profile_groups), ["甲"], "{floors:?}");
+
+            let out = recall_listed(&pool, who, Some(listed), floors, gate(1, 2)).await;
+            let mut want = ["甲", "乙"];
+            want.sort_unstable();
+            assert_eq!(sorted_items(&out.profile_groups), want, "{floors:?}");
         }
     }
 

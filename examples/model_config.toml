@@ -1264,6 +1264,11 @@ model = "voyage-4-lite"
 #model_read  = "voyage-4-lite"
 #model_write = "voyage-4"
 
+# OPTIONAL: the shared domains chat and the world director may recall
+# ("romance", "everyday", "other"). Left out, every shared domain is recalled.
+# "limit" is not listed because [limits] always reads it.
+#recall_domains = ["romance", "everyday", "other"]
+
 # OPT-IN: similarity floors for memory recall. With this table, the
 # memories of the shared layer are ranked together (6 on text, 3 on voice)
 # instead of picked per category, and a recalled row whose cosine similarity
