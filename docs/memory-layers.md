@@ -516,7 +516,9 @@ left, so a listed `romance` still waits for its chemistry tier.
 
 - A stored label is read as [the scan files it](#dreaming): `hobby` is
   `everyday`, and an unknown label or none is `other`.
-- A row under one of the labels that are not written, and a shared row that reads
+- A row under one of the seven labels of subjects memory does not keep
+  (`sexuality`, `kink` and the others [the table](#dreaming) marks as not
+  written), and a shared row that reads
   as `circumstance` or `health`, is never returned, whatever the list. Migration
   `0105` left the latter in the shared layer when their session had no persona.
   A list of all three names is therefore not the same as no key.

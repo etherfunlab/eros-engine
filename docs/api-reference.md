@@ -2551,7 +2551,7 @@ parts degrade independently and silently — a failed assembly leaves the marker
 so the next turn retries. The views are filtered again on every turn, by that
 turn's `memory_scope` and the
 [affinity gate](memory-layers.md#affinity-gate) with that turn's tiers. The
-others are sent as frozen, `[limits]` whatever the scope of any turn. The
+others, `[limits]` included, are sent as frozen whatever a turn's scope. The
 copy outlives the call ([memory-layers.md](memory-layers.md#voice-turns)).
 
 **Per-turn recall** (every turn, read-only): a small vector-search pass over
