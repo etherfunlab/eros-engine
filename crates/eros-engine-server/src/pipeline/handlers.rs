@@ -8239,7 +8239,7 @@ mod tests {
         assert_eq!(req.messages[1].content, "（伸手想摸你）");
         let system = &req.messages[0].content;
         assert!(
-            system.contains("[user_action]\n对方伸手想摸你，你没有接受。用你自己的话回应。"),
+            system.contains("[user_action]\n对方伸手想摸你，你没有接受。用你自己的话回应：怎么说随你的性子，吊着对方、含糊带过都行，但别说成你同意了。"),
             "{system}"
         );
     }
