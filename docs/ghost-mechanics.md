@@ -170,7 +170,7 @@ The session has ghosted before (`last_ghost_at` is set) → threshold is `0.85`.
 Under `decisions`:
 
 - If the persona ghosts too often on the score → lower `ghost_chance`.
-- If the persona never ghosts on the score → check that `ghost_chance` is above `0`, then that LLM affinity-evaluation is actually moving `intrigue` and `patience` down on bad turns. The defaults assume a working evaluator pushing those metrics around.
+- If the persona never ghosts on the score → check that `ghost_chance` is above `0`, then that LLM affinity-evaluation is actually moving `patience` down on bad turns and `intrigue` at the closes of the bond [window](affinity-model.md#windows) that follow them. The defaults assume a working evaluator pushing those metrics around.
 - If it is mostly new relationships that are ghosted → their resting score qualifies ([above](#the-roll)); lower `ghost_chance`.
 
 `legacy` does not read `ghost_chance`. If the persona ghosts too often there → set `ghosting = false`, or move to `decisions`.

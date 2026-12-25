@@ -2665,8 +2665,10 @@ after the event started. The rule reads the kind, not who asked: a row her own a
 sexual meaning and are not ended this way, whoever asked for them.
 
 - **What counts.** A chat turn's affinity write, when the turn's user message was sent after the
-  event started: a refused action's tier drop is the common case, and a graded turn that carries
-  chemistry across a tier edge counts the same. The drop of an ask of hers that the user
+  event started: a refused action's tier drop is the common case, and a turn that closes the chemistry
+  [window](affinity-model.md#windows) and carries the line across a tier edge counts the same: a
+  hurtful message in between shows in `warmth` and `patience` at once, and ends the event only
+  when the close lowers the tier. The drop of an ask of hers that the user
   declined, when the answer came after the event started. An accepted break-up, hers or the
   user's, when landing chemistry in tier −1 carried the tier down
   ([what a break-up costs](affinity-model.md#what-a-break-up-costs)).
@@ -3856,8 +3858,8 @@ that turn's reply, and ending one writes no message.
 
 - She keeps replying, coldly: the reply's `[relationship]` block ends with `你们正在冷战`, and
   the judge reads `冷战中=是`.
-- Every positive committed delta on the four line axes is halved, on every judged turn of the
-  session and on a date's settlement ([affinity-model.md](affinity-model.md#life-choice-drops-and-the-cold-war-halving)).
+- Every positive committed delta on the four line axes is halved: at a close, on a refused
+  action's verdict and on a date's settlement ([affinity-model.md](affinity-model.md#life-choice-drops-and-the-cold-war-halving)).
   Nothing drops when it starts.
 - She asks for nothing warm: no `confess`, `partner_up`, `propose`, `sleep_together`,
   `fall_asleep_together`, `bathe_together`, `body_wash_together`, `hot_tub_together`,

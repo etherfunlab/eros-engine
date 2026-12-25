@@ -4,7 +4,7 @@
 
 ## 1. 概要
 
-Affinity(親密度)は、セッション(会話単位の関係)ごとに保持される6軸のベクトルである。各軸の値は範囲に収まり、更新のたびにクランプされる。`warmth` と `patience` は `[0, 1]`、4本のライン軸は `[下限, 1]` で、下限は所属するラインのもの(bond は `−0.62`、chemistry は `−0.35`)である。値が変化するのは、テキストチャンネルの `product_qa` 以外のチャットターンに限られる。voice チャンネルのターンと `product_qa` ターンでは、親密度イベントは一切書き込まれない。グループチャットのターンも同様で、グループは各メンバーの親密度を読み取るだけで、書き込まない。ターンではない変化は 3 つある。回答された生活選択によるティア降格([生活選択による降格と冷戦中の半減](#生活選択による降格と冷戦中の半減)を参照)、精算されたデートに対する 1 回きりの判定([デート](#デート)を参照)、そして受け入れられた別れ話が chemistry ラインに払わせる代償([別れ話の代償](#別れ話の代償)を参照)である。
+Affinity(親密度)は、セッション(会話単位の関係)ごとに保持される6軸のベクトルである。各軸の値は範囲に収まり、更新のたびにクランプされる。`warmth` と `patience` は `[0, 1]`、4本のライン軸は `[下限, 1]` で、下限は所属するラインのもの(bond は `−0.62`、chemistry は `−0.35`)である。値が変化するのは、テキストチャンネルの `product_qa` 以外のチャットターンに限られる。voice チャンネルのターンと `product_qa` ターンでは、親密度イベントは一切書き込まれない。グループチャットのターンも同様で、グループは各メンバーの親密度を読み取るだけで、書き込まない。基礎ペアは採点されるターンごとに読み取られ、4本のライン軸は数ターンをまとめて採点される([ウィンドウ](#ウィンドウ)を参照)。ターンではない変化は 3 つある。回答された生活選択によるティア降格([生活選択による降格と冷戦中の半減](#生活選択による降格と冷戦中の半減)を参照)、精算されたデートに対する 1 回きりの判定([デート](#デート)を参照)、そして受け入れられた別れ話が chemistry ラインに払わせる代償([別れ話の代償](#別れ話の代償)を参照)である。
 
 6軸の上に、各セッションは[関係ステータス](#6-関係ステータス)を1つ保存する。ペアが互いに何であると決めたかを表し、生活選択と2つのユーザーアクションだけが動かす。その上に冷戦のフラグが重なることがある。さらに [goodwill](#goodwill) を1つ保存する。彼女がユーザーという人をどう見ているかを表し、ジャッジが採点したターンで動き、いくつかの結果の確率だけを変える。その隣に、関係ごとではなくユーザーごとに1つ、ユーザーの [fame](#fame) を持つ。ユーザーのアクションがどう受け止められているかを表し、アクションが得た答えで動き、アクションに対するジャッジ前のロールの確率だけを変える。
 
@@ -82,19 +82,51 @@ chemistry = (intimacy + tension) / 2   ∈ [−0.35, 1]
 
 ## 3. 値が変化する仕組み
 
-ライン軸と基礎ペアでは、値が変化する経路も、時間経過の扱いも異なる。以下では、ジャッジプロトコル(3.1)、ライン軸の書き込みパイプライン(3.2)、時間経過の扱い(3.3)、値が変化しないターン(3.4)の順に説明する。
+ライン軸と基礎ペアでは、値が変化する経路も、時間経過の扱いも異なる。以下では、ウィンドウ、ジャッジプロトコル(3.1)、ライン軸の書き込みパイプライン(3.2)、時間経過の扱い(3.3)、値が変化しないターン(3.4)の順に説明する。
+
+### ウィンドウ
+
+採点されるターンごとに、ジャッジは1回だけ呼ばれる。毎回読むのは `warmth` と `patience` のレベルと `reason` で、そのターンだけを見る。ラインが採点されるのは、そのラインのウィンドウが**閉じる**ターンだけである。
+
+| ライン | 閉じるときに問う軸 | ウィンドウ | 1回の判定の重み |
+|------|------|------|------|
+| Chemistry | `intimacy`、`tension` | 数えるターン 3 回 | 2 ターン分 |
+| Bond | `trust`、`intrigue` | 数えるターン 5 回 | 1 ターン分 |
+
+この4つの数は[調整パラメータ](#10-調整パラメータ)である。2つのウィンドウは別々に進み、1ターンが閉じるのは片方、両方、どちらでもない場合がある。それ以外のターンではラインは問われず、動かない。
+
+**何をターンとして数えるか。** 過去のターンは、ジャッジの呼び出しが返っており、ユーザーのメッセージが残っていれば数える。現在のターンは、これから採点されるなら数える。
+
+| ターン | 採点 | 数える |
+|------|------|------|
+| ユーザーが文字を打ったメッセージ(アクションの有無は問わない) | レベルと、期限の来たライン | はい |
+| ユーザーの言葉を含むアクション(`custom`、`name` 付きの `give`、`gift` など) | 同上 | はい |
+| ユーザーの言葉もメッセージもないアクション(ボタンを押しただけ) | レベルのみ | いいえ |
+| 拒否されたアクション(言葉の有無は問わない) | [その場で単独に](#拒否されたアクション) | いいえ |
+| eval がスキップまたは失敗したターン | なし | いいえ |
+| ユーザーのメッセージが保存されていないターン(指示を保存しない画像編集) | レベルのみ | いいえ |
+
+現在のターンと、そのラインが最後に閉じてからの数えるターンの合計がウィンドウの長さに達すると、ラインは閉じる。ウィンドウに期限切れはない。閉じるときの採点が失敗したラインは期限が来たままで、次の数えるターンが、より長くなった区間を同じ重みで問い直す。
+
+最後に閉じた時点は別に保存せず、イベント行から読む。`context.grades` にそのラインの軸があり、`graded_alone` のない最新の `message` 行である。4軸すべてを持つ行は、両方のラインを閉じた行になる。そのような行がないセッションは、最初から数える。
+
+**採点する区間。** 閉じるときにジャッジが読むのは、そのラインが最後に閉じた後から現在のターンまでの会話である。ユーザーのメッセージ、彼女の返信、その間に彼女が自分から送った言葉を含む。受け入れられたボタン、短いメッセージ、失敗したターン、彼女がゴーストしたターンも入る。拒否されたアクションと受け入れられた `date` の誘いは返信ごと除かれ、`product_qa` と音声の行も入らない。読むのは最新の 40 行までで、省いた古い行の数が添えられる。両方のラインが閉じるときは、早いほうの起点から区間を1度だけ渡し、各ラインの見る範囲が始まる位置に区切りを入れる。現在のターンは最後に分けて置かれ、`warmth`、`patience`、`reason` はそこだけを見る。
+
+**デモセッション**(`metadata.is_demo`)にはウィンドウがない。ボタンだけのターンも含め、採点されるターンごとに4軸すべてをデモブースト付きで採点する。
+
+ウィンドウを読み取れない場合、両方のラインは動かず、ターンはレベルとイベントを書き込む。
 
 ### 3.1 ジャッジプロトコル(順序尺度のみ)
 
-ライン軸については、軸ごとに整数の**グレード** 0〜4 と**方向**("up"/"down")を報告する。基礎ペアについては、エンドポイントごとに絶対的な**レベル** 1〜3 を報告する。
+問われたラインの軸については、軸ごとに整数の**グレード** 0〜4 と**方向**("up"/"down")を報告する。基礎ペアについては、エンドポイントごとに絶対的な**レベル** 1〜3 を報告する。プロンプト、返信の形式、バンドには、そのターンで問うものだけが入る。
 
-- **グレードの基準。** 0 = 何も起きなかった(判定の圧倒的多数を占める)。1 = 小さいが実質的な変化。2 = 明確な後押し、または明確な傷。3 = まれな重要な瞬間。4 = マイルストーン(極めてまれ)。
+- **グレードの基準。** 区間全体を見て、始まりと終わりで彼への気持ちが変わったかを答える。ターンごとの合計ではない。0 = 特に変化なし(プロンプトはこれをごく普通の答えと書いている)。1 = 小さいが実質的な変化。2 = 明確な後押し、または明確な傷。3 = まれな大きな変化。4 = マイルストーン(極めてまれ)。拒否されたアクションとデモセッションのターンは、同じ5段階で、そのターンだけを採点する。
 
-- **方向。** "up" または "down"。ネガティブな瞬間には積極的に判定を出すよう、プロンプトで指示されている。
+- **方向。** "up" または "down"。ネガティブな変化には積極的に判定を出すよう、プロンプトで指示されている。
 
 - **レベルの基準(基礎ペア)。** 1 = 冷たい/短気、2 = ベースライン(判定の圧倒的多数を占める)、3 = 明確に温かい/入れ込んでいる。レベルはそのターンの状態を読み取った値であり、デルタではない。
 
-判定 JSON の例:
+どちらのラインも閉じないターンの判定は `{"warmth": 2, "patience": 2, "reason": "…"}` だけである。両方が閉じるターンの例:
 
 ```json
 {
@@ -110,11 +142,11 @@ chemistry = (intimacy + tension) / 2   ∈ [−0.35, 1]
 
 **順序尺度を使う理由。** モデルは順序を評価する役割では信頼できるが、較正された算術演算を行う役割では信頼できない。ユーザーが目にする連続的な分布は、離散的な区分からエンジン側の数式によって導出される。4.0 では、ジャッジ側に最後まで残っていた連続出力である0.1刻みの patience の読み取りが廃止された。本番環境で値が上限に張り付いていたためである。
 
-**不正な判定。** 不正な判定は全体が拒否される(`parse_affinity_eval`)。パース不能な JSON、範囲外のグレード、未知の方向、不正なレベルのいずれであっても、すべてのグレードがゼロになり、レベルの読み取りは行われず、`reason` は空になる。そのターンのルールデルタは引き続き反映されるため、ジャッジの失敗によって親密度イベント自体が失われることはない。
+**不正な判定。** 不正な判定は全体が拒否される(`parse_affinity_verdict`)。パース不能な JSON、範囲外のグレード、未知の方向、不正なレベルのいずれであっても、グレードはなく、レベルの読み取りは行われず、`reason` は空になる。両方のラインは動かず、期限の来たラインは期限が来たままである。呼び出し自体は返っているので、そのターンは数える。ルールナッジは閉じない間のターンと同じく保留されるため、ジャッジの失敗によって親密度イベント自体が失われることはない。
 
-救済ルールは次のとおりである。省略された軸や `null` の軸はグレード0として扱う。レベルが省略されている場合や `null` の場合は、保存済みレベルを保持する。引用符付きの整数("2")は救済される。
+救済ルールは次のとおりである。問われたラインの、省略された軸や `null` の軸はグレード0として扱う。レベルが省略されている場合や `null` の場合は、保存済みレベルを保持する。引用符付きの整数("2")は救済される。
 
-**バンド化された入力。** ジャッジには、4本のライン軸の現在値が粗いバンド(低/中/高、0.35 / 0.65 で区切る)として提示され、浮動小数点数で渡されることはない。現在の warmth/patience は意図的に注入されない。状態を持たずに絶対値を読み取らせ、アンカリングによるインフレを避けるためである。
+**バンド化された入力。** ジャッジには、問われたラインの軸の現在値が粗いバンド(低/中/高、0.35 / 0.65 で区切る)として提示され、浮動小数点数で渡されることはない。ラインを問わないターンではバンドも渡さない。現在の warmth/patience は意図的に注入されない。状態を持たずに絶対値を読み取らせ、アンカリングによるインフレを避けるためである。
 
 **語調の管理。** ジャッジのプロンプトは一人称のキャラクター視点で書かれている。エンジンが管理し、設定では変更できない。`reason` ではシステム用語の使用を禁じている。`reason` は永続化され、後で `[emotional_context]` として再注入されるためである。
 
@@ -125,18 +157,20 @@ grade → raw score → tier decay → cross-line penalty → threshold gate →
                                                     → endpoint derivation
 ```
 
-すべて `grade_turn` 内で、ターン開始前のスナップショットを基に計算され、行ロックの下で適用される。
+ラインは、閉じるときにウィンドウの重みで、拒否されたアクションでは重み 1 で、ここを通る。すべて `grade_windowed`(デモセッションでは `grade_turn`)内で、ターン開始前のスナップショットを基に計算され、行ロックの下で適用される。閉じるかどうかはロックの中で再確認する。同じセッションの別のターンが先にそのラインを閉じていれば、このターンのそのラインのグレードは捨てられ、レベルは残る。
 
-1. **変換。** 符号付きグレード × ライン単位: `AFFINITY_GRADE_UNIT_BOND` 0.0786(trust/intrigue)、`AFFINITY_GRADE_UNIT_CHEM` 0.0266(intimacy/tension)。負の raw は `AFFINITY_NEG_FACTOR` 1.5 倍される(上昇は遅く、下降は速くなる)。デモセッション(`metadata.is_demo`)では、ジャッジの正の raw を `AFFINITY_DEMO_BOOST` 1.4 倍する。
+1. **変換。** 符号付きグレード × ライン単位: `AFFINITY_GRADE_UNIT_BOND` 0.0786(trust/intrigue)、`AFFINITY_GRADE_UNIT_CHEM` 0.0266(intimacy/tension)。負の raw は `AFFINITY_NEG_FACTOR` 1.5 倍される(上昇は遅く、下降は速くなる)。閉じるときのジャッジの raw には、区間のターン数にかかわらず、ウィンドウの重み(`AFFINITY_CHEM_WINDOW_WEIGHT` 2、`AFFINITY_BOND_WINDOW_WEIGHT` 1)が掛かる。デモセッション(`metadata.is_demo`)では、ジャッジの正の raw を `AFFINITY_DEMO_BOOST` 1.4 倍する。
 
-   この約3倍のユニット差は、実測されたジャッジの採点の非対称性を反映している(tension は約半数のターンでグレード2以上に達する一方、trust は約80%でグレード0になる)。検討できるよう、差を明示している。PDE のルールナッジ(例: ユーザーの長文メッセージで intrigue +0.02)は、減衰前の raw score に加算される。
+   この約3倍のユニット差は、1ターンずつの採点で実測されたジャッジの非対称性を反映している(tension は約半数のターンでグレード2以上に達する一方、trust は約80%でグレード0になる)。検討できるよう、差を明示している。
+
+   エンジンのルールナッジは2つある。ユーザーのメッセージが 30 文字以上なら intrigue +0.02、前のメッセージから 24 時間を超えていれば tension +0.03 である。それぞれ、そのラインのウィンドウごとに最大1回で、重みは掛からない。閉じるターンでは減衰前の raw score に加算される。それ以外のターンでは保留され、そのターンのティア減衰を掛けて `pending_deltas` に入り、次に閉じるときに反映される。デモセッションでは、そのターンの raw score に加算される。
 
 2. **ティア減衰(正のみ)。** 正の raw に、自ラインのティア係数 `AFFINITY_TIER_DECAY` = 1.0, 0.70, 0.45, 0.25, 0.10(ティア1〜5)を乗じる。0 未満のラインはティア1の係数を使う。負の raw は減衰せず、どのティアでも損失の全量が適用される。
 
-3. **クロスラインペナルティ。** もう一方のラインの高さに応じて、変化にペナルティがかかる。ペナルティ量は、適用されたグレードに比例する。
+3. **クロスラインペナルティ。** もう一方のラインの高さに応じて、変化にペナルティがかかる。ペナルティ量は、適用されたグレードと、閉じるときの重みに比例する。
 
 ```
-penalty = κ_line × ((y − y₀)⁺ / (1 − y₀))² × (|g| / 4)
+penalty = weight × κ_line × ((y − y₀)⁺ / (1 − y₀))² × (|g| / 4)
   y      = 相手ラインのスコア
   κ_line = AFFINITY_CROSS_PENALTY_RATIO × u_line   (ratio デフォルト 5/6)
   y₀     = AFFINITY_CROSS_PENALTY_START            (デフォルト 0.35)
@@ -144,7 +178,7 @@ penalty = κ_line × ((y − y₀)⁺ / (1 − y₀))² × (|g| / 4)
 
    グレード0にはペナルティがかからない。このパイプラインのペナルティはイベントに対して課され、状態の維持に対して継続的に課されるものではない。ルールナッジを無視すると、この項は因数分解でき、括弧内に `g` も `u` も現れない形になる。そのため、ある位置での増減の符号はグレードが変わっても反転せず、損益分岐点の位置はユニットに依存しない。デフォルト値では、自ラインのティア5だけが実質的な損益分岐点を持つ(相手ライン ≈ 0.800)。それを超えると、どのグレードでも一様にマイナスになる。
 
-4. **閾値ゲート。** 軸ごとに符号付きアキュムレータを持つ。累積値の絶対値が `AFFINITY_DELTA_THRESHOLD`(デフォルト 0 = 毎ターン確定)以上になった時点で確定し、それ以外は `pending_deltas` に蓄積される。
+4. **閾値ゲート。** 軸ごとに符号付きアキュムレータを持ち、保留されたナッジもここに入る。ゲートを試すのはラインが採点されたときだけである。閉じるときに累積値の絶対値が `AFFINITY_DELTA_THRESHOLD`(デフォルト 0 = 閉じるたびに確定)以上なら全体が確定し、それ以外は `pending_deltas` に残る。拒否されたアクションのグレードは単独でゲートを通り、それまでの残高は残る。
 
    確定したデルタは 1:1 で適用され、その軸の範囲にクランプされる。そのため負のグレードは軸を 0 未満、ラインの下限まで押し下げることができ、もう一方の軸がラインを 0 以上に保っていてもラインを下げる(冷戦中は、正のデルタが先に半分になる。[生活選択による降格と冷戦中の半減](#生活選択による降格と冷戦中の半減)を参照)。その後、そのターンでジャッジのレベルが読み取られていれば保存済みレベルを上書きし、両エンドポイントをターン後のライン値から再導出する。
 
@@ -156,26 +190,29 @@ penalty = κ_line × ((y − y₀)⁺ / (1 − y₀))² × (|g| / 4)
 
 ### 3.4 値が変化しないターン
 
-eval がスキップされた場合(`eval_skip_reason`)や失敗した場合(`llm_attempts` / `gateway_errors` が空でない場合)は、保存済みレベルを保持し、現在のライン値と減衰からエンドポイントを再導出する。旧来のルールデルタへのフォールバックは廃止された。[デート](#デート)のターンと、デートを開いた誘いのターンは、`eval_skip_reason = "activity"` のスキップされた eval であり、ルールナッジもゼロになる。
+採点されても、どのラインも閉じないターンは、レベルだけを動かし、両方のラインはそのままである([ウィンドウ](#ウィンドウ)を参照)。
 
-PDE が決めたゴーストターンは `persist_with_event` に到達しない。変化するのは `ghost_streak` / `total_ghosts` / `last_ghost_at` と `updated_at` のみであり、`record_ghost` はすべてゼロの `effective_deltas` を書き込む。軸は動かないが、リセットされた `updated_at` により減衰の時計がゼロから数え直される。オフライン期間中にエンジンが課すゴーストは、これらのいずれも動かさない([ghost-mechanics.md](ghost-mechanics.md#ghosting-the-engine-imposes) を参照)。[goodwill](#goodwill) によるゴーストは彼女自身の選択であり、PDE のゴーストと同じく `record_ghost` を通る。
+eval がスキップされた場合(`eval_skip_reason`)や失敗した場合(`llm_attempts` / `gateway_errors` が空でない場合)は、保存済みレベルと両方のラインを保持し、現在のライン値と減衰からエンドポイントを再導出する。そのターンのルールナッジは保留される。[デート](#デート)のターンと、デートを開いた誘いのターンは、`eval_skip_reason = "activity"` のスキップされた eval であり、ルールナッジもゼロになる。
+
+PDE が決めたゴーストターンは書き込みパイプラインに到達しない。変化するのは `ghost_streak` / `total_ghosts` / `last_ghost_at` と `updated_at` のみであり、`record_ghost` はすべてゼロの `effective_deltas` を書き込む。軸は動かないが、リセットされた `updated_at` により減衰の時計がゼロから数え直される。オフライン期間中にエンジンが課すゴーストは、これらのいずれも動かさない([ghost-mechanics.md](ghost-mechanics.md#ghosting-the-engine-imposes) を参照)。[goodwill](#goodwill) によるゴーストは彼女自身の選択であり、PDE のゴーストと同じく `record_ghost` を通る。
 
 ### 拒否されたアクション
 
 チャットのターンにはユーザーアクションを付けられる（[api-reference.md](api-reference.md) の `action` フィールド）。PDE ジャッジが返信の前に、ペルソナが受け入れるかどうかを決める。明確な拒否がなければエンジンは受け入れとして扱う。好みのキーと、[fame](#fame) と合わせた [goodwill](#goodwill) も、ジャッジの前にアクションの結果を決めることがある。
 
-- **受け入れ：** 特別な処理はない。affinity ジャッジはユーザーテキスト中のアクションを見て、通常どおりターンを採点する。
-- **拒否：** アクションが触れるラインがそれぞれ 1 段階下がり（`give`・`gift`・`adventure_together`・`commit_crime_together`・`play_with_fire_together`・`fight_together`・`toilet_together`・`smoke_weed_together`・`scuba_dive_together`・`surf_together`・`windsurf_together`・`ski_together`・`disco_together`・`rock_climb_together`・`mushroom_together`・`spar_together`・`hunt_together`・一緒に入浴する `shower_together`・`bath_together`・`hot_spring_together`・`sauna_together`・`topless` の `ask_wear`、および屋外の `jog_together`・`hike_together`・`fish_together`・`cycle_together`・`ride_horse_together`・`camp_together`・`farm_together`・`catch_fish_together` は Bond。裸の対応である `streak_together`・`hike_naked_together`・`ski_naked_together`・`ride_horse_naked_together`・`catch_fish_naked_together` と、行為を `name` で指定した `sex_together` は Bond と Chemistry の両方。`quarrel_together` はどちらも下げない。そのほかの身体的なアクションは Chemistry。[what a refusal costs](life-events-needs.md#what-a-refusal-costs) を参照）、下の段階の中で同じ相対位置に着地する。段階 1 のラインは段階 −1 に着地し(`0.10` は `−0.05` になる)、最下段(bond は −3、chemistry は −2)のラインは下限まで下がる。着地点が `0` 以上なら、ラインの 2 軸は同じ係数で縮小され、比率は保たれる。`0` 未満なら 2 軸は同じ量だけ動き、ラインの下限を越える軸は下限で止まって、残りはもう一方の軸から引かれる。着地点は行ロック内でターン前のスナップショットから計算され、そのラインに対するジャッジの採点を置き換える。アクションが触れないラインと warmth / patience のレベルはジャッジに従う。下がったラインの `pending_deltas` はクリアされ、イベント行の `context.tier_drop` にライン名(2 本とも下がった場合は `both`)が記録される。affinity 評価がスキップまたは失敗しても降格は適用される。
+- **受け入れ：** affinity ジャッジはユーザーテキスト中のアクションを見て、通常どおりレベルを読む。アクションは、その後に閉じるときの区間に残る。ユーザーの言葉を伴えばウィンドウのターンとして数え、ボタンだけなら数えず、したがって何も閉じない([ウィンドウ](#ウィンドウ)を参照)。
+- **単独の採点：** 拒否されたアクションは、種類を問わずその場で、そのターンだけを見て、4軸と両レベルを重み 1 で採点する。このターンは数えず、ウィンドウを閉じず、どの区間にも入らない。ボタンだけの拒否されたアクションは、この採点ではラインを下げることしかできず、正のグレードは確定しない。eval がスキップまたは失敗した場合は判定がなく、両方のラインは動かない。
+- **拒否：** 単独の採点に加えて、アクションが触れるラインがそれぞれ 1 段階下がり（`give`・`gift`・`adventure_together`・`commit_crime_together`・`play_with_fire_together`・`fight_together`・`toilet_together`・`smoke_weed_together`・`scuba_dive_together`・`surf_together`・`windsurf_together`・`ski_together`・`disco_together`・`rock_climb_together`・`mushroom_together`・`spar_together`・`hunt_together`・一緒に入浴する `shower_together`・`bath_together`・`hot_spring_together`・`sauna_together`・`topless` の `ask_wear`、および屋外の `jog_together`・`hike_together`・`fish_together`・`cycle_together`・`ride_horse_together`・`camp_together`・`farm_together`・`catch_fish_together` は Bond。裸の対応である `streak_together`・`hike_naked_together`・`ski_naked_together`・`ride_horse_naked_together`・`catch_fish_naked_together` と、行為を `name` で指定した `sex_together` は Bond と Chemistry の両方。`quarrel_together` はどちらも下げない。そのほかの身体的なアクションは Chemistry。[what a refusal costs](life-events-needs.md#what-a-refusal-costs) を参照）、下の段階の中で同じ相対位置に着地する。段階 1 のラインは段階 −1 に着地し(`0.10` は `−0.05` になる)、最下段(bond は −3、chemistry は −2)のラインは下限まで下がる。着地点が `0` 以上なら、ラインの 2 軸は同じ係数で縮小され、比率は保たれる。`0` 未満なら 2 軸は同じ量だけ動き、ラインの下限を越える軸は下限で止まって、残りはもう一方の軸から引かれる。着地点は行ロック内でターン前のスナップショットから計算され、そのラインに対するジャッジの採点を置き換える。アクションが触れないラインと warmth / patience のレベルはその判定に従う。下がったラインの `pending_deltas` はクリアされ、イベント行の `context.tier_drop` にライン名(2 本とも下がった場合は `both`)が記録される。affinity 評価がスキップまたは失敗しても降格は適用される。
 
   [goodwill](#goodwill) と bond は、この下げ幅の一部を差し引く。ラインは `full + relief × (score − full)` に着地する。`full` は上で述べた 1 段階下の着地点、`relief` は `0.5 × max(goodwill, 0)` で、chemistry ラインに限り bond の段階 3・4・5 で `0.1`・`0.2`・`0.3` を加える。どちらも同じターン前のスナップショットから読むので、bond と chemistry の両方を下げる拒否では、下がる前の bond の段階を読む。goodwill が `0` 以下で bond が段階 2 以下なら、ラインはまる 1 段階下がる。差し引かれるのは最大 `0.8` なので、差し引きが下げ幅を打ち消すことはない。差し引かれた下げ幅は段階をまたがないことがある。その場合ラベルは変わらず、chemistry の降格で終わるはずの親密なイベントも続く([life-events-needs.md](life-events-needs.md#when-chemistry-falls-the-intimate-event-ends)を参照)。`context.tier_drop` はどちらの場合もライン名を記録する。
-- **拒否されたチップ：** `tip` はラインを下げない。返信はジャッジの判定に従い、ターンは通常どおり採点される。
-- **ソーシャルアクション：** 拒否された `bluff`・`threaten`・`trick` は見抜いたことを意味し、拒否された `challenge`・`bet`・`play_mahjong`・`play_poker`・`challenge_cooking` は受けて立たなかったことを意味する。どれもやはりラインを下げない。ターンは通常どおり採点される。
+- **拒否されたチップ：** `tip` はラインを下げない。返信は彼女の答えに従い、ターンは上記のとおり単独で採点される。
+- **ソーシャルアクション：** 拒否された `bluff`・`threaten`・`trick` は見抜いたことを意味し、拒否された `challenge`・`bet`・`play_mahjong`・`play_poker`・`challenge_cooking` は受けて立たなかったことを意味する。どれもやはりラインを下げない。ターンは上記のとおり単独で採点される。
 - **脱衣：** `affinity_scope` が恋愛的に相容れないペアからの `strip` は、ジャッジの判定にかかわらず拒否となり、拒否された身体的アクションと同じく Chemistry を一段下げる。そのようなペアからの `sex_together` も、`ignore_orientation` を指定しない限り同様に拒否となり、拒否された `sex_together` と同じラインを下げる。そのようなペアからの `body_wash_together`・`hot_tub_together`、`french_kiss`・`tease`・`lick`・`touch`・`ask_massage`([the passion attribute](life-events-needs.md#the-passion-attribute) を参照)、`ask_strip`、`lingerie` と `sexy_pajamas` の `ask_wear`([asking her to change](life-events-needs.md#asking-her-to-change) を参照)も同様に拒否となり、Chemistry を一段下げる。機械のペルソナへの `toilet_together` も拒否となる。ペアの Chemistry がティア 5 にあるとき、スコープを理由とする上記の拒否は行われない([a pair at chemistry tier 5](life-events-needs.md#a-pair-at-chemistry-tier-5) を参照)。世界(`setting`)に対応するイベントがないペルソナへの `fight_together`・`cycle_together`・`disco_together`・`hot_tub_together`・`view_house_together`・`high_speed_rail_together`・`buy_car_together`([her world](life-events-needs.md#her-world) を参照)も同じく拒否となるが、ラインは下げない。`unclothed` の世界での `ask_wear`・`strip`・`ask_strip`・衣服の `gift` も同じである([a world without clothes](life-events-needs.md#a-world-without-clothes) を参照)。`no_toilets` の世界での `toilet_together`、`no_firearms` の世界での `gun` の `give`、`atlantis` の世界での `knife` または `gun` の `give`、`no_underwear`・`no_outerwear`・`leaf_clothes` の世界でその世界が認めないスタイルの `ask_wear` も同じである([world rules](life-events-needs.md#world-rules) を参照)。ほかの一緒にするアクションには(`shower_together`・`bath_together`・`streak_together`・`skinny_dip_together` なども含め)この規則がない。習慣のロールで断られた `smoke_together`・`drink_together`・`hotpot_together`・`treat_meal`・`treat_milk_tea`・`ask_treat_meal`・`ask_treat_milk_tea`・`cook_together`・`bbq_together`・`seafood_together` も Chemistry を一段下げ、Bond は下げない。`smoke_weed_together` は上のとおり Bond を下げる。
 - **生理期：** 生理期のあいだ、上の規則で拒否されなかった `sex_together` と、水の中でする一緒にするアクション(`swim_together`・`scuba_dive_together`・`surf_together`・`windsurf_together`・`hot_spring_together`・`sauna_together`・`shower_together`・`bath_together`・`body_wash_together`・`hot_tub_together`・`skinny_dip_together`・`free_dive_together`・`surf_naked_together`・`hot_spring_naked_together`)は、3 回に 2 回、ジャッジの前にロールで拒否となり([her cycle](life-events-needs.md#her-cycle) を参照)、ラインは下げない。残りの 1 回は通常どおりジャッジが決める。
-- **進行中の親密なイベント：** イベントの開始後にユーザーが行ったことで Chemistry のティアが下がると、拒否されたアクションによる降格と、受け入れられた別れ話の代償も含め、進行中の `streaking_together`・`skinny_dipping_together`・`free_diving_together`・`naked_surfing_together`・`naked_horse_riding_together`・`naked_yoga_together`・`naked_hiking_together`・`naked_skiing_together`・`naked_hot_spring_together`・`naked_dancing_together`・`naked_massaging_together`・`naked_catching_fish_together`・`body_washing_together`・`hot_tub_together`・`having_sex_together` はその場で終わる。`showering_together` と `bathing_together` は終わらない([life-events-needs.md](life-events-needs.md#when-chemistry-falls-the-intimate-event-ends) を参照)。ティア1とティア −1 の間の移動は下降に数えず、ティア −2 への下降は数える。
-- **プロポーズと別れ話：** 断られた `propose` や `break_up` はラインを下げず、ターンは通常どおり採点される。関係ステータスが `dating`・`fwb`・`situationship` 以外のときの `propose` と、別れられないステータスのときの `break_up` は、ジャッジの前に同じく拒否となる。回答されたものは[関係ステータス](#6-関係ステータス)を動かし、受け入れられた `break_up` はさらに Chemistry をティア −1 に着地させる([別れ話の代償](#別れ話の代償)を参照)。
+- **進行中の親密なイベント：** イベントの開始後にユーザーが行ったことで Chemistry のティアが下がると、chemistry のウィンドウが閉じた結果でも、拒否されたアクションによる降格でも、受け入れられた別れ話の代償でも、進行中の `streaking_together`・`skinny_dipping_together`・`free_diving_together`・`naked_surfing_together`・`naked_horse_riding_together`・`naked_yoga_together`・`naked_hiking_together`・`naked_skiing_together`・`naked_hot_spring_together`・`naked_dancing_together`・`naked_massaging_together`・`naked_catching_fish_together`・`body_washing_together`・`hot_tub_together`・`having_sex_together` はその場で終わる。`showering_together` と `bathing_together` は終わらない([life-events-needs.md](life-events-needs.md#when-chemistry-falls-the-intimate-event-ends) を参照)。ティア1とティア −1 の間の移動は下降に数えず、ティア −2 への下降は数える。
+- **プロポーズと別れ話：** 断られた `propose` や `break_up` はラインを下げず、ターンは上記のとおり単独で採点される。関係ステータスが `dating`・`fwb`・`situationship` 以外のときの `propose` と、別れられないステータスのときの `break_up` は、ジャッジの前に同じく拒否となる。回答されたものは[関係ステータス](#6-関係ステータス)を動かし、受け入れられた `break_up` はさらに Chemistry をティア −1 に着地させる([別れ話の代償](#別れ話の代償)を参照)。
 - **ギフト：** 受け取られると、キャラクターの持ち物かワードローブにも加わる。断られると何も加わらず、断られた `give` と同じく Bond が一段下がる。
-- **デート：** 断られた `date` の誘いはラインを下げず、ターンは通常どおり採点される。受け入れられた誘いは採点されない。その誘いがデートを開き、デートは精算時に一度だけ評価される([下記](#デート)を参照)。
+- **デート：** 断られた `date` の誘いはラインを下げず、ターンは上記のとおり単独で採点される。受け入れられた誘いは採点されない。その誘いがデートを開き、デートは精算時に一度だけ評価される([下記](#デート)を参照)。
 
 例：chemistry `0.80`（段階 4 の 64% の位置）は段階 3 の 64% の位置、約 `0.524` に着地する。
 
@@ -202,20 +239,21 @@ PDE が決めたゴーストターンは `persist_with_event` に到達しない
 
   名前の挙がったラインは、拒否されたアクションと同じ着地規則で 1 段階下がる。下の段階の中で同じ相対位置に着地し、段階 1 のラインは段階 −1 に、最下段のラインは下限に着地する。2 軸の動き方は拒否されたアクションと同じである。goodwill と bond はこの下げ幅から何も差し引かない。そのラインの `pending_deltas` はクリアされ、名前の挙がらないラインは軸も残高もそのままである。時間減衰とエンドポイント再計算(デプロイの affinity チューニングを使う)を済ませたスナップショットから、行ロック内で、選択を解決するトランザクションの中で計算されるため、解決がロールバックされれば降格も残らない。言葉で打った答え(`ignored`)と期限切れは、どの種別でもラインを下げない。
 - **そのイベント行。** 降格ごとに、ターンではない専用の `event_type`、`life_choice` の 1 行が書かれる。降格が生の変化のすべてなので、`deltas` と `effective_deltas` は同じ値を持つ。`label_changes`、`effective_line_deltas`、前後 2 つの状態スナップショットがティアの移動を記録する。`context` には `life_choice`(`accept` | `decline`)と `choice_id` が入る。accept でラインが下がることはないため、行が持つのは `decline` であり、`accept` が現れるのは廃止された `ask_for_space` の保存済みの行だけである。この行に `user_message_id` はない。ターンごとの delta ルート `GET /bff/v1/comp/affinity/{session_id}/event` は `time_decay` と同様にこの行を返さず、ジャッジが採点したターンとしても数えられない。回答がステータスを動かした場合は、別に `relationship` の行が書かれる([イベント行](#イベント行companion_affinity_events)を参照)。
-- **冷戦中の半減。** セッションの[冷戦](#63-冷戦)が続いている間、4 つのライン軸で確定した正のデルタはすべて、適用前に半分になる。ジャッジが採点したターンにも、デートの精算にも適用される。負のデルタは全額適用され、`warmth` と `patience` は従来どおりターン後のライン値から再導出される。削られた分は失われ、ゲートの残高には積まれない。冷戦が始まった時点では何も下がらない。フラグはセッションの親密度の行に保存された値を読み、読み取りに失敗した場合は通常の速度で確定する。半減したターンのイベント行は `context.growth_scale`(`0.5`)を持ち、通常の速度ではこのキーは付かず、`effective_deltas` には半分になった値が出る。
+- **冷戦中の半減。** セッションの[冷戦](#63-冷戦)が続いている間、4 つのライン軸で確定した正のデルタはすべて、適用前に半分になる。ウィンドウが閉じるとき、拒否されたアクションの判定、デートの精算のいずれにも適用される。負のデルタは全額適用され、`warmth` と `patience` は従来どおりターン後のライン値から再導出される。削られた分は失われ、ゲートの残高には積まれない。冷戦が始まった時点では何も下がらない。フラグはセッションの親密度の行に保存された値を読み、読み取りに失敗した場合は通常の速度で確定する。半減したターンのイベント行は `context.growth_scale`(`0.5`)を持ち、通常の速度ではこのキーは付かず、`effective_deltas` には半分になった値が出る。
 
 ### デート
 
 [デート](activities.md)は精算時に一度だけ評価され、その判定は誘いが送られたセッションへの 1 回の書き込みとして親密度に届く。デート中のターンもそのセッションの行に、スキップされた eval として書かれる(§3.4)。デート中に拒否されたアクションは、従来どおりラインを下げる。
 
-- **重み付きの判定。** アクティビティジャッジは、ターンごとの判定と同じ形の判定を 1 つ返す。ライン軸ごとのグレードと、エンドポイントごとのレベルである。この判定は書き込みパイプラインを 1 回だけ通る(`grade_weighted`)。時間減衰後の保存状態から始まり、ルールナッジはなく、`weight` ターン分の重みを持つ。
+- **重み付きの判定。** アクティビティジャッジは、両方のラインが閉じるターンと同じ形の判定を 1 つ返す。ライン軸ごとのグレードと、エンドポイントごとのレベルである。この判定は書き込みパイプラインを 1 回だけ通る(`grade_weighted`)。時間減衰後の保存状態から始まり、ルールナッジはなく、`weight` ターン分の重みを持つ。
 
   ```
   weight = min(turns, cap) × AFFINITY_ACTIVITY_TURN_SHARE
   ```
 
-  `turns` はデート中の実質的なターン数、`cap` はデートの長さに応じて `AFFINITY_ACTIVITY_TURN_CAP_SHORT` または `AFFINITY_ACTIVITY_TURN_CAP_MID` である(§10)。各軸の生スコア、実スコア、査定されたクロスラインペナルティは、閾値ゲートの前に `weight` 倍される。ティア減衰、`AFFINITY_NEG_FACTOR`、デモブースト、クランプ、冷戦中の半減はターンと同じく適用される。判定がパースできた場合はレベルが保存済みレベルを上書きし、両エンドポイントが再導出される。
+  `turns` はデート中の実質的なターン数、`cap` はデートの長さに応じて `AFFINITY_ACTIVITY_TURN_CAP_SHORT` または `AFFINITY_ACTIVITY_TURN_CAP_MID` である(§10)。各軸の生スコア、実スコア、査定されたクロスラインペナルティは、閾値ゲートの前に `weight` 倍され、最後に閉じてから保留されていたナッジも一緒にゲートを通る。ティア減衰、`AFFINITY_NEG_FACTOR`、デモブースト、クランプ、冷戦中の半減はターンと同じく適用される。判定がパースできた場合はレベルが保存済みレベルを上書きし、両エンドポイントが再導出される。
 - **1 段階の上限。** その後、各ラインは書き込み前の位置から最大 1 段階しか動かない。上へは上の段階の中の同じ相対位置まで(拒否されたアクションの着地規則の鏡像)、下へは下の段階の中の同じ相対位置までである。上限を超えたラインは、2 軸がそれぞれのデルタに沿って同じ比率で引き戻され、ちょうど上限に着地する。0 をまたぐ 1 段階は段階 1 と段階 −1 の間である。最下段のラインは下限まで下がることがあり、段階 5 のラインはクランプで抑えられる。上限で削られた分は失われ、そのラインの `pending_deltas` はクリアされる。
+- **ウィンドウ。** 精算はウィンドウを閉じず、ターンとしても数えない。デートの前後のターンは同じウィンドウに入る。
 - **そのイベント行。** ターンではない `event_type`、`activity` の 1 行で、`user_message_id` はない。`context` には通常の監査キーに加えて、`activity_id`、`turns`、`weight`、ジャッジの `reason`、`capped`(上限で抑えられたライン。なければ付かない)が入る。delta ルートはこの行を返さず、生活選択のトリガーではジャッジが採点したターンとして数えられず、その `reason` は `[emotional_context]` に入らない。
 
 ## 4. 基礎ペア導出の詳細(定数とその根拠)
@@ -420,7 +458,7 @@ goodwill = clamp(goodwill + step, −1, 1)
 - [デートの精算](#デート)は1ステップで、アクティビティジャッジのレベルを使う。
 - それ以外は何も動かさない。時間減衰はなく、ステータスが変わってもリセットされない。拒否されたアクションの降格、生活選択の降格、別れ話の代償、ゴーストも動かさない。拒否されたアクションを含むターンも、ジャッジが採点したレベルで1ステップ動く。
 
-このステップはターンの各軸と同じ行ロック内の書き込みで行われる(`write_graded`。`persist_with_event` とデートの精算が共有する)。
+このステップはターンの各軸と同じ行ロック内の書き込みで行われる(`write_graded`。`persist_windowed_turn`、`persist_with_event`、デートの精算が共有する)。
 
 ### goodwill が変えるもの
 
@@ -437,7 +475,7 @@ goodwill = clamp(goodwill + step, −1, 1)
 - **上乗せのあるターン。** 2 種類のアクションターンでは、正の goodwill が受け入れに 2 倍、つまり `0.6 × g`(`LIFTED_ACCEPT_SCALE`)で効く。ひとつは `fkk` が実際にそのペアの服を脱がせるターン([together-action groups](life-events-needs.md#together-action-groups)を参照)、もうひとつは恋愛的に相容れるペアからの `protection: false` の `sex_together` である([the passion group](life-events-needs.md#the-passion-group)を参照)。後者では goodwill の正負にかかわらず bond の分が加わる。bond の段階 3・4・5 で `0.1`・`0.2`・`0.3` であり、goodwill が `1` で bond が段階 5 なら、このロールまで届いた依頼は 10 回に 9 回受け入れられる。goodwill が `0` 未満で bond の分があるときは、1 回のロールで両方が決まる。bond の分より下なら受け入れ、その上の `0.3 × (−g)` の幅なら拒否である。そのペアに何も変えない `fkk`(naturism のアクション、相容れないペアが頼んだ半脱ぎの種類、あらゆる `sex_together`)は上乗せにならず、相容れないペアが `ignore_orientation` を付けて送った `sex_together` も上乗せにならない。1 ターンの上乗せは 1 回だけである。上乗せのあるターンのロールは goodwill だけを読み、fame は読まない。ほかの `sex_together` も同じである。
 - **`protection: false` に対するカードの拒否。** 同じ依頼では、正の goodwill と段階 4・5 の bond が、処女またはリスクを嫌うペルソナに対して好みのロールが拒否を出す確率を下げる([the passion group](life-events-needs.md#the-passion-group)を参照)。
 - **拒否の代償。** 正の goodwill は、拒否されたアクションの下げ幅を最大で半分まで差し引く([拒否されたアクション](#拒否されたアクション)を参照)。
-- **オフライン。** オフラインのゴーストを飛ばしたターンは、通常どおりジャッジと返信を通り、返信自体がゴーストになることもある。彼女のオフラインのイベントはコンテキストに残るので、忙しい人として返信する([offline kinds](life-events-needs.md#offline-kinds)を参照)。
+- **オフライン。** オフラインのゴーストを飛ばしたターンは通常どおり返信まで進み、スコアによる沈黙のロールは引かない。それをゴーストにできるのは `legacy` のジャッジか、その代わりのルールエンジンだけである([ghost-mechanics.md](ghost-mechanics.md#ghosting-the-engine-imposes)を参照)。彼女のオフラインのイベントはコンテキストに残るので、忙しい人として返信する([offline kinds](life-events-needs.md#offline-kinds)を参照)。
 - **ゴースト。** 彼女が返信を負うターンではロールを引かない。保留中の申し出に答えるターン、オフラインの一時期・距離を置いた期間の終わり・誤報・終わったばかりのデートについて話すはずのターン、そして goodwill がオフラインのゴーストを飛ばしたばかりのターンである。このゴーストは彼女自身の選択なので、PDE のゴーストと同じく扱われる。ユーザーの行はゴースト済みかつ既読になり、`record_ghost` がそれを数える(`ghost_streak`、`total_ghosts`、`last_ghost_at`)。そのため、ハードセーフティの保護はこのゴーストにも、その後の PDE 自身のゴーストにも効く([ghost-mechanics.md](ghost-mechanics.md#ghosting-on-goodwill)を参照)。
 - **入浴をもう一歩進める申し出。** ユーザーが彼女の `bathe_together` を受け入れて始まったシャワーまたは入浴の間、彼女は `body_wash_together` または `hot_tub_together` を持ちかけることがある。`g` が `0` より大きければ、`g` はその入浴の抽選が申し出を許す確率であり、`0` 以下では決して許さない。これは4つのロールには含まれない。入浴ごとに1回だけの抽選で、値はその入浴イベントの id で決まり、入浴が続いている間の採点済みターンごとに、その後で、そのターンが残した goodwill と比べられる([her offer to step the bath up](life-events-needs.md#her-offer-to-step-the-bath-up)を参照)。
 
@@ -531,7 +569,7 @@ fame は、アクション付きの 1:1 ターンで、ロールの前に一度�
 - 冷戦 — 直近のジャッジ採点ターンでジャッジが付けた忍耐レベルが、冷戦の開始と終了を決め、彼女が別れ話を持ち出す根拠になる([冷戦](life-events-needs.md#the-cold-war)を参照)。
 - 関係の選択とロマンチックな選択 — ステータス、先行するラインとそのティア、直近のジャッジ採点ターンから導出された `warmth` と `patience` が、彼女が告白するか、パートナーになろうと持ちかけるか、プロポーズするか、一緒に寝よう(あるいは並んで眠ろう)と誘うかを決める。パートナーの申し出以外は、呼び出し側の scope がこのペアをロマンチックと示している場合に限る([選択](life-events-needs.md#the-romantic-choices)を参照)。
 - 一緒に旅行 — bond のティアと、直近のジャッジ採点ターンから導出された `warmth` と `patience` が、彼女が一緒に旅行しようと持ちかけるかを決める([一緒に旅行](life-events-needs.md#going-away-together)を参照)。
-- リコールゲート — 時間減衰後の行の Bond と Chemistry のティアが、どの基礎プロフィールの親密フィールドとどの domain 付きプロフィール層メモリーがプロンプトに入るか、そして各層から何件リコールするかを決める。行がないペアは両ラインともティア 1 とみなす。テキスト、グループ、音声、画像編集のテキスト返信はいずれも減衰後の値を読む([memory-layers.md](memory-layers.md#affinity-gate)を参照)。
+- リコールゲート — 時間減衰後の行の Bond と Chemistry のティアが、各層から何件リコールするかを決める。さらに2種類の内容は Chemistry のティアだけで決まる。`love` のビューと `romance` のラベルが付いた共有メモリーはティア 2 から、`kink` のビューと `kink` または `sexuality` のラベルが付いた共有メモリーはティア 4 からプロンプトに入る。この2種類のビューには、scope が `full` か `insights_only` であることも必要である。行がないペアは両ラインともティア 1 とみなす。テキスト、グループ、音声、画像編集のテキスト返信はいずれも減衰後の値を読む([memory-layers.md](memory-layers.md#affinity-gate)を参照)。
 
 - ゴーストスコアリング — `score = (1−intrigue)·0.4 + (1−patience)·0.4 + tension·0.2` を使い(`intrigue` と `tension` は 0 未満を 0 として読む)、ハード veto(最初の10メッセージ、streak ≥ 2、1時間クールダウン)と閾値 0.65(セッションが一度ゴーストした後は 0.85)を適用する。
 
@@ -548,7 +586,7 @@ fame は、アクション付きの 1:1 ターンで、ロールの前に一度�
 
 `crates/eros-engine-core/src/affinity.rs` はモデルそのものである。状態構造体、書き込みパイプライン(`grade_turn`)、基礎ペアの導出、時間減衰、Bond/Chemistry のスコア、ティア、ラベルを持つ。
 
-`crates/eros-engine-core/src/scope.rs` はリクエストごとの注入ゲートである。`AffinityScope`(6つの真偽値で、どの軸が「このリクエスト」のプロンプトに影響してよいかを表す)と `MemoryScope` を持つ。プロンプト注入と `length_score` を制御し、リクエストが記録した `affinity_scope` は、ペアがロマンチックな生活選択の対象になるかを `romance_compatible` が判定する材料にもなる(ターンごとに、プロンプトが[合成関係](#65-合成関係)のどの列を読むかも決める)。後処理の書き込み(インサイト抽出、メモリ書き込み、6軸評価)には影響しない。
+`crates/eros-engine-core/src/scope.rs` はリクエストごとの注入ゲートである。`AffinityScope`(6つの真偽値で、どの軸が「このリクエスト」のプロンプトに影響してよいかを表す)と `MemoryScope` を持つ。プロンプト注入と `length_score` を制御し、リクエストが記録した `affinity_scope` は、ペアがロマンチックな生活選択の対象になるかを `romance_compatible` が判定する材料にもなる(ターンごとに、プロンプトが[合成関係](#65-合成関係)のどの列を読むかも決める)。後処理の書き込み(メモリ書き込み、親密度評価、彼女のリアクション、シーン、ラベルの呼び出し、ビューの読み取り)には影響しない。
 
 ### 共通点
 
@@ -585,7 +623,7 @@ DB が書き込みのたびに再計算するため、ライン軸の値との�
 
 ### pending_deltas
 
-`pending_deltas` は JSONB である(ライン軸のみ。旧行に残る `warmth` キーは無視され、順次排出される。NULL はすべてゼロとして読み取られる)。
+`pending_deltas` は JSONB である(ライン軸のみ。旧行に残る `warmth` キーは無視され、順次排出される。NULL はすべてゼロとして読み取られる)。閉じるまで保留されているルールナッジと、閉じても `AFFINITY_DELTA_THRESHOLD` に届かなかった分が入る。ラインの残高は、次に閉じるときかデートの精算で反映され、降格でクリアされる。
 
 ### 関係ステータスのカラム
 
@@ -614,15 +652,23 @@ DB が書き込みのたびに再計算するため、ライン軸の値との�
 
 デルタが生じたターンごとに1行が追加される。
 
-- `deltas` = 生スコア(グレード変換 + ルールナッジ、減衰前)。`activity` 行ではさらにその `weight` 倍になる。ここでは `warmth`/`patience` は常に 0.0 である。ただし `life_choice` 行は例外で、その `deltas` は `effective_deltas` と同じ値を持つ([上記](#生活選択による降格と冷戦中の半減)を参照)。
+- `deltas` = 生スコア(減衰前)。グレード変換に重み(閉じるときの重み、または `activity` 行の `weight`)を掛け、そのターンのルールナッジを足したもの。保留されたナッジも、それを得たターンの行に出る。ここでは `warmth`/`patience` は常に 0.0 である。ただし `life_choice` 行は例外で、その `deltas` は `effective_deltas` と同じ値を持つ([上記](#生活選択による降格と冷戦中の半減)を参照)。
 
-- `effective_deltas` = after − before の適用済み変化(基礎ペアについては、そのターンの導出デルタ)。
+- `effective_deltas` = after − before の適用済み変化(基礎ペアについては、そのターンの導出デルタ)。ウィンドウを閉じず、拒否されたアクションもないターンでは、ライン軸は 0 である。
 
-- `context` = `affinity_reason`、`eval_skip_reason`、判定どおりの符号付き `grades`、`pending_after`、エンドポイント監査情報(読み取られた場合の `warmth_grade` / `patience_grade`、`boost_warmth` / `boost_patience`、`decay_factor`、`units`)、ペナルティが課された場合の `cross_penalty_assessed`、拒否されたアクションでラインが下がった場合の `tier_drop`(`bond` | `chemistry` | 2 本とも下がった場合は `both`)、冷戦で正の成長が半分になった場合の `growth_scale`(`0.5`)。生活選択自身の `life_choice` 行の `context` は、代わりに `life_choice` と `choice_id` になる([上記](#生活選択による降格と冷戦中の半減)を参照)。デートの `activity` 行には `activity_id`、`turns`、`weight`、ジャッジの `reason`、ラインが上限で抑えられた場合の `capped` が加わる([上記](#デート)を参照)。`relationship` 行の `context` は `from` と `to`(ステータスのキー)、フラグが切り替わった場合の `cold_war`(`entered` | `ended`)、彼女の申し出への回答で動いた場合の `choice_id` である(下記を参照)。`ghost` 行の `context` は空だが、[goodwill](#goodwill) によるゴーストでは `cause`(`goodwill`)を持つ。
+- `context` = `affinity_reason`、`eval_skip_reason`、判定どおりの符号付き `grades`、ウィンドウのキー(下記)、`pending_after`、エンドポイント監査情報(読み取られた場合の `warmth_grade` / `patience_grade`、`boost_warmth` / `boost_patience`、`decay_factor`、`units`)、ペナルティが課された場合の `cross_penalty_assessed`、拒否されたアクションでラインが下がった場合の `tier_drop`(`bond` | `chemistry` | 2 本とも下がった場合は `both`)、冷戦で正の成長が半分になった場合の `growth_scale`(`0.5`)。生活選択自身の `life_choice` 行の `context` は、代わりに `life_choice` と `choice_id` になる([上記](#生活選択による降格と冷戦中の半減)を参照)。デートの `activity` 行には `activity_id`、`turns`、`weight`、ジャッジの `reason`、ラインが上限で抑えられた場合の `capped` が加わる([上記](#デート)を参照)。`relationship` 行の `context` は `from` と `to`(ステータスのキー)、フラグが切り替わった場合の `cold_war`(`entered` | `ended`)、彼女の申し出への回答で動いた場合の `choice_id` である(下記を参照)。`ghost` 行の `context` は空だが、[goodwill](#goodwill) によるゴーストでは `cause`(`goodwill`)を持つ。
+
+  `grades` が持つのは、そのターンで採点したラインの軸だけである。どのラインも採点しなかったターン(閉じない間のターン、スキップ・失敗・不正な eval)には付かない。デモセッションの行は常に4軸すべてを持ち(採点しなかった場合はゼロ)、`activity` 行の判定も4軸を持つ。どちらも次の3つのキーは持たない。
+
+  | キー | 付くとき | 値 |
+  |------|------|------|
+  | `window` | ラインを閉じた | 閉じたラインごとの、数えたターン数と重み: `{"chemistry": {"turns": 3, "weight": 2.0}}` |
+  | `graded_alone` | 拒否されたアクションを採点した | `true`。このとき `grades` は4軸を持ち、ボタンだけで正のグレードが確定しない場合もそのまま残る |
+  | `nudged` | ルールナッジを得た | 軸の名前: `["intrigue"]`、`["tension"]`、またはその両方 |
 
 - `user_message_id`: `chat_messages` への実際の FK、`ON DELETE SET NULL`。`proactive` / `time_decay` / `life_choice` / `activity` 行および移行前の行では NULL であり、バックフィルはされない。`relationship` 行は、ユーザー自身の `propose` や `break_up` がステータスを動かした場合に値を持ち、彼女の申し出や忍耐のストリークで動いた場合は NULL である。
 
-- `label_changes`(§5参照)、`effective_line_deltas`(ターンごとの正確な bond/chemistry デルタ、`effective_deltas_computed` として提供される)、`state_after`(ターン後の全ベクトル。`bond_tier` / `chem_tier` は符号付きで、`warmth_grade`、`patience_grade`、`goodwill`、`ghost_streak`、`total_ghosts`、`updated_at` も含む)。`state_before` は存在するが提供されない。リプレイは直接クエリで行う。
+- `label_changes`(§5参照)、`effective_line_deltas`(ターンごとの正確な bond/chemistry デルタ。動かなかったラインは 0。`effective_deltas_computed` として提供される)、`state_after`(ターン後の全ベクトル。`bond_tier` / `chem_tier` は符号付きで、`warmth_grade`、`patience_grade`、`goodwill`、`ghost_streak`、`total_ghosts`、`updated_at` も含む)。`state_before` は存在するが提供されない。リプレイは直接クエリで行う。
 
 `event_type` は `message`、`ghost`、`gift`、`proactive`、`time_decay`、`life_choice`、`activity`、`relationship` のいずれかである。後ろの 4 つはターンではなく、ターンごとの delta ルートが読むのは `message`、`gift`、`proactive`、`ghost` だけである。
 
@@ -670,7 +716,7 @@ DB が書き込みのたびに再計算するため、ライン軸の値との�
 
 `fame` は保存された [fame](#fame) で、`−1..=1`、行のないユーザーは `0`、読み取り専用である。`affinity` が `null` でも含まれ、一覧ではどのページも同じ値を持つ。スナップショットは関係のものなので、そのフィールドではない。ほかのレスポンスには含まれない。
 
-`GET /bff/v1/comp/affinity/{session_id}/event` はターンごとのイベントを返す。`effective_deltas`(軸ごとの適用済み変化、`after − before`。warmth/patience についてはターンごとの導出デルタ)に加え、次を含む。
+`GET /bff/v1/comp/affinity/{session_id}/event` はターンごとのイベントを返す。ラインの数値はほとんどのターンで 0 であり、ウィンドウが閉じるターンに出る。下の例は両方のラインが閉じたターンである。`effective_deltas`(軸ごとの適用済み変化、`after − before`。warmth/patience についてはターンごとの導出デルタ)に加え、次を含む。
 
 ```json
 {
@@ -717,8 +763,12 @@ DB が書き込みのたびに再計算するため、ライン軸の値との�
 | `AFFINITY_TIER_DECAY` | `1.0,0.70,0.45,0.25,0.10` | ティア1〜5ごとの正デルタの減衰率。0 未満のラインはティア1の値を使う(カンマ区切り。ちょうど5つの有限な非負値でない場合はデフォルト表全体を維持する) |
 | `AFFINITY_CROSS_PENALTY_RATIO` | `0.8333` | κ_line = ratio × u_line――損益分岐点をユニット非依存に保つ |
 | `AFFINITY_CROSS_PENALTY_START` | `0.35` | ペナルティのランプが始まる相手ラインのスコア(y₀) |
-| `AFFINITY_DELTA_THRESHOLD` | `0.0` | 確定閾値 θ。0 は毎ターン確定を意味する |
+| `AFFINITY_DELTA_THRESHOLD` | `0.0` | 確定閾値 θ。0 は閉じるたびに確定することを意味する |
 | `AFFINITY_DEMO_BOOST` | `1.4` | `metadata.is_demo` セッションでジャッジの正の raw に掛かる倍率 |
+| `AFFINITY_CHEM_WINDOW_TURNS` | `3` | chemistry のウィンドウで数えるターン数([ウィンドウ](#ウィンドウ)を参照)。整数で `1` 以上 |
+| `AFFINITY_BOND_WINDOW_TURNS` | `5` | bond のウィンドウで数えるターン数。範囲は同上 |
+| `AFFINITY_CHEM_WINDOW_WEIGHT` | `2` | chemistry が閉じるときの判定の重み(ターン数)。`0` 以上 |
+| `AFFINITY_BOND_WINDOW_WEIGHT` | `1` | bond が閉じるときの判定の重み(ターン数)。範囲は同上 |
 | `AFFINITY_FLOOR_RATIO` | `0.2` | エンドポイントの下限 φ。`0.24` でドメインキャップされており、cold ではない verdict を上書きすることは決してない |
 | `AFFINITY_TIME_DECAY_RATE` | `0.02` | エンドポイントの不在減衰(1日あたり) |
 | `AFFINITY_TIME_DECAY_FLOOR` | `0.5` | エンドポイントの不在減衰の下限 |
@@ -733,15 +783,19 @@ DB が書き込みのたびに再計算するため、ライン軸の値との�
 実装を直接確認する場合の参照先は、次のとおりである。
 
 - `crates/eros-engine-core/src/affinity.rs` — 型定義、`grade_turn` 書き込みパイプライン、エンドポイント導出、時間減衰、bond/chemistry スコア、ティア、ラベル、`diff_labels`。デートの `grade_weighted`、`cap_line_shift`、`AffinityTuning::activity_weight`。`break_up_chemistry`
+- `crates/eros-engine-core/src/affinity_window.rs` — 数えるターン(`turn_kind`)、ターンがラインに対して行うこと(`LineTurn`)、ウィンドウごとのライン計算(`grade_windowed`)
+- `crates/eros-engine-core/src/pde.rs` — 2つのルールナッジ
 - `crates/eros-engine-core/src/goodwill.rs` — goodwill のステップ(`stepped`)とロール(`action_roll`、`replies_offline`、`ghosts`)、およびその定数。ターンの上乗せ(`Lift`、`lift_of`、`accept_chance`、`refusal_relief`)と、拒否の下げ幅から差し引く分(`drop_relief`)
 - `crates/eros-engine-core/src/fame.rs` — fame の定数、アクションの受け入れが加える値(`accept_value`)、保存された答えが別の答えに変わるときの移動(`moved`)、ロールが fame を読むターン(`in_roll`)。ロールそのものは `goodwill::action_roll`
 - `crates/eros-engine-core/src/relationship.rs` — ステータスとその表記、`settle`(遷移表)、`composed_relation`、`ex_relation`、`relation_name`、`leading_line`、冷戦のストリーク規則、`sleep_ask_is_sex`
 - `crates/eros-engine-core/src/scope.rs` — `AffinityScope` / `MemoryScope`、`length_score`、`romance_compatible`(§8参照)
-- `crates/eros-engine-store/src/affinity.rs` — `AffinityRepo`(persist_with_event、record_ghost、persist_life_choice_drop_in_tx、persist_activity_in_tx、last_judged_endpoints、write_relationship_in_tx とその裏にある別れ話の書き込み、set_cold_war)。`write_graded` が goodwill を動かす。テーブル、イベント型、関係ステータスのカラム、生成カラムの下限、goodwill のカラムはいずれも `migrations/0000_baseline.sql`
+- `crates/eros-engine-store/src/affinity.rs` — `AffinityRepo`(persist_windowed_turn、last_closes、window_events、persist_with_event、record_ghost、persist_life_choice_drop_in_tx、persist_activity_in_tx、last_judged_endpoints、write_relationship_in_tx とその裏にある別れ話の書き込み、set_cold_war)。`write_graded` が goodwill を動かす。テーブル、イベント型、関係ステータスのカラム、生成カラムの下限、goodwill のカラムはいずれも `migrations/0000_baseline.sql`
+- `crates/eros-engine-store/src/chat.rs` — `window_rows`(区間の行)
 - `crates/eros-engine-store/src/user_metadata.rs` — `UserMetadataRepo::fame`(読み取り)と `move_fame_in_tx`(アクションの答えを保存するトランザクション内での移動。`ChatRepo::set_action_response`、受け入れられた `date` では `ActivityRepo::accept`)。テーブルは `migrations/0000_baseline.sql`
 - `crates/eros-engine-server/src/pipeline/activity.rs` — デートの精算とアクティビティジャッジの呼び出し
 - `crates/eros-engine-store/src/life_choices.rs` — `LifeChoiceRepo`(選択の行、ストリークの起点)
 - `crates/eros-engine-server/src/pipeline/life_choice.rs` — 冷戦の開始と終了、彼女の申し出、`growth_scale_for`(冷戦中の半減)
+- `crates/eros-engine-server/src/pipeline/affinity_window.rs` — `plan_turn`(どのラインを閉じるか、どのナッジを得るか、どの区間を読むか)
 - `crates/eros-engine-server/src/pipeline/post_process.rs` — LLM 評価、grade/level のパース
 - `crates/eros-engine-server/src/prompt.rs` — affinity → attitude ディレクティブ + eval プロンプト、`relationship_ground`(`[relationship]` ブロック)
 - `crates/eros-engine-server/src/pipeline/stream.rs` — `build_pde_ctx`(ジャッジの `[关系]` 行)、ユーザーの `propose` と `break_up` のステータスゲート、goodwill のロールと `record_goodwill_ghost`。アクション付きのターンでの fame の読み取り(`fame_or_zero`。失敗したら `0`)、答えの書き込みに渡す受け入れの値、監査の `inputs` の `fame`(`pde_inputs_snapshot`)
@@ -759,3 +813,4 @@ DB が書き込みのたびに再計算するため、ライン軸の値との�
 - 設計仕様書: `docs/superpowers/specs/2026-12-19-goodwill-and-bond-lifts-on-fkk-and-unprotected-sex-design.md` — 上乗せのあるターンと、`protection: false` に対する拒否の和らげ
 - 設計仕様書: `docs/superpowers/specs/2026-12-19-goodwill-and-bond-soften-a-refusals-drop-design.md` — goodwill と bond が拒否の下げ幅から差し引く分
 - 設計仕様書: `docs/superpowers/specs/2026-12-19-fame-design.md` — fame、その動き方と、加わるロール
+- 設計仕様書: `docs/superpowers/specs/2026-12-24-affinity-52-design.md` — ウィンドウ、採点する区間、1回の判定の重み

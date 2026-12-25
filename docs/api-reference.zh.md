@@ -554,7 +554,7 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 
 **激情组。** 只有 `sex_together` 一种。它的字段全部可选。其中三个只进提示词和她的图，别处不用：`name`（或 `name_base64`）写做什么，`active` 写谁主动，`remain_clothing` 写双方各自还穿着什么。带 `name` 的 `sex_together` 被拒时降 bond 和 chemistry，不带的降 chemistry。engine 不自带任何名称；客户端每次请求时传它自己的，像 `{"type": "sex_together", "name": "姿势甲"}` 这样的例子里用的是占位。`name` 和 `name_base64` 同时出现、base64 解不开、解出来的字节不是 UTF-8、名称或自定义文字解码后不在 1–100 字符之内，都返回 `422`；`remain_clothing` 对象里出现未知的键也一样。`ignore_orientation: true` 让请求越过性向门槛（仍由判官决定），用于调试，不改变任何代价。`protection: false` 表示不戴套；不写或为 `true` 就是戴套，这个动作和以前完全一样。不戴套、而且前面的规则（性向门槛、她的经期）没有拒掉它时，engine 在判官之前对她的 `risky` 和 `is_virgin` 掷一次，掷法和[她爱什么、不爱什么](life-events-needs.zh.md#她爱什么不爱什么)的那几个键一样：`risky: "love"` 三次里两次直接答应，`is_virgin: true` 或 `risky: "dislike"` 三次里两次直接拒绝，代价照被拒算，`love` 加 `is_virgin: true` 则不掷。其余情况，以及两个键都没有时，由判官决定，判官读到的那一行写明了是不戴套。不戴套而被接受时，在她有状态的部署里，它在自己那一回合抬高她的 `play`（见 [give 会改动需求](life-events-needs.zh.md#give-会改动需求)）。没写 `active` 时，`user_gender` 是男性、角色是女性则用户主动，`user_gender` 是女性、角色是男性则角色主动，其余情形用户主动。判官和回复读到的标记是 想和你上床，带名称时是 想和你上床：「{name}」；不戴套时是 想和你上床，不戴套 和 想和你上床，不戴套：「{name}」。1:1 聊天的图里，名称写进 `[此刻状态]` 的标签（和对方上床：「{name}」），`remain_clothing` 里她那一方写进她的 `[此刻穿着]`，另有一段 `[亲密]` 写谁主动、用户穿着什么；群聊和事件的图读作 什么都没穿 和不带名称的标签。`art_metadata.fear_cold` 为 `true` 的角色，什么都没穿 读作 身上只披着一件外套，里面什么都没穿（见下）；带 `remain_clothing: true` 时不另外披外套，她原来披着的那件留着（见上）。动作和其他动作一样存在用户行上，被接受时写下的 `having_sex_together` 事件以那条用户消息为 `message_id`，所以事件里之后的图读同一个名称。两个历史路由都把名称返回为 `name_base64`、自定义穿着返回为 `custom_base64`，从不返回纯文本，不管请求怎么发，`protection` 只在不戴套的那一行上以 `false` 返回；事件视图不带名称（`text` 为 `null`）。`protection` 不给图加任何段落：`[此刻穿着]` 和 `[亲密]` 与戴套时相同，合成器只在 `[最近场景]` 和 `[对方最新消息]` 引用用户那一行的地方读到这几个字。规则见 [life-events-needs.zh.md](life-events-needs.zh.md#激情组)。
 
-**亲密的事件可以提前结束。** 除 `showering_together` 和 `bathing_together` 外的每个天然组种类（`streaking_together`、`skinny_dipping_together`、`free_diving_together`、`naked_surfing_together`、`naked_horse_riding_together`、`naked_yoga_together`、`naked_hiking_together`、`naked_skiing_together`、`naked_hot_spring_together`、`naked_dancing_together`、`naked_massaging_together`、`naked_catching_fish_together`、`body_washing_together`、`hot_tub_together`）和 `having_sex_together`，不论是谁提的，在用户于事件开始之后做的某件事让 chemistry 档位下降时结束：被拒的动作、让 chemistry 跨过档位边界的打分回合、用户拒绝了她的请求，或被接受的分手（见下）。它的 `ends_at` 变成那一刻。不会讲出来，也不写消息；背景和她的周期继续。只由时间衰减造成的下降、让这个事件开出来的那一回合、写入来得晚的更早的回合、bond 的下降、chemistry 在第 1 档与第 −1 档之间的挪动、约会里的回合和约会的结算都不会结束它。按这些事件的 `ends_at` 排过任何东西的客户端，每个回合之后重读事件（[`GET …/effects`](#get-v2compsessionsession_ideffects)）。
+**亲密的事件可以提前结束。** 除 `showering_together` 和 `bathing_together` 外的每个天然组种类（`streaking_together`、`skinny_dipping_together`、`free_diving_together`、`naked_surfing_together`、`naked_horse_riding_together`、`naked_yoga_together`、`naked_hiking_together`、`naked_skiing_together`、`naked_hot_spring_together`、`naked_dancing_together`、`naked_massaging_together`、`naked_catching_fish_together`、`body_washing_together`、`hot_tub_together`）和 `having_sex_together`，不论是谁提的，在用户于事件开始之后做的某件事让 chemistry 档位下降时结束：被拒的动作、让 chemistry 跨过档位边界的[窗口](affinity-model.zh.md#窗口)收口、用户拒绝了她的请求，或被接受的分手（见下）。它的 `ends_at` 变成那一刻。不会讲出来，也不写消息；背景和她的周期继续。只由时间衰减造成的下降、让这个事件开出来的那一回合、写入来得晚的更早的回合、bond 的下降、chemistry 在第 1 档与第 −1 档之间的挪动、约会里的回合和约会的结算都不会结束它。按这些事件的 `ends_at` 排过任何东西的客户端，每个回合之后重读事件（[`GET …/effects`](#get-v2compsessionsession_ideffects)）。
 
 **她在水里穿什么。** 一张图的状态里有天然组种类、`having_sex_together`、`swimming_together`、`sunbathing_together`、`scuba_diving_together`、`surfing_together`、`windsurfing_together`、`hot_spring_together` 或 `sauna_together` 时，engine 自己写 composer 的 `[此刻穿着]`，盖过 `legacy` 判官的 `clothing` 和指定的 `outfit`：天然组种类和性写 什么都没穿（性的 1:1 聊天图改写动作里她的穿着）；游泳、晒日光浴和泡温泉时写一件泳装，看角色的 `art_metadata.gender`、这一对是否性向相容、她是否处女和 chemistry 档位，chemistry 到 0.95 起什么都没穿；蒸桑拿时按这一对是否性向相容和 chemistry 档位走一道阶梯，从浴袍（身上只穿着一件浴袍）到浴巾、松松地裹着的浴巾，性向相容的一对到第 5 档什么都没穿；角色性别既不是 `female` 也不是 `male` 时泡温泉裹一条浴巾，性向相容的一对写 身上只松松地裹着一条浴巾，否则写 身上只裹着一条浴巾。性向不相容的一对到 chemistry 第 5 档时，照第 3 档的相容一对来穿（见 [chemistry 到第 5 档的一对](life-events-needs.zh.md#chemistry-到第-5-档的一对)）。表见 [life-events-needs.zh.md](life-events-needs.zh.md#她在水里穿什么)。这一对按请求自己的 scope 读：这一轮的 `affinity_scope`、群聊发言人的 `member_scopes`、事件请求的 `affinity_scope`。被接受的这一轮自己的图算，约会里画的图也算（那里这个种类只是这一回合她的状态）。1:1 聊天回合里她回复的穿着一行写的也是这一身；她的衣柜不动，别的种类也不适用，被用户的 `fkk` 脱了的事件，以及她自己的 `doing_makeup` 或 `changing_clothes` 除外：这两种不论哪一对都把她的穿着解开一半，只是 `art_metadata.decorum` 为 `love` 的角色化妆时照常穿着（见上、[化妆与换衣服](life-events-needs.zh.md#化妆与换衣服)，以及[合成器](model-config.zh.md#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)）。`art_metadata.fear_cold` 为 `true` 的角色，在陆地上的一起做的事里被 engine 写成光着身子时（晒日光浴除外）留着一件外套：这一行读作 身上只披着一件外套，里面什么都没穿，仍然算光着，出现在她的回复、图的 `[此刻穿着]` 和图的审计 `inputs.clothing` 里，直到这件事进行期间被接受的 `ask_strip` 或 `strip` 让她在余下的时间里脱掉它（见[那件外套](life-events-needs.zh.md#那件外套)）。她先换了衣服时，一起游泳、晒日光浴、水肺潜水、冲浪、玩帆板、泡温泉或蒸桑拿改穿她换上的那一身：泳衣或浴巾七种都穿着，浴袍和日式浴衣在泡温泉和蒸桑拿时穿着。engine 从写入这个事件的那条用户消息之前 45 分钟内她最新的那张图里读它，所以整个事件都穿着它；事件进行中被接受的 `ask_wear` 只给它自己那张图定穿着（见[她先换了衣服](life-events-needs.zh.md#她先换了衣服)）。在 `unclothed` 里这些行都不写：她在每张图、每条回复里都是 什么都没穿，不披外套（见[没有衣服的世界](life-events-needs.zh.md#没有衣服的世界)）。
 
@@ -812,7 +812,8 @@ curl -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/json"
 - `evaluate_affinity` —— 缺省 `false`。设上时，这一轮走标准的逐轮好感度判官：
   用户说的是这条指令，角色答的是新图的 caption。判官是脱管跑的 —— 响应不等它。
   与 `persist_instruction` 正交（判官读的都是指令本身）；落了指令行时，
-  好感度事件的 `user_message_id` 锚到那条指令消息。会被 `reply_with_text`
+  好感度事件的 `user_message_id` 锚到那条指令消息，这一轮也和打字的消息一样计入两条线的[窗口](affinity-model.zh.md#窗口)；
+  没有落指令行时，判官只读 `warmth`、`patience` 的档，两条线都不动。会被 `reply_with_text`
   覆盖 —— 它启动的完整管线本来就带判官。
 - `reply_with_text` —— 缺省不带；取值 `0.0`–`1.0`，越界 422。需要
   `persist_instruction`（没带时静默不起作用）。带上时这次编辑就是一个
@@ -2619,6 +2620,10 @@ canonical `/comp/*` 路由永遠不會為了遷就前端而被改形狀——而
 最近一次用户轮次的好感度 delta（实际应用的每轴变化），**外加该轮结束时的绝对
 状态**，供前端做逐轮观测。做 JWT + ownership 检查。
 
+`warmth` 和 `patience` 每个评过的回合都可能动。四条线轴和两个线的数字大多数回合是 `0`：一条线只在它的
+[窗口](affinity-model.zh.md#窗口)收口的那一轮动（默认 chemistry 每 3 个计数回合一次，bond 每 5 个一次），被拒绝的动作则当场动。
+下面的例子是两条线都收口的一轮。
+
 查询参数（均可选）：
 
 - `after` —— 长轮询基线：调用方手上已有的 `event_id`。只要该 session 最新的
@@ -2677,7 +2682,7 @@ time-decay），或最近一次事件早于 affinity migration `0014`。`event_t
 这条路由接受约会的子会话 id，返回这段关系最新的回合，这些回合记在约会的父会话上。约会期间那就是约会的最后一轮，它什么都不挪动
 （被拒的动作除外）：约会在结算时整场评一次。
 
-- `effective_deltas_computed` —— 精确的每轮行增量，在持久化时从取下界前后的 bond/chemistry 分数计算得出，存储于事件行。单位为合成分增量——与快照的 `bond`/`chemistry` 同一刻度——适合每轮 "+X bond / +Y chemistry" 脉冲显示。迁移前的旧行可能缺省。
+- `effective_deltas_computed` —— 精确的每轮行增量，在持久化时从取下界前后的 bond/chemistry 分数计算得出，存储于事件行。单位为合成分增量——与快照的 `bond`/`chemistry` 同一刻度——适合在线动了的回合做 "+X bond / +Y chemistry" 脉冲显示，没动的线为 `0`。迁移前的旧行可能缺省。
 - `label_changes` —— 引擎权威的档位变化（本轮无档位跨越时为 `null` / 缺省）。前端无需自行计算变化。它记的是标签的变化，所以在第 1 档和第 −1 档之间挪动（两档同一个标签）时为 `null`；这种挪动由 `state_after` 里带符号的档位显示。
 - `state_after` —— 该轮结束时的绝对状态，读自事件行的存储列（migration `0049`
   之前写入的行没有这个字段）。它取代客户端的增量累加：每轮直接采用这个权威绝对

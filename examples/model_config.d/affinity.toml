@@ -1,7 +1,9 @@
 # Per-turn affinity evaluation (post-process, semantic axes).
-# Grades how a single chat turn moved trust/intrigue/intimacy/tension — an
-# integer bucket 0~4 plus a direction per axis — and reads warmth/patience as
-# absolute 1..3 levels; the engine owns every conversion (affinity 4.0). Runs
+# Every judged turn reads warmth/patience as absolute 1..3 levels. When a line's
+# window closes (every 3rd counting turn for intimacy/tension, every 5th for
+# trust/intrigue, by default) the same call also grades how that stretch of
+# conversation moved its axes: an integer bucket 0~4 plus a direction per axis.
+# The engine owns every conversion (docs/affinity-model.md → Windows). Runs
 # only on Reply turns, after the SSE stream — never blocks the chat response.
 # It shares the model chain of the extraction tasks above; the preset's
 # fallbacks keep it alive when the primary's provider is down.

@@ -10,7 +10,9 @@ axis is bounded and clamped on every update: `warmth` and `patience` to
 (`−0.62` for bond, `−0.35` for chemistry). It moves only on
 text-channel, non-`product_qa` chat turns; voice turns and `product_qa`
 turns never write an affinity event, and neither do group turns (a group
-reads each member's affinity and writes none). Three moves are not turns: the
+reads each member's affinity and writes none). The base pair is read on every
+judged turn; the four line axes are judged over several turns at once
+([Windows](#windows)). Three moves are not turns: the
 tier drop of an answered life choice ([below](#life-choice-drops-and-the-cold-war-halving)),
 the one verdict on a settled date ([below](#dates)), and what an accepted
 break-up costs the chemistry line ([below](#what-a-break-up-costs)).
@@ -128,19 +130,84 @@ reads `acquaintance` + `spark`.
 
 ## How values move
 
+### Windows
+
+A judged turn makes one judge call. Every call reads the levels of `warmth`
+and `patience` and a `reason`, on this turn alone. A line is graded only on the
+turn its window **closes**:
+
+| Line | Axes asked at its close | Window | A verdict is worth |
+|------|-------------------------|--------|--------------------|
+| Chemistry | `intimacy`, `tension` | 3 counting turns | 2 turns' worth |
+| Bond | `trust`, `intrigue` | 5 counting turns | 1 turn's worth |
+
+The four numbers are [knobs](#tuning-knobs). The two windows run apart: a turn
+can close one, both or neither. On every other turn the lines are not asked
+about and do not move.
+
+**What counts toward a window.** An earlier turn counts when its judge call
+came back and its user message is still stored; this turn counts when it is to
+be judged.
+
+| Turn | Judged | Counts |
+|------|--------|--------|
+| A message the user typed, alone or with an action | levels, and each line that is due | yes |
+| An action that holds words of the user's (a `custom`, a `name` on a `give`, a `gift`, …) | the same | yes |
+| An action with no words of the user's and no message (a button press) | levels only | no |
+| An action she refused, with or without words | [alone, at once](#refused-actions) | no |
+| A turn whose eval is skipped or fails | no | no |
+| A turn with no stored user message (an image edit whose instruction is not persisted) | levels only | no |
+
+A line closes when this turn and the counted turns since the line's last close
+reach the window's length. A window does not expire. A line whose close failed
+stays due: the next counting turn asks again, over the longer stretch and at the
+same weight.
+
+The last close is read from the event rows, not stored: the newest `message` row
+whose `context.grades` holds the line's axes without `graded_alone`. A row with
+all four grades is a close of both lines. A session with no such row counts from
+its start.
+
+**The stretch.** A close reads the conversation after the line's last close, up
+to this turn: the user's messages, her answers to them, and what she said on her
+own in between. Button presses she accepted, short messages, and turns that
+failed or that she ghosted are in it. Refused actions and accepted `date`
+invitations are left out with their answers, and so are `product_qa` and voice
+rows. The newest 40 rows are read, with a line saying how many older ones are
+missing. When both lines close, the judge gets the stretch once, from the
+earlier of the two starts, with a divider where each line's part begins. This
+turn stands apart at the end, as the only part `warmth`, `patience` and `reason`
+are read from.
+
+**Demo sessions** (`metadata.is_demo`) have no windows: all four axes are graded
+on every judged turn, button presses included, at the demo boost.
+
+If the window cannot be read, both lines hold and the turn still writes its
+levels and its event.
+
 ### Judge protocol (fully ordinal)
 
-For each of the four line axes the judge reports an integer **grade**
+For each line axis it is asked about, the judge reports an integer **grade**
 `0`–`4` plus a **direction** (`"up"`/`"down"`). For each base-pair endpoint
 it reports an absolute **level** `1`–`3`, a state read for this turn, not a
-delta.
+delta. The prompt, the reply's schema and the line bands carry only what the
+turn asks for.
 
-Grade rubric: `0` = nothing happened (the overwhelmingly common verdict);
-`1` = small but real; `2` = a clear push or a clear hurt; `3` = a rare
-significant moment; `4` = a milestone (extremely rare). Negative moments are
-prompted to fire readily.
+Grade rubric, on the stretch as a whole: has she changed toward him between its
+start and its end? The grade is not a sum over the turns. `0` = nothing much
+changed, which the prompt calls an ordinary answer; `1` = small but real; `2` = a
+clear push or a clear hurt; `3` = a rare significant change; `4` = a milestone
+(extremely rare). Negative changes are prompted to fire readily. A refused action
+and a demo session's turn are graded on what this turn did, on the same five
+steps.
 
-Example verdict:
+Verdict of a turn that closes no line:
+
+```json
+{ "warmth": 2, "patience": 2, "reason": "…" }
+```
+
+Verdict of a turn that closes both:
 
 ```json
 {
@@ -159,17 +226,18 @@ arithmetic. The continuous distribution users see is folded out of these
 discrete buckets by engine math. 4.0 removed the last continuous judge
 output, a 0.1-step patience read that ceiling-packed in production.
 
-Malformed verdicts reject wholesale, in `parse_affinity_eval`: unparseable
+Malformed verdicts reject wholesale, in `parse_affinity_verdict`: unparseable
 JSON, an out-of-range grade, an unknown direction, or a malformed level all
-reject the whole verdict: all-zero grades, no level reads, an empty reason.
-The turn's rule deltas still persist. Salvage rules: an omitted or `null`
-axis reads as grade 0; an omitted or `null` level holds the stored level;
-quoted integers (`"2"`) are salvaged.
+reject the whole verdict: no grades, no level reads, an empty reason. Both lines
+hold, and a line that was due stays due; the turn itself still counts, since its
+judge call came back. Its rule nudges are held as on any turn between closes. Salvage rules: an omitted or `null` axis reads as grade
+0 when its line was asked about; an omitted or `null` level holds the stored
+level; quoted integers (`"2"`) are salvaged.
 
-Banded input: the judge sees the four line-axis reads as coarse bands
-(低/中/高, cut at `0.35`/`0.65`), never floats. Current `warmth`/`patience`
-are deliberately not injected: a stateless absolute read avoids anchoring
-inflation.
+Banded input: the judge sees the axes of a line it is asked about as coarse
+bands (低/中/高, cut at `0.35`/`0.65`), never floats; a turn that asks about no
+line shows none. Current `warmth`/`patience` are deliberately not injected: a
+stateless absolute read avoids anchoring inflation.
 
 Register hygiene: the evaluator prompt is first-person, in-character,
 engine-owned, and not configurable. `reason` forbids system vocabulary,
@@ -184,19 +252,32 @@ grade → raw score → tier decay → cross-line penalty → threshold gate →
                                                     → endpoint derivation
 ```
 
-All four stages run inside `grade_turn`, computed against the pre-turn
-snapshot and applied under the row lock.
+A line runs through it on its close, at its window's weight, and on a refused
+action, at weight `1`. All four stages run inside `grade_windowed` (`grade_turn`
+in a demo session), computed against the pre-turn snapshot and applied under the
+row lock. A close is checked again under that lock: when another turn of the
+session closed the line in the meantime, this turn's grades for it are dropped,
+and its levels are kept.
 
 **1. Conversion.** Signed grade × line unit: `AFFINITY_GRADE_UNIT_BOND`
 `0.0786` (trust/intrigue), `AFFINITY_GRADE_UNIT_CHEM` `0.0266`
 (intimacy/tension). Negative raw is further multiplied by
-`AFFINITY_NEG_FACTOR` `1.5` (slow up, fast down). Demo sessions
+`AFFINITY_NEG_FACTOR` `1.5` (slow up, fast down). A close multiplies the
+judge's raw by its window's weight, `AFFINITY_CHEM_WINDOW_WEIGHT` `2` or
+`AFFINITY_BOND_WINDOW_WEIGHT` `1`, whatever number of turns it was judged
+over. Demo sessions
 (`metadata.is_demo`) multiply positive judge raw by `AFFINITY_DEMO_BOOST`
-`1.4`. The ~3× spread between the two units is the judge's measured grading
-asymmetry (tension reaches grade ≥2 on roughly half of turns; trust is
-graded 0 on ~80%), written down where it can be argued with. PDE rule
-nudges (e.g. intrigue `+0.02` on a long user message) join the raw score
-pre-decay.
+`1.4`. The ~3× spread between the two units is the judge's grading asymmetry
+as measured on single turns (tension reached grade ≥2 on roughly half of them;
+trust was graded 0 on ~80%), written down where it can be argued with.
+
+Two rule nudges come from the engine: `intrigue` `+0.02` on a user message of
+30 characters or more, and `tension` `+0.03` when more than 24 hours have passed
+since the last message. Each is taken at most once per window of its line, and
+the weight does not touch it. On a close it joins the raw score pre-decay. On any
+other turn it is held: it goes to `pending_deltas` under the line's tier decay
+of that turn, and lands with the line's next close. A demo session's nudges join
+the raw score on their own turn.
 
 **2. Tier decay, positive only.** Positive raw is multiplied by the axis's
 own line's tier factor, `AFFINITY_TIER_DECAY` = `1.0, 0.70, 0.45, 0.25,
@@ -204,10 +285,10 @@ own line's tier factor, `AFFINITY_TIER_DECAY` = `1.0, 0.70, 0.45, 0.25,
 decays: losses stay full price at any tier.
 
 **3. Cross-line penalty.** The other line's height taxes the move, in
-proportion to the grade actually applied:
+proportion to the grade actually applied and to the close's weight:
 
 ```
-penalty = κ_line × ((y − y₀)⁺ / (1 − y₀))² × (|g| / 4)
+penalty = weight × κ_line × ((y − y₀)⁺ / (1 − y₀))² × (|g| / 4)
   y      = the OTHER line's score
   κ_line = AFFINITY_CROSS_PENALTY_RATIO × u_line   (ratio default 5/6)
   y₀     = AFFINITY_CROSS_PENALTY_START            (default 0.35)
@@ -220,9 +301,12 @@ break-even position is unit-invariant. At defaults only own tier 5 has a
 real break-even (counterpart ≈ `0.800`); past it every grade nets negative,
 uniformly.
 
-**4. Threshold gate.** Each axis keeps a signed accumulator; it commits once
-`|accumulated| ≥ AFFINITY_DELTA_THRESHOLD` (default `0`, so every turn
-commits), otherwise the turn's real score buffers in `pending_deltas`.
+**4. Threshold gate.** Each axis keeps a signed accumulator, which the held
+nudges join. The gate is tried only when the line is graded: on a close it
+commits the whole balance once `|accumulated| ≥ AFFINITY_DELTA_THRESHOLD`
+(default `0`, so every close commits), otherwise the balance stays in
+`pending_deltas`. A refused action's grades go through the gate by themselves;
+the balance held before them stays held.
 Committed deltas apply 1:1 and clamp to the axis's range, so a negative grade
 can take an axis below `0`, down to its line's floor, and lower the line even
 while the other axis keeps it above zero. While a cold war is on, the
@@ -247,14 +331,17 @@ retired.
 
 ### Turns that do not move
 
+A judged turn that closes no line moves the levels and leaves both lines where
+they were ([Windows](#windows)).
+
 A skipped eval (`eval_skip_reason`) or a failed one (non-empty
-`llm_attempts` / `gateway_errors`) holds the stored levels; the endpoints
-simply re-derive with the current lines and decay. The old rule-delta
-fallback is retired. The turns of a [date](#dates), and the turn whose
+`llm_attempts` / `gateway_errors`) holds the stored levels and both lines; the
+endpoints simply re-derive with the current lines and decay. A rule nudge the
+turn earned is held as on any turn between closes. The turns of a [date](#dates), and the turn whose
 invitation opened it, are skipped evals with `eval_skip_reason = "activity"`,
 and their rule nudges are zeroed as well.
 
-A ghost the PDE decides never reaches `persist_with_event`: only
+A ghost the PDE decides never reaches the write pipeline: only
 `ghost_streak` / `total_ghosts` / `last_ghost_at` and `updated_at` move.
 `record_ghost` writes an all-zero `effective_deltas`; no axis moves at all, but
 the reset `updated_at` restarts the decay clock of [Time](#time). The ghost the engine imposes
@@ -275,9 +362,16 @@ roll can refuse whatever the judge says
 ([persona settings](life-events-needs.md#persona-settings)). The taste keys, and
 [goodwill](#goodwill) with [fame](#fame), can decide an action before the judge too.
 
-- **Accepted:** nothing special. The affinity judge sees the action in the
-  user text and grades the turn as usual.
-- **Refused:** each line the action touches drops one tier, landing at the same relative
+- **Accepted:** the affinity judge sees the action in the user text and reads
+  the levels as on any turn. The action stays in the stretch the next closes are
+  judged over. With words of the user's it counts toward the windows; a button
+  press alone does not, and so closes none ([Windows](#windows)).
+- **Judged alone:** a refused action of any kind is judged at once, on this turn
+  only, on all four axes and both levels, at weight `1`. The turn does not count,
+  closes no window and is left out of every stretch. A refused button press can
+  only lower a line this way: its positive grades commit nothing. When the eval
+  is skipped or fails, no verdict is taken and both lines hold.
+- **Refused:** on top of that, each line the action touches drops one tier, landing at the same relative
   position inside the lower tier: a tier-1 line lands in tier −1 (`0.10` goes to `−0.05`), and a
   line in its bottom tier (bond −3, chemistry −2) goes to its floor. `give`, `gift`, a thrill together
   action (`adventure_together`, `commit_crime_together`, `play_with_fire_together`,
@@ -294,7 +388,7 @@ roll can refuse whatever the judge says
   floor stops there, the rest taken off the other. The drop is computed from
   the pre-turn snapshot inside the row lock and replaces whatever the judge's
   grades did to that line; a line the action does not touch and the base-pair levels follow
-  the judge. Each dropped line's `pending_deltas` are cleared, and the event row's
+  that verdict. Each dropped line's `pending_deltas` are cleared, and the event row's
   `context.tier_drop` names the line, or reads `both` for a two-line drop. The drop applies
   even when the affinity eval is skipped or fails.
 
@@ -309,11 +403,11 @@ roll can refuse whatever the judge says
   ([life-events-needs.md](life-events-needs.md#when-chemistry-falls-the-intimate-event-ends)).
   `context.tier_drop` names the line either way.
 - **Refused tip:** a `tip` drops no line. The persona's reply follows the
-  verdict; the turn is graded like any other.
+  answer; the turn is judged alone, as above.
 - **Social actions:** a refused `bluff`, `threaten` or `trick` means she saw
   through it, and a refused `challenge`, `bet`, `play_mahjong`, `play_poker` or
   `challenge_cooking` that she turned it down. Neither
-  drops a line; the turn is graded like any other.
+  drops a line; the turn is judged alone, as above.
 - **Strip:** a `strip` from a pair whose `affinity_scope` is not romance-compatible is
   refused whatever the judge says, and drops Chemistry like any refused
   physical action. So is a `sex_together` from such a pair, unless it says
@@ -345,7 +439,7 @@ roll can refuse whatever the judge says
   ([her cycle](life-events-needs.md#her-cycle)), and drops no line; the other third is judged as
   usual.
 - **An intimate event under way:** a fall of the Chemistry tier from something the user did after
-  it started, a refused action's drop and an accepted break-up's cost included, ends a naturism event other than
+  it started, a close of the chemistry window, a refused action's drop and an accepted break-up's cost included, ends a naturism event other than
   a shower or a bath, or a passion event, at once
   (`streaking_together`, `skinny_dipping_together`, `free_diving_together`, `naked_surfing_together`,
   `naked_horse_riding_together`, `naked_yoga_together`, `naked_hiking_together`, `naked_skiing_together`,
@@ -354,14 +448,14 @@ roll can refuse whatever the judge says
   [life-events-needs.md](life-events-needs.md#when-chemistry-falls-the-intimate-event-ends)).
   A move between tier 1 and tier −1 is no fall; a fall into tier −2 is.
 - **Proposal and break-up:** a refused `propose` or `break_up` drops no line; the turn is
-  graded like any other. Before the judge, a `propose` from a status other than `dating`,
+  judged alone, as above. Before the judge, a `propose` from a status other than `dating`,
   `fwb` or `situationship`, and a `break_up` from a status that is not breakable, are refused
   the same way; an answered one moves the [relationship status](#relationship-status), and an
   accepted `break_up` lands Chemistry in tier −1 ([what a break-up costs](#what-a-break-up-costs)).
 - **Gift:** accepted, the gift also joins the persona's items or wardrobe;
   refused, it joins nothing and drops Bond like a refused `give`.
-- **Date:** a refused `date` invitation drops no line; the turn is graded like
-  any other. An accepted one is not graded at all: it opens the date, which is
+- **Date:** a refused `date` invitation drops no line; the turn is judged
+  alone, as above. An accepted one is not graded at all: it opens the date, which is
   judged once when it is settled ([below](#dates)).
 
 Example: chemistry `0.80` (64% of tier 4) lands at 64% of tier 3, `≈ 0.524`.
@@ -412,7 +506,7 @@ a chat turn: no judge runs.
   writes a `relationship` row of its own ([Event rows](#event-rows)).
 - **The cold-war halving.** While the session's [cold war](#the-cold-war) is
   on, every positive committed delta on the four line axes is halved before it
-  is applied, on a judged turn and on a date's settlement. Negative deltas
+  is applied, on a close, a refused action's verdict and a date's settlement. Negative deltas
   apply in full, and `warmth` and `patience` re-derive from the post-turn lines
   as always. The cut part is gone: it is not parked in the gate's balance.
   Nothing drops when a cold war starts. The flag is read as stored on the
@@ -429,7 +523,7 @@ turn is written on that session's row too, as a skipped eval
 its line.
 
 - **The weighted verdict.** The activity judge returns one verdict in the
-  per-turn shape: a grade per line axis and a level per endpoint. It goes
+  shape of a turn that closes both lines: a grade per line axis and a level per endpoint. It goes
   through the write pipeline once (`grade_weighted`), from the stored state
   after time decay and with no rule nudges, worth `weight` turns:
 
@@ -441,7 +535,8 @@ its line.
   `AFFINITY_ACTIVITY_TURN_CAP_SHORT` or `AFFINITY_ACTIVITY_TURN_CAP_MID` by the
   date's length ([Tuning knobs](#tuning-knobs)). Each axis's raw score, its
   real score and the assessed cross-line penalty scale by `weight` ahead of the
-  threshold gate; tier decay, `AFFINITY_NEG_FACTOR`, the demo boost, the clamp
+  threshold gate, where the nudges held since the last closes land with it; tier
+  decay, `AFFINITY_NEG_FACTOR`, the demo boost, the clamp
   and the cold-war halving apply as on a turn. The levels, when the
   verdict parsed, overwrite the stored ones, and both endpoints re-derive.
 - **The one-tier cap.** Each line then lands no further than one tier from
@@ -453,6 +548,8 @@ its line.
   bottom tier can fall to its floor, and a tier-5 line is bounded by the
   clamp. What the cap cuts off is gone: the capped line's `pending_deltas` are
   cleared.
+- **The windows.** A settlement closes no window and counts toward none: the
+  turns before and after the date share one.
 - **Its event row.** One row of the non-turn `event_type` `activity`, with no
   `user_message_id`. `context` carries `activity_id`, `turns`, `weight`, the
   judge's `reason` and `capped` (the lines the cap held, absent when none)
@@ -849,7 +946,8 @@ goodwill = clamp(goodwill + step, −1, 1)
   a ghost. A turn with a refused action still steps by its judged levels.
 
 The step runs in the same row-locked write as the turn's axes
-(`write_graded`, shared by `persist_with_event` and the date's settlement).
+(`write_graded`, shared by `persist_windowed_turn`, `persist_with_event` and
+the date's settlement).
 
 ### What goodwill changes
 
@@ -901,8 +999,10 @@ own (below).
   ([the passion group](life-events-needs.md#the-passion-group)).
 - **What a refusal costs.** Positive goodwill takes up to half off the drop a
   refused action makes ([refused actions](#refused-actions)).
-- **Offline.** The turn that skips the offline ghost goes to the judge and the
-  reply as any turn does, and the reply may itself be a ghost. Her offline event
+- **Offline.** The turn that skips the offline ghost takes the normal path to the
+  reply and is not rolled for silence on the score; only a `legacy` judge, or the
+  rule engine in its place, can still ghost it
+  ([ghost-mechanics.md](ghost-mechanics.md#ghosting-the-engine-imposes)). Her offline event
   stays in her context, so she answers as someone who is busy
   ([offline kinds](life-events-needs.md#offline-kinds)).
 - **Ghosting.** A turn she owes a reply is never rolled: one that answers her
@@ -1088,9 +1188,11 @@ live in `eros-engine-core/src/fame.rs` and are not knobs.
   newest judged turns decide whether she suggests going away together
   ([going away together](life-events-needs.md#going-away-together)).
 - The recall gate — the Bond and Chemistry tiers of the time-decayed row
-  decide which intimate 基础画像 fields and domain-tagged profile memories
-  reach the prompt, and how many memories each layer recalls; no row is tier 1
-  on both lines. Text, group, voice and the image-edit text half all read it
+  decide how many memories each layer recalls, and the Chemistry tier alone
+  withholds two kinds: `love` views and the shared memories labelled `romance`
+  below tier 2, `kink` views and the memories labelled `kink` or `sexuality`
+  below tier 4. The two kinds of view also need the `full` or `insights_only`
+  scope. No row is tier 1 on both lines. Text, group, voice and the image-edit text half all read it
   decayed ([memory-layers.md](memory-layers.md#affinity-gate)).
 - Ghost scoring —
   `score = (1−intrigue)·0.4 + (1−patience)·0.4 + tension·0.2`, reading
@@ -1121,7 +1223,8 @@ prompt — plus `MemoryScope`. It gates prompt injection and `length_score`,
 and the `affinity_scope` a request records is what `romance_compatible` reads to decide
 whether a pair is eligible for the romantic life choices (and, per turn, which
 column of the [composed relation](#the-composed-relation) the prompt reads); post-process writes
-(insight extraction, memory writes, the six-axis eval) are unaffected.
+(the memory write, the affinity eval, her reaction, the scene, the label call and the views reader)
+are unaffected.
 
 **What they share.** Both live in core. Both group the six axes into two
 named halves. The scope's veto/gating decisions and the model's cold
@@ -1182,7 +1285,9 @@ derivation over each row's lines.
 
 `pending_deltas` JSONB on `engine.companion_affinity` holds the line axes
 only, as of 4.0; a stale `warmth` key from an older row is ignored and
-drains naturally. `NULL` reads as all-zero.
+drains naturally. `NULL` reads as all-zero. It keeps the rule nudges held
+between closes, and what a close left under `AFFINITY_DELTA_THRESHOLD`. A line's
+balance lands with its next close or a date's settlement; a tier drop clears it.
 
 ### Relationship columns
 
@@ -1223,14 +1328,16 @@ row. [Erasing the user](insights.md#erasure) deletes it.
 
 Each delta turn appends one row to `engine.companion_affinity_events`:
 
-- `deltas` — raw scores: grade conversion plus rule nudges, pre-decay; on an
-  `activity` row, times its `weight`.
+- `deltas` — raw scores: grade conversion times the weight (a close's, or an
+  `activity` row's), plus the turn's rule nudges, pre-decay. A held nudge shows
+  here on the turn that earned it.
   `warmth`/`patience` are always `0.0` here, except on a `life_choice` row,
   whose `deltas` equal its `effective_deltas` ([above](#life-choice-drops-and-the-cold-war-halving)).
 - `effective_deltas` — the applied change, `after − before`; for the base
-  pair, the per-turn derivation delta.
+  pair, the per-turn derivation delta. The line axes are `0` on a turn that
+  neither closed a line nor carried a refused action.
 - `context` — `affinity_reason`, `eval_skip_reason`, the verbatim signed
-  `grades`, `pending_after`, and the endpoint audit: `warmth_grade`/
+  `grades`, the window keys (below), `pending_after`, and the endpoint audit: `warmth_grade`/
   `patience_grade` when read, `boost_warmth`/`boost_patience`,
   `decay_factor`, `units`. `cross_penalty_assessed` joins them whenever a
   turn was taxed; `tier_drop` (`bond` | `chemistry` | `both`) joins them on a turn
@@ -1245,6 +1352,17 @@ Each delta turn appends one row to `engine.companion_affinity_events`:
   row's `context` is `from` and `to` (status keys), `cold_war` (`entered` |
   `ended`) when the flag switched, and `choice_id` when her answered ask moved
   it (below).
+
+  `grades` holds only the axes of the lines the turn judged, and is absent when
+  it judged none: a turn between closes, a skipped, failed or malformed eval. A demo
+  session's rows always hold all four, zeros when nothing was judged, and none
+  of the three keys below; so does an `activity` row, whose verdict grades all four.
+
+  | Key | Present when | Value |
+  |-----|--------------|-------|
+  | `window` | the turn closed a line | per closed line, the counted turns and the weight: `{"chemistry": {"turns": 3, "weight": 2.0}}` |
+  | `graded_alone` | a refused action was judged | `true`; `grades` then holds four axes, positive ones included even where a button press commits none |
+  | `nudged` | the turn took a rule nudge | the axes: `["intrigue"]`, `["tension"]` or both |
 - `user_message_id` — a real FK to `chat_messages`,
   `ON DELETE SET NULL`. `NULL` on `proactive`/`time_decay`/`life_choice`/`activity`
   rows and on pre-migration rows; never backfilled. A `relationship` row carries
@@ -1264,7 +1382,7 @@ Each delta turn appends one row to `engine.companion_affinity_events`:
 
   A move between tier 1 and tier −1 keeps the label and writes nothing here.
 - `effective_line_deltas` — the exact per-turn bond/chemistry delta, served
-  as `effective_deltas_computed`.
+  as `effective_deltas_computed`; `0` on a line the turn did not move.
 - `state_after` — the whole post-turn vector, its `bond_tier` / `chem_tier`
   signed, with `warmth_grade`, `patience_grade`, `goodwill`, `ghost_streak`,
   `total_ghosts` and `updated_at`.
@@ -1349,7 +1467,8 @@ read-only; it is present when `affinity` is `null`, and the list carries the
 same value on every page. It is not a field of the snapshot, which is the
 relationship's, and no other response carries it.
 
-`GET /bff/v1/comp/affinity/{session_id}/event` returns the per-turn delta:
+`GET /bff/v1/comp/affinity/{session_id}/event` returns the per-turn delta. The
+line figures are `0` on most turns and arrive on closes; this turn closed both:
 
 ```json
 {
@@ -1398,8 +1517,12 @@ Server-side env vars, each falling back per-knob to a default:
 | `AFFINITY_TIER_DECAY` | `1.0,0.70,0.45,0.25,0.10` | Positive-delta damping per tier 1–5, a line below zero taking tier 1's (comma-separated; anything but exactly 5 finite non-negative values keeps the whole default table) |
 | `AFFINITY_CROSS_PENALTY_RATIO` | `0.8333` | κ_line = ratio × u_line, keeping the break-even unit-invariant |
 | `AFFINITY_CROSS_PENALTY_START` | `0.35` | Counterpart score where the penalty ramp starts (y₀) |
-| `AFFINITY_DELTA_THRESHOLD` | `0.0` | Commit threshold θ; `0` commits every turn |
+| `AFFINITY_DELTA_THRESHOLD` | `0.0` | Commit threshold θ; `0` commits at every close |
 | `AFFINITY_DEMO_BOOST` | `1.4` | Multiplier on the judge's positive raw for `metadata.is_demo` sessions |
+| `AFFINITY_CHEM_WINDOW_TURNS` | `3` | Counting turns per chemistry window ([Windows](#windows)); an integer, `1` or more |
+| `AFFINITY_BOND_WINDOW_TURNS` | `5` | Counting turns per bond window; same domain |
+| `AFFINITY_CHEM_WINDOW_WEIGHT` | `2` | What a chemistry close's verdict is worth, in turns; `0` or more |
+| `AFFINITY_BOND_WINDOW_WEIGHT` | `1` | What a bond close's verdict is worth, in turns; same domain |
 | `AFFINITY_FLOOR_RATIO` | `0.2` | Endpoint floor φ; domain-capped at `0.24` so it can never override a non-cold verdict |
 | `AFFINITY_TIME_DECAY_RATE` | `0.02` | Endpoint absence decay per day |
 | `AFFINITY_TIME_DECAY_FLOOR` | `0.5` | Endpoint absence decay floor |
@@ -1420,6 +1543,10 @@ env override could break. So are goodwill's eight constants
   pipeline, endpoint derivation, time decay, bond/chemistry scores, tiers,
   labels; a date's `grade_weighted`, `cap_line_shift` and
   `AffinityTuning::activity_weight`; `break_up_chemistry`
+- `crates/eros-engine-core/src/affinity_window.rs` — which turns count
+  (`turn_kind`), what a turn does to a line (`LineTurn`), and the windowed line
+  math (`grade_windowed`)
+- `crates/eros-engine-core/src/pde.rs` — the two rule nudges
 - `crates/eros-engine-core/src/goodwill.rs` — goodwill's step (`stepped`) and
   its rolls (`action_roll`, `replies_offline`, `ghosts`) with their constants;
   what lifts a turn (`Lift`, `lift_of`, `accept_chance`, `refusal_relief`) and
@@ -1436,12 +1563,13 @@ env override could break. So are goodwill's eight constants
   `length_score`, `romance_compatible` (see
   [`affinity.rs` vs `scope.rs`](#affinityrs-vs-scopers))
 - `crates/eros-engine-store/src/affinity.rs` — `AffinityRepo`
-  (persist_with_event, record_ghost, persist_life_choice_drop_in_tx,
-  persist_activity_in_tx, last_judged_endpoints, write_relationship_in_tx
+  (persist_windowed_turn, last_closes, window_events, persist_with_event,
+  record_ghost, persist_life_choice_drop_in_tx, persist_activity_in_tx, last_judged_endpoints, write_relationship_in_tx
   and the break-up write behind it, set_cold_war); `write_graded` steps
   goodwill; its tables, the event types, the relationship columns, the
   generated line columns' floors and goodwill's column are in
   `migrations/0000_baseline.sql`
+- `crates/eros-engine-store/src/chat.rs` — `window_rows`, the rows of a stretch
 - `crates/eros-engine-store/src/user_metadata.rs` — `UserMetadataRepo::fame`
   (the read) and `move_fame_in_tx`, the move in the transaction that stores an
   action's answer (`ChatRepo::set_action_response`, and `ActivityRepo::accept`
@@ -1452,10 +1580,12 @@ env override could break. So are goodwill's eight constants
   (the choice rows, the streak anchor)
 - `crates/eros-engine-server/src/pipeline/life_choice.rs` — the cold war's
   start and end, her asks, `growth_scale_for` (the halving)
+- `crates/eros-engine-server/src/pipeline/affinity_window.rs` — `plan_turn`:
+  which lines a turn closes, the nudges it takes, the stretch
 - `crates/eros-engine-server/src/pipeline/post_process.rs` — LLM
   evaluation, grade/level parsing
 - `crates/eros-engine-server/src/prompt.rs` — affinity → attitude directive
-  + eval prompt; `relationship_ground` (the `[relationship]` block)
+  + eval prompts (`affinity_window_system_prompt` and its payload); `relationship_ground` (the `[relationship]` block)
 - `crates/eros-engine-server/src/pipeline/stream.rs` — `build_pde_ctx` (the
   judge's `[关系]` line); the status gate on the user's `propose` and `break_up`;
   the goodwill rolls and `record_goodwill_ghost`; the fame read on an action
@@ -1490,3 +1620,5 @@ env override could break. So are goodwill's eight constants
   what goodwill and the bond take off a refusal's drop
 - Design spec: `docs/superpowers/specs/2026-12-19-fame-design.md` —
   fame, how it moves and the roll it joins
+- Design spec: `docs/superpowers/specs/2026-12-24-affinity-52-design.md` —
+  the windows, the stretch and what a close is worth

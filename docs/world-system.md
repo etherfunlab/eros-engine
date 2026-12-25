@@ -233,8 +233,8 @@ that met: what happened, and for each side a grade from −4 to 4 on `trust`,
 `intrigue`, `intimacy` and `tension` and a patience level from 1 to 3. The
 engine computes the rest with [the affinity functions](affinity-model.md):
 
-- One meeting counts as one graded turn, with the deployment's
-  `AFFINITY_*` tuning, and moves a line at most one tier. At grade 1 on both
+- One meeting is graded at once and counts as one turn, with the deployment's
+  `AFFINITY_*` tuning and no [windows](affinity-model.md#windows), and moves a line at most one tier. At grade 1 on both
   axes, bond reaches tiers 2, 3, 4 and 5 after 2, 6, 13 and 28 meetings and
   chemistry after 6, 17, 39 and 80. There is no decay over time.
 - **Asks.** The director can write a confession, an offer of partnership, a
