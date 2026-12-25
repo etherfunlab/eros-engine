@@ -1006,7 +1006,7 @@ mod tests {
             }
         }
         for name in ["AFFINITY_CHEM_WINDOW_WEIGHT", "AFFINITY_BOND_WINDOW_WEIGHT"] {
-            for bad in ["-1", "NaN"] {
+            for bad in ["-1", "NaN", "inf", "1e999"] {
                 assert_eq!(tuning_with(&[(name, bad)]), d, "{name}={bad}");
             }
         }
