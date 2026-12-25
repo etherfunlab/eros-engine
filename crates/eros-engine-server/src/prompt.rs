@@ -6340,6 +6340,27 @@ mod tests {
     }
 
     #[test]
+    fn a_payload_asking_one_line_shows_only_its_bands() {
+        let bond = (["trust=", "intrigue="], BOND_DIVIDER);
+        let chemistry = (["intimacy=", "tension="], CHEMISTRY_DIVIDER);
+        for (bond_from, chemistry_from, asked, other) in [
+            (None, Some(0), chemistry, bond),
+            (Some(0), None, bond, chemistry),
+        ] {
+            let p = window_payload(&earlier_lines(), 0, bond_from, chemistry_from, "嗯");
+            for band in asked.0 {
+                assert!(p.contains(band), "{band}: {p}");
+            }
+            for band in other.0 {
+                assert!(!p.contains(band), "{band}: {p}");
+            }
+            assert!(p.contains(asked.1), "{p}");
+            assert!(!p.contains(other.1), "{p}");
+            assert!(!p.contains(BOTH_DIVIDER), "{p}");
+        }
+    }
+
+    #[test]
     fn dividers_survive_the_cut() {
         let p = window_payload(&earlier_lines(), 7, Some(0), Some(0), "嗯");
         assert!(

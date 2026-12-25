@@ -1100,9 +1100,11 @@ impl LineRead {
     /// `tier_five_against_a_high_counterpart_still_loses_at_every_grade`.
     ///
     /// Rule nudges sit outside this: they join `r` before decay but are not
-    /// part of `g`, so a large enough opposing nudge could in principle invert
-    /// the sign. None can today — the only rule deltas reaching a graded axis
-    /// are intrigue +0.02 and tension +0.03, both positive.
+    /// part of `g`, so a large enough opposing nudge can invert the sign. The
+    /// only rule deltas reaching a graded axis are intrigue +0.02 and tension
+    /// +0.03, both positive and both smaller than what a grade of −1 costs at
+    /// the default weights. A window weight set low enough shrinks that cost and
+    /// not the nudge, which then outweighs it.
     ///
     /// Magnitude, not sign: a negative grade already moves the axis away from
     /// the double-high position the penalty exists to discourage, so it pays

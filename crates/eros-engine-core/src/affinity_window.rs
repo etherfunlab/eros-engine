@@ -65,9 +65,9 @@ pub enum LineTurn {
 /// engine's rule deltas and take no weight: a close adds them to the weighted
 /// raw score before decay, and any other turn holds them in `pending` under the
 /// line's tier decay. `raw`, `committed`, `pending` and
-/// the penalty mean what they do on `grade_turn`'s outcome. Pure; the caller
-/// owns clamping and persistence.
-#[allow(clippy::too_many_arguments)]
+/// the penalty mean what they do on `grade_turn`'s outcome. No demo boost: a
+/// demo session is judged by `grade_turn`. Pure; the caller owns clamping and
+/// persistence.
 pub fn grade_windowed(
     a: &Affinity,
     grades: &AxisGrades,
@@ -75,7 +75,6 @@ pub fn grade_windowed(
     chemistry: LineTurn,
     nudges: &AffinityDeltas,
     pending: &PendingDeltas,
-    boost: f64,
     t: &AffinityTuning,
 ) -> GradeTurnOutcome {
     let (bond_read, chem_read) = line_reads(a, t);
@@ -86,14 +85,14 @@ pub fn grade_windowed(
         match turn {
             LineTurn::Held => (nudge, 0.0, pend + damped, 0.0),
             LineTurn::Close { weight, .. } => {
-                let r = weight * line.judge_raw(g, boost, t) + nudge;
+                let r = weight * line.judge_raw(g, 1.0, t) + nudge;
                 let p = weight * line.penalty(g, t);
                 let (committed, pend) = gate(line.real(r, p), pend, t);
                 (r, committed, pend, p)
             }
             LineTurn::Alone { gains } => {
                 let g = if gains { g } else { g.min(0) };
-                let r = line.judge_raw(g, boost, t);
+                let r = line.judge_raw(g, 1.0, t);
                 let p = line.penalty(g, t);
                 let (committed, held) = gate(line.real(r, p), 0.0, t);
                 (r + nudge, committed, pend + damped + held, p)
@@ -130,7 +129,7 @@ pub fn grade_windowed(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::affinity::{grade_turn, tier_mid};
+    use crate::affinity::{grade_turn, grade_weighted, tier_mid};
     use chrono::{TimeZone, Utc};
     use uuid::Uuid;
 
@@ -161,11 +160,23 @@ mod tests {
         }
     }
 
+    /// Bond at tier 3, chemistry at tier 4: both lines are decayed, and each
+    /// is taxed by the other.
+    fn tiers_three_and_four() -> Affinity {
+        Affinity {
+            trust: tier_mid(3),
+            intrigue: tier_mid(3),
+            intimacy: tier_mid(4),
+            tension: tier_mid(4),
+            ..zeroed()
+        }
+    }
+
     fn close(actual: f64, expected: f64) {
         assert!((actual - expected).abs() < 1e-9, "{actual} != {expected}");
     }
 
-    /// Both lines of a zeroed affinity, default tuning, no boost.
+    /// Both lines of a zeroed affinity, default tuning.
     fn run(
         grades: AxisGrades,
         bond: LineTurn,
@@ -180,7 +191,6 @@ mod tests {
             chemistry,
             &nudges,
             &pending,
-            1.0,
             &AffinityTuning::default(),
         )
     }
@@ -302,6 +312,64 @@ mod tests {
     }
 
     #[test]
+    fn a_close_scales_the_penalty() {
+        let t = AffinityTuning::default();
+        let a = tiers_three_and_four();
+        let grades = AxisGrades {
+            intimacy: -2,
+            tension: 2,
+            ..Default::default()
+        };
+        let pending = PendingDeltas::default();
+        let got = grade_windowed(
+            &a,
+            &grades,
+            LineTurn::Held,
+            LineTurn::Close {
+                turns: 3,
+                weight: 2.0,
+            },
+            &AffinityDeltas::default(),
+            &pending,
+            &t,
+        );
+        let want = grade_weighted(&a, &grades, &pending, 1.0, &t, 2.0);
+
+        for (g, w) in [(&got.raw, &want.raw), (&got.committed, &want.committed)] {
+            close(g.intimacy, w.intimacy);
+            close(g.tension, w.tension);
+        }
+        close(got.pending.intimacy, want.pending.intimacy);
+        close(got.pending.tension, want.pending.tension);
+        let (g, w) = (got.cross_penalty_assessed, want.cross_penalty_assessed);
+        assert!(w.intimacy > 0.0 && w.tension > 0.0, "{w:?}");
+        close(g.intimacy, w.intimacy);
+        close(g.tension, w.tension);
+    }
+
+    #[test]
+    fn a_held_nudge_is_damped_by_the_tier() {
+        let t = AffinityTuning::default();
+        let a = tiers_three_and_four();
+        let (bond, _) = line_reads(&a, &t);
+        assert!(bond.decay < 1.0, "{}", bond.decay);
+        let out = grade_windowed(
+            &a,
+            &AxisGrades::default(),
+            LineTurn::Held,
+            LineTurn::Held,
+            &AffinityDeltas {
+                intrigue: 0.02,
+                ..Default::default()
+            },
+            &PendingDeltas::default(),
+            &t,
+        );
+        close(out.pending.intrigue, bond.decay * 0.02);
+        assert_eq!(out.committed.intrigue, 0.0);
+    }
+
+    #[test]
     fn a_close_lands_what_was_held() {
         let u_b = AffinityTuning::default().grade_unit_bond;
         let out = run(
@@ -390,7 +458,6 @@ mod tests {
                 trust: 0.49,
                 ..Default::default()
             },
-            1.0,
             &t,
         );
         assert_eq!(out.committed.trust, 0.0);
@@ -419,13 +486,7 @@ mod tests {
     #[test]
     fn one_turn_windows_match_grade_turn() {
         let t = AffinityTuning::default();
-        let a = Affinity {
-            trust: tier_mid(3),
-            intrigue: tier_mid(3),
-            intimacy: tier_mid(4),
-            tension: tier_mid(4),
-            ..zeroed()
-        };
+        let a = tiers_three_and_four();
         let grades = AxisGrades {
             trust: 3,
             intrigue: -1,
@@ -447,7 +508,7 @@ mod tests {
             turns: 1,
             weight: 1.0,
         };
-        let got = grade_windowed(&a, &grades, one, one, &nudges, &pending, 1.0, &t);
+        let got = grade_windowed(&a, &grades, one, one, &nudges, &pending, &t);
         let want = grade_turn(&a, &grades, &nudges, &pending, 1.0, &t);
 
         for (g, w) in [(&got.raw, &want.raw), (&got.committed, &want.committed)] {

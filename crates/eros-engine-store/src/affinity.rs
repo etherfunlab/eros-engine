@@ -266,7 +266,9 @@ pub struct ActivityVerdict<'a> {
 /// One turn whose lines are judged over several turns, as
 /// [`AffinityRepo::persist_windowed_turn`] takes it (spec
 /// 2026-12-24-affinity-52-design.md §4–§6). The fields it shares with
-/// [`AffinityRepo::persist_with_event`] mean the same there.
+/// [`AffinityRepo::persist_with_event`] mean the same there. A turn graded
+/// `Alone` has it on both lines: the event's `graded_alone` marks the whole
+/// row, so neither line's grades on it read as a close.
 #[derive(Debug, Clone)]
 pub struct WindowedTurn<'a> {
     /// `None`: no verdict (skipped, failed, malformed). Both lines are then held.
@@ -277,7 +279,6 @@ pub struct WindowedTurn<'a> {
     pub closes: LastCloses,
     /// The engine's rule deltas, without those the window has already taken.
     pub nudges: &'a AffinityDeltas,
-    pub boost: f64,
     pub growth_scale: f64,
     pub levels: EndpointLevelReads,
     pub event_type: &'a str,
@@ -416,11 +417,12 @@ enum Grading<'a> {
     /// the pre-turn position, less what goodwill and the bond take off.
     Turn {
         rule_deltas: &'a AffinityDeltas,
+        boost: f64,
         tier_drop: &'a [AffinityLine],
     },
     /// A date's verdict worth `weight` turns, with no rule nudges; each line
     /// moves at most one tier.
-    Activity { weight: f64 },
+    Activity { weight: f64, boost: f64 },
     /// One chat turn, each line by what the turn does to it. A refused
     /// action's lines land as in `Turn`.
     Windowed {
@@ -437,7 +439,6 @@ enum Grading<'a> {
 struct GradedWrite<'a> {
     grades: &'a AxisGrades,
     grading: Grading<'a>,
-    boost: f64,
     growth_scale: f64,
     levels: EndpointLevelReads,
     event_type: &'a str,
@@ -556,11 +557,11 @@ async fn write_graded(
     };
 
     let outcome = match w.grading {
-        Grading::Turn { rule_deltas, .. } => {
-            grade_turn(&current, w.grades, rule_deltas, &pending, w.boost, tuning)
-        }
-        Grading::Activity { weight } => {
-            grade_weighted(&current, w.grades, &pending, w.boost, tuning, weight)
+        Grading::Turn {
+            rule_deltas, boost, ..
+        } => grade_turn(&current, w.grades, rule_deltas, &pending, boost, tuning),
+        Grading::Activity { weight, boost } => {
+            grade_weighted(&current, w.grades, &pending, boost, tuning, weight)
         }
         Grading::Windowed {
             bond,
@@ -568,7 +569,7 @@ async fn write_graded(
             nudges,
             ..
         } => grade_windowed(
-            &current, w.grades, bond, chemistry, nudges, &pending, w.boost, tuning,
+            &current, w.grades, bond, chemistry, nudges, &pending, tuning,
         ),
     };
     // The damper trims growth that would land, it does not defer it: the
@@ -680,9 +681,11 @@ async fn write_graded(
     // next gap from, so it has to be the value the table actually holds.
     current.updated_at = returned_updated_at;
 
-    // The audit trail keeps the judge's verdict verbatim and the gate's
-    // new balance next to whatever context the caller supplied.
-    // The engine owns these keys, so they are written unconditionally — a
+    // The audit trail goes next to whatever context the caller supplied: the
+    // gate's new balance on every write, and the judge's verdict — all four
+    // grades verbatim on a `Turn` or an `Activity`, only the lines the turn
+    // judged on a `Windowed` one (`set_window_keys`).
+    // The engine owns these keys: one that does not apply is taken out, and a
     // caller that supplied a non-object context (this is a published crate;
     // the caller is not necessarily us) keeps its value under `caller`
     // rather than silently costing the turn its audit trail.
@@ -1089,6 +1092,8 @@ impl<'a> AffinityRepo<'a> {
             Option<String>,
             Option<serde_json::Value>,
         );
+        // The indexed bound on `created_at` drops nothing the one on `at` keeps:
+        // an event is written after the message it answers.
         let rows: Vec<Row> = sqlx::query_as(
             "SELECT COALESCE(u.sent_at, e.created_at) AS at, \
                     e.generation_id IS NOT NULL \
@@ -1100,6 +1105,7 @@ impl<'a> AffinityRepo<'a> {
                LEFT JOIN engine.chat_messages u ON u.id = e.user_message_id \
               WHERE a.session_id = $1 \
                 AND e.event_type = 'message' \
+                AND ($2::timestamptz IS NULL OR e.created_at > $2) \
                 AND ($2::timestamptz IS NULL OR COALESCE(u.sent_at, e.created_at) > $2) \
                 AND ($3::uuid IS NULL OR COALESCE(u.sent_at, e.created_at) < \
                         (SELECT sent_at FROM engine.chat_messages \
@@ -1322,9 +1328,9 @@ impl<'a> AffinityRepo<'a> {
                 grades,
                 grading: Grading::Turn {
                     rule_deltas,
+                    boost,
                     tier_drop,
                 },
-                boost,
                 growth_scale,
                 levels,
                 event_type,
@@ -1353,8 +1359,8 @@ impl<'a> AffinityRepo<'a> {
     /// A turn with no verdict holds both lines. A line planned as a close is
     /// held too when its last close is no longer the one in `turn.closes`:
     /// another turn closed that window first, and this one's grades for the
-    /// line are discarded. The levels, the nudges and a refusal's `tier_drop`
-    /// land in either case.
+    /// line are discarded. The levels and a refusal's `tier_drop` land in
+    /// either case; a held line's nudges go to `pending_deltas`.
     ///
     /// In `context`, `grades` holds only the axes of the lines that were judged
     /// and is absent when none was, which is what [`Self::last_closes`] reads a
@@ -1407,7 +1413,6 @@ impl<'a> AffinityRepo<'a> {
                     nudges: turn.nudges,
                     tier_drop: turn.tier_drop,
                 },
-                boost: turn.boost,
                 growth_scale: turn.growth_scale,
                 levels: turn.levels,
                 event_type: turn.event_type,
@@ -1970,8 +1975,10 @@ impl<'a> AffinityRepo<'a> {
             locked,
             GradedWrite {
                 grades: &v.grades,
-                grading: Grading::Activity { weight: v.weight },
-                boost: v.boost,
+                grading: Grading::Activity {
+                    weight: v.weight,
+                    boost: v.boost,
+                },
                 growth_scale: v.growth_scale,
                 levels: v.levels,
                 event_type: "activity",
@@ -7594,7 +7601,6 @@ mod tests {
             chemistry: LineTurn::Held,
             closes,
             nudges: &NO_NUDGES,
-            boost: 1.0,
             growth_scale: 1.0,
             levels: EndpointLevelReads::default(),
             event_type: "message",
@@ -7831,6 +7837,71 @@ mod tests {
                 .map(|c| c.event_id),
             Some(first.id)
         );
+    }
+
+    /// Two writers planned from one read of the closes, both waiting for the
+    /// row before either may write.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn two_concurrent_turns_close_one_window_once(pool: PgPool) {
+        let (session, a) = seed_axes(&pool, 0.05, 0.05, 0.05, 0.05).await;
+        let closes = AffinityRepo { pool: &pool }
+            .last_closes(session)
+            .await
+            .unwrap();
+        let mut held = pool.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM engine.companion_affinity WHERE id = $1 FOR UPDATE")
+            .bind(a.id)
+            .execute(&mut *held)
+            .await
+            .unwrap();
+
+        let writers = [2, 3].map(|warmth| {
+            let (pool, mut a) = (pool.clone(), a.clone());
+            tokio::spawn(async move {
+                let turn = WindowedTurn {
+                    chemistry: CHEM_CLOSE,
+                    levels: EndpointLevelReads {
+                        warmth: Some(warmth),
+                        patience: Some(1),
+                    },
+                    ..windowed(
+                        Some(AxisGrades {
+                            tension: 1,
+                            ..Default::default()
+                        }),
+                        closes,
+                    )
+                };
+                AffinityRepo { pool: &pool }
+                    .persist_windowed_turn(&mut a, turn, &AffinityTuning::default())
+                    .await
+                    .unwrap();
+            })
+        });
+        crate::testutil::wait_for_lock_waits(&pool, 2).await;
+        held.rollback().await.unwrap();
+        for writer in writers {
+            writer.await.unwrap();
+        }
+
+        let once = 2.0 * AffinityTuning::default().grade_unit_chem;
+        let [_, _, _, tension] = stored_axes(&pool, session).await;
+        assert!((tension - (0.05 + once)).abs() < 1e-9, "{tension}");
+        let contexts: Vec<serde_json::Value> = sqlx::query_scalar(
+            "SELECT context FROM engine.companion_affinity_events \
+              WHERE affinity_id = $1 ORDER BY context->'warmth_grade'",
+        )
+        .bind(a.id)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        let levels: Vec<_> = contexts
+            .iter()
+            .map(|c| (c["warmth_grade"].as_i64(), c["patience_grade"].as_i64()))
+            .collect();
+        assert_eq!(levels, [(Some(2), Some(1)), (Some(3), Some(1))]);
+        let closed = contexts.iter().filter(|c| c.get("grades").is_some());
+        assert_eq!(closed.count(), 1, "{contexts:?}");
     }
 
     #[sqlx::test(migrations = "./migrations")]

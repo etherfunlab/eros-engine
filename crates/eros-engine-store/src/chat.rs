@@ -588,6 +588,8 @@ impl<'a> ChatRepo<'a> {
             message: ChatMessage,
             total: i64,
         }
+        // The bound on `m` drops nothing the turn's own filter keeps: an answer
+        // is never sent before its user row.
         let rows = sqlx::query_as::<_, Row>(
             "WITH b AS (SELECT sent_at FROM engine.chat_messages \
                          WHERE id = $3 AND session_id = $1), \
@@ -607,6 +609,7 @@ impl<'a> ChatRepo<'a> {
                  ON t.id = CASE m.role WHEN 'user' THEN m.id \
                                        WHEN 'assistant' THEN m.user_message_id END \
               WHERE m.session_id = $1 AND m.channel IS NULL \
+                AND ($2::timestamptz IS NULL OR m.sent_at > $2) \
                 AND (t.id IS NOT NULL \
                      OR (m.role = 'assistant' AND m.user_message_id IS NULL \
                          AND ($2::timestamptz IS NULL OR m.sent_at > $2) \

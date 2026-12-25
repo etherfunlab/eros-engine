@@ -786,7 +786,6 @@ async fn persist_affinity(
                         chemistry: p.chemistry,
                         closes: p.closes,
                         nudges: &p.nudges,
-                        boost: 1.0,
                         growth_scale,
                         levels,
                         event_type,
@@ -1347,7 +1346,7 @@ fn affinity_eval_messages(
 /// The request of the turn's judge call by its `plan`: a demo turn and an
 /// action she refused get the per-turn form, all four axes judged on this turn
 /// alone; any other turn is asked its levels, and the lines that close on it
-/// over their stretch.
+/// over their stretch. `Alone` is on both lines or neither, so `bond` tells.
 fn judge_messages(
     plan: &TurnPlan,
     persona_name: &str,
@@ -6396,11 +6395,23 @@ model = "chs/m"
         let mut s = WindowScene::new(&pool).await;
         s.say(TYPED[0]).await;
         s.say(TYPED[1]).await;
-        for (action, content, graded) in [
-            (Some(eros_engine_core::types::UserAction::Hug), "", vec![]),
-            (None, TYPED[2], CHEM_AXES.to_vec()),
+        for (action, content, metadata, graded, close) in [
+            (
+                Some(eros_engine_core::types::UserAction::Hug),
+                "",
+                serde_json::json!({ "action": { "type": "hug", "response": "accept" } }),
+                vec![],
+                None,
+            ),
+            (
+                None,
+                TYPED[2],
+                serde_json::json!({}),
+                CHEM_AXES.to_vec(),
+                Some((3, 2.0)),
+            ),
         ] {
-            let umid = s.user_row(content, serde_json::json!({})).await;
+            let umid = s.user_row(content, metadata).await;
             let mut event = user_turn(content, umid);
             let mut plan = reply_plan();
             if let Event::UserMessage { action: a, .. } = &mut event {
@@ -6426,6 +6437,7 @@ model = "chs/m"
                 asked: None,
             };
             assert_eq!(judged.graded(), graded, "{content}");
+            assert_eq!(judged.close("chemistry"), close, "{content}");
         }
     }
 
@@ -6699,6 +6711,20 @@ model = "chs/m"
         .await
         .unwrap();
         assert_eq!(warmth, 3);
+
+        // Dated between the second message and the third, so that the third
+        // turn's window holds it.
+        let dated = sqlx::query(
+            "UPDATE engine.companion_affinity_events e SET created_at = $2 \
+               FROM engine.companion_affinity a \
+              WHERE a.id = e.affinity_id AND a.session_id = $1 AND e.user_message_id IS NULL",
+        )
+        .bind(s.session)
+        .bind(at("2026-12-01T08:01:30Z"))
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(dated.rows_affected(), 1);
 
         let next = s.say(TYPED[2]).await;
         assert_eq!(next.close("chemistry"), Some((3, 2.0)));
