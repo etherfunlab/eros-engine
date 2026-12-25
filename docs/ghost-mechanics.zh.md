@@ -169,7 +169,7 @@ score = (1−0.05)×0.4 + (1−0.05)×0.4 + 0×0.2
 `decisions` 下：
 
 - 因分数 ghost 太频繁 → 调低 `ghost_chance`。
-- 从不因分数 ghost → 先看 `ghost_chance` 是否大于 `0`，再检查 LLM 好感度评估在差的回合里有没有真的把 `intrigue` 和 `patience` 往下推。默认值假设评估器在正常工作，会推动这些指标。
+- 从不因分数 ghost → 先看 `ghost_chance` 是否大于 `0`，再检查 LLM 好感度评估有没有真的在差的回合里把 `patience` 往下推，并在之后 bond [窗口](affinity-model.zh.md#窗口)收口时把 `intrigue` 往下推。默认值假设评估器在正常工作，会推动这些指标。
 - 被 ghost 的多半是新关系 → 它们静息时的分数就够格（见[上文](#掷骰)），调低 `ghost_chance`。
 
 `legacy` 不读 `ghost_chance`。在那里 ghost 太频繁 → 设 `ghosting = false`，或改用 `decisions`。

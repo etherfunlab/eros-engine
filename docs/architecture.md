@@ -87,7 +87,8 @@ chat exec              if Some(req): state.openrouter.execute(req).await?
        │
        ▼
 spawn post_process     tokio::spawn — runs concurrent with response return:
-                       - affinity persist (LLM judge grades the turn →
+                       - affinity persist (LLM judge reads the turn's levels
+                         and grades the lines whose window closes →
                          engine grade pipeline → DB)
                        - memory   (Voyage embed → pgvector upsert)
                        - scene secretary (opt-in [tasks.scene_extraction]:
@@ -115,7 +116,7 @@ spawn post_process     tokio::spawn — runs concurrent with response return:
 
 **Group turns** (`pipeline::group::run_group_turn`) cast speakers through the `[tasks.group_director]` call and relay each through the same reply path; see [group-chat.md](group-chat.md).
 
-**Ghost-streak reset** is handled by the orchestrator before spawning post-process: on Reply the streak is cleared in a single idempotent UPDATE; on Ghost the orchestrator calls `AffinityRepo::record_ghost` instead. The `persist_with_event` repo method itself never touches the streak.
+**Ghost-streak reset** is handled by the orchestrator before spawning post-process: on Reply the streak is cleared in a single idempotent UPDATE; on Ghost the orchestrator calls `AffinityRepo::record_ghost` instead. The affinity write itself (`persist_windowed_turn`, or `persist_with_event` in a demo session) never touches the streak.
 
 **Offline.** While an offline life event of the persona is under way (`away_from_phone`, `busy`, `in_battle`, `napping`, the two gatherings, `having_sex`, a female persona's `out_shopping`, or a stored separation), a text turn without a user action or `image.force` ghosts before the PDE, unless the deployment turned ghosting off (`ghosting = false` in `[tasks.pde_decision]`): the row is marked ghosted and the ghost frames are yielded, and neither the judge nor `record_ghost` runs. Her night's sleep is not an offline event: a message sent while she is asleep wakes her, and the turn runs as any other. See [ghost-mechanics.md](ghost-mechanics.md#ghosting-the-engine-imposes).
 
@@ -263,7 +264,7 @@ crates/
 │       ├── group.rs          # GroupRepo (group sessions, membership, member reactions)
 │       ├── life_choices.rs   # LifeChoiceRepo (the persona's life choices: rows, pending, resolve, streak anchor)
 │       ├── activity.rs       # ActivityRepo (dates: opening one, the settlement claim, the date's transcript)
-│       ├── affinity.rs       # AffinityRepo (persist_with_event, record_ghost, persist_life_choice_drop_in_tx, relationship status and cold war)
+│       ├── affinity.rs       # AffinityRepo (persist_windowed_turn, persist_with_event, record_ghost, persist_life_choice_drop_in_tx, relationship status and cold war)
 │       ├── memory.rs         # MemoryRepo (shared and private layers)
 │       ├── user_view.rs      # UserViewRepo (views and their evidence, the reader's lines, cursor and claim, the export)
 │       ├── erasure.rs        # ErasureRepo (user erase, deletion stream)

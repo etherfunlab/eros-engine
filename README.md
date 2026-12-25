@@ -41,7 +41,7 @@ This is not a generic agent framework. It is the stateful core for products wher
 │                                                       │   │
 │  ┌────────────────────────────────────────────────────┴─┐ │
 │  │ post-process, spawned after reply                    │ │
-│  │   • affinity: graded turn + derived endpoints        │ │
+│  │   • affinity: graded lines + derived endpoints       │ │
 │  │   • memory:   Voyage embed → pgvector upsert         │ │
 │  │   • views:    typed lines → evidence → level         │ │
 │  └──────────────────────────────────────────────────────┘ │

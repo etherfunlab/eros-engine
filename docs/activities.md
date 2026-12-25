@@ -108,7 +108,8 @@ trip or an illness, does not fail the gate: the judge sees it and decides. The `
 frame carries the answer as on any action turn.
 
 **Refused.** The turn is an ordinary refused action that costs nothing: her reply is written to
-the refusal, the per-turn affinity judge scores the turn as usual, and no line drops. Nothing
+the refusal, the affinity judge judges the turn by itself, as
+it does any [refused action](affinity-model.md#refused-actions), and no line drops a tier. Nothing
 else is written: no activity, no sub-session, no event. There is no cooldown; the user may ask
 again.
 
@@ -153,7 +154,7 @@ date is `ongoing`. A date turn is a text turn with these differences:
 
 - **No per-turn judgement.** The turn is recorded on the parent's affinity as a skipped
   evaluation (`eval_skip_reason = "activity"`) with no rule nudges: the long-message and
-  long-gap nudges a skipped turn otherwise applies are zeroed too. The per-turn delta route
+  long-gap nudges a skipped turn otherwise earns are zeroed too. The per-turn delta route
   shows it moving nothing. The date is judged once, at [settlement](#settlement).
 - **Never ghosted.** She is with the user: no ghost is rolled, and under `legacy` a ghost verdict
   becomes a reply.
@@ -273,9 +274,9 @@ runs on `[tasks.affinity_evaluation]`'s model chain and parameters, and `max_tok
 prompt is the engine's, written in her first person under the same `reason` rules as the
 per-turn judge. It reads:
 
-- what the per-turn judge reads about her and the relationship, no more: her name and the four
-  line axes as bands (`低` / `中` / `高`), never raw numbers, never the current warmth or
-  patience;
+- what the per-turn judge reads about her and the relationship on a turn that closes both lines,
+  no more: her name and the four line axes as bands (`低` / `中` / `高`), never raw numbers, never
+  the current warmth or patience;
 - the invitation and her accepting reply;
 - the date: the newest 120 rows of the sub-session, with a note of how many earlier rows were
   left out.
@@ -337,9 +338,7 @@ between tier 1 and tier −1; a line in its bottom tier can fall to its floor, a
 bounded by the clamp. What the cap cuts off is gone: the capped line
 keeps nothing in `pending_deltas`.
 
-The share is there because the per-turn judge gives grade 0 on most axes on most turns, while
-the date's verdict is one reading of all of them; the cap, because at full weight a single grade
-could carry a line across several tiers.
+The cap is there because at full weight a single grade could carry a line across several tiers.
 
 **The event row.** One `companion_affinity_events` row on the parent's affinity,
 `event_type = 'activity'`, with the usual deltas, line deltas, label changes and state

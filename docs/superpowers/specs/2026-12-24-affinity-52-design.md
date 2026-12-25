@@ -198,9 +198,10 @@ Four knobs, read with the other `AFFINITY_*` ones:
 
 All four at `1` is a verdict on every counting turn, with `grade_turn`'s
 arithmetic. That is today's pace for typed turns. It does not bring back a
-verdict on a button press, the nudge committed on a turn that is not counted
-(it is held until the next counting turn), or the per-turn wording of the
-judge's prompt.
+verdict on a button press, the gain of a refused button press, a line verdict
+on a turn with no stored user message, the nudge committed on a turn that is
+not counted (it is held until the next counting turn), or the per-turn wording
+of the judge's prompt.
 
 ### 5.1 The engine's own nudges
 

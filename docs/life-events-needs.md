@@ -2665,15 +2665,19 @@ after the event started. The rule reads the kind, not who asked: a row her own a
 sexual meaning and are not ended this way, whoever asked for them.
 
 - **What counts.** A chat turn's affinity write, when the turn's user message was sent after the
-  event started: a refused action's tier drop is the common case, and a graded turn that carries
-  chemistry across a tier edge counts the same. The drop of an ask of hers that the user
+  event started: a refused action's tier drop is the common case. The verdict on a refused action that drops no tier, a
+  refused `tip` for one, counts when it carries chemistry across a tier edge, and a turn that closes the chemistry
+  [window](affinity-model.md#windows) and carries the line across a tier edge counts the same: a
+  hurtful message in between shows in `warmth` and `patience` at once, and ends the event only
+  when the close lowers the tier. The drop of an ask of hers that the user
   declined, when the answer came after the event started. An accepted break-up, hers or the
   user's, when landing chemistry in tier −1 carried the tier down
   ([what a break-up costs](affinity-model.md#what-a-break-up-costs)).
 - **What does not.** A tier that time decay alone carried down; the turn that placed the event,
   and an earlier turn whose write lands late; a turn inside a date and a date's settlement; a drop on the bond line
   alone; a move between chemistry tier 1 and tier −1, which share a label (a fall on into tier −2
-  counts); a refusal her world, her period or the vehicle she rides ruled, which drops nothing. A shower, a bath, or a
+  counts); the refusal itself when her world, her period or the vehicle she rides
+  ruled it, which drops no tier (its verdict can still lower the line, as above). A shower, a bath, or a
   general, thrill or outdoor together event, a hot spring, a ski or a swim, is not ended this way.
 - **The effect.** The foreground event of one of these kinds under way ends there: its
   `ends_at` becomes the time of the write. A background and a cycle row keep running. Nothing is
@@ -3856,8 +3860,8 @@ that turn's reply, and ending one writes no message.
 
 - She keeps replying, coldly: the reply's `[relationship]` block ends with `你们正在冷战`, and
   the judge reads `冷战中=是`.
-- Every positive committed delta on the four line axes is halved, on every judged turn of the
-  session and on a date's settlement ([affinity-model.md](affinity-model.md#life-choice-drops-and-the-cold-war-halving)).
+- Every positive committed delta on the four line axes is halved: at a close, on a refused
+  action's verdict and on a date's settlement ([affinity-model.md](affinity-model.md#life-choice-drops-and-the-cold-war-halving)).
   Nothing drops when it starts.
 - She asks for nothing warm: no `confess`, `partner_up`, `propose`, `sleep_together`,
   `fall_asleep_together`, `bathe_together`, `body_wash_together`, `hot_tub_together`,

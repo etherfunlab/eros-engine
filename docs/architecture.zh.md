@@ -80,8 +80,8 @@ chat 執行               若有 ChatRequest：state.openrouter.execute(req).awa
        │
        ▼
 spawn post_process     tokio::spawn——跟返回響應並行：
-                        - affinity 寫入（LLM 判官报档位 →
-                          引擎写入管线 → DB）
+                        - affinity 写入（LLM 判官读本轮的档，并给
+                          窗口收口的线打分 → 引擎写入管线 → DB）
                         - memory   （Voyage embed → pgvector upsert）
                         - 场景秘书（可选的 [tasks.scene_extraction]：LLM 记下
                           她此刻在哪 → chat_scene_events，并在同一个事务里把
@@ -105,7 +105,7 @@ spawn post_process     tokio::spawn——跟返回響應並行：
 
 **群聊轮次**（`pipeline::group::run_group_turn`）通过 `[tasks.group_director]` 调用选出发言者，再让每位发言者走同一条回复路径；详见 [group-chat.zh.md](group-chat.zh.md)。
 
-**Ghost streak 重置** 由編排器在 spawn post-process 之前處理：Reply 動作會在一個冪等 UPDATE 裡把 streak 清零；Ghost 動作則調 `AffinityRepo::record_ghost`。倉儲方法 `persist_with_event` 自身永遠不碰 streak。
+**Ghost streak 重置** 由編排器在 spawn post-process 之前處理：Reply 動作會在一個冪等 UPDATE 裡把 streak 清零；Ghost 動作則調 `AffinityRepo::record_ghost`。好感度的写入本身（`persist_windowed_turn`，demo 会话是 `persist_with_event`）从不碰 streak。
 
 **离线。** 角色的离线类生活事件（`away_from_phone`、`busy`、`in_battle`、`napping`、两个聚会、`having_sex`、女性角色的 `out_shopping`，以及存量的分开）进行期间，不带用户动作、也不带 `image.force` 的文字轮在 PDE 之前就被 ghost（除非部署关掉了 ghosting，即 `[tasks.pde_decision]` 上 `ghosting = false`）：该行被标记为已 ghost，发出 ghost 帧，判官和 `record_ghost` 都不运行。她夜里的睡眠不是离线类事件：她睡着时发来的消息会把她叫醒，这一轮和别的轮次一样走。见 [ghost-mechanics.zh.md](ghost-mechanics.zh.md#engine-强制的-ghost)。
 
@@ -241,7 +241,7 @@ crates/
 │       ├── group.rs          # GroupRepo（群聊会话、成员关系、成员的 reaction）
 │       ├── life_choices.rs   # LifeChoiceRepo（角色的生活选择：选择行、待回答、结算、连续起算点）
 │       ├── activity.rs       # ActivityRepo（约会：开启、结算的认领、约会的对话记录）
-│       ├── affinity.rs       # AffinityRepo（persist_with_event、record_ghost、persist_life_choice_drop_in_tx、关系状态与冷战）
+│       ├── affinity.rs       # AffinityRepo（persist_windowed_turn、persist_with_event、record_ghost、persist_life_choice_drop_in_tx、关系状态与冷战）
 │       ├── memory.rs         # MemoryRepo（共享层与私有层）
 │       ├── user_view.rs      # UserViewRepo（观念与证据，抽取用的行、游标与认领，导出）
 │       ├── erasure.rs        # ErasureRepo（用户抹除、删除流）

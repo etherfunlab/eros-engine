@@ -1898,10 +1898,11 @@ chemistry 第 3 档的性向相容的一对来读：
 `naked_yoga_together`、`naked_hiking_together`、`naked_skiing_together`、`naked_hot_spring_together`、`naked_dancing_together`、`naked_massaging_together`、`naked_catching_fish_together`、`body_washing_together`、`hot_tub_together` 和 `having_sex_together`），在用户于事件开始之后做的某件事
 让这一对的 chemistry 档位下降时结束。规则看种类，不看是谁提的：她自己被接受的 `sleep_together` 请求写下的行也这样结束。`showering_together` 和 `bathing_together` 没有性的含义，不论是谁提的都不这样结束。
 
-- **算数的。** 聊天回合的 affinity 写入，条件是这一回合的用户消息在事件开始之后发出：被拒的动作降档是最常见的情形，让 chemistry 跨过档位边界的打分回合同样算。
+- **算数的。** 聊天回合的 affinity 写入，条件是这一回合的用户消息在事件开始之后发出：被拒的动作降档是最常见的情形；不降档的被拒动作（如被拒的 `tip`），它自己的结论让 chemistry 跨过档位边界时也算；chemistry 的[窗口](affinity-model.zh.md#窗口)收口、让这条线跨过档位边界的回合同样算：
+  收口之前伤人的话当轮就反映在 `warmth` 和 `patience` 上，要等收口让档位下降，事件才结束。
   用户拒绝了她的请求时的降档，条件是回答在事件开始之后。被接受的分手，不论是她提的还是用户提的，条件是 chemistry 落进第 −1 档让档位下降了（见[分手的代价](affinity-model.zh.md#分手的代价)）。
 - **不算的。** 只由时间衰减造成的档位下降；让这个事件开出来的那一回合，以及写入来得晚的更早的回合；约会里的回合和约会的结算；只在 bond 线上的下降；
-  chemistry 在第 1 档与第 −1 档之间的挪动，这两档同一个标签（继续掉进第 −2 档就算）；她的世界、经期或她所乘的交通工具判的拒绝，那本来就什么都不降。淋浴、泡澡，以及一般组、刺激组和户外组的事件，如温泉、滑雪、游泳，不这样结束。
+  chemistry 在第 1 档与第 −1 档之间的挪动，这两档同一个标签（继续掉进第 −2 档就算）；她的世界、经期或她所乘的交通工具判的拒绝本身，它不降档（但它的结论仍可能让这条线下降，见上）。淋浴、泡澡，以及一般组、刺激组和户外组的事件，如温泉、滑雪、游泳，不这样结束。
 - **效果。** 这几种里正在进行的前景事件就此结束：`ends_at` 变成这次写入的时刻。背景和周期行继续。不会讲出来，也不写消息；
   从下一个回合起，她的状态块和她的图不再带这个事件。结束的写入单独进行，在 affinity 写入提交之后，所以两者之间崩溃的话，事件会一直跑到存下的结束时间。
 
@@ -2779,7 +2780,7 @@ post-process 的最后，在好感度落库和 feeling 摘要之后，所以它�
 **冷战期间。**
 
 - 她照常回复，只是冷淡：回复的 `[relationship]` 段落最后一行是 `你们正在冷战`，判官读到 `冷战中=是`。
-- 四个线轴上每一个为正的已提交增量一律减半，这个 session 每个被判官评过的回合和约会结算都是如此
+- 四个线轴上每一个为正的已提交增量一律减半，窗口收口、被拒动作的结论和约会结算都是如此
   （见 [affinity-model.zh.md](affinity-model.zh.md#生活选择的降档与冷战减半)）。冷战开始时什么都不降。
 - 她不提任何暖向的请求：没有 `confess`、`partner_up`、`propose`、`sleep_together`、`fall_asleep_together`、`bathe_together`、`body_wash_together`、`hot_tub_together`、`travel_together`、`formal_dinner` 或 `eat_together`。
 - 处在可分手的状态时，她可以提出分手（见[下文](#浪漫选择)）。

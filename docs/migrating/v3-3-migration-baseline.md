@@ -5,7 +5,8 @@ embeds the `eros-engine-store` crate and runs its migrations itself. Nothing
 on the HTTP surface changes here. The other notes for this release:
 [views, and the end of the fact ledger and the profiles](v3-3-insight-3-0.md),
 [shared and private memory](v3-3-memory-3-0.md),
-[the judge, the reply's history, chat styles, and running with reasoning on](v3-3-pde-2-0.md).
+[the judge, the reply's history, chat styles, and running with reasoning on](v3-3-pde-2-0.md),
+[affinity, judged over several turns](v3-3-affinity-5-2.md).
 **Design:** [`2026-12-24-v3-3-migration-baseline-design.md`](../superpowers/specs/2026-12-24-v3-3-migration-baseline-design.md)
 
 The earlier baseline and migrations `0101–0103`, which together are the schema
