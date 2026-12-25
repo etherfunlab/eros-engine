@@ -25,8 +25,9 @@ use crate::routes::companion::{
     validate_llm_audit, validate_prompt_traits, LlmAuditDto, PromptTraitDto,
 };
 use crate::routes::companion_stream::{
-    build_user_row_metadata, resolve_quote, resolve_send_turn, validate_image_capability,
-    validate_payload, AffinityScopeDto, ImageReplyParams, StreamPreErrorBody, StreamSendRequest,
+    build_user_row_metadata, resolve_quote, resolve_send_turn, take_action_in,
+    validate_image_capability, validate_payload, AffinityScopeDto, ImageReplyParams,
+    StreamPreErrorBody, StreamSendRequest,
 };
 use crate::state::AppState;
 
@@ -176,8 +177,11 @@ pub async fn send_message_async(
         })
     })?;
 
-    let (session, _persona, instance_id) =
+    let (session, persona, instance_id) =
         resolve_send_turn(&state, session_id, user_id, "the async send route").await?;
+    // Before anything reads the action: admission, the stored row, the queue.
+    let mut req = req;
+    take_action_in(&mut req.action, &persona);
     // Who may send now: the same admission as the stream route. A BYOC
     // instance is refused above, so `byoc` is false (spec
     // 2026-11-12-activity-sub-session-design.md §4.2, §5.3).
@@ -892,5 +896,55 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::CONFLICT, "body: {body}");
         assert_eq!(body["code"], "activity_in_progress");
+    }
+
+    // spec 2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md
+    // §5.6: the async route stores and queues the ask with protection.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn async_send_under_no_contraception_stores_no_protection(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let genome_id = seed_genome(&pool, "Aria").await;
+        sqlx::query(
+            "UPDATE engine.persona_genomes \
+             SET art_metadata = '{\"setting\": \"no_contraception\"}'::jsonb WHERE id = $1",
+        )
+        .bind(genome_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let instance_id = seed_instance(&pool, genome_id, user_id).await;
+        let session_id = seed_session(&pool, user_id, instance_id).await;
+
+        let mut app = build_router(test_state(pool.clone()));
+        let token = mint_test_jwt(user_id);
+        let (status, body) = post_json(
+            &mut app,
+            &async_uri(session_id),
+            &token,
+            json!({"content": "", "client_msg_id": "01JV000000000000000000030A",
+                   "action": {"type": "sex_together", "protection": false}}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "body: {body}");
+
+        let action: Value = sqlx::query_scalar(
+            "SELECT metadata->'action' FROM engine.chat_messages \
+             WHERE session_id = $1 AND role = 'user'",
+        )
+        .bind(session_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(action["type"], "sex_together");
+        assert!(action.get("protection").is_none(), "{action}");
+        let queued: Value = sqlx::query_scalar(
+            "SELECT params->'action' FROM engine.chat_turn_queue WHERE session_id = $1",
+        )
+        .bind(session_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(queued["type"], "sex_together");
+        assert!(queued.get("protection").is_none(), "{queued}");
     }
 }

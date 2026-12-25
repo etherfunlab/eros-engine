@@ -1585,6 +1585,21 @@ pub(crate) async fn resolve_quote(
         }))
 }
 
+/// Under `no_contraception` a `sex_together` is taken in as one with
+/// protection (spec
+/// 2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md
+/// §5.6): the field is cleared before the action is stored or queued.
+pub(crate) fn take_action_in(action: &mut Option<UserActionDto>, persona: &CompanionPersona) {
+    let Some(action) = action else { return };
+    if matches!(action.kind, UserActionKind::SexTogether)
+        && crate::prompt::persona_traits(persona)
+            .setting
+            .contains(eros_engine_core::events::Setting::NoContraception)
+    {
+        action.protection = None;
+    }
+}
+
 // Build metadata: conditionally include tier and image_url.
 // tier is omitted entirely (not written as null) when absent — keeps JSONB shape sparse.
 pub(crate) fn build_user_row_metadata(
@@ -1754,6 +1769,9 @@ pub async fn send_message_stream(
         .ok_or_else(|| AppError::NotFound("instance not found".into()))?;
     let byoc = matches!(loaded, LoadedInstance::Byoc(_));
     let persona = loaded.into_persona(req.character.as_deref())?;
+    // Before anything reads the action: admission, the stored row, the queue.
+    let mut req = req;
+    take_action_in(&mut req.action, &persona);
     // Who may send now (spec 2026-11-12-activity-sub-session-design.md §4.2,
     // §5.3, §6.1): a failure writes nothing, and an ended date is settled
     // before this turn does anything else.
@@ -4833,6 +4851,114 @@ data: [DONE]\n\n";
         serde_json::from_value::<UserActionDto>(action)
             .map_err(|e| e.to_string())?
             .to_core()
+    }
+
+    /// A persona whose `art_metadata` is `art`.
+    fn persona_with_art(art: Value) -> CompanionPersona {
+        let instance_id = Uuid::new_v4();
+        let genome_id = Uuid::new_v4();
+        CompanionPersona {
+            instance_id,
+            genome: eros_engine_core::persona::PersonaGenome {
+                id: Some(genome_id),
+                name: "TestPersona".into(),
+                system_prompt: "You are TestPersona.".into(),
+                tip_personality: None,
+                art_metadata: art,
+            },
+            instance: eros_engine_core::persona::PersonaInstance {
+                id: instance_id,
+                genome_id: Some(genome_id),
+                owner_uid: Uuid::new_v4(),
+                status: "active".into(),
+            },
+            items: vec![],
+        }
+    }
+
+    /// Spec 2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md
+    /// §5.6.
+    #[test]
+    fn under_no_contraception_sex_together_is_taken_in_with_protection() {
+        use eros_engine_core::types::UserAction;
+        let unprotected = || {
+            Some(
+                serde_json::from_value::<UserActionDto>(
+                    json!({"type": "sex_together", "protection": false, "fkk": true}),
+                )
+                .unwrap(),
+            )
+        };
+        for setting in [
+            json!("no_contraception"),
+            json!(["fantasy", "no_contraception"]),
+        ] {
+            let mut action = unprotected();
+            take_action_in(&mut action, &persona_with_art(json!({"setting": setting})));
+            let a = action.unwrap();
+            assert_eq!(a.protection, None, "{setting}");
+            assert_eq!(a.fkk, Some(true), "{setting}");
+            assert!(matches!(
+                a.to_core().unwrap(),
+                UserAction::SexTogether {
+                    protection: true,
+                    ..
+                }
+            ));
+        }
+        for setting in [json!("modern"), json!("eros_first"), json!(null)] {
+            let mut action = unprotected();
+            take_action_in(&mut action, &persona_with_art(json!({"setting": setting})));
+            assert_eq!(action.unwrap().protection, Some(false), "{setting}");
+        }
+        let mut none = None;
+        take_action_in(
+            &mut none,
+            &persona_with_art(json!({"setting": "no_contraception"})),
+        );
+        assert!(none.is_none());
+    }
+
+    /// Spec 2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md
+    /// §5.6: the stream route stores and queues the ask with protection.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn stream_send_under_no_contraception_stores_no_protection(pool: PgPool) {
+        use crate::routes::companion::testutil::send_request;
+        let (user_id, _, session_id) = home(&pool).await;
+        sqlx::query(
+            "UPDATE engine.persona_genomes \
+             SET art_metadata = '{\"setting\": \"no_contraception\"}'::jsonb",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let mut app = build_router(crate::routes::companion::test_state(pool.clone()));
+        let token = mint_jwt(user_id);
+        let body = json!({"content": "", "client_msg_id": msg_id(60),
+                          "action": {"type": "sex_together", "protection": false}});
+        let (status, resp) =
+            send_request(&mut app, stream_send(session_id, &token, body, &[])).await;
+        assert_eq!(status, StatusCode::OK, "{resp}");
+
+        let action: Value = sqlx::query_scalar(
+            "SELECT metadata->'action' FROM engine.chat_messages \
+             WHERE session_id = $1 AND role = 'user'",
+        )
+        .bind(session_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(action["type"], "sex_together");
+        assert!(action.get("protection").is_none(), "{action}");
+        let queued: Value = sqlx::query_scalar(
+            "SELECT params->'action' FROM engine.chat_turn_queue WHERE session_id = $1",
+        )
+        .bind(session_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(queued["type"], "sex_together");
+        assert!(queued.get("protection").is_none(), "{queued}");
     }
 
     /// Spec 2026-11-27-passion-group-design.md §5.1: plain or base64, the

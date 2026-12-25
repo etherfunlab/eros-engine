@@ -1847,12 +1847,16 @@ pub enum Setting {
     /// windsurf-five-life-events-served-model-and-card-v1-7-3-design.md §7).
     /// It has no weather, and no sea to go and see.
     Undersea,
+    /// A premise: a world without contraception (spec 2026-12-26-v3-3-2-
+    /// recall-domains-view-rotation-scan-basis-and-no-contraception-design.md
+    /// §5.6). It rules nothing in or out.
+    NoContraception,
     /// The world inside a video game (§7): a place of the `cyber` class.
     VideoGame,
 }
 
 impl Setting {
-    pub const ALL: [Setting; 82] = [
+    pub const ALL: [Setting; 83] = [
         Setting::Modern,
         Setting::Fantasy,
         Setting::Cyberpunk,
@@ -1934,6 +1938,7 @@ impl Setting {
         Setting::AlwaysRaining,
         Setting::NoToilets,
         Setting::Undersea,
+        Setting::NoContraception,
         Setting::VideoGame,
     ];
 
@@ -2046,6 +2051,7 @@ impl Setting {
                 | Setting::CrimeCity
                 | Setting::NoToilets
                 | Setting::Undersea
+                | Setting::NoContraception
         )
     }
 
@@ -2110,7 +2116,7 @@ impl Setting {
             | Outbreak | SurvivalCrisis | BoomYears | GreatDepression | CrimeCity
             | BeastfolkTown | PoliceState | PenguinRule | TimeCurrency | Drinkers | ErosFirst
             | NoUnderwear | NoOuterwear | LeafClothes | NoFirearms | AlwaysRaining | NoToilets
-            | Undersea => WorldClass::Modern,
+            | Undersea | NoContraception => WorldClass::Modern,
             Fantasy | Ancient | Medieval | Renaissance | AgeOfDiscovery | Mmorpg | AncientRome
             | AncientGreece | AncientEgypt | Paleolithic | Shang | BattleMaidens | WizardSchool
             | DawnOfCreation | DarkAge | Rainforest | Harmony | BodyCult | ArabianNights
@@ -2623,6 +2629,7 @@ impl Setting {
             "always_raining" => Some(Setting::AlwaysRaining),
             "no_toilets" => Some(Setting::NoToilets),
             "undersea" => Some(Setting::Undersea),
+            "no_contraception" => Some(Setting::NoContraception),
             "video_game" => Some(Setting::VideoGame),
             _ => None,
         }
@@ -3382,14 +3389,17 @@ fn lucky_factor(kind: EventKind, persona: &PersonaTraits) -> f64 {
 /// How her worlds scale a kind within its category (spec 2026-12-10-one-pass-
 /// over-the-worlds-the-nature-class-world-rules-four-give-items-and-two-life-
 /// events-design.md §5.4): `raining` three times with `always_raining` among
-/// them, and `flash_of_inspiration` and `creating` three times each with
-/// `artists` among them.
+/// them, `flash_of_inspiration` and `creating` three times each with
+/// `artists` among them, and `pregnancy_scare` three times with
+/// `no_contraception` among them (spec 2026-12-26-v3-3-2-recall-domains-view-
+/// rotation-scan-basis-and-no-contraception-design.md §5.6).
 fn world_factor(kind: EventKind, persona: &PersonaTraits) -> f64 {
     use EventKind::*;
     let worlds = persona.setting;
     let weighs = match kind {
         Raining => worlds.contains(Setting::AlwaysRaining),
         FlashOfInspiration | Creating => worlds.contains(Setting::Artists),
+        PregnancyScare => worlds.contains(Setting::NoContraception),
         _ => false,
     };
     if weighs {
@@ -6196,10 +6206,10 @@ mod tests {
 
     /// Spec 2026-12-12-worlds-into-premises-eight-premises-card-v1-7-2-and-
     /// event-cue-absence-design.md §4, §5: eighty worlds, six keys gone with
-    /// no alias, `no_toilets` new, and twenty-four premises.
+    /// no alias, `no_toilets` new, and twenty-six premises.
     #[test]
     fn six_worlds_are_gone_and_no_toilets_is_new() {
-        assert_eq!(Setting::ALL.len(), 82);
+        assert_eq!(Setting::ALL.len(), 83);
         for gone in [
             "doomsday_eve",
             "cataclysm",
@@ -6214,7 +6224,7 @@ mod tests {
         assert!(Setting::NoToilets.is_premise());
         assert!(!Setting::NoToilets.has_toilets());
         assert_eq!(Setting::ALL.iter().filter(|s| !s.has_toilets()).count(), 1);
-        assert_eq!(Setting::ALL.iter().filter(|s| s.is_premise()).count(), 25);
+        assert_eq!(Setting::ALL.iter().filter(|s| s.is_premise()).count(), 26);
         for p in [
             Setting::Ancient,
             Setting::Nature,
@@ -6318,12 +6328,13 @@ mod tests {
             ("always_raining", Setting::AlwaysRaining),
             ("no_toilets", Setting::NoToilets),
             ("undersea", Setting::Undersea),
+            ("no_contraception", Setting::NoContraception),
             ("video_game", Setting::VideoGame),
         ] {
             assert_eq!(Setting::parse(word), Some(world), "{word}");
             assert!(Setting::ALL.contains(&world), "{word}");
         }
-        assert_eq!(Setting::ALL.len(), 82);
+        assert_eq!(Setting::ALL.len(), 83);
         for (i, s) in Setting::ALL.into_iter().enumerate() {
             assert!(!Setting::ALL[..i].contains(&s), "{s:?} listed twice");
         }
@@ -6555,7 +6566,7 @@ mod tests {
                 assert_eq!(kind.fits(setting), cell == 'x', "{kind:?} in {setting:?}");
             }
         }
-        // With the twenty-four of `FIT_COLUMNS` and the thirty-six of
+        // With the twenty-four of `FIT_COLUMNS` and the thirty-seven of
         // `MORE_WORLD_ROWS`, every world there is.
         for s in Setting::ALL {
             assert_eq!(
@@ -6702,7 +6713,7 @@ mod tests {
     /// class, and `harmony`; then the new places by class (modern, fantasy,
     /// scifi, nature) and the new premises, which read `modern`'s list.
     #[rustfmt::skip]
-    const MORE_WORLD_ROWS: [(Setting, &str); 36] = [
+    const MORE_WORLD_ROWS: [(Setting, &str); 37] = [
         (Setting::Steppe, "xxxxxxxxxxxxxxxxxxx.x...xx.x"),
         (Setting::Harmony, "....x...................xxx."),
         (Setting::GreatDepression, "xx..xxxxxxxxxxxxxxxxx.x..x.x"),
@@ -6742,6 +6753,9 @@ mod tests {
         // a premise, and a place with `cyberpunk`'s list.
         (Setting::Undersea, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
         (Setting::VideoGame, "xxxxxxxxxxxxxxxxxxxxxxxx..xx"),
+        // Spec 2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-
+        // no-contraception-design.md §5.6: a premise that rules nothing out.
+        (Setting::NoContraception, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
     ];
 
     #[test]
@@ -6757,7 +6771,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(Setting::ALL.len(), 82);
+        assert_eq!(Setting::ALL.len(), 83);
         for (i, (s, _)) in MORE_WORLD_ROWS.into_iter().enumerate() {
             assert!(
                 !MORE_WORLD_ROWS[..i].iter().any(|(w, _)| *w == s),
@@ -6943,9 +6957,9 @@ mod tests {
         ])));
     }
 
-    /// The twenty-four premises (§3.2; spec 2026-12-12-worlds-into-premises-
+    /// The twenty-six premises (§3.2; spec 2026-12-12-worlds-into-premises-
     /// eight-premises-card-v1-7-2-and-event-cue-absence-design.md §5).
-    const PREMISES: [Setting; 25] = [
+    const PREMISES: [Setting; 26] = [
         Setting::Unclothed,
         Setting::Technocracy,
         Setting::AlienArrival,
@@ -6971,11 +6985,12 @@ mod tests {
         Setting::CrimeCity,
         Setting::NoToilets,
         Setting::Undersea,
+        Setting::NoContraception,
     ];
 
     /// The premises that bring no list of their own: every premise but the
     /// four that were places before v3.0.2 (§5.1, §5.3).
-    const LISTLESS: [Setting; 21] = [
+    const LISTLESS: [Setting; 22] = [
         Setting::Unclothed,
         Setting::Technocracy,
         Setting::AlienArrival,
@@ -6997,10 +7012,11 @@ mod tests {
         Setting::AlwaysRaining,
         Setting::NoToilets,
         Setting::Undersea,
+        Setting::NoContraception,
     ];
 
     /// §3.2: a listless premise alone reads `modern`'s list, and laid over a
-    /// place it brings none of it; fifty-seven of the eighty-two worlds are
+    /// place it brings none of it; fifty-seven of the eighty-three worlds are
     /// places.
     #[test]
     fn a_premise_brings_no_list() {
@@ -7143,6 +7159,7 @@ mod tests {
                     S::AlwaysRaining,
                     S::NoToilets,
                     S::Undersea,
+                    S::NoContraception,
                 ][..],
             ),
             (
@@ -11350,5 +11367,40 @@ mod tests {
                 "{s:?}"
             );
         }
+    }
+
+    /// Spec 2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-
+    /// contraception-design.md §5.6.
+    #[test]
+    fn no_contraception_is_a_premise_of_the_modern_class() {
+        assert_eq!(
+            Setting::parse("no_contraception"),
+            Some(Setting::NoContraception)
+        );
+        assert!(Setting::NoContraception.is_premise());
+        assert_eq!(Setting::NoContraception.class(), WorldClass::Modern);
+        assert!(Setting::NoContraception.has_toilets());
+        assert!(Setting::NoContraception.has_clothes());
+    }
+
+    /// Spec 2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-
+    /// contraception-design.md §5.6.
+    #[test]
+    fn no_contraception_weighs_the_pregnancy_scare() {
+        let here = PersonaTraits {
+            setting: Setting::NoContraception.into(),
+            ..Default::default()
+        };
+        let both = PersonaTraits {
+            setting: Worlds::of(&[Setting::Fantasy, Setting::NoContraception]),
+            ..Default::default()
+        };
+        let modern = PersonaTraits::default();
+        let scare = EventKind::PregnancyScare;
+        assert_eq!(world_factor(scare, &here), PREFERENCE_FACTOR);
+        assert_eq!(world_factor(scare, &both), PREFERENCE_FACTOR);
+        assert_eq!(world_factor(scare, &modern), 1.0);
+        assert_eq!(world_factor(EventKind::PeriodScare, &here), 1.0);
+        assert_eq!(world_factor(EventKind::HavingSex, &here), 1.0);
     }
 }

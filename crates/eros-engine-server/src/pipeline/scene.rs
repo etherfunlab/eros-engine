@@ -166,6 +166,7 @@ fn world_text(setting: Setting) -> &'static str {
         Setting::AlwaysRaining => "雨下个不停的世界",
         Setting::NoToilets => "没有厕所的世界",
         Setting::Undersea => "海底的水世界，人们生活在水下",
+        Setting::NoContraception => "没有避孕措施的世界",
         Setting::VideoGame => "电子游戏里的世界",
     }
 }
@@ -1087,6 +1088,7 @@ mod tests {
             ("no_toilets", "世界：没有厕所的世界"),
             ("undersea", "世界：海底的水世界，人们生活在水下"),
             ("video_game", "世界：电子游戏里的世界"),
+            ("no_contraception", "世界：没有避孕措施的世界"),
         ] {
             assert_eq!(
                 role_line(&persona_with_art(json!({"setting": setting}))),
