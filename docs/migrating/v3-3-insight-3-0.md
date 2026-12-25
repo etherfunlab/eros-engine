@@ -10,7 +10,7 @@
 
 Migrations `0104` to `0109` run in one `migrate`. The fact ledger, the user's profile, the per-relationship profile of the user and `character_insights` are deleted with their routes, and nothing is converted. Views take their place as what the engine reads about how a user thinks; no profile field has a successor.
 
-The other notes for this release: [shared and private memory](v3-3-memory-3-0.md), [the judge, the reply's history, chat styles, and running with reasoning on](v3-3-pde-2-0.md), [affinity, judged over several turns](v3-3-affinity-5-2.md).
+The other notes for this release: [shared and private memory](v3-3-memory-3-0.md), [the judge, the reply's history, chat styles, and running with reasoning on](v3-3-pde-2-0.md), [affinity, judged over several turns](v3-3-affinity-5-2.md), [the migration baseline](v3-3-migration-baseline.md).
 
 **Design:** [`2026-12-24-insight-3-0-views-design.md`](../superpowers/specs/2026-12-24-insight-3-0-views-design.md)
 
