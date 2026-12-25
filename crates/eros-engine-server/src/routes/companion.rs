@@ -1100,6 +1100,16 @@ pub(crate) mod testutil {
 
     use crate::state::AppState;
 
+    /// Judge both lines on every counting turn at one turn's worth, for a
+    /// test that needs one ordinary judged turn to move a line.
+    pub(crate) fn one_turn_windows(state: &mut AppState) {
+        let t = &mut state.config.affinity_tuning;
+        t.chem_window_turns = 1;
+        t.bond_window_turns = 1;
+        t.chem_window_weight = 1.0;
+        t.bond_window_weight = 1.0;
+    }
+
     pub(crate) fn mint_test_jwt(uid: Uuid) -> String {
         let exp = (chrono::Utc::now() + chrono::Duration::hours(1)).timestamp();
         encode(

@@ -125,6 +125,16 @@ pub(crate) fn affinity_tuning_from(
             &mut t.activity_turn_share,
             |v| v >= 0.0,
         );
+        knob(
+            "AFFINITY_CHEM_WINDOW_WEIGHT",
+            &mut t.chem_window_weight,
+            |v| v >= 0.0,
+        );
+        knob(
+            "AFFINITY_BOND_WINDOW_WEIGHT",
+            &mut t.bond_window_weight,
+            |v| v >= 0.0,
+        );
     }
     {
         let cap = |name: &str, slot: &mut u32| {
@@ -142,6 +152,17 @@ pub(crate) fn affinity_tuning_from(
             "AFFINITY_ACTIVITY_TURN_CAP_MID",
             &mut t.activity_turn_cap_mid,
         );
+    }
+    {
+        let window = |name: &str, slot: &mut u32| {
+            let Some(raw) = get(name) else { return };
+            match raw.trim().parse::<u32>() {
+                Ok(v) if v >= 1 => *slot = v,
+                _ => tracing::warn!("invalid {name}={raw:?}; keeping default {}", *slot),
+            }
+        };
+        window("AFFINITY_CHEM_WINDOW_TURNS", &mut t.chem_window_turns);
+        window("AFFINITY_BOND_WINDOW_TURNS", &mut t.bond_window_turns);
     }
     if let Some(raw) = get("AFFINITY_TIER_DECAY") {
         match parse_tier_decay(&raw) {
@@ -958,6 +979,37 @@ mod tests {
         );
         assert_eq!(one.activity_turn_share, 0.25);
         assert_eq!(one.activity_turn_cap_short, 12);
+    }
+
+    #[test]
+    fn affinity_window_knobs_apply_and_default() {
+        let d = tuning_with(&[]);
+        assert_eq!(d.chem_window_turns, 3);
+        assert_eq!(d.bond_window_turns, 5);
+        assert_eq!(d.chem_window_weight, 2.0);
+        assert_eq!(d.bond_window_weight, 1.0);
+
+        let t = tuning_with(&[
+            ("AFFINITY_CHEM_WINDOW_TURNS", "4"),
+            ("AFFINITY_BOND_WINDOW_TURNS", "6"),
+            ("AFFINITY_CHEM_WINDOW_WEIGHT", "1.5"),
+            ("AFFINITY_BOND_WINDOW_WEIGHT", "0"),
+        ]);
+        assert_eq!(t.chem_window_turns, 4);
+        assert_eq!(t.bond_window_turns, 6);
+        assert_eq!(t.chem_window_weight, 1.5);
+        assert_eq!(t.bond_window_weight, 0.0);
+
+        for name in ["AFFINITY_CHEM_WINDOW_TURNS", "AFFINITY_BOND_WINDOW_TURNS"] {
+            for bad in ["0", "-1", "x"] {
+                assert_eq!(tuning_with(&[(name, bad)]), d, "{name}={bad}");
+            }
+        }
+        for name in ["AFFINITY_CHEM_WINDOW_WEIGHT", "AFFINITY_BOND_WINDOW_WEIGHT"] {
+            for bad in ["-1", "NaN", "inf", "1e999"] {
+                assert_eq!(tuning_with(&[(name, bad)]), d, "{name}={bad}");
+            }
+        }
     }
 
     /// The one-typo NaN factory: κ start = 1 makes the penalty ramp divide by

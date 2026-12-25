@@ -48,6 +48,11 @@ pub(crate) mod testutil {
     /// statement on another and know the competitor has reached the lock before
     /// it releases it. Panics after ten seconds.
     pub(crate) async fn wait_for_lock_wait(pool: &PgPool) {
+        wait_for_lock_waits(pool, 1).await;
+    }
+
+    /// [`wait_for_lock_wait`] for `waiters` backends blocked at once.
+    pub(crate) async fn wait_for_lock_waits(pool: &PgPool, waiters: i64) {
         for _ in 0..1000 {
             let waiting: i64 = sqlx::query_scalar(
                 "SELECT count(*) FROM pg_stat_activity \
@@ -56,12 +61,12 @@ pub(crate) mod testutil {
             .fetch_one(pool)
             .await
             .unwrap();
-            if waiting > 0 {
+            if waiting >= waiters {
                 return;
             }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
-        panic!("no statement ever blocked on a lock");
+        panic!("fewer than {waiters} statements ever blocked on a lock");
     }
 
     /// Persist a genome + active instance and return the instance id.

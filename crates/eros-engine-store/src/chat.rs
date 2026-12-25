@@ -568,6 +568,66 @@ impl<'a> ChatRepo<'a> {
         .await
     }
 
+    /// The stretch before the user message `before`: the turns whose user row
+    /// was sent strictly after `since` (`None` = from the session's start) and
+    /// strictly before it, each with its answers, and her unprompted messages
+    /// of that range. Refused actions and accepted date invitations are left
+    /// out with their answers, `product_qa` and voice rows on either side.
+    /// Returns the newest `limit` rows, chronological by turn, and how many
+    /// older ones were cut.
+    pub async fn window_rows(
+        &self,
+        session_id: Uuid,
+        since: Option<DateTime<Utc>>,
+        before: Uuid,
+        limit: i64,
+    ) -> Result<(Vec<ChatMessage>, i64), sqlx::Error> {
+        #[derive(sqlx::FromRow)]
+        struct Row {
+            #[sqlx(flatten)]
+            message: ChatMessage,
+            total: i64,
+        }
+        // The bound on `m` drops nothing the turn's own filter keeps: an answer
+        // is never sent before its user row.
+        let rows = sqlx::query_as::<_, Row>(
+            "WITH b AS (SELECT sent_at FROM engine.chat_messages \
+                         WHERE id = $3 AND session_id = $1), \
+                  turns AS ( \
+                    SELECT u.id, u.sent_at FROM engine.chat_messages u, b \
+                     WHERE u.session_id = $1 AND u.role = 'user' AND u.channel IS NULL \
+                       AND ($2::timestamptz IS NULL OR u.sent_at > $2) \
+                       AND u.sent_at < b.sent_at \
+                       AND (u.metadata->'action'->>'response') IS DISTINCT FROM 'refuse' \
+                       AND NOT COALESCE(u.metadata->'action'->>'type' = 'date' \
+                                    AND u.metadata->'action'->>'response' = 'accept', false) \
+                  ) \
+             SELECT m.*, count(*) OVER () AS total \
+               FROM engine.chat_messages m \
+               CROSS JOIN b \
+               LEFT JOIN turns t \
+                 ON t.id = CASE m.role WHEN 'user' THEN m.id \
+                                       WHEN 'assistant' THEN m.user_message_id END \
+              WHERE m.session_id = $1 AND m.channel IS NULL \
+                AND ($2::timestamptz IS NULL OR m.sent_at > $2) \
+                AND (t.id IS NOT NULL \
+                     OR (m.role = 'assistant' AND m.user_message_id IS NULL \
+                         AND ($2::timestamptz IS NULL OR m.sent_at > $2) \
+                         AND m.sent_at < b.sent_at)) \
+              ORDER BY COALESCE(t.sent_at, m.sent_at) DESC, (m.role = 'user'), \
+                       m.sent_at DESC, m.id DESC \
+              LIMIT $4",
+        )
+        .bind(session_id)
+        .bind(since)
+        .bind(before)
+        .bind(limit)
+        .fetch_all(self.pool)
+        .await?;
+        let cut = rows.first().map_or(0, |r| r.total - rows.len() as i64);
+        Ok((rows.into_iter().rev().map(|r| r.message).collect(), cut))
+    }
+
     /// Full row for message `id` within `session_id`; `None` if the id is not
     /// in this session (or does not exist). Used to resolve a caller's
     /// `reply_to_message_id` into the quote the prompt renders.
@@ -9049,5 +9109,120 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(lines.iter().map(|l| l.id).collect::<Vec<_>>(), [typed]);
+    }
+
+    /// The contents `window_rows` returns, and its cut count.
+    async fn window(
+        pool: &PgPool,
+        session_id: Uuid,
+        since: Option<i64>,
+        before: Uuid,
+        limit: i64,
+    ) -> (Vec<String>, i64) {
+        // `seed_row` counts its seconds from 2026-10-12T00:00:00Z.
+        let since = since.map(|s| DateTime::from_timestamp(1_791_763_200 + s, 0).unwrap());
+        let (rows, cut) = ChatRepo { pool }
+            .window_rows(session_id, since, before, limit)
+            .await
+            .unwrap();
+        (rows.into_iter().map(|r| r.content).collect(), cut)
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn window_rows_keeps_turns_together(pool: PgPool) {
+        let s = throwaway_session(&pool).await.id;
+        let u0 = seed_row(&pool, s, "user", "u0", 0, None, None).await;
+        seed_row(&pool, s, "assistant", "a0", 5, Some(u0), None).await;
+        let u1 = seed_row(&pool, s, "user", "u1", 10, None, None).await;
+        let u2 = seed_row(&pool, s, "user", "u2", 11, None, None).await;
+        seed_row(&pool, s, "assistant", "a1", 12, Some(u1), None).await;
+        seed_row(&pool, s, "assistant", "a2", 13, Some(u2), None).await;
+        seed_row(&pool, s, "assistant", "unprompted", 20, None, None).await;
+        let u3 = seed_row(&pool, s, "user", "u3", 30, None, None).await;
+        let now = seed_row(&pool, s, "user", "now", 40, None, None).await;
+        seed_row(&pool, s, "assistant", "a3", 41, Some(u3), None).await;
+        seed_row(&pool, s, "assistant", "a-now", 42, Some(now), None).await;
+
+        let (got, cut) = window(&pool, s, Some(0), now, 40).await;
+        assert_eq!(got, ["u1", "a1", "u2", "a2", "unprompted", "u3", "a3"]);
+        assert_eq!(cut, 0);
+
+        let (got, _) = window(&pool, s, None, now, 40).await;
+        assert_eq!(got[..2], ["u0", "a0"]);
+        assert_eq!(got.len(), 9);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn window_rows_leaves_out_what_is_settled(pool: PgPool) {
+        let s = throwaway_session(&pool).await.id;
+        // (user line, metadata, channel)
+        let turns = [
+            (
+                "refused hug",
+                Some(serde_json::json!({"action": {"type": "hug", "response": "refuse"}})),
+                None,
+            ),
+            (
+                "accepted date",
+                Some(serde_json::json!({"action": {"type": "date", "response": "accept"}})),
+                None,
+            ),
+            ("question", None, Some("product_qa")),
+            ("spoken", None, Some("voice")),
+            (
+                "accepted hug",
+                Some(serde_json::json!({"action": {"type": "hug", "response": "accept"}})),
+                None,
+            ),
+            ("ghosted", None, None),
+            ("ok", None, None),
+        ];
+        for (i, (line, metadata, channel)) in turns.into_iter().enumerate() {
+            let secs = i as i64 * 10;
+            let u = seed_row(&pool, s, "user", line, secs, None, None).await;
+            sqlx::query(
+                "UPDATE engine.chat_messages \
+                    SET metadata = $2, channel = $3, ghost_decision = $4 WHERE id = $1",
+            )
+            .bind(u)
+            .bind(metadata)
+            .bind(channel)
+            .bind(line == "ghosted")
+            .execute(&pool)
+            .await
+            .unwrap();
+            if line != "ghosted" {
+                let reply = format!("re {line}");
+                let a = seed_row(&pool, s, "assistant", &reply, secs + 1, Some(u), None).await;
+                sqlx::query("UPDATE engine.chat_messages SET channel = $2 WHERE id = $1")
+                    .bind(a)
+                    .bind(channel)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+        }
+        let now = seed_row(&pool, s, "user", "now", 100, None, None).await;
+
+        let (got, cut) = window(&pool, s, None, now, 40).await;
+        assert_eq!(
+            got,
+            ["accepted hug", "re accepted hug", "ghosted", "ok", "re ok"]
+        );
+        assert_eq!(cut, 0);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn window_rows_cuts_the_oldest(pool: PgPool) {
+        let s = throwaway_session(&pool).await.id;
+        for i in 0..45 {
+            seed_row(&pool, s, "user", &format!("m{i}"), i, None, None).await;
+        }
+        let now = seed_row(&pool, s, "user", "now", 100, None, None).await;
+
+        let (got, cut) = window(&pool, s, None, now, 40).await;
+        let newest: Vec<String> = (5..45).map(|i| format!("m{i}")).collect();
+        assert_eq!(got, newest);
+        assert_eq!(cut, 5);
     }
 }
