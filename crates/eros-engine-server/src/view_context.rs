@@ -6,6 +6,7 @@
 //! recite a view or agree because of one.
 
 use std::cmp::Reverse;
+use std::collections::HashMap;
 
 use eros_engine_core::scope::{InsightMode, RecallGate};
 use eros_engine_core::views::{Category, Level, Rule};
@@ -51,21 +52,34 @@ pub(crate) fn injectable(views: &[LeveledView]) -> Vec<ViewLine> {
         .collect()
 }
 
-/// The lines `mode` and `gate` admit, in order, within `budget` characters,
-/// each counted as `- {line}` and joined by line breaks. A line that does not
-/// fit in what is left of the budget is left out.
+/// The lines `mode` and `gate` admit, taken by category in turn, within
+/// `budget` characters, each counted as `- {line}` and joined by line breaks
+/// (spec 2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md
+/// §5.3). Round n takes the nth line of each category, in the order those
+/// lines come in `lines`. The result is in the order taken. A line that does
+/// not fit in what is left of the budget is left out.
 pub(crate) fn gated_lines(
     lines: &[ViewLine],
     mode: InsightMode,
     gate: RecallGate,
     budget: usize,
 ) -> Vec<String> {
-    let mut kept = Vec::new();
-    let mut used = 0;
-    for l in lines
+    let mut seen: HashMap<&str, usize> = HashMap::new();
+    let mut turns: Vec<(usize, &ViewLine)> = lines
         .iter()
         .filter(|l| Category::parse(&l.category).is_some_and(|c| gate.allows_view(c, mode)))
-    {
+        .map(|l| {
+            let taken = seen.entry(&l.category).or_default();
+            *taken += 1;
+            (*taken, l)
+        })
+        .collect();
+    // Stable: a round keeps the input order.
+    turns.sort_by_key(|&(round, _)| round);
+
+    let mut kept = Vec::new();
+    let mut used = 0;
+    for (_, l) in turns {
         let cost = usize::from(!kept.is_empty()) + "- ".len() + l.line.chars().count();
         if used + cost > budget {
             continue;
@@ -398,5 +412,53 @@ pub(crate) mod tests {
         let mid = [l("values", &guess)];
         assert_eq!(kept(&mid, 13), [guess.as_str()]);
         assert!(kept(&mid, 12).is_empty());
+    }
+
+    /// Spec 2026-12-26 §5.3.
+    #[test]
+    fn lines_are_taken_by_category_in_turn() {
+        // input order (what `injectable` gives): kink 甲, kink 乙, love 丙, kink 丁, life 戊, love 己
+        let lines = [
+            l("kink", "甲"),
+            l("kink", "乙"),
+            l("love", "丙"),
+            l("kink", "丁"),
+            l("life", "戊"),
+            l("love", "己"),
+        ];
+        let all = gated_lines(&lines, InsightMode::Full, gate(5, 5), 1000);
+        // round 1: 甲 丙 戊 (each category's first, in input order); round 2: 乙 己; round 3: 丁
+        assert_eq!(all, ["甲", "丙", "戊", "乙", "己", "丁"]);
+        // each line costs 3 ("- " + 1) and 1 for the break after the first: 3 lines fit in 11
+        assert_eq!(
+            gated_lines(&lines, InsightMode::Full, gate(5, 5), 11),
+            ["甲", "丙", "戊"]
+        );
+        // one category renders as before
+        assert_eq!(
+            gated_lines(&lines[..2], InsightMode::Full, gate(5, 5), 1000),
+            ["甲", "乙"]
+        );
+        assert!(gated_lines(&[], InsightMode::Full, gate(5, 5), 1000).is_empty());
+    }
+
+    #[test]
+    fn a_line_that_does_not_fit_gives_way_to_a_later_round() {
+        let lines = [l("kink", "甲甲甲甲甲甲"), l("kink", "乙"), l("love", "丙")];
+        // budget 7: 甲×6 costs 8 and is skipped, 丙 costs 3, 乙 costs 4
+        assert_eq!(
+            gated_lines(&lines, InsightMode::Full, gate(5, 5), 7),
+            ["丙", "乙"]
+        );
+    }
+
+    #[test]
+    fn the_gate_filters_before_the_turns() {
+        let lines = [l("kink", "甲"), l("kink", "乙"), l("life", "丙")];
+        // chemistry 3: no kink
+        assert_eq!(
+            gated_lines(&lines, InsightMode::Full, gate(5, 3), 1000),
+            ["丙"]
+        );
     }
 }
