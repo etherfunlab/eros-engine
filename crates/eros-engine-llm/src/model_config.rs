@@ -5626,7 +5626,7 @@ fallback = ""
             .view_settings()
             .expect("view_extraction section present");
         assert_eq!(settings.batch_lines, 60);
-        assert_eq!(settings.max_views, 60);
+        assert_eq!(settings.max_views, 99);
         assert_eq!(settings.statement_max_chars, 60);
         assert_eq!(settings.context_chars, 60);
         assert_eq!(settings.idle_secs, 86400);
