@@ -127,7 +127,9 @@ stored: the count and the stretch are both read from the event log and
 
 Events written before 5.2 carry grades for all four axes, so each reads as a
 close. Existing sessions start their first window at the first turn after the
-upgrade, with every score as it stands.
+upgrade, with every score as it stands. A session whose newest `message` event
+is older than the `grades` key itself has no close to read: its first counting
+turn closes both lines over the newest rows of its old history, once.
 
 A refused action's drop, a declined life choice, a break-up and a date's
 settlement leave the count and the stretch alone.
@@ -194,8 +196,11 @@ Four knobs, read with the other `AFFINITY_*` ones:
 | `AFFINITY_CHEM_WINDOW_WEIGHT` | `2` | ≥ 0 |
 | `AFFINITY_BOND_WINDOW_WEIGHT` | `1` | ≥ 0 |
 
-All four at `1` is a verdict on every counting turn, which is today's pace
-apart from button presses.
+All four at `1` is a verdict on every counting turn, with `grade_turn`'s
+arithmetic. That is today's pace for typed turns. It does not bring back a
+verdict on a button press, the nudge committed on a turn that is not counted
+(it is held until the next counting turn), or the per-turn wording of the
+judge's prompt.
 
 ### 5.1 The engine's own nudges
 
@@ -207,9 +212,16 @@ the threshold gate does not fire for a line outside a close, a refusal or a
 date's settlement. A refused turn commits its own verdict only: nudges already
 held stay held, and its own joins them. Each nudge is taken at most once per window (an earlier
 event of the window that names the axis in `nudged` has taken it, §6), so that it
-keeps its present size beside a verdict, and the weight does not scale it.
+keeps its present size beside a verdict, and the weight does not scale it: on
+a close, the turn's own nudge joins the weighted raw score before decay, as it
+joins the raw score today.
 This applies to skipped and failed evaluations too. A drop clears its line's
 held balance, as now.
+
+"Once per window" is read from the event log when the turn is planned, not
+under the row lock. Two turns of one session processed at the same moment, or
+out of order across a close, can each take the same nudge; the excess is one
+`0.02` or `0.03`.
 
 ## 6. The event row
 
@@ -224,8 +236,9 @@ One `message` event per turn, as now, with these differences in `context`:
 - `nudged`: the axes the engine's nudge was taken on, `["intrigue"]` or
   `["tension"]` or both; absent when none.
 - `deltas`, `effective_deltas`, `effective_line_deltas` and `label_changes`
-  keep their meaning; on a turn that commits no line, the line figures are `0`
-  and `label_changes` is absent.
+  keep their meaning; on a turn that commits no line, `effective_deltas` and
+  `effective_line_deltas` are `0` for the lines and `label_changes` is absent,
+  while `deltas` still shows a nudge that was held.
 
 An asked axis the judge left out or gave as `null` reads as `0`, as now, and
 the window closes. A verdict that fails to parse is rejected whole, as now.
@@ -323,8 +336,9 @@ apart at the end. The shape, not the final wording:
   same weight.
 - A session whose events all predate 5.2 starts at zero.
 - Two overlapping turns that both read a due window close it once.
-- A refused action writes the same row as before 5.2 but for `graded_alone`
-  and `nudged`, and leaves both counts as they were; one that is a
+- A refused action writes the row it wrote before 5.2 but for `graded_alone`,
+  `nudged` and its own nudge, which is held (§5.1), and leaves both counts as
+  they were; one that is a
   button press alone commits its negative grades and none of its positive ones.
 - Nudges: held, taken once per window, landed unscaled, cleared by a drop.
 - Weights scale gains and losses; the four knobs at `1` match `grade_turn`.
