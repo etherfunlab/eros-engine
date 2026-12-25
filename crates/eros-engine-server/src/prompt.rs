@@ -2396,10 +2396,12 @@ pub(crate) fn user_text_with_action(
 }
 
 /// The per-turn `[user_action]` fragment appended to an action turn's system
-/// prompt: the action, worded with `undress`, and the judge's conclusion about
-/// it. Worded without 「拒绝」, which `ANTI_REFUSAL_GUARD` tells the model to
-/// treat as corruption. A tip closes on the persona's `tip_personality` when it
-/// has one.
+/// prompt: the action, worded with `undress`, and the decision about it. On a
+/// refusal it leaves her the wording, vague or teasing included, and rules out
+/// only a yes; a bluff, a threat and a trick keep the plain closing, since
+/// their `refuse` is seeing through the user. Worded without 「拒绝」, which
+/// `ANTI_REFUSAL_GUARD` tells the model to treat as corruption. A tip closes on
+/// the persona's `tip_personality` when it has one.
 pub(crate) fn user_action_context(
     a: &UserAction,
     undress: Option<Undress>,
@@ -2407,16 +2409,46 @@ pub(crate) fn user_action_context(
     tip_personality: Option<&str>,
 ) -> String {
     let personality = tip_personality.map(str::trim).filter(|p| !p.is_empty());
-    let closing = match (a, personality) {
-        (UserAction::Tip { .. }, Some(p)) => {
-            format!("代入你「{p}」的打赏人格，用你自己的话回应。")
-        }
-        _ => "用你自己的话回应。".to_string(),
+    let role = match (a, personality) {
+        (UserAction::Tip { .. }, Some(p)) => format!("代入你「{p}」的打赏人格，"),
+        _ => String::new(),
+    };
+    let seen_through = matches!(
+        a,
+        UserAction::Bluff | UserAction::Threaten | UserAction::Trick
+    );
+    let how = if response == ActionResponse::Refuse && !seen_through {
+        "：怎么说随你的性子，吊着对方、含糊带过都行，但别说成你同意了"
+    } else {
+        ""
     };
     format!(
-        "\n\n[user_action]\n{}{closing}",
+        "\n\n[user_action]\n{}{role}用你自己的话回应{how}。",
         action_outcome(a, undress, response)
     )
+}
+
+/// The intimacy rung as the judge and a `decisions` reply read it.
+pub(crate) fn rung_line(a: &Affinity) -> String {
+    format!("[亲密度] 当前档位=第 {} 档", a.intimacy_rung())
+}
+
+/// What a 1:1 text reply under `mode = "decisions"` is told of the turn's
+/// ruling, appended to its finished system prompt in every tone: the intimacy
+/// rung, unless the turn's scope is empty, and that a picture follows her
+/// words, when one does. A turn without a picture says nothing about pictures.
+pub(crate) fn ruling_context(a: &Affinity, scope: AffinityScope, picture_follows: bool) -> String {
+    let mut lines = Vec::new();
+    if !scope.is_empty() {
+        lines.push(rung_line(a));
+    }
+    if picture_follows {
+        lines.push("[本轮图片] 你这一轮的话后面会附上一张你的照片".to_string());
+    }
+    if lines.is_empty() {
+        return String::new();
+    }
+    format!("\n\n{}", lines.join("\n"))
 }
 
 /// `[limits]`: what the user told any of their personas not to do, and how
@@ -11791,7 +11823,7 @@ mod tests {
         );
         assert_eq!(
             user_action_context(&g, None, ActionResponse::Refuse, None),
-            "\n\n[user_action]\n对方送你「红色旗袍」，你没有接受。用你自己的话回应。"
+            "\n\n[user_action]\n对方送你「红色旗袍」，你没有接受。用你自己的话回应：怎么说随你的性子，吊着对方、含糊带过都行，但别说成你同意了。"
         );
         for r in [ActionResponse::Accept, ActionResponse::Refuse] {
             assert!(!user_action_context(&g, None, r, None).contains("拒绝"));
@@ -11958,7 +11990,7 @@ mod tests {
         use eros_engine_core::types::GivenItem;
         assert_eq!(
             user_action_context(&UserAction::Kiss, None, ActionResponse::Refuse, None),
-            "\n\n[user_action]\n对方凑过来想亲你，你没有接受。用你自己的话回应。"
+            "\n\n[user_action]\n对方凑过来想亲你，你没有接受。用你自己的话回应：怎么说随你的性子，吊着对方、含糊带过都行，但别说成你同意了。"
         );
         assert_eq!(
             user_action_context(
@@ -11983,6 +12015,37 @@ mod tests {
         let s = user_action_context(&give, None, ActionResponse::Accept, None);
         assert!(s.contains("「拒绝」"), "{s}");
         assert_eq!(action_marker(&custom, None), "（无视设定）");
+    }
+
+    #[test]
+    fn a_refusal_rules_out_a_yes_and_leaves_her_the_wording() {
+        const HOW: &str =
+            "用你自己的话回应：怎么说随你的性子，吊着对方、含糊带过都行，但别说成你同意了。";
+        let context =
+            |a: &UserAction, r: ActionResponse, p: Option<&str>| user_action_context(a, None, r, p);
+        for a in every_action() {
+            for r in [ActionResponse::Accept, ActionResponse::Refuse] {
+                let seen_through = matches!(
+                    a,
+                    UserAction::Bluff | UserAction::Threaten | UserAction::Trick
+                );
+                let closing = if r == ActionResponse::Refuse && !seen_through {
+                    HOW
+                } else {
+                    "用你自己的话回应。"
+                };
+                assert_eq!(
+                    context(&a, r, None),
+                    format!(
+                        "\n\n[user_action]\n{}{closing}",
+                        action_outcome(&a, None, r)
+                    )
+                );
+            }
+        }
+        let tip = UserAction::Tip { amount_usd: 20.0 };
+        assert!(context(&tip, ActionResponse::Refuse, Some("傲娇"))
+            .ends_with(&format!("你没有接受。代入你「傲娇」的打赏人格，{HOW}")));
     }
 
     #[test]
@@ -12032,7 +12095,7 @@ mod tests {
         );
         assert_eq!(
             user_action_context(&tip, None, ActionResponse::Refuse, None),
-            "\n\n[user_action]\n对方给你发了一个红包，相当于一个汉堡，对你来说算「有点多」的一笔，你没有接受。用你自己的话回应。"
+            "\n\n[user_action]\n对方给你发了一个红包，相当于一个汉堡，对你来说算「有点多」的一笔，你没有接受。用你自己的话回应：怎么说随你的性子，吊着对方、含糊带过都行，但别说成你同意了。"
         );
         assert_eq!(
             user_action_context(&tip, None, ActionResponse::Accept, Some("傲娇")),
@@ -15352,6 +15415,30 @@ mod tests {
         assert_eq!(
             ask_strip_outcomes(2, Wearer::Female),
             ("脱到只剩内衣", "不脱")
+        );
+    }
+
+    #[test]
+    fn the_ruling_context_is_pinned() {
+        let a = fixture_affinity();
+        let n = a.intimacy_rung();
+        let full = AffinityScope::default();
+        assert_eq!(
+            ruling_context(&a, full, false),
+            format!("\n\n[亲密度] 当前档位=第 {n} 档")
+        );
+        assert_eq!(
+            ruling_context(&a, full, true),
+            format!(
+                "\n\n[亲密度] 当前档位=第 {n} 档\n\
+                 [本轮图片] 你这一轮的话后面会附上一张你的照片"
+            )
+        );
+        // An empty scope keeps the relationship out; the picture is still said.
+        assert_eq!(ruling_context(&a, AffinityScope::none(), false), "");
+        assert_eq!(
+            ruling_context(&a, AffinityScope::none(), true),
+            "\n\n[本轮图片] 你这一轮的话后面会附上一张你的照片"
         );
     }
 

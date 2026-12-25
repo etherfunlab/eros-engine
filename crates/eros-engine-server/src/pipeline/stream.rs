@@ -3719,7 +3719,7 @@ fn build_pde_ctx_decided(
     // Buckets ONLY, no numbers: raw scores would re-open the float comparison
     // the buckets exist to remove. The numeric state lives in the decision
     // row's `inputs` snapshot instead (issue #254).
-    let rung = a.intimacy_rung();
+    let rung_line = crate::prompt::rung_line(a);
     let patience_band = match a.patience_band() {
         eros_engine_core::affinity::PatienceBand::High => "高",
         eros_engine_core::affinity::PatienceBand::Mid => "中",
@@ -3845,7 +3845,7 @@ fn build_pde_ctx_decided(
     };
     format!(
         "{persona_block}{items_block}[最近对话]\n{transcript}\n\n\
-         [亲密度] 当前档位=第 {rung} 档\n\
+         {rung_line}\n\
          [耐心] 当前档位={patience_band}\n\
          {relationship_line}\
          [信号] message_count={} hours_since_last_message={:.1} ghost_streak={} hours_since_last_ghost={}\n\
@@ -9502,6 +9502,17 @@ pub(crate) fn run_stream_with(
                         return;
                     }
                 };
+                // A `decisions` judge writes no mood, so the reply reads the
+                // rung and the picture ruling itself.
+                if mode == PdeMode::Decisions {
+                    req.messages[0]
+                        .content
+                        .push_str(&crate::prompt::ruling_context(
+                            &input.affinity,
+                            affinity_scope,
+                            matches!(plan.action_type, ActionType::ReplyTextImage),
+                        ));
+                }
                 // The picture a first hop that sees was handed rides on the
                 // request; each hop sends it or not by its own model
                 // (`shape_for_hop`).
@@ -32910,6 +32921,8 @@ data: [DONE]\n\n"
         judge_reasoning: Option<&'static str>,
         action: Option<eros_engine_core::types::UserAction>,
         image: Option<crate::routes::companion_stream::ImageReplyParams>,
+        /// Appended inside `[tasks.chat_companion]`.
+        chat_keys: &'static str,
         /// Appended inside `[tasks.pde_decision]`.
         judge_keys: &'static str,
         /// Appended to the config.
@@ -32937,6 +32950,7 @@ data: [DONE]\n\n"
                 judge_reasoning: None,
                 action: None,
                 image: None,
+                chat_keys: "",
                 judge_keys: "",
                 more_toml: "",
                 art: None,
@@ -33025,9 +33039,9 @@ data: [DONE]\n\n"
         };
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(&format!(
-                "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
+                "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n{}\
                  [tasks.pde_decision]\n{judge}{}{}{views}",
-                case.judge_keys, case.more_toml
+                case.chat_keys, case.judge_keys, case.more_toml
             ))
             .unwrap(),
         );
@@ -34088,6 +34102,89 @@ data: [DONE]\n\n"
         assert_replied(&t.frames);
         assert_eq!(requested_images(&t.frames), []);
         assert_eq!(decision_row(&pool, t.umid).await.unwrap().0, "ok");
+    }
+
+    /// The system prompt of the turn's reply call.
+    fn reply_system(reqs: &[wiremock::Request]) -> String {
+        let req = reqs
+            .iter()
+            .map(|r| serde_json::from_slice::<serde_json::Value>(&r.body).unwrap())
+            .find(|b| b["model"] == "deepseek/x")
+            .expect("a reply call");
+        req["messages"][0]["content"].as_str().unwrap().to_string()
+    }
+
+    const RUNG_LINE: &str = "\n[亲密度] 当前档位=第 1 档";
+    const PICTURE_LINE: &str = "\n[本轮图片] 你这一轮的话后面会附上一张你的照片";
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_decisions_reply_reads_the_rung_and_a_picture_that_follows(pool: PgPool) {
+        use eros_engine_core::types::UserAction;
+        let with = serde_json::json!({
+            "action_response": null,
+            "picture": {"alone": false, "image_ref": "face", "aspect_ratio": "3:4"}
+        });
+        let without = serde_json::json!({"action_response": null, "picture": null});
+        let photo = |answer: &str| DecisionsCase {
+            action: Some(UserAction::Photo),
+            ..picture_case(serde_json::json!({"action_response": answer, "picture": null}))
+        };
+        for (name, case, follows) in [
+            ("a picture attached", picture_case(with), true),
+            ("none attached", picture_case(without), false),
+            ("an accepted photo", photo("accept"), true),
+            ("a refused photo", photo("refuse"), false),
+        ] {
+            let t = run_decisions_turn(&pool, case).await;
+            assert_eq!(!requested_images(&t.frames).is_empty(), follows, "{name}");
+            let system = reply_system(&t.mock.received_requests().await.unwrap());
+            assert!(system.contains(RUNG_LINE), "{name}: {system}");
+            assert_eq!(system.contains(PICTURE_LINE), follows, "{name}: {system}");
+            assert_eq!(system.contains("[本轮图片]"), follows, "{name}: {system}");
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_emotional_decisions_reply_reads_both_lines(pool: PgPool) {
+        let t = run_decisions_turn(
+            &pool,
+            DecisionsCase {
+                chat_keys: "tones = { emotional = 1.0 }\n",
+                ..picture_case(serde_json::json!({
+                    "action_response": null,
+                    "picture": {"alone": false, "image_ref": "face", "aspect_ratio": null}
+                }))
+            },
+        )
+        .await;
+        let tone: Option<String> = sqlx::query_scalar(
+            "SELECT metadata->>'tone' FROM engine.chat_messages \
+              WHERE session_id = $1 AND role = 'assistant'",
+        )
+        .bind(t.session_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(tone.as_deref(), Some("emotional"));
+        let system = reply_system(&t.mock.received_requests().await.unwrap());
+        assert!(system.contains(RUNG_LINE), "{system}");
+        assert!(system.contains(PICTURE_LINE), "{system}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_legacy_reply_reads_neither_line(pool: PgPool) {
+        let t = run_decisions_turn(
+            &pool,
+            DecisionsCase {
+                judge_keys: "mode = \"legacy\"\n",
+                ..picture_case(serde_json::json!({"action": "reply_text_image"}))
+            },
+        )
+        .await;
+        assert_eq!(requested_images(&t.frames).len(), 1);
+        let system = reply_system(&t.mock.received_requests().await.unwrap());
+        assert!(!system.contains("[亲密度]"), "{system}");
+        assert!(!system.contains("[本轮图片]"), "{system}");
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -36706,7 +36803,7 @@ data: [DONE]\n\n"
         let body = chat_request_body(&mock.received_requests().await.unwrap());
         assert!(body.contains("[user_action]"), "{body}");
         assert!(
-            body.contains("对方凑过来想亲你，你没有接受。用你自己的话回应。"),
+            body.contains("对方凑过来想亲你，你没有接受。用你自己的话回应：怎么说随你的性子，吊着对方、含糊带过都行，但别说成你同意了。"),
             "{body}"
         );
         assert!(
@@ -36866,7 +36963,7 @@ data: [DONE]\n\n"
         );
         let chat = chat_request_body(&reqs);
         assert!(
-            chat.contains("对方给你发了一个红包，相当于一个汉堡，对你来说算「有点多」的一笔，你没有接受。用你自己的话回应。"),
+            chat.contains("对方给你发了一个红包，相当于一个汉堡，对你来说算「有点多」的一笔，你没有接受。用你自己的话回应：怎么说随你的性子，吊着对方、含糊带过都行，但别说成你同意了。"),
             "{chat}"
         );
         assert!(
