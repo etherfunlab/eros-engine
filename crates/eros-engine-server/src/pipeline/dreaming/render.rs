@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The scan transcript: the chat rows of one stretch, one stamped line each.
 
+use std::collections::BTreeSet;
+
 use chrono_tz::Tz;
 use eros_engine_store::episode::ScanRow;
 
@@ -23,20 +25,37 @@ pub(crate) fn render_transcript(rows: &[ScanRow], tz: Tz) -> Vec<String> {
     rows.iter()
         .enumerate()
         .filter_map(|(i, row)| {
-            let (label, text) = if row.role == "user" {
-                ("用户", user_text(row))
-            } else if row.channel.as_deref() == Some("voice") {
-                ("AI", strip_audio_tags(&row.content))
-            } else {
-                ("AI", row.content.clone())
-            };
-            if text.trim().is_empty() {
-                return None;
-            }
+            let (label, text) = line_parts(row)?;
             let stamp = row.sent_at.with_timezone(&tz).format("%Y-%m-%d %H:%M");
             Some(format!("[#{} {stamp}] {label}：{text}", i + 1))
         })
         .collect()
+}
+
+/// The 1-based numbers of the rows that are the user's and render a line.
+pub(crate) fn user_row_numbers(rows: &[ScanRow]) -> BTreeSet<usize> {
+    rows.iter()
+        .enumerate()
+        .filter(|(_, row)| is_user(row) && line_parts(row).is_some())
+        .map(|(i, _)| i + 1)
+        .collect()
+}
+
+fn is_user(row: &ScanRow) -> bool {
+    row.role == "user"
+}
+
+/// The speaker label and text of the row's line; `None` when the row renders
+/// none.
+fn line_parts(row: &ScanRow) -> Option<(&'static str, String)> {
+    let (label, text) = if is_user(row) {
+        ("用户", user_text(row))
+    } else if row.channel.as_deref() == Some("voice") {
+        ("AI", strip_audio_tags(&row.content))
+    } else {
+        ("AI", row.content.clone())
+    };
+    (!text.trim().is_empty()).then_some((label, text))
 }
 
 fn user_text(row: &ScanRow) -> String {
@@ -101,6 +120,18 @@ mod tests {
                 "[#4 2026-10-02 11:06] AI：[laughs] 文字里的方括号不动",
             ]
         );
+    }
+
+    #[test]
+    fn user_row_numbers_are_the_rendered_user_rows() {
+        let at = "2026-10-01T10:00:00Z";
+        let rows = vec![
+            row("user", "嗨", None, at),
+            row("assistant", "你好", None, at),
+            row("user", "   ", None, at),
+            row("user", "在吗", None, at),
+        ];
+        assert_eq!(user_row_numbers(&rows), BTreeSet::from([1, 4]));
     }
 
     #[test]

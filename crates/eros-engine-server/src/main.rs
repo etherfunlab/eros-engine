@@ -432,6 +432,12 @@ async fn build_state(cfg: &ServerConfig, with_auth: bool) -> Result<AppState> {
     if let Err(msg) = model_config.validate_recall_floors() {
         anyhow::bail!(msg);
     }
+    // The shared domains memory recall may return (spec
+    // 2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md
+    // §5.1).
+    if let Err(msg) = model_config.validate_recall_domains() {
+        anyhow::bail!(msg);
+    }
 
     // Embedding routing (spec 2026-08-01): read/write backends resolved from
     // [tasks.embedding] + [providers]. validate_providers has already gated

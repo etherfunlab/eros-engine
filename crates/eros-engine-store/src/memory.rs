@@ -8,6 +8,7 @@
 //!     (companion_memories.instance_id = persona instance id)
 
 use chrono::{DateTime, Utc};
+use eros_engine_core::memory_domain::{known_labels, RecallFilter};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -75,6 +76,16 @@ pub struct ExtractedMemory {
     pub metadata: Option<serde_json::Value>,
     pub created_at: DateTime<Utc>,
 }
+
+/// The condition a `RecallFilter` puts on a row's stored domain label, read as
+/// `memory_domain::normalise` reads it: trimmed of the six ASCII whitespace
+/// characters and lower-cased in ASCII only. Every query
+/// that uses it binds `$2` = the named labels (NULL = no filter, every row
+/// passes), `$3` = whether unlabelled rows pass, `$4` = `known_labels()`.
+pub(crate) const RECALL_FILTER_SQL: &str = "($2::text[] IS NULL \
+     OR lower(btrim(metadata ->> 'domain', E' \\t\\n\\x0B\\f\\r') COLLATE \"C\") = ANY($2) \
+     OR ($3 AND (metadata ->> 'domain' IS NULL \
+         OR lower(btrim(metadata ->> 'domain', E' \\t\\n\\x0B\\f\\r') COLLATE \"C\") <> ALL($4))))";
 
 pub struct MemoryRepo<'a> {
     pub pool: &'a PgPool,
@@ -259,6 +270,7 @@ impl<'a> MemoryRepo<'a> {
     /// nearest neighbours in one round-trip.
     ///
     /// `limit` rows are left out: the prompt reads them whole (`limits`).
+    /// With `only`, a row it does not admit takes no place in its category.
     ///
     /// Result is ordered by `(category ASC, rn ASC)`, so callers can group
     /// by streaming through the vector — no hash needed to preserve
@@ -268,28 +280,33 @@ impl<'a> MemoryRepo<'a> {
         user_id: Uuid,
         query_embedding: &[f32],
         k_per_category: i32,
+        only: Option<&RecallFilter>,
     ) -> Result<Vec<MemoryRow>, sqlx::Error> {
         let vec_text = format_vector(query_embedding);
-        sqlx::query_as::<_, MemoryRow>(
+        sqlx::query_as::<_, MemoryRow>(&format!(
             "SELECT id, session_id, user_id, instance_id, content, category, metadata, created_at, \
                     similarity \
              FROM ( \
                  SELECT id, session_id, user_id, instance_id, content, category, metadata, \
-                        created_at, 1 - (embedding <=> $2::vector) AS similarity, \
+                        created_at, 1 - (embedding <=> $5::vector) AS similarity, \
                         ROW_NUMBER() OVER ( \
                             PARTITION BY category \
-                            ORDER BY embedding <=> $2::vector \
+                            ORDER BY embedding <=> $5::vector \
                         ) AS rn \
                  FROM engine.companion_memories \
                  WHERE user_id = $1 \
                    AND instance_id IS NULL \
                    AND category IS NOT NULL \
                    AND metadata ->> 'domain' IS DISTINCT FROM 'limit' \
+                   AND {RECALL_FILTER_SQL} \
              ) ranked \
-             WHERE rn <= $3 \
+             WHERE rn <= $6 \
              ORDER BY category, rn",
-        )
+        ))
         .bind(user_id)
+        .bind(only.map(|f| f.named.as_slice()))
+        .bind(only.is_some_and(|f| f.unlabelled))
+        .bind(known_labels())
         .bind(vec_text)
         .bind(k_per_category as i64)
         .fetch_all(self.pool)
@@ -302,7 +319,8 @@ impl<'a> MemoryRepo<'a> {
     /// (lower case) sort behind all others, so they take none of the `limit`
     /// places another row could have, and a user whose rows are all withheld
     /// still reads as one who has rows. The caller drops them. `limit` rows
-    /// are left out: the prompt reads them whole (`limits`).
+    /// are left out: the prompt reads them whole (`limits`). With `only`, a row
+    /// it does not admit is not ranked at all.
     ///
     /// Exact: see `search`.
     pub async fn search_profile_ranked(
@@ -311,24 +329,29 @@ impl<'a> MemoryRepo<'a> {
         query_embedding: &[f32],
         withheld_domains: &[&str],
         limit: i32,
+        only: Option<&RecallFilter>,
     ) -> Result<Vec<MemoryRow>, sqlx::Error> {
-        sqlx::query_as::<_, MemoryRow>(
+        sqlx::query_as::<_, MemoryRow>(&format!(
             "WITH owned AS MATERIALIZED ( \
                  SELECT id, session_id, user_id, instance_id, content, category, metadata, \
-                        created_at, embedding <=> $2::vector AS distance, \
-                        COALESCE(lower(btrim(metadata ->> 'domain', E' \\t\\n\\x0B\\f\\r')) = ANY($3), \
+                        created_at, embedding <=> $5::vector AS distance, \
+                        COALESCE(lower(btrim(metadata ->> 'domain', E' \\t\\n\\x0B\\f\\r') COLLATE \"C\") = ANY($6), \
                                  false) AS withheld \
                  FROM engine.companion_memories \
                  WHERE user_id = $1 AND instance_id IS NULL AND category IS NOT NULL \
                    AND metadata ->> 'domain' IS DISTINCT FROM 'limit' \
+                   AND {RECALL_FILTER_SQL} \
              ) \
              SELECT id, session_id, user_id, instance_id, content, category, metadata, created_at, \
                     1 - distance AS similarity \
              FROM owned \
              ORDER BY withheld, distance \
-             LIMIT $4",
-        )
+             LIMIT $7",
+        ))
         .bind(user_id)
+        .bind(only.map(|f| f.named.as_slice()))
+        .bind(only.is_some_and(|f| f.unlabelled))
+        .bind(known_labels())
         .bind(format_vector(query_embedding))
         .bind(withheld_domains)
         .bind(i64::from(limit))
@@ -574,7 +597,7 @@ mod tests {
         let q = unit_embedding(80);
         for hits in [
             repo.search(user_id, instance_id, &q, 10).await.unwrap(),
-            repo.search_profile_ranked(user_id, &q, &[], 10)
+            repo.search_profile_ranked(user_id, &q, &[], 10, None)
                 .await
                 .unwrap(),
         ] {
@@ -733,7 +756,7 @@ mod tests {
         .unwrap();
 
         let rows = repo
-            .search_profile_grouped(user_id, &unit_embedding(10), 2)
+            .search_profile_grouped(user_id, &unit_embedding(10), 2, None)
             .await
             .unwrap();
 
@@ -796,7 +819,7 @@ mod tests {
         .unwrap();
 
         let hits = repo
-            .search_profile_ranked(user_id, &unit_embedding(33), &[], 10)
+            .search_profile_ranked(user_id, &unit_embedding(33), &[], 10, None)
             .await
             .unwrap();
         assert_eq!(hits.len(), 1);
@@ -839,7 +862,7 @@ mod tests {
         .unwrap();
 
         let profile_hits = repo
-            .search_profile_ranked(user_id, &unit_embedding(11), &[], 10)
+            .search_profile_ranked(user_id, &unit_embedding(11), &[], 10, None)
             .await
             .unwrap();
         assert_eq!(profile_hits.len(), 1);
@@ -1031,7 +1054,7 @@ mod tests {
 
         // MemoryRow surfaces the column through the search path too.
         let hits = repo
-            .search_profile_ranked(user_id, &unit_embedding(1), &[], 1)
+            .search_profile_ranked(user_id, &unit_embedding(1), &[], 1, None)
             .await
             .unwrap();
         assert_eq!(hits.len(), 1);
@@ -1436,16 +1459,148 @@ mod tests {
         }
 
         let ranked = repo
-            .search_profile_ranked(user, &unit_embedding(1), &[], 10)
+            .search_profile_ranked(user, &unit_embedding(1), &[], 10, None)
             .await
             .unwrap();
         let grouped = repo
-            .search_profile_grouped(user, &unit_embedding(1), 10)
+            .search_profile_grouped(user, &unit_embedding(1), 10, None)
             .await
             .unwrap();
         for rows in [ranked, grouped] {
             let contents: Vec<&str> = rows.iter().map(|r| r.content.as_str()).collect();
             assert_eq!(contents, ["everyday", "unlabelled"]);
+        }
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_recall_filter_admits_only_its_domains_rows(pool: PgPool) {
+        use eros_engine_core::memory_domain::{recall_filter, Domain::*};
+
+        let repo = MemoryRepo { pool: &pool };
+        let user = Uuid::new_v4();
+        let session = make_session(&pool, user, None).await;
+        for (seed, (content, domain)) in [
+            ("hobby", Some("hobby")),
+            ("padded hobby", Some(" Hobby ")),
+            ("romance", Some("romance")),
+            ("other", Some("other")),
+            ("unlabelled", None),
+            ("weather", Some("weather")),
+            ("kink", Some("kink")),
+            ("career", Some("career")),
+            ("limit", Some("limit")),
+            ("kelvin", Some("\u{212A}INK")),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let metadata = domain.map(|d| serde_json::json!({ "domain": d }));
+            repo.upsert(
+                MemoryLayer::Profile,
+                session,
+                user,
+                None,
+                content,
+                &unit_embedding(seed),
+                Some("preference"),
+                metadata.as_ref(),
+            )
+            .await
+            .unwrap();
+        }
+
+        let sorted = |rows: Vec<MemoryRow>| {
+            let mut contents: Vec<String> = rows.into_iter().map(|r| r.content).collect();
+            contents.sort();
+            contents
+        };
+        let cases = [
+            (
+                None,
+                vec![
+                    "career",
+                    "hobby",
+                    "kelvin",
+                    "kink",
+                    "other",
+                    "padded hobby",
+                    "romance",
+                    "unlabelled",
+                    "weather",
+                ],
+            ),
+            (
+                Some(recall_filter(&[Everyday])),
+                vec!["hobby", "padded hobby"],
+            ),
+            (
+                Some(recall_filter(&[Other])),
+                vec!["kelvin", "other", "unlabelled", "weather"],
+            ),
+            (
+                Some(recall_filter(&[Romance, Other])),
+                vec!["kelvin", "other", "romance", "unlabelled", "weather"],
+            ),
+            (Some(recall_filter(&[])), vec![]),
+        ];
+        for (only, want) in cases {
+            let q = unit_embedding(0);
+            let ranked = repo
+                .search_profile_ranked(user, &q, &[], 50, only.as_ref())
+                .await
+                .unwrap();
+            let grouped = repo
+                .search_profile_grouped(user, &q, 50, only.as_ref())
+                .await
+                .unwrap();
+            assert_eq!(sorted(ranked), want, "ranked {only:?}");
+            assert_eq!(sorted(grouped), want, "grouped {only:?}");
+        }
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_filtered_row_takes_no_place(pool: PgPool) {
+        use eros_engine_core::memory_domain::{recall_filter, Domain};
+
+        let repo = MemoryRepo { pool: &pool };
+        let user = Uuid::new_v4();
+        let session = make_session(&pool, user, None).await;
+        let mut near = unit_embedding(1);
+        near[2] = 0.5;
+        let mut far = unit_embedding(1);
+        far[2] = 2.0;
+        for (content, domain, embedding) in [
+            ("nearest romance", "romance", unit_embedding(1)),
+            ("near romance", "romance", near),
+            ("hobby", "hobby", far),
+        ] {
+            repo.upsert(
+                MemoryLayer::Profile,
+                session,
+                user,
+                None,
+                content,
+                &embedding,
+                Some("fact"),
+                Some(&serde_json::json!({ "domain": domain })),
+            )
+            .await
+            .unwrap();
+        }
+
+        let only = recall_filter(&[Domain::Everyday]);
+        let q = unit_embedding(1);
+        let grouped = repo
+            .search_profile_grouped(user, &q, 1, Some(&only))
+            .await
+            .unwrap();
+        let ranked = repo
+            .search_profile_ranked(user, &q, &[], 1, Some(&only))
+            .await
+            .unwrap();
+        for rows in [grouped, ranked] {
+            let contents: Vec<&str> = rows.iter().map(|r| r.content.as_str()).collect();
+            assert_eq!(contents, ["hobby"]);
         }
     }
 }

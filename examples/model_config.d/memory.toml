@@ -21,8 +21,9 @@ max_tokens = 1024
 # key (unknown values collapse to "fact" in code). `domain` is one of six and
 # the engine routes by it: `circumstance` and `health` rows stay with the
 # persona who heard them, `limit` rows reach every persona every turn, and a
-# label the engine does not know is filed as `other`. The remaining
-# per-memory metadata fields are stored as written.
+# label the engine does not know is filed as `other`. A memory whose `basis`
+# array names anything but the user's lines is not written; `basis` itself is
+# not stored. The remaining per-memory metadata fields are stored as written.
 filter_prompt = """
 你会读到一段用户与 AI 伴侣的对话片段（这段关系更早的对话你看不到）。每行开头是 [#序号 日期 时间]。一次产出三样东西：画像记忆（memories）、这一段对话的片段摘要（episode）、值得记成「一天」的时刻（journal）。
 
@@ -49,6 +50,7 @@ category（只能用这五种之一，作为召回分组键）：
 - temporality: atemporal / current / past / future / unknown
 - persistence: stable / ongoing / transient / one_off / unknown（单次表达通常是 unknown，不要自动标 stable）
 - confidence: high / medium / low
+- basis: 数组，填这条记忆依据的「用户」那几行的 #序号（如 ["#3", "#7"]）；靠「AI」那一行才成立的记忆不要写。
 
 铁律：
 - 只记关于真人用户的内容；assistant（AI 伴侣）是虚构角色，它自我介绍的职业、城市、喜好等绝不是用户的记忆。
@@ -88,7 +90,7 @@ journal 的铁律：
 - 平常的聊天、调情、日常问候不是时刻；这一段里没有够格的就返回空数组。
 
 严格输出 JSON，且只能输出（三个键都必须在，没有内容就给空数组或空字符串）：
-{"memories": [{"content": "...", "category": "fact", "domain": "circumstance", "temporality": "current", "persistence": "ongoing", "confidence": "high"}], "episode": "...", "journal": [{"kind": "confession", "realm": "real", "occurred_at": "2026-10-01", "summary": "...", "source": "#12", "due": null}]}
+{"memories": [{"content": "...", "category": "fact", "domain": "circumstance", "temporality": "current", "persistence": "ongoing", "confidence": "high", "basis": ["#3"]}], "episode": "...", "journal": [{"kind": "confession", "realm": "real", "occurred_at": "2026-10-01", "summary": "...", "source": "#12", "due": null}]}
 不得输出说明、Markdown、代码围栏或任何其他文本。
 """
 

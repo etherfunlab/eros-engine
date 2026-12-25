@@ -9,8 +9,10 @@
 //! concurrent engine instances claim disjoint owners.
 
 use crate::memory::format_vector;
+use crate::memory::RECALL_FILTER_SQL;
 use crate::relations::{write_philia, PhiliaWrite};
 use chrono::{DateTime, NaiveDate, Utc};
+use eros_engine_core::memory_domain::{known_labels, RecallFilter};
 use sqlx::PgPool;
 use std::time::Duration;
 use uuid::Uuid;
@@ -327,18 +329,24 @@ impl<'a> WorldRepo<'a> {
     /// Memory feedback for the director: the content of the owner's `k` newest
     /// extracted rows (`category IS NOT NULL`) in the shared layer
     /// (`instance_id IS NULL`). A row private to one relationship is left out,
-    /// extracted or not.
+    /// extracted or not. With `only`, the rows are those it admits and the
+    /// `limit` rows, which stay with any list.
     pub async fn recent_extracted_memories(
         &self,
         owner_uid: Uuid,
         k: i64,
+        only: Option<&RecallFilter>,
     ) -> Result<Vec<String>, sqlx::Error> {
-        sqlx::query_scalar(
+        sqlx::query_scalar(&format!(
             "SELECT content FROM engine.companion_memories \
              WHERE user_id = $1 AND instance_id IS NULL AND category IS NOT NULL \
-             ORDER BY created_at DESC LIMIT $2",
-        )
+               AND (metadata ->> 'domain' = 'limit' OR {RECALL_FILTER_SQL}) \
+             ORDER BY created_at DESC LIMIT $5",
+        ))
         .bind(owner_uid)
+        .bind(only.map(|f| f.named.as_slice()))
+        .bind(only.is_some_and(|f| f.unlabelled))
+        .bind(known_labels())
         .bind(k)
         .fetch_all(self.pool)
         .await
@@ -1353,7 +1361,10 @@ mod tests {
         .await
         .unwrap();
 
-        let feedback = repo.recent_extracted_memories(owner, 15).await.unwrap();
+        let feedback = repo
+            .recent_extracted_memories(owner, 15, None)
+            .await
+            .unwrap();
         assert_eq!(feedback, vec!["喜欢旅行".to_string()]);
     }
 
@@ -2182,5 +2193,55 @@ mod tests {
         assert_eq!(hits.len(), 2, "only instance A's fragments");
         assert_eq!(hits[0], "near-a", "cosine order");
         assert!(!hits.contains(&"near-b".to_string()));
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn the_directors_read_follows_the_filter_and_keeps_limits(pool: PgPool) {
+        use eros_engine_core::memory_domain::{recall_filter, Domain};
+
+        let repo = WorldRepo { pool: &pool };
+        let owner = Uuid::new_v4();
+        let session: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_sessions (user_id) VALUES ($1) RETURNING id",
+        )
+        .bind(owner)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let mem = crate::memory::MemoryRepo { pool: &pool };
+        for (seed, domain) in ["hobby", "romance", "limit", "kink"]
+            .into_iter()
+            .enumerate()
+        {
+            mem.upsert(
+                crate::memory::MemoryLayer::Profile,
+                session,
+                owner,
+                None,
+                domain,
+                &unit_embedding(seed),
+                Some("preference"),
+                Some(&serde_json::json!({ "domain": domain })),
+            )
+            .await
+            .unwrap();
+        }
+
+        let cases = [
+            (None, vec!["hobby", "kink", "limit", "romance"]),
+            (
+                Some(recall_filter(&[Domain::Everyday])),
+                vec!["hobby", "limit"],
+            ),
+            (Some(recall_filter(&[])), vec!["limit"]),
+        ];
+        for (only, want) in cases {
+            let mut got = repo
+                .recent_extracted_memories(owner, 15, only.as_ref())
+                .await
+                .unwrap();
+            got.sort();
+            assert_eq!(got, want, "{only:?}");
+        }
     }
 }

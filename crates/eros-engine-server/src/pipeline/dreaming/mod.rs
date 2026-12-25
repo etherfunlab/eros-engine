@@ -12,6 +12,8 @@
 //! two workers never scan one relationship at once; `scan::scan_instance`
 //! settles the claim. `DREAMING_DISABLED` stops both.
 
+use std::collections::BTreeSet;
+
 use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
 use serde::Deserialize;
@@ -54,7 +56,7 @@ pub(crate) struct MemoryCandidate {
 
 /// The key under which a scan prompt may ask a memory to cite its user rows
 /// (`["#3", "#7"]`). The numbers are positions in one scan's transcript and
-/// name nothing outside it, so the key is never stored.
+/// name nothing outside it, so the key is checked and never stored.
 const BASIS_KEY: &str = "basis";
 
 /// The domain of the candidate's `domain` label; `None` drops the memory. A
@@ -80,14 +82,52 @@ pub(crate) struct Routed<'a> {
     pub content: &'a str,
 }
 
-/// The candidates with content and a domain, in order, and how many of those
-/// with content have no domain.
-fn route_candidates(cands: &[MemoryCandidate]) -> (Vec<Routed<'_>>, usize) {
+/// What one scan's memory candidates come to.
+pub(crate) struct Routing<'a> {
+    /// The candidates with content, a domain and no bad citation, in order.
+    pub routed: Vec<Routed<'a>>,
+    /// Candidates with content and no domain.
+    pub dropped: usize,
+    /// Candidates whose `basis` names anything but a user row.
+    pub uncited: usize,
+}
+
+/// Whether every element of a `basis` array names one of `user_rows`, as
+/// `"#n"`, `"n"` or the integer `n`. A candidate with no `basis`, or one that
+/// is not an array, is not checked (spec 2026-12-26-v3-3-2-recall-domains-view-
+/// rotation-scan-basis-and-no-contraception-design.md §5.5).
+fn cites_user_rows_only(cand: &MemoryCandidate, user_rows: &BTreeSet<usize>) -> bool {
+    let Some(basis) = cand.metadata.get(BASIS_KEY).and_then(|v| v.as_array()) else {
+        return true;
+    };
+    basis.iter().all(|element| {
+        let number = match element {
+            serde_json::Value::String(s) => {
+                let digits = s.strip_prefix('#').unwrap_or(s);
+                // `parse` alone would take a leading `+`.
+                if digits.bytes().all(|b| b.is_ascii_digit()) {
+                    digits.parse::<usize>().ok()
+                } else {
+                    None
+                }
+            }
+            other => other.as_u64().and_then(|n| usize::try_from(n).ok()),
+        };
+        number.is_some_and(|n| user_rows.contains(&n))
+    })
+}
+
+fn route_candidates<'a>(cands: &'a [MemoryCandidate], user_rows: &BTreeSet<usize>) -> Routing<'a> {
     let mut routed = Vec::new();
     let mut dropped = 0;
+    let mut uncited = 0;
     for cand in cands {
         let content = cand.content.trim();
         if content.is_empty() {
+            continue;
+        }
+        if !cites_user_rows_only(cand, user_rows) {
+            uncited += 1;
             continue;
         }
         match candidate_domain(cand) {
@@ -99,7 +139,11 @@ fn route_candidates(cands: &[MemoryCandidate]) -> (Vec<Routed<'_>>, usize) {
             None => dropped += 1,
         }
     }
-    (routed, dropped)
+    Routing {
+        routed,
+        dropped,
+        uncited,
+    }
 }
 
 /// Count one 1:1 user turn toward its relationship's scan. Reads the user
@@ -562,7 +606,9 @@ mod tests {
                 {"content":" 不吃香菜 ","category":"preference","domain":7}
             ]}"#,
         );
-        let (routed, dropped) = route_candidates(&cands);
+        let Routing {
+            routed, dropped, ..
+        } = route_candidates(&cands, &BTreeSet::new());
         assert_eq!(
             routed
                 .iter()
@@ -614,6 +660,67 @@ mod tests {
                 "{basis}"
             );
         }
+    }
+
+    /// `(routed, uncited)` of one everyday memory citing `basis`.
+    fn kept(basis: &str, user_rows: &[usize]) -> (usize, usize) {
+        let cands = memories(&format!(
+            r#"{{"memories":[{{"basis":{basis},"content":"养了一只猫","category":"fact","domain":"everyday"}}]}}"#
+        ));
+        let r = route_candidates(&cands, &user_rows.iter().copied().collect());
+        (r.routed.len(), r.uncited)
+    }
+
+    /// Spec 2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md §5.5.
+    #[test]
+    fn a_basis_must_name_user_rows_only() {
+        let user = [1, 3, 7];
+        for ok in [
+            r##"["#3"]"##,
+            r##"["#3","#7"]"##,
+            r#"["3"]"#,
+            "[3]",
+            r##"["#3",7,"1"]"##,
+            r##"["#3","#3"]"##,
+        ] {
+            assert_eq!(kept(ok, &user), (1, 0), "{ok}");
+        }
+        for bad in [
+            r##"["#2"]"##,
+            r##"["#3","#2"]"##,
+            r##"["#99"]"##,
+            r##"["#0"]"##,
+            "[0]",
+            "[-3]",
+            "[3.5]",
+            r##"["#3-#5"]"##,
+            r##"["#"]"##,
+            r#"[{"row":3}]"#,
+            r##"["#3",null]"##,
+            r#"[" 3"]"#,
+            r#"["+3"]"#,
+        ] {
+            assert_eq!(kept(bad, &user), (0, 1), "{bad}");
+        }
+    }
+
+    #[test]
+    fn no_basis_an_empty_one_or_a_non_array_is_not_checked() {
+        for unchecked in ["[]", r##""#3""##, "3", "null", r#"{"rows":[3]}"#] {
+            assert_eq!(kept(unchecked, &[]), (1, 0), "{unchecked}");
+        }
+        let cands = memories(r#"{"memories":[{"content":"养了一只猫","category":"fact"}]}"#);
+        let r = route_candidates(&cands, &BTreeSet::new());
+        assert_eq!((r.routed.len(), r.uncited), (1, 0));
+    }
+
+    #[test]
+    fn an_uncited_memory_is_not_also_counted_as_dropped() {
+        let cands = memories(
+            r##"{"memories":[{"basis":["#2"],"content":"左派","category":"fact","domain":"politics"}]}"##,
+        );
+        let r = route_candidates(&cands, &BTreeSet::new());
+        assert_eq!((r.routed.len(), r.uncited, r.dropped), (0, 1, 0));
     }
 
     #[test]

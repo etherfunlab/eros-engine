@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! TOML-driven model orchestration config.
 
+use eros_engine_core::memory_domain::Domain;
 use eros_engine_core::views::{Level, Rule};
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -905,6 +906,12 @@ pub struct TaskConfig {
     /// `validate_recall_floors`.
     #[serde(default)]
     pub recall_floors: Option<RecallFloorsConfig>,
+    /// Embedding-only: the shared domains memory recall may return (spec
+    /// 2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md
+    /// §5.1). Absent ⇒ recall is not restricted by domain. Checked by
+    /// `validate_recall_domains`.
+    #[serde(default)]
+    pub recall_domains: Option<Vec<String>>,
     #[serde(default)]
     pub temperature: Option<f64>,
     /// Nucleus-sampling probability mass. Valid on every task except
@@ -1190,6 +1197,14 @@ impl std::fmt::Display for EmbedTarget {
         };
         write!(f, "`{}@{provider}`", self.model)
     }
+}
+
+/// The domain `name` stands for in `recall_domains`: a shared domain's own
+/// name, not one of its other labels.
+fn recall_domain(name: &str) -> Option<Domain> {
+    [Domain::Romance, Domain::Everyday, Domain::Other]
+        .into_iter()
+        .find(|d| d.as_str() == name)
 }
 
 /// The target an embedding model slug names; a slug without `@provider` is
@@ -3035,6 +3050,50 @@ impl ModelConfig {
                     "[tasks.embedding.recall_floors]: the floors were calibrated for the {side} model \
                      `{calibrated}`, but [tasks.embedding] resolves to {configured}. Calibrate \
                      them for the new model, or remove the table"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The domains of `[tasks.embedding].recall_domains` in the order written,
+    /// `None` when the key is absent.
+    pub fn recall_domains(&self) -> Option<Vec<Domain>> {
+        let names = self.tasks.get("embedding")?.recall_domains.as_ref()?;
+        Some(names.iter().filter_map(|n| recall_domain(n)).collect())
+    }
+
+    /// `[tasks.embedding].recall_domains` (spec
+    /// 2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md
+    /// §5.1): on the embedding task only, each name one of `romance`,
+    /// `everyday` and `other`, none given twice.
+    pub fn validate_recall_domains(&self) -> Result<(), String> {
+        let mut tasks: Vec<&String> = self.tasks.keys().collect();
+        tasks.sort();
+        for task in tasks {
+            if task != "embedding" && self.tasks[task].recall_domains.is_some() {
+                return Err(format!(
+                    "[tasks.{task}].recall_domains: only [tasks.embedding] takes this key"
+                ));
+            }
+        }
+        let Some(names) = self
+            .tasks
+            .get("embedding")
+            .and_then(|t| t.recall_domains.as_ref())
+        else {
+            return Ok(());
+        };
+        for (i, name) in names.iter().enumerate() {
+            if recall_domain(name).is_none() {
+                return Err(format!(
+                    "[tasks.embedding].recall_domains: `{name}` is not accepted; \
+                     the names are `romance`, `everyday` and `other`"
+                ));
+            }
+            if names[..i].contains(name) {
+                return Err(format!(
+                    "[tasks.embedding].recall_domains: `{name}` is given more than once"
                 ));
             }
         }
@@ -8666,6 +8725,64 @@ temperature = 0.8
         let err = cfg.validate_recall_floors().unwrap_err();
         assert!(
             err.contains("[tasks.chat_companion.recall_floors]"),
+            "{err}"
+        );
+    }
+
+    fn domains_cfg(line: &str) -> ModelConfig {
+        ModelConfig::from_toml_str(&format!("[tasks.embedding]\n{line}\n")).unwrap()
+    }
+
+    #[test]
+    fn recall_domains_absent_means_none() {
+        let cfg = domains_cfg("");
+        cfg.validate_recall_domains().unwrap();
+        assert_eq!(cfg.recall_domains(), None);
+    }
+
+    #[test]
+    fn recall_domains_reads_the_three_shared_domains() {
+        use eros_engine_core::memory_domain::Domain::*;
+        let cfg = domains_cfg(r#"recall_domains = ["everyday", "romance", "other"]"#);
+        cfg.validate_recall_domains().unwrap();
+        assert_eq!(cfg.recall_domains(), Some(vec![Everyday, Romance, Other]));
+        let none = domains_cfg("recall_domains = []");
+        none.validate_recall_domains().unwrap();
+        assert_eq!(none.recall_domains(), Some(vec![]));
+    }
+
+    #[test]
+    fn recall_domains_refuses_every_other_name_and_a_repeat() {
+        for bad in [
+            "limit",
+            "circumstance",
+            "health",
+            "hobby",
+            "kink",
+            "Everyday",
+            "",
+        ] {
+            let err = domains_cfg(&format!(r#"recall_domains = ["{bad}"]"#))
+                .validate_recall_domains()
+                .unwrap_err();
+            assert!(err.contains("[tasks.embedding].recall_domains"), "{err}");
+            assert!(err.contains(&format!("`{bad}`")), "{err}");
+        }
+        let err = domains_cfg(r#"recall_domains = ["everyday", "everyday"]"#)
+            .validate_recall_domains()
+            .unwrap_err();
+        assert!(err.contains("more than once"), "{err}");
+    }
+
+    #[test]
+    fn recall_domains_belong_to_the_embedding_task() {
+        let cfg = ModelConfig::from_toml_str(
+            "[tasks.chat_companion]\nmodel = \"m\"\nrecall_domains = [\"everyday\"]\n",
+        )
+        .unwrap();
+        let err = cfg.validate_recall_domains().unwrap_err();
+        assert!(
+            err.contains("[tasks.chat_companion].recall_domains"),
             "{err}"
         );
     }
