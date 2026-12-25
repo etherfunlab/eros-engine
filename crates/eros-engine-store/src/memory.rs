@@ -77,14 +77,15 @@ pub struct ExtractedMemory {
     pub created_at: DateTime<Utc>,
 }
 
-/// The condition a `RecallFilter` puts on a row's stored domain label, read
-/// trimmed and lower-cased as `memory_domain::normalise` reads it. Every query
+/// The condition a `RecallFilter` puts on a row's stored domain label, read as
+/// `memory_domain::normalise` reads it: trimmed of the six ASCII whitespace
+/// characters and lower-cased in ASCII only. Every query
 /// that uses it binds `$2` = the named labels (NULL = no filter, every row
 /// passes), `$3` = whether unlabelled rows pass, `$4` = `known_labels()`.
 pub(crate) const RECALL_FILTER_SQL: &str = "($2::text[] IS NULL \
-     OR lower(btrim(metadata ->> 'domain', E' \\t\\n\\x0B\\f\\r')) = ANY($2) \
+     OR lower(btrim(metadata ->> 'domain', E' \\t\\n\\x0B\\f\\r') COLLATE \"C\") = ANY($2) \
      OR ($3 AND (metadata ->> 'domain' IS NULL \
-         OR lower(btrim(metadata ->> 'domain', E' \\t\\n\\x0B\\f\\r')) <> ALL($4))))";
+         OR lower(btrim(metadata ->> 'domain', E' \\t\\n\\x0B\\f\\r') COLLATE \"C\") <> ALL($4))))";
 
 pub struct MemoryRepo<'a> {
     pub pool: &'a PgPool,
@@ -334,7 +335,7 @@ impl<'a> MemoryRepo<'a> {
             "WITH owned AS MATERIALIZED ( \
                  SELECT id, session_id, user_id, instance_id, content, category, metadata, \
                         created_at, embedding <=> $5::vector AS distance, \
-                        COALESCE(lower(btrim(metadata ->> 'domain', E' \\t\\n\\x0B\\f\\r')) = ANY($6), \
+                        COALESCE(lower(btrim(metadata ->> 'domain', E' \\t\\n\\x0B\\f\\r') COLLATE \"C\") = ANY($6), \
                                  false) AS withheld \
                  FROM engine.companion_memories \
                  WHERE user_id = $1 AND instance_id IS NULL AND category IS NOT NULL \
@@ -1488,6 +1489,7 @@ mod tests {
             ("kink", Some("kink")),
             ("career", Some("career")),
             ("limit", Some("limit")),
+            ("kelvin", Some("\u{212A}INK")),
         ]
         .into_iter()
         .enumerate()
@@ -1518,6 +1520,7 @@ mod tests {
                 vec![
                     "career",
                     "hobby",
+                    "kelvin",
                     "kink",
                     "other",
                     "padded hobby",
@@ -1532,11 +1535,11 @@ mod tests {
             ),
             (
                 Some(recall_filter(&[Other])),
-                vec!["other", "unlabelled", "weather"],
+                vec!["kelvin", "other", "unlabelled", "weather"],
             ),
             (
                 Some(recall_filter(&[Romance, Other])),
-                vec!["other", "romance", "unlabelled", "weather"],
+                vec!["kelvin", "other", "romance", "unlabelled", "weather"],
             ),
             (Some(recall_filter(&[])), vec![]),
         ];

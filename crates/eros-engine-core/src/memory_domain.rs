@@ -214,6 +214,7 @@ mod tests {
     #[test]
     fn a_label_padded_with_non_ascii_space_is_an_unknown_label() {
         assert_eq!(normalise("\u{00a0}health\u{00a0}"), Some(Domain::Other));
+        assert_eq!(normalise("\u{212A}INK"), Some(Domain::Other));
         assert_eq!(
             normalise(" \t\n\u{0B}\u{0C}\rHealth "),
             Some(Domain::Health)
