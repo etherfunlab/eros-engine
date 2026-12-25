@@ -1381,6 +1381,26 @@ mod tests {
     }
 
     #[test]
+    fn the_place_is_taken_from_the_largest_category_even_when_a_smaller_one_holds_a_lower_level() {
+        use Category::{Kink, Love};
+        let views = [
+            standing(1, Kink, Level::High, 13),
+            standing(2, Kink, Level::High, 11),
+            standing(3, Kink, Level::High, 14),
+            standing(4, Kink, Level::High, 12),
+            standing(5, Love, Level::Mid, 1),
+            standing(6, Love, Level::Mid, 2),
+        ];
+        let lines = [line(1, 'a', 20)];
+        let reply = ops(json!([add_in(Love, "甲", Weak, 1)]));
+        let six = Limits { max_views: 6, ..L };
+        let checked = check(&views, &lines, &[], &reply, &R, &six);
+        assert_eq!(checked.writes, took_the_place_of(2, Love));
+        assert_eq!(checked.evicted, 1);
+        assert!(checked.rejected.is_empty());
+    }
+
+    #[test]
     fn an_add_evicted_by_a_later_add_of_the_same_reply_leaves_no_write() {
         let lines = [line(1, 'a', 1), line(2, 'a', 1)];
         let reply = ops(json!([add("甲", json!([1])), add("乙", json!([2]))]));
