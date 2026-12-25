@@ -401,7 +401,7 @@ async fn direct_world(
             .unwrap_or_else(|| serde_json::json!({}))
     };
     let memories = repo
-        .recent_extracted_memories(owner, WORLD_FEEDBACK_K)
+        .recent_extracted_memories(owner, WORLD_FEEDBACK_K, None)
         .await
         .map_err(|e| format!("memory feedback load failed: {e}"))?;
     // A background under way reaches the director straight from the event

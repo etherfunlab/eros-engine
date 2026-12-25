@@ -750,10 +750,11 @@ pub(crate) async fn recall_memory_with_embedding(
                 embedding,
                 &plan.withheld_domains,
                 RECALL_CANDIDATES,
+                None,
             )
             .await
         } else {
-            repo.search_profile_grouped(user_id, embedding, plan.tier.grouped_k)
+            repo.search_profile_grouped(user_id, embedding, plan.tier.grouped_k, None)
                 .await
         };
         or_none("profile-layer categorised", res)

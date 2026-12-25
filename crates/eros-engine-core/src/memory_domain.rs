@@ -75,6 +75,35 @@ impl Domain {
     }
 }
 
+/// The stored labels a list of recallable domains admits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecallFilter {
+    /// Every label of every listed domain.
+    pub named: Vec<&'static str>,
+    /// `other` is listed: a row with no label, or with one that is neither a
+    /// domain's nor a dropped one, is admitted.
+    pub unlabelled: bool,
+}
+
+/// The filter of `domains` (spec 2026-12-26-v3-3-2-recall-domains-view-rotation-
+/// scan-basis-and-no-contraception-design.md §5.1).
+pub fn recall_filter(domains: &[Domain]) -> RecallFilter {
+    RecallFilter {
+        named: domains.iter().flat_map(|d| d.labels()).copied().collect(),
+        unlabelled: domains.contains(&Domain::Other),
+    }
+}
+
+/// Every label of every domain, then [`DROPPED_LABELS`].
+pub fn known_labels() -> Vec<&'static str> {
+    Domain::ALL
+        .into_iter()
+        .flat_map(Domain::labels)
+        .copied()
+        .chain(DROPPED_LABELS)
+        .collect()
+}
+
 /// A label without its ASCII whitespace padding, lowercased. The SQL that
 /// compares stored labels trims the same six characters.
 fn canonical(label: &str) -> String {
@@ -244,5 +273,45 @@ mod tests {
         assert_eq!(listed(Some("weather")), "other");
         assert_eq!(listed(None), "other");
         assert_eq!(listed(Some("limit")), "limit");
+    }
+
+    #[test]
+    fn a_recall_filter_names_the_labels_of_its_domains() {
+        use Domain::*;
+        assert_eq!(
+            recall_filter(&[Everyday]),
+            RecallFilter {
+                named: EVERYDAY.to_vec(),
+                unlabelled: false
+            }
+        );
+        assert_eq!(
+            recall_filter(&[Romance, Other]),
+            RecallFilter {
+                named: vec!["romance", "other"],
+                unlabelled: true
+            }
+        );
+        assert_eq!(
+            recall_filter(&[]),
+            RecallFilter {
+                named: vec![],
+                unlabelled: false
+            }
+        );
+    }
+
+    #[test]
+    fn the_known_labels_are_every_domains_and_the_dropped_ones() {
+        let known = known_labels();
+        for domain in Domain::ALL {
+            for label in domain.labels() {
+                assert!(known.contains(label), "{label}");
+            }
+        }
+        for label in DROPPED_LABELS {
+            assert!(known.contains(&label), "{label}");
+        }
+        assert_eq!(known.len(), 17 + 7);
     }
 }
