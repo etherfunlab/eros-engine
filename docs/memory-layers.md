@@ -539,7 +539,8 @@ nothing at all. The situation memories and the limits answer to no floor.
 When a search found rows and none was kept, that part of the prompt is left out.
 The placeholders (「刚认识，还不了解他」, 「还没有专属记忆，慢慢来」) show only when
 the search found nothing for the pair or did not run, and nothing else fills the
-section. The limits are not part of that search: a user whose only shared rows
+section. Shared rows that `recall_domains` leaves out count as found. The limits
+are not part of that search: a user whose only shared rows
 are limits, and who has no view to show, still reads as 「刚认识，还不了解他」
 beside a filled `[limits]`.
 
