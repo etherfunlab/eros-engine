@@ -510,9 +510,10 @@ domains that chat, and the [world director](#who-else-reads-the-shared-layer),
 may recall, out of `romance`, `everyday` and `other`. Without the key every
 shared row can be recalled. With it, a shared row outside the list is a row that
 does not exist: it takes no place in the per-category recall or in the single
-ranking, and a user whose rows are all outside the list reads as one who has
-none. The [affinity gate](#affinity-gate) and the floors below apply to what is
-left, so a listed `romance` still waits for its chemistry tier.
+ranking. A user whose shared rows are all outside the list still reads as one
+who has rows: the prompt does not say she has just met him. The
+[affinity gate](#affinity-gate) and the floors below apply to what is left, so
+a listed `romance` still waits for its chemistry tier.
 
 - A stored label is read as [the scan files it](#dreaming): `hobby` is
   `everyday`, and an unknown label or none is `other`.

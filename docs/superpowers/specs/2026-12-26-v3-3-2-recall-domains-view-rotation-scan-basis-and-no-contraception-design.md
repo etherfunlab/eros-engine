@@ -128,9 +128,10 @@ recall_domains = ["everyday"]
 - The key is accepted on `[tasks.embedding]` only, as `recall_floors` is.
 - A row outside the list is, for recall, a row that does not exist: it takes
   no place among the candidates of either search (`search_profile_grouped`,
-  `search_profile_ranked`), and it does not make the user read as one who has
-  rows. The recall gate and the floors apply to what is left, unchanged:
-  `romance` in the list still waits for chemistry tier 2.
+  `search_profile_ranked`) and is never returned. Its user still reads as one
+  who has rows, as a user whose rows the gate withholds does: the prompt does
+  not say she has just met him. The recall gate and the floors apply to what
+  is left, unchanged: `romance` in the list still waits for chemistry tier 2.
 - Every site that recalls through `recall_memory` /
   `recall_memory_with_embedding` follows the list.
 - The world director's read of the newest shared rows
@@ -338,6 +339,8 @@ not ask for `basis`.
 - The key's name and place, `recall_domains` on `[tasks.embedding]`; the
   three accepted names; an empty list being valid.
 - The director follows the list and gets no views.
+- A user whose shared rows are all outside the list still reads as one who has
+  rows.
 - "Every scope" includes `none` and `relationship_only`.
 - A list never returns the shared rows that read as `circumstance` or
   `health`.

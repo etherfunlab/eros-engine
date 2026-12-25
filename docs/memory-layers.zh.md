@@ -276,7 +276,7 @@ LIMIT $3;
 
 **抽取行**默认按类别凑名额：文字每类取最近的 2 条，语音 1 条，不管多远。
 
-**可召回的 domain（opt-in）。** [`recall_domains`](model-config.zh.md#tasksembedding--已激活) 列出聊天和[世界导演](#还有谁读共享层)可以召回的共享 domain，从 `romance`、`everyday`、`other` 里选。没有这个键时，每一条共享行都可能召回。有这个键时，不在列表里的共享行等于不存在：按类别的召回和合并排序里都不占位置；一个用户的共享行如果全在列表之外，就按没有共享行处理。剩下的行照常经过[亲密度门控](#亲密度门控)和下面的门槛，所以列出的 `romance` 仍要等到它的 chemistry 档位。
+**可召回的 domain（opt-in）。** [`recall_domains`](model-config.zh.md#tasksembedding--已激活) 列出聊天和[世界导演](#还有谁读共享层)可以召回的共享 domain，从 `romance`、`everyday`、`other` 里选。没有这个键时，每一条共享行都可能召回。有这个键时，不在列表里的共享行等于不存在：按类别的召回和合并排序里都不占位置；共享记忆全在名单之外的用户，仍然算有记忆：prompt 不会写她刚认识他。剩下的行照常经过[亲密度门控](#亲密度门控)和下面的门槛，所以列出的 `romance` 仍要等到它的 chemistry 档位。
 
 - 已存的标签按[扫描归档的方式](#dreaming)读：`hobby` 算 `everyday`，不认识的标签和没有标签算 `other`。
 - 带七个不保留主题的标签（`sexuality`、`kink` 等，[表](#dreaming)里标为「不写入」的那些）的行，以及读作 `circumstance` 或 `health` 的共享行，不管列表怎么写都不返回。后一种是迁移 `0105` 留在共享层里的，它们所在的 session 没有角色。所以三个名字全列和不写这个键并不一样。
