@@ -456,8 +456,8 @@ and the habit keys add no sentence.
 
 ## Versions
 
-The current version is 1.7.4: [eros-character-v1.7.4.md](eros-character-v1.7.4.md).
-The engine reads a card of every version with 1.7.4's world list: `edo`,
+The current version is 1.7.5: [eros-character-v1.7.5.md](eros-character-v1.7.5.md).
+The engine reads a card of every version with 1.7.5's world list: `edo`,
 `great_leap`, `late_qing`, `war_torn`, `doomsday_eve`, `cataclysm`,
 `iron_curtain`, `literati`, `savanna` and `mythology` above read as `modern`;
 `ancient`, `nature`, `uncanny_powers` and `crime_city` are premises; and an

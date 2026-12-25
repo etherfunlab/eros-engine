@@ -403,7 +403,7 @@ not need the LLM judge. Without a valid `timezone` on the card she does not slee
 | absent, or any other word | 01:00 to 07:00 |
 | `"nightowl"` | 04:00 to 10:00 |
 
-`chronotype` is a key of [the character card](eros-character/eros-character-v1.7.4.md), read
+`chronotype` is a key of [the character card](eros-character/eros-character-v1.7.5.md), read
 from `art_metadata` like `timezone`.
 
 **Asleep.** Inside her window she is asleep at a moment when both hold:
@@ -684,12 +684,12 @@ authors the persona, sit beside `gender`, `birthday` and `timezone`:
 | `employed` | `"free"`, `"part_time"` (default), `"full_time"` | how much of her day is work: `temp_work`, `business_trip` and the eight kinds that name someone above her or a client ([conflict](#conflict-by-target)) weigh a third, 1 time, 3 times within their categories; a `free` persona never draws `want_to_quit_job`; any other value reads as `part_time`. `full_time` also makes her career-minded: with `tones.focused` above 0, a turn that may draw a tone, off work and with no incident under way, is `focused` 1 time in 8 ([at work](#at-work)) |
 | `outdoorsy` | `"outdoor"`, `"neutral"` (default), `"indoor"` | within each category, `outdoor` weighs the outdoor kinds 3 times and the indoor kinds a third, `indoor` the reverse; neutral kinds are untouched ([below](#outdoors-or-in)). With `outdoor` or `indoor` it is the key every together action of the outdoor group rolls on before the judge, after the action's own key ([what she loves and dislikes](#what-she-loves-and-dislikes)); any other value reads as `neutral` |
 | `moody` | `true`, `false`, absent (default) | within their categories: `true` weighs the thirteen conflict kinds ([conflict](#conflict-by-target)) 3 times, `false` a third; `got_bumped`, an accident, is untouched; a value that is not a boolean reads as absent. With `tones.emotional` above 0 it also scales how often an everyday reply is `emotional` ([chat tones](model-config.md#tones--chat-tones-chat-task-only)), and with `tones.mean` above 0 a `true` lets a high `irritability` alone make a turn `mean` ([in a cold war, or on edge](#in-a-cold-war-or-on-edge)) |
-| `setting` | `"modern"` (default) and eighty-one more ([her world](#her-world)), or an array of them, up to five places and eight premises | the world she lives in ([below](#her-world)), or the worlds she lives in at once, whose lists unite and where one member's prohibition decides for them all ([several worlds](#several-worlds)): a kind her world lacks is never drawn, and she refuses the user's `fight_together`, `cycle_together`, `disco_together`, `hot_tub_together`, `view_house_together`, `high_speed_rail_together` and `buy_car_together` when her world lacks its event ([together actions](#showering-bathing-and-the-sauna-together)). In `"unclothed"` she wears nothing in every picture and reply and refuses the user's `ask_wear`, `strip`, `ask_strip` and a `gift` of clothing ([a world without clothes](#a-world-without-clothes)); in `"battle_maidens"` a neutral `naturism` reads as `love` and a fight or a spar tears her clothes ([the battle maidens' world](#the-battle-maidens-world)); `"no_toilets"` has no toilets, `"undersea"` has no weather and no sea to go and see, `"no_firearms"` and `"atlantis"` refuse a give of a weapon, `"outbreak"`, `"boom_years"`, `"body_cult"`, `"drinkers"` and `"eros_first"` each read one card key their own way and `"crime_city"` two, `"uncanny_powers"` and `"crime_city"` give `fighting_together` over any place, `"no_underwear"`, `"no_outerwear"` and `"leaf_clothes"` rule out `ask_wear` styles, `"always_raining"` and `"artists"` weigh kinds, and a place of the nature class or `"nature"` changes how she dresses and adds a sentence to her reply prompt ([world rules](#world-rules)); any other value reads as `modern` |
+| `setting` | `"modern"` (default) and eighty-two more ([her world](#her-world)), or an array of them, up to five places and eight premises | the world she lives in ([below](#her-world)), or the worlds she lives in at once, whose lists unite and where one member's prohibition decides for them all ([several worlds](#several-worlds)): a kind her world lacks is never drawn, and she refuses the user's `fight_together`, `cycle_together`, `disco_together`, `hot_tub_together`, `view_house_together`, `high_speed_rail_together` and `buy_car_together` when her world lacks its event ([together actions](#showering-bathing-and-the-sauna-together)). In `"unclothed"` she wears nothing in every picture and reply and refuses the user's `ask_wear`, `strip`, `ask_strip` and a `gift` of clothing ([a world without clothes](#a-world-without-clothes)); in `"battle_maidens"` a neutral `naturism` reads as `love` and a fight or a spar tears her clothes ([the battle maidens' world](#the-battle-maidens-world)); `"no_toilets"` has no toilets, `"undersea"` has no weather and no sea to go and see, `"no_firearms"` and `"atlantis"` refuse a give of a weapon, `"outbreak"`, `"boom_years"`, `"body_cult"`, `"drinkers"` and `"eros_first"` each read one card key their own way and `"crime_city"` two, `"uncanny_powers"` and `"crime_city"` give `fighting_together` over any place, `"no_underwear"`, `"no_outerwear"` and `"leaf_clothes"` rule out `ask_wear` styles, `"always_raining"`, `"artists"` and `"no_contraception"` weigh kinds, `"no_contraception"` also takes every `sex_together` in as one with protection, and a place of the nature class or `"nature"` changes how she dresses and adds a sentence to her reply prompt ([world rules](#world-rules)); any other value reads as `modern` |
 | `species` | any word | `"robot"` and `"android"` are machines: she has no period, never draws `pregnancy_scare` or `using_toilet`, and refuses the user's `toilet_together` ([together actions](#showering-bathing-and-the-sauna-together)). Any other word but `"human"` gives her no period unless `period` is `true`, and leaves the rest of the draw alone. What the word does to the prompt is in [eros-character-v1.1.md](eros-character/eros-character-v1.1.md) |
 | `period` | `true`, `false`, absent (default) | whether she has a period ([her cycle](#her-cycle)). Absent: a female human (`species` absent, blank or `"human"`) has one, a female of any other species none. `true` or `false` decides for a female who is not a machine; a machine, and a persona whose `gender` is not `"female"`, never has one |
 | `smoking`, `alcoholic`, `drug`, `coffee`, `gluttony`, `sugar`, `salty`, `spicy`, `hotpot`, `ice`, `milk_tea`, `cooking` | each `true`, `false`, absent (default) | whether she smokes, drinks, uses weed, drinks coffee, loves good food (`false`: she keeps off rich food), has a sweet tooth, a taste for salt, a taste for spice, loves hot pot, loves something cold, loves milk tea, loves to cook: where `indulgence` rests and how fast it comes back ([time between turns](#time-between-turns)), what a high `indulgence` names in the reply, and how she takes a give of that thing (`sugar`: a `dessert`; `ice`: an `ice_treat`; `milk_tea`: a `milk_tea`; `salty`, `spicy` and `cooking` are the key of no item), or the user's ask to smoke, smoke weed, drink, eat hot pot, cook, barbecue or eat seafood with her, and a meal or a milk tea the user treats her to or asks her to treat (below); `smoking`, `alcoholic` and `drug` set to `true` also let her draw `smoking`, `drinking` and `smoking_weed`; `gluttony` or `cooking` set to `true` lets a high `indulgence` make her want to eat with the user ([a meal or a formal dinner](#a-meal-or-a-formal-dinner)). In `drinkers` an absent `alcoholic` reads as `true` ([world rules](#world-rules)) |
 | `diet` | `true`, `false`, absent (default) | `true`: she is on a diet, and a give of `food`, `cuisine`, `dessert` or `ice_treat`, a `hotpot_together`, a `cook_together`, a `bbq_together`, a `seafood_together`, and a `treat_meal` or `ask_treat_meal`, take the habit roll (below), whatever her other keys say; a `milk_tea`, given or treated, passes, as every drink does. It is not a habit: it does not move `indulgence` and is never named |
-| `dance`, `naturism`, `risky`, `bet` | each `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | how she takes a dance, a naturism together action or an `ask_wear` of `underwear` (while `underwear` is `neutral`), `towel`, `leaves`, `leaf` or `naked_apron`, and a thrill together action, a surf, a windsurf or a scuba dive (while `sea_activities` and `outdoorsy` are both `neutral`), an `ask_wear` of `topless` or a bet: a bet reads `bet` when it is not `neutral`, and a fight or a spar `fighting` when it is not `neutral`, `risky` otherwise; a game of mahjong or poker reads `bet` alone, and only when it is not `neutral` ([what she loves and dislikes](#what-she-loves-and-dislikes)); `risky` also on a `sex_together` asked without protection, together with `is_virgin` ([the passion group](#the-passion-group)). In `crime_city` a `neutral` or absent `risky` reads as `love` ([world rules](#world-rules)). No life event reads them. `dance`, `naturism` and `risky` reach no prompt; `bet` adds a sentence to her reply prompt ([the character card](eros-character/eros-character-v1.7.4.md#the-trait-sentences)) |
+| `dance`, `naturism`, `risky`, `bet` | each `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | how she takes a dance, a naturism together action or an `ask_wear` of `underwear` (while `underwear` is `neutral`), `towel`, `leaves`, `leaf` or `naked_apron`, and a thrill together action, a surf, a windsurf or a scuba dive (while `sea_activities` and `outdoorsy` are both `neutral`), an `ask_wear` of `topless` or a bet: a bet reads `bet` when it is not `neutral`, and a fight or a spar `fighting` when it is not `neutral`, `risky` otherwise; a game of mahjong or poker reads `bet` alone, and only when it is not `neutral` ([what she loves and dislikes](#what-she-loves-and-dislikes)); `risky` also on a `sex_together` asked without protection, together with `is_virgin` ([the passion group](#the-passion-group)). In `crime_city` a `neutral` or absent `risky` reads as `love` ([world rules](#world-rules)). No life event reads them. `dance`, `naturism` and `risky` reach no prompt; `bet` adds a sentence to her reply prompt ([the character card](eros-character/eros-character-v1.7.5.md#the-trait-sentences)) |
 | `reading` | `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | within `mid`: `love` weighs `reading` 3 times, `dislike` a third. `love` and `dislike` each add a sentence to her reply prompt |
 | `narcissistic` | `true`, `false`, absent (default) | within `short`: `true` weighs `taking_selfie` 3 times, and adds a sentence to her reply prompt |
 | `fear_heat` | `true`, `false`, absent (default) | within `short`: `true` weighs `want_hot_spring` and `want_sauna` a third, so she seldom asks for what she then turns down: she refuses the user's sauna, hot spring, sunbathing and hot pot two times in three ([what she loves and dislikes](#what-she-loves-and-dislikes)). It adds a sentence to her reply prompt, and the [wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in) reads it |
@@ -1245,7 +1245,8 @@ has two wordings of its own
 
 `period_scare` and `pregnancy_scare` are two `short` kinds that turn out to be nothing.
 `pregnancy_scare` is an hour-long incident, drawn for a female persona who is not a machine, at
-intimacy rung 3. `period_scare` is a late period and part of [her cycle](#her-cycle): drawn from
+intimacy rung 3; it weighs 3 times with `no_contraception` among her worlds
+([world rules](#world-rules)). `period_scare` is a late period and part of [her cycle](#her-cycle): drawn from
 rung 2, only in the three days before her period is due, it lasts until one to three days after
 that moment. While it lasts it is no incident: other incidents and backgrounds are drawn
 during it. Neither is drawn during her period. She tells each as the scare itself, in one
@@ -1522,7 +1523,7 @@ when that did not refuse. Her world comes first too: in a world without `fightin
 `naturism`, `risky` or `underwear` rolls ([world rules](#world-rules)). `dance`, `naturism`, `risky` and `outdoorsy` reach no prompt: a persona whose love of
 dancing should colour her talk says so in her persona text. `bet`, `underwear`, `fighting`,
 `camping`, `sea_activities`, `water`, `jewelry`, `loves_money`, `loves_stealing`, `fear_cold` and `fear_heat` each add a sentence to her reply prompt
-([the character card](eros-character/eros-character-v1.7.4.md#the-trait-sentences)), and the roll
+([the character card](eros-character/eros-character-v1.7.5.md#the-trait-sentences)), and the roll
 reads them as it reads the others. `fighting` reads neither a quarrel nor a hunt, and no fear reads
 a fight, a spar or a camp.
 
@@ -2315,6 +2316,8 @@ carries it into the prompts and the picture and nowhere else. In an example such
   neither: its rolls are the table's and the plain goodwill roll.
   `is_virgin` here is the card's value alone, as [the `erotic` tone](#when-she-wants-you) reads it:
   her first time does not end it. With protection no key is read, and the keys reach no prompt.
+  With `no_contraception` among her worlds none of this applies: the ask is taken in as one with
+  protection ([world rules](#world-rules)).
 - **Who leads.** `active` when given. Otherwise the turn's `user_gender` and the persona's
   `art_metadata.gender` decide: a male user with a female persona, the user leads; a female user
   with a male persona, the persona leads; in any other case, the user leads. It is resolved when
@@ -3017,14 +3020,14 @@ not sick at the wheel.
 
 ### Her world
 
-`art_metadata.setting` says which world she lives in, one of eighty-two words; `modern` is the
+`art_metadata.setting` says which world she lives in, one of eighty-three words; `modern` is the
 default, and what any other value reads as. **The world only decides which setting she lives in.**
 No word is a country, a region or a city of today, and a finer worldview is written in the card's
 `backstory` or in the [World system's worldview](world-system.md#worldview): a character of today
 is `modern`, or `nature`, `steppe` or `seaside` when she lives off the land, with the place in her
-`backstory` and her clock in `timezone`. Fifty-seven of the words are places and twenty-five are
+`backstory` and her clock in `timezone`. Fifty-seven of the words are places and twenty-six are
 premises ([several worlds](#several-worlds)). What each world is is in
-[the character card](eros-character/eros-character-v1.7.4.md#the-worlds). `setting` may also be an
+[the character card](eros-character/eros-character-v1.7.5.md#the-worlds). `setting` may also be an
 array of those words, up to five places and eight premises: she then lives in all of them at once
 ([several worlds](#several-worlds)). The rest of this section, down to that heading, is said of a
 card that names one world.
@@ -3049,7 +3052,7 @@ worlds share:
 
 | class | rule | worlds | base list |
 |---|---|---|---|
-| `modern` | from the Industrial Revolution on, the Industrial Revolution included | twelve places: `modern`, `monster_trainer`, `industrial_revolution`, `communist_utopia`, `dream`, `wartime_spy`, `upheaval`, `rebuilding`, `outbreak`, `boom_years`, `great_depression`, `beastfolk_town`; and twenty-three premises: `unclothed`, `technocracy`, `alien_arrival`, `uncanny_powers`, `artists`, `philosophers`, `economists`, `eternal_night`, `eternal_day`, `survival_crisis`, `crime_city`, `police_state`, `penguin_rule`, `time_currency`, `drinkers`, `eros_first`, `no_underwear`, `no_outerwear`, `leaf_clothes`, `no_firearms`, `always_raining`, `no_toilets`, `undersea` | the modern kinds, the three media kinds, `car_buying_together` |
+| `modern` | from the Industrial Revolution on, the Industrial Revolution included | twelve places: `modern`, `monster_trainer`, `industrial_revolution`, `communist_utopia`, `dream`, `wartime_spy`, `upheaval`, `rebuilding`, `outbreak`, `boom_years`, `great_depression`, `beastfolk_town`; and twenty-four premises: `unclothed`, `technocracy`, `alien_arrival`, `uncanny_powers`, `artists`, `philosophers`, `economists`, `eternal_night`, `eternal_day`, `survival_crisis`, `crime_city`, `police_state`, `penguin_rule`, `time_currency`, `drinkers`, `eros_first`, `no_underwear`, `no_outerwear`, `leaf_clothes`, `no_firearms`, `always_raining`, `no_toilets`, `undersea`, `no_contraception` | the modern kinds, the three media kinds, `car_buying_together` |
 | `fantasy` | fantasy, and every age before the Industrial Revolution; the ancient worlds are a literary antiquity that borrows the backdrop, not a historical reconstruction | twenty-nine places: `fantasy`, `medieval`, `renaissance`, `age_of_discovery`, `mmorpg`, `ancient_rome`, `ancient_greece`, `ancient_egypt`, `paleolithic`, `shang`, `battle_maidens`, `wizard_school`, `dawn_of_creation`, `dark_age`, `rainforest`, `harmony`, `body_cult`, `arabian_nights`, `ninja_village`, `fairy_tale`, `vikings`, `vedic`, `mesopotamia`, `dinosaur_age`, `atlantis`, `slave_feudal`, `silk_road`, `mesoamerica`, `land_of_the_dead`; and the premise `ancient` | `on_the_road`, `on_a_carriage`, `fighting_together` |
 | `scifi` | science fiction and steampunk, the wasteland included | `wasteland`, `steampunk`, `space`, `last_train`, `atompunk`, `deep_space`, `mecha_war` | `police_encounter`, `showering`, `watching_show`, `business_trip`, `hospitalized`, `post_surgery`, `temp_work`, `want_to_quit_job`, `on_a_cruise`, `on_a_train`, `saw_bag`, `saw_clothes`, `out_shopping`, `admiring_art`, `cycling_together`, `house_viewing_together`, `on_a_carriage`, `car_buying_together` |
 | `cyber` | cyberpunk, and the world inside a video game | `cyberpunk`, `digital`, `video_game` | the modern kinds, `watching_tv`, `listening_to_radio`, `fighting_together`, `car_buying_together` |
@@ -3068,7 +3071,7 @@ removes. `dream` alone is not written this way: it has all thirty-two.
 
 | world | adds | removes |
 |---|---|---|
-| `modern`, `technocracy`, `alien_arrival`, `artists`, `philosophers`, `economists`, `eternal_night`, `eternal_day`, `survival_crisis`, `beastfolk_town`, `police_state`, `penguin_rule`, `time_currency`, `drinkers`, `eros_first`, `no_underwear`, `no_outerwear`, `leaf_clothes`, `no_firearms`, `always_raining`, `no_toilets`, `undersea` |  |  |
+| `modern`, `technocracy`, `alien_arrival`, `artists`, `philosophers`, `economists`, `eternal_night`, `eternal_day`, `survival_crisis`, `beastfolk_town`, `police_state`, `penguin_rule`, `time_currency`, `drinkers`, `eros_first`, `no_underwear`, `no_outerwear`, `leaf_clothes`, `no_firearms`, `always_raining`, `no_toilets`, `undersea`, `no_contraception` |  |  |
 | `monster_trainer` | `on_the_road`, `fighting_together` | `on_a_plane` |
 | `industrial_revolution` | `on_a_carriage` | `taking_selfie`, `gaming`, `on_a_bus`, `on_a_taxi`, `on_a_plane`, `driving`, `disco_together`, `hot_tub_together`, `on_high_speed_rail_together`, `watching_tv`, `listening_to_radio` |
 | `communist_utopia` |  | `police_encounter`, `saw_bag`, `saw_clothes`, `out_shopping`, `house_viewing_together`, `want_to_quit_job`, `car_buying_together` |
@@ -3233,6 +3236,7 @@ secretary share ends with it:
 | `always_raining` | 世界：雨下个不停的世界 |
 | `no_toilets` | 世界：没有厕所的世界 |
 | `undersea` | 世界：海底的水世界，人们生活在水下 |
+| `no_contraception` | 世界：没有避孕措施的世界 |
 | `video_game` | 世界：电子游戏里的世界 |
 
 A card whose `setting` is absent or any other word has no world in that line. A card of several
@@ -3293,8 +3297,8 @@ picture's audit `inputs.clothing` and her stored outfit keep the untorn line. A 
 #### World rules
 
 Beyond its list and its line, a world may carry a rule: a prohibition, its own reading of a card
-key, a line for the wardrobe steward, a weight, or a kind it gives over any place; and the nature
-class has two effects. Every
+key, a line for the wardrobe steward, a weight, its own reading of an action's field, or a kind it
+gives over any place; and the nature class has two effects. Every
 other world is its list and its line: what a line says of its people (vanity, makeup, smoking, the
 arts, philosophy) reaches the scene tasks through the line and moves no weight, roll or gate. No
 world's premise removes her say: whatever its line says, the judge still decides, and a refusal of
@@ -3381,6 +3385,17 @@ multiplies with the others and lifts no gate.
 |---|---|---|
 | `always_raining` | `raining` | 3 times; `snowing` is never drawn, in any month ([rain and snow](#rain-and-snow)) |
 | `artists` | `flash_of_inspiration`, `creating` | 3 times each ([an idea, and creating](#an-idea-and-creating)) |
+| `no_contraception` | `pregnancy_scare` | 3 times ([false alarms](#false-alarms)) |
+
+**`sex_together` in `no_contraception`.** With it among her worlds a `sex_together` is taken in as
+one with protection, whatever `protection` the request carries: the send routes clear the field
+before the action is stored. Every reader then meets a plain `sex_together`. The action marker says
+nothing of protection, `risky` and `is_virgin` are not rolled, what goodwill and the bond add to an
+ask without protection does not apply, an accepted one adds no `play` on its turn, the history
+routes return no `protection`, and the [button habits](insights.md#button-habits) do not count it as
+without protection. The judge decides as on every `sex_together`
+([the passion group](#the-passion-group)). An action stored before the card gained the premise stays
+as it is. The premise rules no event, action or item in or out.
 
 **A fight over any place.** `uncanny_powers` and `crime_city` have `fighting_together`. It is the
 one world-bound kind a premise gives over a place: with either among her worlds she has it, whatever
@@ -3394,7 +3409,7 @@ among them still takes it away ([several worlds](#several-worlds)).
   style is refused.
 - **How she sees getting by.** Her reply prompt gains one trait sentence, the last of them:
   `你靠土地和时令过日子，看重实在的东西：收成、手艺、身边的人。`
-  ([the trait sentences](eros-character/eros-character-v1.7.4.md#the-trait-sentences)). The voice
+  ([the trait sentences](eros-character/eros-character-v1.7.5.md#the-trait-sentences)). The voice
   prompt does not carry it, as it carries no trait sentence.
 
 No other class has an effect of its own.
@@ -3413,8 +3428,8 @@ wrote them. One left is that world, exactly as the string reads; none left reads
 absent or unknown string does. The engine rejects no card for an array of another length.
 
 **Places and premises.** A world is a place (an era, a land, a genre) or a premise: a statement
-about how things are, which can be laid over any place. Twenty-five
-of the eighty-two are premises: `ancient`, `unclothed`, `technocracy`, `alien_arrival`, `uncanny_powers`, `artists`, `philosophers`, `economists`, `eternal_night`, `eternal_day`, `survival_crisis`, `crime_city`, `nature`, `police_state`, `penguin_rule`, `time_currency`, `drinkers`, `eros_first`, `no_underwear`, `no_outerwear`, `leaf_clothes`, `no_firearms`, `always_raining`, `no_toilets` and `undersea`; the other fifty-seven are places. Alone, a
+about how things are, which can be laid over any place. Twenty-six
+of the eighty-three are premises: `ancient`, `unclothed`, `technocracy`, `alien_arrival`, `uncanny_powers`, `artists`, `philosophers`, `economists`, `eternal_night`, `eternal_day`, `survival_crisis`, `crime_city`, `nature`, `police_state`, `penguin_rule`, `time_currency`, `drinkers`, `eros_first`, `no_underwear`, `no_outerwear`, `leaf_clothes`, `no_firearms`, `always_raining`, `no_toilets`, `undersea` and `no_contraception`; the other fifty-seven are places. Alone, a
 premise is read as every world is, with the list the tables above give it: `modern`'s, without
 `saw_clothes` for `unclothed`, with `fighting_together` for `uncanny_powers` and `crime_city`;
 `ancient`'s is the `fantasy` class's base and `watching_show`, and `nature`'s the `nature` class's
@@ -3443,7 +3458,8 @@ firearms, weapons, or a kind of clothes ([world rules](#world-rules)).
 | `risky`, `loves_stealing` | with `crime_city` among them, a `neutral` or absent `risky` reads as `love`, and `loves_stealing` reads as `true` unless the card writes `false` |
 | `naturism` | a `neutral` or absent key reads as `love` in the taste roll with `battle_maidens` or `body_cult` among them. No clothes comes first: with `unclothed` among them too, no naturism roll is made |
 | a fight or a spar | tears her clothes with `battle_maidens` among them ([the battle maidens' world](#the-battle-maidens-world)), and tears nothing with `unclothed` among them too |
-| a weight | holds with its world among them: `raining` weighs 3 times and `snowing` is never drawn with `always_raining`; `flash_of_inspiration` and `creating` weigh 3 times with `artists` |
+| a weight | holds with its world among them: `raining` weighs 3 times and `snowing` is never drawn with `always_raining`; `flash_of_inspiration` and `creating` weigh 3 times with `artists`; `pregnancy_scare` weighs 3 times with `no_contraception` |
+| `sex_together` | is taken in as one with protection with `no_contraception` among them ([world rules](#world-rules)) |
 | the nature class's two effects | hold with one place of the nature class or the `nature` premise among them, wherever it stands, over any place: `["medieval", "nature"]` is a farming village of the Middle Ages, with `medieval`'s list, the sentence and the line |
 | the `[角色]` line | names every member in the card's order after one `世界：`, joined by ` + `: `世界：酒池肉林的商朝 + 没有衣服存在的纪元` |
 | the class | none: a class only writes the list of a single world |
@@ -3470,7 +3486,7 @@ and to the steward's `[世界规则]`, and to nothing else.
 | `["atlantis", "undersea"]` | `atlantis`'s list: no fight, and no `knife` or `gun` as a give; no weather and no sea to go and see |
 
 **Every reader.** Everything that reads her world reads all of them: the draw and its weights, the
-refusal before the judge and its zero cost, what she wears, the toilet gate, the weather gate, the key
+refusal before the judge and its zero cost, how a `sex_together` is taken in, what she wears, the toilet gate, the weather gate, the key
 readings, the fight, the naturism taste, the torn line, the steward's `[世界规则]`, the nature sentence and the
 `[角色]` line, on a 1:1 turn, a group speaker's turn and a message she
 sends on her own. Wherever these pages say "in `unclothed`", or name another world that way, a

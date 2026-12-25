@@ -30,7 +30,7 @@
 | [`[limits]`](#limits) | 用户对任何角色说过的每一条界限 |
 | `[now]` 下的纪念日行 | 纪事里会回归的行 |
 
-有多少能进 prompt，由请求的 `memory_scope` 决定，在它之内再由这段关系的亲密度决定（[亲密度门控](#亲密度门控)）；语音通话首轮冻结的部分除外（见[语音轮次](#语音轮次)）。
+有多少能进 prompt，由请求的 `memory_scope` 决定，在它之内再由这段关系的亲密度决定（[亲密度门控](#亲密度门控)）；`[limits]` 除外，它在每一种 scope 下都带上；语音通话首轮冻结的部分也除外（见[语音轮次](#语音轮次)）。
 
 ## 共享与私有
 
@@ -64,7 +64,7 @@
 
 ### 还有谁读共享层
 
-用户加入了[世界系统](world-system.zh.md#导演回合)时，世界导演每一回合都会读最新的 15 条共享记忆，界限也在内。这次读取不受亲密度门控，也不看 `memory_scope`。私有记忆一条都不读。
+用户加入了[世界系统](world-system.zh.md#导演回合)时，世界导演每一回合都会读最新的 15 条共享记忆，界限也在内。这次读取不受亲密度门控，也不看 `memory_scope`。私有记忆一条都不读。部署列出了[可召回的 domain](#召回) 时，只读列出的那些和界限。
 
 导演在这一回合写出的内容，经三条路到达各个角色：
 
@@ -179,9 +179,11 @@ Dreaming 就是关系扫描，`pipeline::dreaming`。它为每段关系保留一
 
 `circumstance` 和 `health` 写进被扫描的这段关系的私有层；其余写进共享层，归到实例主人名下。去向只看标签：一条处境如果被模型标成 `other`，或标了引擎不认识的名字，就会成为共享记忆。`metadata.domain` 存归档后的名称；这条记忆的其他键原样保存，`basis` 除外。
 
+**一条记忆的依据。** 扫描的 prompt 可以要求每条记忆在 `basis` 数组里写明它依据对话记录的哪几行，示例 prompt 就是这样要求的。`basis` 是非空数组时，每个元素都指到这次扫描里显示出来的用户行，这条记忆才写入；显示成用户行的按钮点击也算。第 3 行写成 `"#3"`、`"3"` 或整数 `3` 都可以。只要有一个元素指到角色的行、指到不存在的行，或者是别的东西，这条记忆就丢弃。没有 `basis`、`basis` 是空数组或不是数组的记忆不检查，片段和纪事也不检查。`basis` 从不存下。这项检查拦不住引用了用户的行、却转述错了的记忆。
+
 **重复。** `circumstance`、`health` 或 `limit` 的记忆，与同一层、同一 domain 里已有的某一行余弦相似度达到 0.96 时不写入。这几个 domain 是整组读取的，重复的行会占掉别的行的位置。其他 domain 的记忆不做比较。
 
-日志行 `dreaming scan: memories` 按每次扫描记下：写入多少条记忆，其中多少条私有，跳过多少条重复，因标签丢弃多少条。
+日志行 `dreaming scan: memories` 按每次扫描记下：写入多少条记忆，其中多少条私有，跳过多少条重复，因标签丢弃多少条，以及因 `basis` 丢弃多少条（`uncited`）。
 
 调用失败、回复无法解析、embedding 调用失败，或写入之前的数据库错误，都会让游标原地不动，清扫器隔一个闲置周期再试。连续第三次失败时带一条警告跳过这一段；它的原话仍留在 `chat_messages` 里。扫描进行中落下的归档或抹除优先：这次扫描不再写入任何东西。
 
@@ -234,12 +236,12 @@ Dreaming 就是关系扫描，`pipeline::dreaming`。它为每段关系保留一
 每轮对话都会把记忆读回 prompt，由请求的 `memory_scope` 控制（取值见 [api-reference.zh.md](api-reference.zh.md)；默认 `neutral_and_relationship`）。回复 handler（`pipeline::handlers`）从这些来源拼出上下文：
 
 - **观念。** 用户怎么看待人和事，排在 `[user_profile]` 的最前面。这一轮能用哪些类别，由 `memory_scope` 和这段关系的亲密度决定（[insights.zh.md](insights.zh.md#聊天-prompt)）。
-- **共享层。** 抽取出的记忆按相似度召回、按 `category` 分组，在 `[user_profile]` 里排在观念之后；用户的界限在 [`[limits]`](#limits) 里。两者都要求 scope 保留共享层（`full` / `neutral_and_relationship`）。
+- **共享层。** 抽取出的记忆按相似度召回、按 `category` 分组，在 `[user_profile]` 里排在观念之后；用户的界限在 [`[limits]`](#limits) 里。召回的记忆要求 scope 保留共享层（`full` / `neutral_and_relationship`）；界限在每一种 scope 下都读。
 - **私有层。** 用户对这个角色说过的原话，按与当前轮的相似度召回；在 1:1 prompt 上再加用户告诉过它的处境，以及这段关系的弧线、最近的片段、最相近的纪事和纪念日行。这些都要求 scope 保留私有层（`full` / `neutral_and_relationship` / `relationship_only`）；语音通话里首轮冻结的部分，由首轮的 scope 决定（见[语音轮次](#语音轮次)）。
 
 `emotional`、`erotic`、`drowsy` 三种语气的回复没有 `[user_profile]` 段，也不按相似度召回任何东西。它们带上的记忆只有最近的片段和 `[limits]`。
 
-`memory_scope = none` 跳过两层记忆的注入，`[limits]` 也不例外。语音通话首轮冻结的部分是例外：之后某一轮即使是 `none`，除观念和 `[limits]` 以外仍会带上（见[语音轮次](#语音轮次)）。**`memory_scope` 只管 prompt，不管记忆写入：**即使是 `none`，逐轮原文写入照样存下这一轮，这一轮照样计入 dreaming，观念的读取和好感度评估也照常跑。一轮记录下来的 scope 还决定这一对能不能被问到浪漫生活选择（见 [life-events-needs.zh.md](life-events-needs.zh.md#浪漫选择)）。
+`memory_scope = none` 跳过两层记忆的注入，只有 `[limits]` 照样带上。语音通话首轮冻结的部分也是例外：之后某一轮即使是 `none`，除观念以外仍会带上（见[语音轮次](#语音轮次)）。**`memory_scope` 只管 prompt，不管记忆写入：**即使是 `none`，逐轮原文写入照样存下这一轮，这一轮照样计入 dreaming，观念的读取和好感度评估也照常跑。一轮记录下来的 scope 还决定这一对能不能被问到浪漫生活选择（见 [life-events-needs.zh.md](life-events-needs.zh.md#浪漫选择)）。
 
 ### 召回
 
@@ -273,6 +275,13 @@ LIMIT $3;
 剩下的取前 K 条，可以不足 K 条，也可以一条都没有。历史窗口没带上的行仍然可以召回。
 
 **抽取行**默认按类别凑名额：文字每类取最近的 2 条，语音 1 条，不管多远。
+
+**可召回的 domain（opt-in）。** [`recall_domains`](model-config.zh.md#tasksembedding--已激活) 列出聊天和[世界导演](#还有谁读共享层)可以召回的共享 domain，从 `romance`、`everyday`、`other` 里选。没有这个键时，每一条共享行都可能召回。有这个键时，不在列表里的共享行等于不存在：按类别的召回和合并排序里都不占位置；一个用户的共享行如果全在列表之外，就按没有共享行处理。剩下的行照常经过[亲密度门控](#亲密度门控)和下面的门槛，所以列出的 `romance` 仍要等到它的 chemistry 档位。
+
+- 已存的标签按[扫描归档的方式](#dreaming)读：`hobby` 算 `everyday`，不认识的标签和没有标签算 `other`。
+- 带「不写入」标签的行，以及读作 `circumstance` 或 `health` 的共享行，不管列表怎么写都不返回。后一种是迁移 `0105` 留在共享层里的，它们所在的 session 没有角色。所以三个名字全列和不写这个键并不一样。
+- 空列表表示一条共享行都不召回。
+- 这个列表不管 `limit`：`[limits]` 整组读取这些行，世界导演也照样读。它也不改变扫描写什么、私有层，以及列出、导出和删除用户记忆的路由。
 
 **相似度门槛（opt-in）。** 配置了 [`[tasks.embedding.recall_floors]`](model-config.zh.md#tasksembeddingrecall_floors--召回的相似度门槛opt-in) 之后，抽取行不分类别一起排序：文字最多 6 条，语音最多 3 条，在 prompt 里仍按类别分组。两层里与查询的相似度低于各自门槛的行都不注入（共享行看 `profile`，原文行看 `relationship`），所以一轮里可以一条都不召回。处境记忆和界限不受门槛约束。
 
@@ -318,7 +327,7 @@ LIMIT $3;
 
 用户的每一条 `limit` 记忆，不论是哪个角色听到的，最新的在前。不做相似度检索，也不受亲密度门控：用户刚认识的角色，和已到第 5 档的角色，读到的是同样的行。这些行共 **400 字**；剩余字数放不下的行跳过，继续试下一行。
 
-回复和角色主动发出的消息，都把这一段接在完成的 prompt 之后，每种语气、每个群聊席位都有；它也是[语音引导快照](#语音轮次)的一部分。唯一的条件是 `memory_scope` 保留共享层（`full` / `neutral_and_relationship`）。
+回复和角色主动发出的消息，都把这一段接在完成的 prompt 之后，每种语气、每个群聊席位都有；它也是[语音引导快照](#语音轮次)的一部分。只要用户有界限，`memory_scope` 的六个取值下都有这一段，`none` 也一样：调用方不能用 scope 把它关掉。
 
 ### 纪念日行
 
@@ -330,7 +339,7 @@ LIMIT $3;
 
 ### 亲密度门控
 
-`memory_scope` 是上限。在它之内，这段关系当前的亲密度决定有多少内容进 prompt：一个跟用户还不熟的角色，除了[界限](#limits)之外不召回共享层的任何内容，用户对它说过的话也只记得很少几句。门控读取时间衰减后亲密度的 bond 和 chemistry 两条线的档位（1–5，见 [affinity-model.zh.md](affinity-model.zh.md)）；没有亲密度记录的组合两条线都按第 1 档算。它只做减法——从不加回 scope 排除的东西——并且作用在每一条注入路径上：文字轮次、群聊里的每个席位（用该席位自己的亲密度）、语音，以及改图请求生成的文字回复。语音通话首轮冻结的部分，除观念之外，既不看之后各轮的 scope，也不经过这道门控；`[limits]` 仍要看 scope（见[语音轮次](#语音轮次)）。
+`memory_scope` 是上限。在它之内，这段关系当前的亲密度决定有多少内容进 prompt：一个跟用户还不熟的角色，除了[界限](#limits)之外不召回共享层的任何内容，用户对它说过的话也只记得很少几句。门控读取时间衰减后亲密度的 bond 和 chemistry 两条线的档位（1–5，见 [affinity-model.zh.md](affinity-model.zh.md)）；没有亲密度记录的组合两条线都按第 1 档算。它只做减法——从不加回 scope 排除的东西——并且作用在每一条注入路径上：文字轮次、群聊里的每个席位（用该席位自己的亲密度）、语音，以及改图请求生成的文字回复。语音通话首轮冻结的部分，除观念之外，既不看之后各轮的 scope，也不经过这道门控（见[语音轮次](#语音轮次)）。
 
 - **观念**按类别门控（[insights.zh.md](insights.zh.md#聊天-prompt)）。
 - **共享层。** K 跟着两条线里较高的那一档走：第 1 档完全不召回这一层，第 2 档取平常 K 的一半（向上取整），第 3 档及以上取平常的 K。按类别的召回和合并排序都照此执行。此外，有两类记忆还要看 chemistry 线：
@@ -358,9 +367,9 @@ LIMIT $3;
   | 上一通语音通话最后 8 条消息组成的纯文字记录 | `[上次通话]` | |
   | 通话读取关系线的那个文字 session 的余效（见[接口参考](api-reference.zh.md#get-v2compsessionsession_ideffects)） | `[身体状态]` | |
   | 通话开始时角色的需求 | `[身体状态]` | |
-  | 界限，最多 400 字 | `[limits]` | 保留共享层 |
+  | 界限，最多 400 字 | `[limits]` | |
 
-  各部分各自独立降级，组装失败时标记不落，下一轮重试。有两部分每轮再过滤一次：观念按当轮的 `memory_scope` 和档位过滤；`[limits]` 只在当轮的 scope 保留共享层时发送。其余部分在通话的每一轮都按冻结时的样子发送，不看当轮的 scope。通话期间删除的处境记忆或界限，仍会发送到这通电话结束。通话结束后，这份副本留在 session 的 metadata 里，记忆被删除或关系被归档时也在；[抹除](insights.zh.md#抹除)会移除它。
+  各部分各自独立降级，组装失败时标记不落，下一轮重试。只有观念每轮再过滤一次，按当轮的 `memory_scope` 和档位。其余部分，包括 `[limits]`，在通话的每一轮都按冻结时的样子发送，不看当轮的 scope。通话期间删除的处境记忆或界限，仍会发送到这通电话结束。通话结束后，这份副本留在 session 的 metadata 里，记忆被删除或关系被归档时也在；[抹除](insights.zh.md#抹除)会移除它。
 - **逐轮召回。** 与文字路径相同的 `companion_memories` 检索（受 `memory_scope` 门控，经 `memory_hygiene` 做跨层去重），但 K 小得多：共享记忆每类 1 条（配置了相似度门槛时一共 3 条）、原话行 2 条（文字路径分别是 2 或 6 条、3 条），等这对组合的亲密度（并行读取，和文字一样做时间衰减）返回后再由[亲密度门控](#亲密度门控)裁剪。整体包在 300 ms 预算里：超时或检索出错只丢掉这一轮的召回块，打一条 warn 日志，绝不是 error 帧。去掉空白和标点后不足 4 个字母数字字符的话语（嗯 / 好啊 / 哈哈）跳过召回，也不发 embedding 调用。语音的逐轮召回不检索纪事。`[tasks.chat_voice] recall = false`（默认 `true`）关闭召回，优先级高于请求的 `memory_scope`。
 - **写入都经由 dreaming。** 语音轮次自己不写任何记忆：没有原文行，没有好感度评估。它的那一行会被[观念的读取](insights.zh.md#何时运行)读到，但语音轮次本身不触发读取。它计入所在关系的 [dreaming](#dreaming)，但从不就地扫描；关系闲置且待扫轮数至少 3 之后由清扫器扫描，文字轮次的就地扫描也会读到范围内的语音行。扫描把通话和这段关系的文字行放在一起读，像对文字一样写出记忆、片段和纪事；之后的通话和文字聊天都能召回它们。`DREAMING_VOICE_DISABLED=1` 把语音 session 排除在扫描之外，语音轮次也不再计数。游标按时间前进，所以开关打开期间被越过的语音行，关掉开关后也不会再读。
 - **被打断的那轮留下什么。** 被打断的轮次存下的是客户端上报的「实际播出」文本，而不是完整生成内容，所以 dreaming 读到的是用户**听到**的东西。在第一个可听的词之前就被切断的轮次只存用户那一行，因为根本没有写入助手行。
@@ -384,6 +393,7 @@ LIMIT $3;
 - [2026-08-09-voice-dreaming-ingestion-design.md](superpowers/specs/2026-08-09-voice-dreaming-ingestion-design.md)——语音行进入 dreaming
 - [2026-12-22-memory-recall-cleanup-design.md](superpowers/specs/2026-12-22-memory-recall-cleanup-design.md)——召回跳过什么、合并排序和相似度门槛
 - [2026-11-12-activity-sub-session-design.md](superpowers/specs/2026-11-12-activity-sub-session-design.md)——约会留下的一个片段和几条纪事，以及约会回合不进逐轮原文和 dreaming
+- [2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md](superpowers/specs/2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md)——可召回的 domain、每种 scope 下的界限、`basis` 的检查
 
 ## 源码
 
