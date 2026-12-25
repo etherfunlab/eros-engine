@@ -410,7 +410,7 @@ impl Draft<'_> {
             {
                 return Err("duplicate");
             }
-            self.make_room()?;
+            self.make_room(category)?;
             let new = self.adds;
             self.adds += 1;
             self.checked.writes.push(Write::Add {
@@ -522,26 +522,47 @@ impl Draft<'_> {
         }
     }
 
-    /// Evicts, when the list is full, the low or past view whose newest piece is
-    /// oldest.
-    fn make_room(&mut self) -> Result<(), &'static str> {
+    /// Makes room, when the list is full, for an `add` of `category`. The low or
+    /// past view whose newest piece is oldest is evicted. With no such view, and
+    /// `category` holding at least two views fewer than the largest category,
+    /// the largest gives up its view of the lowest level, the one whose newest
+    /// piece is oldest among those; tied largest categories are searched
+    /// together. Views this reply added count and can be evicted. Otherwise the
+    /// `add` is rejected as `full`
+    /// (spec 2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md §5.4).
+    fn make_room(&mut self, category: Category) -> Result<(), &'static str> {
         if self.views.iter().flatten().count() < self.limits.max_views {
             return Ok(());
         }
-        let stalest = self
+        let held: Vec<_> = self
             .views
             .iter()
             .enumerate()
             .filter_map(|(index, held)| Some((index, held.as_ref()?)))
-            .filter(|(_, held)| {
+            .map(|(index, held)| {
                 let evidence: Vec<_> = held.evidence.iter().map(Cited::evidence).collect();
-                confidence(&evidence, self.rule).level <= Level::Low
+                let level = confidence(&evidence, self.rule).level;
+                let newest = held.evidence.iter().map(|e| e.line.at).max();
+                (index, held.category, level, newest)
             })
-            // `None`, a view with no piece, orders first; a tie keeps the earlier.
-            .min_by_key(|(_, held)| held.evidence.iter().map(|e| e.line.at).max())
-            .map(|(index, _)| index)
-            .ok_or("full")?;
-        match self.views[stalest].take().map(|held| held.view) {
+            .collect();
+        // `None`, a view with no piece, orders first; a tie keeps the earlier.
+        let stalest_low = held
+            .iter()
+            .filter(|(_, _, level, _)| *level <= Level::Low)
+            .min_by_key(|(_, _, _, newest)| *newest);
+        let from_the_largest = || {
+            let size = |of: Category| held.iter().filter(|(_, c, _, _)| *c == of).count();
+            let largest = Category::ALL.map(size).into_iter().max()?;
+            if size(category) + 2 > largest {
+                return None;
+            }
+            held.iter()
+                .filter(|(_, c, _, _)| size(*c) == largest)
+                .min_by_key(|(_, _, level, newest)| (*level, *newest))
+        };
+        let &(gone, ..) = stalest_low.or_else(from_the_largest).ok_or("full")?;
+        match self.views[gone].take().map(|held| held.view) {
             Some(ViewRef::Stored(view)) => self.checked.writes.push(Write::Evict { view }),
             Some(evicted @ ViewRef::New(added)) => {
                 self.checked.writes.retain(|write| match write {
@@ -1206,6 +1227,157 @@ mod tests {
         assert_eq!(checked.rejected, counts(&[("full", 1)]));
         assert!(checked.writes.is_empty());
         assert_eq!(checked.evicted, 0);
+    }
+
+    /// A stored view of `category` at `level` (low, mid or high) whose newest
+    /// piece is on `day`.
+    fn standing(n: u128, category: Category, level: Level, day: u32) -> StoredView {
+        let weak = |k: u128, who: char| cited(line(100 * n + k, who, day), Weak, Support);
+        let strong =
+            |k: u128, who: char, day: u32| cited(line(100 * n + k, who, day), Strong, Support);
+        let evidence = match level {
+            Level::Past => vec![],
+            Level::Low => vec![weak(1, 'a')],
+            Level::Mid => vec![weak(1, 'a'), weak(2, 'b')],
+            Level::High => vec![
+                strong(1, 'a', day - 1),
+                strong(2, 'a', day),
+                strong(3, 'b', day - 1),
+                strong(4, 'b', day),
+            ],
+        };
+        let stored = StoredView {
+            category,
+            ..view(n, evidence)
+        };
+        let evidence: Vec<_> = stored.evidence.iter().map(Cited::evidence).collect();
+        assert_eq!(confidence(&evidence, &R).level, level);
+        stored
+    }
+
+    fn add_in(category: Category, statement: &str, strength: Strength, number: u32) -> Value {
+        json!({
+            "op": "add", "category": category.as_str(), "statement": statement,
+            "strength": strength.as_str(), "lines": [number],
+        })
+    }
+
+    /// The writes of a reply whose one `add` took the place of stored view `n`.
+    fn took_the_place_of(n: u128, category: Category) -> Vec<Write> {
+        vec![
+            Write::Evict { view: view_id(n) },
+            Write::Add {
+                new: 0,
+                category,
+                statement: "甲".to_string(),
+            },
+            cite(ViewRef::New(0), 1, Support, Weak),
+        ]
+    }
+
+    /// Spec 2026-12-26 §5.4.
+    #[test]
+    fn at_the_cap_a_small_category_takes_a_place_from_the_largest() {
+        use Category::{Kink, Life, Love};
+        let views = [
+            standing(1, Kink, Level::Mid, 11),
+            standing(2, Kink, Level::Mid, 12),
+            standing(3, Kink, Level::High, 10),
+            standing(4, Love, Level::Mid, 13),
+        ];
+        let lines = [line(1, 'a', 20)];
+        let four = Limits { max_views: 4, ..L };
+        for category in [Life, Love] {
+            let reply = ops(json!([add_in(category, "甲", Weak, 1)]));
+            let checked = check(&views, &lines, &[], &reply, &R, &four);
+            assert_eq!(checked.writes, took_the_place_of(1, category));
+            assert_eq!(checked.evicted, 1);
+            assert!(checked.rejected.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_category_one_short_of_the_largest_is_still_full() {
+        use Category::{Kink, Love};
+        let views = [
+            standing(1, Kink, Level::Mid, 1),
+            standing(2, Kink, Level::Mid, 2),
+            standing(3, Kink, Level::Mid, 3),
+            standing(4, Love, Level::Mid, 4),
+            standing(5, Love, Level::Mid, 5),
+        ];
+        let lines = [line(1, 'a', 20)];
+        let five = Limits { max_views: 5, ..L };
+        for category in [Love, Kink] {
+            let reply = ops(json!([add_in(category, "甲", Weak, 1)]));
+            let checked = check(&views, &lines, &[], &reply, &R, &five);
+            assert_eq!(checked.rejected, counts(&[("full", 1)]));
+            assert!(checked.writes.is_empty());
+            assert_eq!(checked.evicted, 0);
+        }
+    }
+
+    #[test]
+    fn a_low_view_goes_first_whatever_its_category() {
+        use Category::{Kink, Life, Love};
+        let views = [
+            standing(1, Kink, Level::Mid, 1),
+            standing(2, Kink, Level::Mid, 2),
+            standing(3, Kink, Level::Mid, 3),
+            standing(4, Love, Level::Low, 15),
+        ];
+        let lines = [line(1, 'a', 20)];
+        let reply = ops(json!([add_in(Life, "甲", Weak, 1)]));
+        let four = Limits { max_views: 4, ..L };
+        let checked = check(&views, &lines, &[], &reply, &R, &four);
+        assert_eq!(checked.writes, took_the_place_of(4, Life));
+        assert_eq!(checked.evicted, 1);
+    }
+
+    #[test]
+    fn the_largest_categorys_view_of_the_same_reply_can_be_the_one_evicted() {
+        use Category::{Kink, Life};
+        let views = [
+            standing(1, Kink, Level::High, 11),
+            standing(2, Kink, Level::High, 12),
+        ];
+        let lines = [line(1, 'a', 20), line(2, 'a', 20)];
+        let reply = ops(json!([
+            add_in(Kink, "甲", Stated, 1),
+            add_in(Life, "乙", Weak, 2),
+        ]));
+        let three = Limits { max_views: 3, ..L };
+        let checked = check(&views, &lines, &[], &reply, &R, &three);
+        assert_eq!(
+            checked.writes,
+            [
+                Write::Add {
+                    new: 1,
+                    category: Life,
+                    statement: "乙".to_string(),
+                },
+                cite(ViewRef::New(1), 2, Support, Weak),
+            ]
+        );
+        assert_eq!(checked.applied, counts(&[("add", 2)]));
+        assert_eq!(checked.evicted, 1);
+    }
+
+    #[test]
+    fn several_largest_categories_are_searched_together() {
+        use Category::{Kink, Life, Love};
+        let views = [
+            standing(1, Kink, Level::High, 11),
+            standing(2, Kink, Level::High, 12),
+            standing(3, Love, Level::Mid, 15),
+            standing(4, Love, Level::High, 10),
+        ];
+        let lines = [line(1, 'a', 20)];
+        let reply = ops(json!([add_in(Life, "甲", Weak, 1)]));
+        let four = Limits { max_views: 4, ..L };
+        let checked = check(&views, &lines, &[], &reply, &R, &four);
+        assert_eq!(checked.writes, took_the_place_of(3, Life));
+        assert_eq!(checked.evicted, 1);
     }
 
     #[test]
