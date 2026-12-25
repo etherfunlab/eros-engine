@@ -24,8 +24,10 @@ use eros_engine_store::scan_state::{
 };
 
 use super::parse::{arc_guard, arc_window, parse_scan_output, validate_journal, ArcReject};
-use super::render::render_transcript;
-use super::{candidate_metadata, normalise_category, route_candidates, Routed, SYSTEM_AUDIT_USER};
+use super::render::{render_transcript, user_row_numbers};
+use super::{
+    candidate_metadata, normalise_category, route_candidates, Routed, Routing, SYSTEM_AUDIT_USER,
+};
 use crate::pipeline::{record_generation, GenerationRecord};
 use crate::state::AppState;
 
@@ -265,9 +267,17 @@ pub(crate) async fn scan_segment(
     } else {
         None
     };
-    let (memories, dropped) = match owner {
-        Some(_) => route_candidates(&out.memories),
-        None => (Vec::new(), 0),
+    let Routing {
+        routed: memories,
+        dropped,
+        uncited,
+    } = match owner {
+        Some(_) => route_candidates(&out.memories, &user_row_numbers(&rows)),
+        None => Routing {
+            routed: Vec::new(),
+            dropped: 0,
+            uncited: 0,
+        },
     };
     let mut journal_rows = validate_journal(&out.journal, &rows, tz, instance_id);
     let texts: Vec<&str> = memories
@@ -332,7 +342,7 @@ pub(crate) async fn scan_segment(
         )
         .await;
         event.memories_written = writes.written;
-        if !memories.is_empty() || dropped > 0 {
+        if !memories.is_empty() || dropped > 0 || uncited > 0 {
             let MemoryWrites {
                 written,
                 private,
@@ -344,6 +354,7 @@ pub(crate) async fn scan_segment(
                 private,
                 duplicates,
                 dropped,
+                uncited,
                 "dreaming scan: memories"
             );
         }
@@ -953,6 +964,7 @@ pub(crate) mod tests {
     use eros_engine_store::session_archive::SessionArchiveRepo;
     use serde_json::json;
     use sqlx::PgPool;
+    use std::collections::BTreeSet;
     use std::time::Duration;
     use wiremock::matchers::{body_partial_json, method, path as wm_path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -1343,7 +1355,7 @@ pub(crate) mod tests {
         cands: &[MemoryCandidate],
         vectors: Vec<Vec<f32>>,
     ) -> MemoryWrites {
-        let (routed, _) = route_candidates(cands);
+        let Routing { routed, .. } = route_candidates(cands, &BTreeSet::new());
         write_memories(pool, rel.instance, rel.session, rel.owner, &routed, vectors).await
     }
 
