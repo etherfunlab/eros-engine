@@ -40,6 +40,7 @@ The shared domains that chat and the world director may recall, out of `romance`
 
 - Any other name, a name given twice, or the key on another task refuses to boot.
 - A shared row outside the list takes no place in recall. It stays stored, listed, exported and deletable, and the scan goes on writing every domain.
+- A user whose shared rows are all outside the list still reads as one who has rows: the prompt does not say she has just met him.
 - A stored label is read as the scan files it, so a row under an older label of a listed domain is returned: with `everyday` in the list, one under `lifestyle`, `hobby`, `communication` or `technology`.
 - A list never returns a row under one of the seven labels of subjects memory does not keep (`sexuality`, `kink`, `politics`, `religion`, `ideology`, `friendship`, `personality`), nor a shared row that reads as `circumstance` or `health`. All three names is therefore not the same as no key.
 - An empty list recalls no shared row.

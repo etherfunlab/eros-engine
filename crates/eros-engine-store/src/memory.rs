@@ -359,6 +359,21 @@ impl<'a> MemoryRepo<'a> {
         .await
     }
 
+    /// Whether the user has a row the profile-layer searches would consider
+    /// without a `RecallFilter`: shared, extracted and not a `limit`.
+    pub async fn has_profile_rows(&self, user_id: Uuid) -> Result<bool, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT EXISTS ( \
+                 SELECT 1 FROM engine.companion_memories \
+                 WHERE user_id = $1 AND instance_id IS NULL AND category IS NOT NULL \
+                   AND metadata ->> 'domain' IS DISTINCT FROM 'limit' \
+             )",
+        )
+        .bind(user_id)
+        .fetch_one(self.pool)
+        .await
+    }
+
     /// Extracted profile-layer rows created strictly after the keyset cursor
     /// `(since, after_id)`, in `(created_at, id)` order. The row-value
     /// comparison is what keeps rows sharing one timestamp from being skipped
@@ -1601,6 +1616,48 @@ mod tests {
         for rows in [grouped, ranked] {
             let contents: Vec<&str> = rows.iter().map(|r| r.content.as_str()).collect();
             assert_eq!(contents, ["hobby"]);
+        }
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn has_profile_rows_counts_shared_extracted_rows_but_limits(pool: PgPool) {
+        let repo = MemoryRepo { pool: &pool };
+        let instance = seed_persona_instance(&pool, Uuid::new_v4()).await;
+        // (private, category, domain, expected)
+        let cases = [
+            (None, Some("fact"), Some("kink"), true),
+            (None, Some("fact"), None, true),
+            (None, Some("fact"), Some("limit"), false),
+            (Some(instance), Some("fact"), Some("everyday"), false),
+            (None, None, None, false),
+        ];
+        for (instance_id, category, domain, want) in cases {
+            let user = Uuid::new_v4();
+            assert!(!repo.has_profile_rows(user).await.unwrap());
+            let session = make_session(&pool, user, instance_id).await;
+            let layer = if instance_id.is_some() {
+                MemoryLayer::Relationship
+            } else {
+                MemoryLayer::Profile
+            };
+            let metadata = domain.map(|d| serde_json::json!({ "domain": d }));
+            repo.upsert(
+                layer,
+                session,
+                user,
+                instance_id,
+                "row",
+                &unit_embedding(1),
+                category,
+                metadata.as_ref(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                repo.has_profile_rows(user).await.unwrap(),
+                want,
+                "{instance_id:?} {category:?} {domain:?}"
+            );
         }
     }
 }
