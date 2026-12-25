@@ -1711,6 +1711,7 @@ mod tests {
         for (client_msg_id, scope) in [
             ("01J9BOOT0000000000000001", MemoryScope::Full),
             ("01J9BOOT0000000000000002", MemoryScope::RelationshipOnly),
+            ("01J9BOOT0000000000000003", MemoryScope::Full),
         ] {
             let frames = run_bootstrap_turn(
                 &pool,
