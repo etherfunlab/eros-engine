@@ -474,6 +474,10 @@ pub(crate) struct Recalled {
     searched: bool,
     categorised: Vec<MemoryRow>,
     relationship: Vec<MemoryRow>,
+    /// The shared search found no row under the plan's domain filter, and the
+    /// user has rows outside it (spec 2026-12-26-v3-3-2-recall-domains-view-
+    /// rotation-scan-basis-and-no-contraception-design.md §5.1).
+    unlisted: bool,
 }
 
 /// A recall shaped for the prompt.
@@ -482,8 +486,9 @@ pub(crate) struct Rendered {
     /// `(label, bullets)`: the categorised rows grouped by `category`.
     pub profile_groups: Vec<(String, Vec<String>)>,
     pub relationship: Vec<String>,
-    /// The layer's search found rows, kept or not. An empty result then
-    /// says that nothing fits this line, not that nothing is known.
+    /// The layer's search found rows, kept or not, or its domain filter
+    /// left out every row the user has. An empty result then says that
+    /// nothing fits this line, not that nothing is known.
     pub profile_found: bool,
     pub relationship_found: bool,
 }
@@ -576,6 +581,7 @@ impl Recalled {
             searched: false,
             categorised: vec![],
             relationship: vec![],
+            unlisted: false,
         }
     }
 
@@ -597,7 +603,7 @@ impl Recalled {
 
         let mut categorised = Tally::of(&self.categorised);
         let mut relationship = Tally::of(&self.relationship);
-        let profile_found = categorised.found > 0;
+        let profile_found = categorised.found > 0 || self.unlisted;
 
         let rows: Vec<MemoryRow> = self
             .categorised
@@ -778,10 +784,18 @@ pub(crate) async fn recall_memory_with_embedding(
         or_none("relationship-layer", res)
     };
     let (categorised, relationship) = tokio::join!(categorised, relationship);
+    let unlisted = x_on
+        && plan.only.is_some()
+        && categorised.is_empty()
+        && repo.has_profile_rows(user_id).await.unwrap_or_else(|e| {
+            tracing::warn!("profile-layer row check failed: {e}");
+            false
+        });
     Recalled {
         searched: x_on || y_on,
         categorised,
         relationship,
+        unlisted,
         ..Recalled::empty(plan)
     }
 }
@@ -3107,13 +3121,44 @@ mod tests {
         }
     }
 
+    /// Spec 2026-12-26 §5.1: a row outside the list is not recalled, and its
+    /// user still reads as one who has rows.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn an_empty_list_reads_as_a_user_with_no_shared_rows(pool: PgPool) {
-        let who = seed_labelled_rows(&pool).await;
+    async fn rows_outside_the_list_are_not_recalled_and_still_count_as_rows(pool: PgPool) {
+        let listed = seed_labelled_rows(&pool).await;
+
+        let user_id = Uuid::new_v4();
+        let none = (user_id, seed_persona_instance(&pool, user_id).await);
+
+        let user_id = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, user_id).await;
+        let session_id = make_session(&pool, user_id, Some(instance_id)).await;
+        seed_profile_row(
+            &pool,
+            session_id,
+            user_id,
+            "界",
+            7,
+            Some("fact"),
+            Some(serde_json::json!({ "domain": "limit" })),
+        )
+        .await;
+        let limits_only = (user_id, instance_id);
+
+        let cases: [(_, &[Domain], _, bool); 4] = [
+            (listed, &[], OPEN_GATE, true),
+            (listed, &[Domain::Romance], gate(5, 1), true),
+            (none, &[Domain::Everyday], OPEN_GATE, false),
+            (limits_only, &[Domain::Everyday], OPEN_GATE, false),
+        ];
         for floors in [Some(FLOORS), None] {
-            let out = recall_listed(&pool, who, Some(&[]), floors, OPEN_GATE).await;
-            assert!(out.profile_groups.is_empty(), "{out:?}");
-            assert!(!out.profile_found, "{out:?}");
+            for (who, only, g, found) in cases {
+                let out = recall_listed(&pool, who, Some(only), floors, g).await;
+                assert!(out.profile_groups.is_empty(), "{only:?} {floors:?} {out:?}");
+                assert_eq!(out.profile_found, found, "{only:?} {floors:?} {out:?}");
+            }
+            let out = recall_listed(&pool, limits_only, None, floors, OPEN_GATE).await;
+            assert!(!out.profile_found, "{floors:?} {out:?}");
         }
     }
 
