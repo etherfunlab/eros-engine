@@ -15,13 +15,13 @@ max_tokens = 4096
 # The set that was replayed on a production deployment's history. A starting
 # point: tune it against your own.
 batch_lines = 60          # lines read by one call
-max_views = 99            # the cap on a user's list
 statement_max_chars = 60  # longest statement accepted; the prompt names the same number
 scenes_per_persona = 2    # scenes one persona may add to one side of a view
 mid_from = 2              # net scenes a view is mid from
 high_from = 4             # net scenes a view can be high from
 high_strong_share = 0.5   # share of the supporting scenes that must be strong for high
 # Not part of that replay. Starting points only.
+max_views = 99            # the cap on a user's list
 stated_floor = "mid"      # the level one stated scene reaches: low, mid or high
 context_chars = 60        # how much of the persona's previous line is shown
 idle_secs = 86400         # a user idle this long is read by the sweeper,
