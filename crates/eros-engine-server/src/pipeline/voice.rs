@@ -183,7 +183,7 @@ pub struct VoiceBootstrap {
     #[serde(default)]
     pub situation: Vec<String>,
     /// The limits the user stated, as the rendered lines at the call's first
-    /// turn. Empty with the shared layer off.
+    /// turn, whatever its `memory_scope`.
     #[serde(default)]
     pub limits: Vec<String>,
     /// The user's injectable views at the call's first turn, in order, those
@@ -456,16 +456,10 @@ async fn load_bootstrap_situation(
     crate::relationship_context::situation_lines(pool, user_id, instance_id).await
 }
 
-/// The limit lines for the snapshot. With the shared layer off nothing is
-/// read.
-async fn load_bootstrap_limits(
-    pool: &PgPool,
-    user_id: Uuid,
-    shared_on: bool,
-) -> Result<Vec<String>, sqlx::Error> {
-    if !shared_on {
-        return Ok(Vec::new());
-    }
+/// The limit lines for the snapshot, read in every `memory_scope` (spec
+/// 2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md
+/// §5.2).
+async fn load_bootstrap_limits(pool: &PgPool, user_id: Uuid) -> Result<Vec<String>, sqlx::Error> {
     crate::relationship_context::limit_lines(pool, user_id).await
 }
 
@@ -482,7 +476,6 @@ async fn assemble_bootstrap(
     insight_mode: InsightMode,
     needs_enabled: bool,
     relationship_on: bool,
-    shared_on: bool,
     views: Option<&ViewSettings>,
 ) -> (VoiceBootstrap, bool) {
     let (views_res, prev_res, effects_res, needs_res, story_res, situation_res, limits_res) = tokio::join!(
@@ -492,7 +485,7 @@ async fn assemble_bootstrap(
         load_bootstrap_needs(pool, instance_id, needs_enabled),
         load_bootstrap_story(pool, instance_id, relationship_on),
         load_bootstrap_situation(pool, user_id, instance_id, relationship_on),
-        load_bootstrap_limits(pool, user_id, shared_on),
+        load_bootstrap_limits(pool, user_id),
     );
     let mut complete = true;
     let (views, views_chars) = match views_res {
@@ -726,12 +719,11 @@ pub fn run_voice_turn(
             );
         }
         let assemble_bootstrap_now = matches!(plan, BootstrapPlan::Assemble);
-        // The FIRST turn's scope decides the snapshot's view categories,
-        // whether it carries the relationship's story (`y_on`) and whether it
-        // carries `[limits]` (`x_on`); later turns can't change what it holds
-        // (the snapshot is frozen). All three are also per-turn: `insight_mode`
-        // gates the views this turn sends, `x_on`/`y_on` drive the recall gate
-        // below, and `x_on` whether this turn sends `[limits]`.
+        // The FIRST turn's scope decides the snapshot's view categories and
+        // whether it carries the relationship's story (`y_on`); later turns
+        // can't change what it holds (the snapshot is frozen). Both are also
+        // per-turn: `insight_mode` gates the views this turn sends, and
+        // `x_on`/`y_on` drive the recall gate below.
         let (insight_mode, x_on, y_on) = turn.memory_scope.resolve();
 
         // Recall gate — settled BEFORE any embedding work, in this order:
@@ -781,7 +773,6 @@ pub fn run_voice_turn(
                         insight_mode,
                         state.model_config.pde_enabled(),
                         y_on,
-                        x_on,
                         view_settings.as_ref(),
                     ).await)
                 } else {
@@ -909,12 +900,6 @@ pub fn run_voice_turn(
                 None => None,
             },
         };
-        // `[limits]` follows this turn's shared-layer flag; the frozen lines
-        // stay in the snapshot.
-        let mut bootstrap = bootstrap;
-        if let Some(b) = bootstrap.as_mut().filter(|_| !x_on) {
-            b.limits.clear();
-        }
         let habits = crate::prompt::persona_habits(&persona);
         let bootstrap_block = bootstrap
             .as_ref()
@@ -1610,7 +1595,7 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn assemble_bootstrap_reads_the_limits_with_the_shared_layer_on(pool: sqlx::PgPool) {
+    async fn assemble_bootstrap_reads_the_limits(pool: sqlx::PgPool) {
         let user_id = Uuid::new_v4();
         let instance_id = seed_instance(&pool, user_id).await;
         let voice = seed_session(&pool, user_id, instance_id, "voice").await;
@@ -1629,26 +1614,81 @@ mod tests {
             .await
             .unwrap();
 
-        for (shared_on, expected) in [(true, vec!["- 不要叫他宝宝"]), (false, vec![])] {
-            let (snapshot, complete) = assemble_bootstrap(
-                &pool,
+        let (snapshot, complete) = assemble_bootstrap(
+            &pool,
+            user_id,
+            instance_id,
+            voice,
+            InsightMode::Off,
+            true,
+            true,
+            None,
+        )
+        .await;
+        assert!(complete);
+        assert_eq!(snapshot.limits, vec!["- 不要叫他宝宝"]);
+    }
+
+    /// Spec 2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md
+    /// §5.2.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn every_scope_reads_the_limits(pool: sqlx::PgPool) {
+        let mock = bootstrap_mock().await;
+        let user_id = Uuid::new_v4();
+        let instance_id = seed_instance(&pool, user_id).await;
+        let mut sessions = Vec::new();
+        for _ in 0..6 {
+            sessions.push(seed_session(&pool, user_id, instance_id, "voice").await);
+        }
+        let metadata = serde_json::json!({ "domain": "limit" });
+        eros_engine_store::memory::MemoryRepo { pool: &pool }
+            .upsert(
+                eros_engine_store::memory::MemoryLayer::Profile,
+                sessions[0],
                 user_id,
-                instance_id,
-                voice,
-                InsightMode::Off,
-                true,
-                true,
-                shared_on,
                 None,
+                "不要叫他宝宝",
+                &[0.5_f32; 512],
+                Some("preference"),
+                Some(&metadata),
+            )
+            .await
+            .unwrap();
+
+        for (session_id, scope) in sessions.into_iter().zip([
+            MemoryScope::Full,
+            MemoryScope::NeutralAndRelationship,
+            MemoryScope::RelationshipOnly,
+            MemoryScope::NeutralOnly,
+            MemoryScope::InsightsOnly,
+            MemoryScope::None,
+        ]) {
+            let frames = run_bootstrap_turn(
+                &pool,
+                &mock,
+                session_id,
+                instance_id,
+                user_id,
+                "01J9BOOT0000000000000001",
+                scope,
             )
             .await;
-            assert!(complete);
-            assert_eq!(snapshot.limits, expected);
+            assert_no_error_frame(&frames);
+            let marker = read_marker(&pool, session_id)
+                .await
+                .expect("the first turn freezes a snapshot");
+            assert_eq!(
+                marker["limits"],
+                serde_json::json!(["- 不要叫他宝宝"]),
+                "{scope:?}"
+            );
+            let sys = system_prompt_of(&last_request_body(&mock).await);
+            assert!(sys.contains("[limits]"), "{scope:?}: {sys}");
         }
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn a_voice_turn_with_the_shared_layer_off_sends_no_limits(pool: sqlx::PgPool) {
+    async fn a_later_voice_turn_with_the_shared_layer_off_still_sends_limits(pool: sqlx::PgPool) {
         let mock = bootstrap_mock().await;
         let user_id = Uuid::new_v4();
         let instance_id = seed_instance(&pool, user_id).await;
@@ -1668,14 +1708,9 @@ mod tests {
             .await
             .unwrap();
 
-        for (client_msg_id, scope, sent) in [
-            ("01J9BOOT0000000000000001", MemoryScope::Full, true),
-            (
-                "01J9BOOT0000000000000002",
-                MemoryScope::RelationshipOnly,
-                false,
-            ),
-            ("01J9BOOT0000000000000003", MemoryScope::Full, true),
+        for (client_msg_id, scope) in [
+            ("01J9BOOT0000000000000001", MemoryScope::Full),
+            ("01J9BOOT0000000000000002", MemoryScope::RelationshipOnly),
         ] {
             let frames = run_bootstrap_turn(
                 &pool,
@@ -1689,7 +1724,7 @@ mod tests {
             .await;
             assert_no_error_frame(&frames);
             let sys = system_prompt_of(&last_request_body(&mock).await);
-            assert_eq!(sys.contains("[limits]"), sent, "{scope:?}: {sys}");
+            assert!(sys.contains("[limits]"), "{scope:?}: {sys}");
         }
     }
 
@@ -4246,7 +4281,6 @@ data: [DONE]\n\n";
             InsightMode::Off,
             true,
             true,
-            true,
             None,
         )
         .await;
@@ -4259,7 +4293,6 @@ data: [DONE]\n\n";
             voice,
             InsightMode::Off,
             false,
-            true,
             true,
             None,
         )
@@ -4294,7 +4327,6 @@ data: [DONE]\n\n";
             InsightMode::Off,
             true,
             false,
-            true,
             None,
         )
         .await;
@@ -4306,7 +4338,6 @@ data: [DONE]\n\n";
             instance_id,
             voice,
             InsightMode::Off,
-            true,
             true,
             true,
             None,
@@ -4323,7 +4354,6 @@ data: [DONE]\n\n";
             InsightMode::Off,
             true,
             true,
-            true,
             None,
         )
         .await;
@@ -4337,7 +4367,6 @@ data: [DONE]\n\n";
             InsightMode::Off,
             true,
             false,
-            true,
             None,
         )
         .await;
@@ -4375,7 +4404,6 @@ data: [DONE]\n\n";
                 InsightMode::Off,
                 true,
                 relationship_on,
-                true,
                 None,
             )
             .await;
@@ -5199,7 +5227,6 @@ data: [DONE]\n\n";
                     instance_id,
                     voice,
                     mode,
-                    false,
                     false,
                     false,
                     section,

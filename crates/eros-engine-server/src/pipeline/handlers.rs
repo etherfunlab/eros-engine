@@ -1334,8 +1334,6 @@ pub(crate) async fn build_reply_request_with(
         _ => (MemoryScope::default(), AffinityScope::default()),
     };
     let (mem_mode, x_on, y_on) = memory_scope.resolve();
-    // `[limits]` follows the scope alone: the gate below does not narrow it.
-    let shared_on = x_on;
     // The scope is the ceiling; this turn's affinity narrows within it (spec
     // 2026-10-27-affinity-gated-profile-recall). Group seats arrive here with
     // their own decayed affinity.
@@ -1539,7 +1537,7 @@ pub(crate) async fn build_reply_request_with(
         // What the user told this persona about their situation, read whole. A
         // group seat reads none: it is not voiced in front of the others.
         read_situation(&state.pool, user_id, instance_id, y_on && group.is_none()),
-        read_limits(&state.pool, user_id, shared_on),
+        read_limits(&state.pool, user_id),
         // A group seat gates by its own affinity.
         chat_view_lines(state, user_id, mem_mode, gate),
     );
@@ -1736,12 +1734,10 @@ async fn read_situation(pool: &PgPool, user_id: Uuid, instance_id: Uuid, on: boo
         })
 }
 
-/// The limit lines of a turn, read with the shared layer on. A failed read is
-/// no line.
-async fn read_limits(pool: &PgPool, user_id: Uuid, shared_on: bool) -> Vec<String> {
-    if !shared_on {
-        return Vec::new();
-    }
+/// The limit lines of a turn, read in every `memory_scope` (spec
+/// 2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md
+/// §5.2). A failed read is no line.
+async fn read_limits(pool: &PgPool, user_id: Uuid) -> Vec<String> {
     crate::relationship_context::limit_lines(pool, user_id)
         .await
         .unwrap_or_else(|e| {
@@ -1825,10 +1821,10 @@ pub(crate) async fn build_emotional_system_request(
         );
     }
 
-    let (_, shared_on, y_on) = memory_scope.resolve();
+    let (_, _, y_on) = memory_scope.resolve();
     let (episodes, limits) = tokio::join!(
         crate::relationship_context::load_recent_episodes(state, instance_id, y_on),
-        read_limits(&state.pool, user_id, shared_on),
+        read_limits(&state.pool, user_id),
     );
     let relationship_memories = crate::relationship_context::render_relationship_memories(
         &[],
@@ -7304,15 +7300,17 @@ mod tests {
         }
     }
 
+    /// Spec 2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md
+    /// §5.2.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn limits_follow_the_shared_layer(pool: PgPool) {
-        for (memory_scope, present) in [
-            (MemoryScope::Full, true),
-            (MemoryScope::NeutralAndRelationship, true),
-            (MemoryScope::RelationshipOnly, false),
-            (MemoryScope::NeutralOnly, false),
-            (MemoryScope::InsightsOnly, false),
-            (MemoryScope::None, false),
+    async fn every_scope_reads_the_limits(pool: PgPool) {
+        for memory_scope in [
+            MemoryScope::Full,
+            MemoryScope::NeutralAndRelationship,
+            MemoryScope::RelationshipOnly,
+            MemoryScope::NeutralOnly,
+            MemoryScope::InsightsOnly,
+            MemoryScope::None,
         ] {
             let system = relationship_turn_system(
                 &pool,
@@ -7323,16 +7321,7 @@ mod tests {
                 },
             )
             .await;
-            assert_eq!(
-                system.contains(LIMITS_BLOCK),
-                present,
-                "{memory_scope:?}: {system}"
-            );
-            assert_eq!(
-                system.contains("[limits]"),
-                present,
-                "{memory_scope:?}: {system}"
-            );
+            assert!(system.contains(LIMITS_BLOCK), "{memory_scope:?}: {system}");
         }
     }
 
@@ -7373,9 +7362,13 @@ mod tests {
         seed_limits(&pool, session_id, owner, LIMITS).await;
         let state = crate::routes::companion::test_state(pool.clone());
 
-        for (memory_scope, present) in [
-            (MemoryScope::default(), true),
-            (MemoryScope::RelationshipOnly, false),
+        for memory_scope in [
+            MemoryScope::Full,
+            MemoryScope::NeutralAndRelationship,
+            MemoryScope::RelationshipOnly,
+            MemoryScope::NeutralOnly,
+            MemoryScope::InsightsOnly,
+            MemoryScope::None,
         ] {
             let req = emotional_request(
                 &state,
@@ -7388,8 +7381,7 @@ mod tests {
             )
             .await;
             let system = &req.messages[0].content;
-            assert_eq!(system.ends_with(LIMITS_BLOCK), present, "{system}");
-            assert_eq!(system.contains("[limits]"), present, "{system}");
+            assert!(system.ends_with(LIMITS_BLOCK), "{memory_scope:?}: {system}");
             assert!(!system.contains("[user_profile]"), "{system}");
         }
     }
