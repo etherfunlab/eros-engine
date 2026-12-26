@@ -9,6 +9,7 @@
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use eros_engine_core::chance::{shows, BOND_RUNGS};
 use eros_engine_core::memory_domain::{recall_filter, RecallFilter};
 use eros_engine_core::scope::{AffinityScope, MemoryScope, RecallGate};
 use eros_engine_core::types::{ActionPlan, DecisionInput, Event, LlmAudit, PromptTrait};
@@ -18,6 +19,8 @@ use eros_engine_llm::openrouter::{ChatMessage, ChatRequest};
 use eros_engine_store::affinity::AffinityRepo;
 use eros_engine_store::chat::ChatRepo;
 use eros_engine_store::memory::{MemoryRepo, MemoryRow};
+use eros_engine_store::user_metadata::UserMetadataRepo;
+use rand::Rng;
 
 use crate::memory_hygiene::{RawLines, Skip};
 
@@ -491,6 +494,27 @@ pub(crate) struct Rendered {
     /// nothing fits this line, not that nothing is known.
     pub profile_found: bool,
     pub relationship_found: bool,
+}
+
+impl Rendered {
+    /// Rolls every row of `profile_groups` once against `probability`; a row
+    /// that loses is removed and a group left empty goes with it.
+    /// `profile_found` is not changed. Returns (chosen, kept) (spec
+    /// 2026-12-26-injection-by-chance-and-view-sources-design.md §5.2).
+    pub(crate) fn roll_profile(
+        &mut self,
+        probability: f64,
+        mut roll: impl FnMut() -> f64,
+    ) -> (usize, usize) {
+        let (mut chosen, mut kept) = (0, 0);
+        self.profile_groups.retain_mut(|(_, items)| {
+            chosen += items.len();
+            items.retain(|_| shows(probability, roll()));
+            kept += items.len();
+            !items.is_empty()
+        });
+        (chosen, kept)
+    }
 }
 
 /// What became of the rows of one search, for the recall's log line.
@@ -1451,26 +1475,49 @@ pub(crate) async fn build_reply_request_with(
 
     // Tier 1 recalls no profile-layer row, so it doesn't search that layer.
     let x_on = x_on && gate.recalls_profile_layer();
-    let (recalled, query_embedding) = recall_memory(
-        state,
-        user_id,
-        instance_id,
-        &query_text,
-        x_on,
-        y_on,
-        TEXT_RECALL_TIER,
-        Some(gate),
-    )
-    .await;
+    // Shared rows are shown by chance when the deployment sets one, lifted by
+    // the user's fame (spec 2026-12-26-injection-by-chance-and-view-sources-
+    // design.md §5.2).
+    let chance = state.model_config.recall_chance().filter(|_| x_on);
+    let ((recalled, query_embedding), fame) = tokio::join!(
+        recall_memory(
+            state,
+            user_id,
+            instance_id,
+            &query_text,
+            x_on,
+            y_on,
+            TEXT_RECALL_TIER,
+            Some(gate),
+        ),
+        async {
+            if chance.is_none() {
+                return 0.0;
+            }
+            UserMetadataRepo { pool: &state.pool }
+                .fame(user_id)
+                .await
+                .unwrap_or_else(|e| {
+                    tracing::warn!(error = %e, "fame read failed; recall rolls without it");
+                    0.0
+                })
+        },
+    );
     // What the prompt already carries is what is injected, not what was
     // fetched: a line the window left out stays recallable.
     let window = crate::history_window::injected_since(&injected_history, &user_rows);
+    let mut rendered = recalled.render(gate, RawLines::new(&query_text, window));
+    if let Some(chance) = chance {
+        let probability = chance.at(&BOND_RUNGS, input.affinity.bond_tier_signed(), fame);
+        let (chosen, kept) = rendered.roll_profile(probability, || rand::thread_rng().gen::<f64>());
+        tracing::info!(chosen, kept, probability, "shared memories rolled");
+    }
     let Rendered {
         mut profile_groups,
         relationship: relationship_facts,
         profile_found,
         relationship_found,
-    } = recalled.render(gate, RawLines::new(&query_text, window));
+    } = rendered;
 
     let tier = match &input.event {
         Event::UserMessage { tier, .. } => tier.as_deref(),
@@ -6396,6 +6443,13 @@ mod tests {
     /// One turn on a relationship, for the [relationship_memories] tests.
     #[derive(Default)]
     struct RelationshipTurn<'a> {
+        /// Seed these shared `everyday` rows. The turn's recall finds them,
+        /// embedded as for `raw`.
+        shared: &'a [&'a str],
+        /// `[tasks.embedding.recall_chance]` as `(base_max, lift_max)`.
+        recall_chance: Option<(f64, f64)>,
+        /// The user's fame; without one the user has no metadata row.
+        fame: Option<f64>,
         memory_scope: MemoryScope,
         /// Every affinity axis at this value (0 is the stranger tier).
         axes: Option<f64>,
@@ -6525,11 +6579,8 @@ mod tests {
         } else {
             None
         };
-        let user_text = if turn.raw.is_empty() {
-            ""
-        } else {
-            "还记得吗"
-        };
+        let recalls = !turn.raw.is_empty() || !turn.shared.is_empty();
+        let user_text = if recalls { "还记得吗" } else { "" };
         let user_message_id: Uuid = sqlx::query_scalar(
             "INSERT INTO engine.chat_messages (session_id, role, content) \
              VALUES ($1, 'user', $2) RETURNING id",
@@ -6569,7 +6620,7 @@ mod tests {
         }
 
         let mut state = crate::routes::companion::test_state(pool.clone());
-        if turn.floors || !turn.views.is_empty() {
+        if turn.floors || !turn.views.is_empty() || turn.recall_chance.is_some() {
             let mut toml = String::from("[tasks.chat_companion]\nmodel = \"x/y\"\n");
             if turn.floors {
                 toml.push_str(
@@ -6581,6 +6632,12 @@ mod tests {
             if !turn.views.is_empty() && !turn.no_view_section {
                 toml.push_str(&views_toml(""));
             }
+            if let Some((base_max, lift_max)) = turn.recall_chance {
+                toml.push_str(&format!(
+                    "[tasks.embedding.recall_chance]\n\
+                     base_max = {base_max:?}\nlift_max = {lift_max:?}\n"
+                ));
+            }
             state.model_config = std::sync::Arc::new(
                 eros_engine_llm::model_config::ModelConfig::from_toml_str(&toml).unwrap(),
             );
@@ -6590,8 +6647,28 @@ mod tests {
             let at = newest - chrono::Duration::hours(i);
             seed_view(pool, owner, category, statement, *level, at).await;
         }
+        for content in turn.shared {
+            seed_profile_row(
+                pool,
+                session_id,
+                owner,
+                content,
+                3,
+                Some("preference"),
+                Some(serde_json::json!({ "domain": "everyday" })),
+            )
+            .await;
+        }
+        if let Some(fame) = turn.fame {
+            sqlx::query("INSERT INTO engine.user_metadata (user_id, fame) VALUES ($1, $2)")
+                .bind(owner)
+                .bind(fame)
+                .execute(pool)
+                .await
+                .unwrap();
+        }
         // Held until the request is built.
-        let _embedder = if turn.raw.is_empty() {
+        let _embedder = if !recalls {
             None
         } else {
             for (i, raw) in turn.raw.iter().enumerate() {
@@ -7107,6 +7184,104 @@ mod tests {
     const LIMITS: &[&str] = &["不要叫他宝宝", "不要提他的前任"];
     const LIMITS_BLOCK: &str =
         "\n\n[limits]\n他说过的界限（照着做，不要主动提起）：\n- 不要叫他宝宝\n- 不要提他的前任";
+
+    /// Spec 2026-12-26-injection-by-chance-and-view-sources-design.md §5.2.
+    #[test]
+    fn roll_profile_keeps_the_rows_that_win_and_refills_nothing() {
+        let rendered = || Rendered {
+            profile_groups: vec![group("偏好", &["甲", "乙"]), group("客观事实", &["丙"])],
+            relationship: vec!["丁".into()],
+            profile_found: true,
+            relationship_found: true,
+        };
+        let whole = rendered().profile_groups;
+        for (probability, rolls, groups, counts) in [
+            (
+                0.5,
+                [0.1, 0.9, 0.1],
+                vec![group("偏好", &["甲"]), group("客观事实", &["丙"])],
+                (3, 2),
+            ),
+            (0.5, [0.9; 3], vec![], (3, 0)),
+            (1.0, [0.999_999; 3], whole, (3, 3)),
+            (0.0, [0.0; 3], vec![], (3, 0)),
+        ] {
+            let mut out = rendered();
+            let mut rolls = rolls.into_iter();
+            let got = out.roll_profile(probability, || rolls.next().expect("one roll per row"));
+            assert_eq!(got, counts, "{probability}");
+            assert_eq!(rolls.next(), None, "{probability}");
+            assert_eq!(out.profile_groups, groups, "{probability}");
+            assert_eq!(out.relationship, ["丁"]);
+            assert!(out.profile_found);
+        }
+    }
+
+    // ─── build_reply_request: shared memories by chance ─────────────────
+
+    const SHARED: [&str; 2] = ["喜欢喝手冲咖啡", "周末常去爬山"];
+
+    /// The system prompt of a turn that recalls the two `SHARED` rows and one
+    /// raw row, at bond tier 5.
+    async fn chance_turn_system(
+        pool: &PgPool,
+        recall_chance: Option<(f64, f64)>,
+        fame: Option<f64>,
+    ) -> String {
+        relationship_turn_system(
+            pool,
+            RelationshipTurn {
+                axes: Some(1.0),
+                shared: &SHARED,
+                raw: &["用户：上次一起看了海".to_string()],
+                recall_chance,
+                fame,
+                ..Default::default()
+            },
+        )
+        .await
+    }
+
+    fn shared_rows_in(system: &str) -> usize {
+        SHARED.iter().filter(|row| system.contains(*row)).count()
+    }
+
+    /// Spec 2026-12-26-injection-by-chance-and-view-sources-design.md §5.2.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn without_recall_chance_every_recalled_row_is_shown(pool: PgPool) {
+        let system = chance_turn_system(&pool, None, None).await;
+        assert_eq!(shared_rows_in(&system), 2, "{system}");
+    }
+
+    /// The probability is the bond tier's base plus fame's lift.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn recalled_rows_are_shown_at_the_bond_tiers_and_fames_probability(pool: PgPool) {
+        for (chance, fame, shown) in [
+            ((0.7, 0.3), Some(1.0), 2),
+            // Bond tier 5 alone reaches `base_max`.
+            ((1.0, 0.0), None, 2),
+            // Fame alone, and none for a user with no metadata row.
+            ((0.0, 1.0), Some(1.0), 2),
+            ((0.0, 1.0), None, 0),
+        ] {
+            let system = chance_turn_system(&pool, Some(chance), fame).await;
+            assert_eq!(
+                shared_rows_in(&system),
+                shown,
+                "{chance:?} {fame:?} {system}"
+            );
+        }
+    }
+
+    /// Rows that all lose leave no line, no "just met" placeholder, and the
+    /// relationship's raw line in place.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_turn_whose_rows_all_lose_still_reads_as_one_that_found_rows(pool: PgPool) {
+        let system = chance_turn_system(&pool, Some((0.0, 0.0)), None).await;
+        assert_eq!(shared_rows_in(&system), 0, "{system}");
+        assert!(!system.contains("（刚认识，还不了解他）"), "{system}");
+        assert!(system.contains("用户：上次一起看了海"), "{system}");
+    }
 
     // ─── build_reply_request: the views group of [user_profile] ─────────
 

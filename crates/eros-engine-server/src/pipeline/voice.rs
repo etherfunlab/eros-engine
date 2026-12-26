@@ -13,6 +13,7 @@ use ulid::Ulid;
 use uuid::Uuid;
 
 use eros_engine_core::affinity::{Affinity, BondLabel, ChemistryLabel};
+use eros_engine_core::chance::BOND_RUNGS;
 use eros_engine_core::persona::PersonaGenome;
 use eros_engine_core::scope::{AffinityScope, InsightMode, MemoryScope, RecallGate};
 use eros_engine_core::views::Category;
@@ -22,6 +23,8 @@ use eros_engine_store::affinity::AffinityRepo;
 use eros_engine_store::arc::ArcRepo;
 use eros_engine_store::chat::{ChatMessageSlim, ChatRepo};
 use eros_engine_store::persona::PersonaRepo;
+use eros_engine_store::user_metadata::UserMetadataRepo;
+use rand::Rng;
 
 use crate::memory_hygiene::{line_chars, prune_recalled, RawLines, MIN_LINE_CHARS};
 use crate::pipeline::handlers::{recall_memory, RecallTier};
@@ -737,9 +740,17 @@ pub fn run_voice_turn(
 
         let view_settings = state.model_config.view_settings();
 
+        // Shared rows are shown by chance when the deployment sets one, lifted
+        // by the user's fame (spec 2026-12-26-injection-by-chance-and-view-
+        // sources-design.md §5.2).
+        let chance = state
+            .model_config
+            .recall_chance()
+            .filter(|_| recall_on && x_on);
+
         // All independent reads in one round trip's worth of wall clock. The
-        // bootstrap and recall futures are inert unless their gate opened.
-        let (persona_res, affinity_res, history_res, assembled, recalled) = tokio::join!(
+        // bootstrap, recall and fame futures are inert unless their gate opened.
+        let (persona_res, affinity_res, history_res, assembled, recalled, fame) = tokio::join!(
             persona_repo.load_companion(turn.instance_id),
             // Resolve affinity by user × persona-instance, not by session:
             // `companion_affinity` is populated only by the text pipeline, so a
@@ -801,6 +812,18 @@ pub fn run_voice_turn(
                 } else {
                     None
                 }
+            },
+            async {
+                if chance.is_none() {
+                    return 0.0;
+                }
+                UserMetadataRepo { pool: &state.pool }
+                    .fame(turn.user_id)
+                    .await
+                    .unwrap_or_else(|e| {
+                        tracing::warn!(error = %e, "voice: fame read failed; recall rolls without it");
+                        0.0
+                    })
             },
         );
 
@@ -937,7 +960,15 @@ pub fn run_voice_turn(
                 // A voice session writes no raw row, so none can be in its
                 // own window.
                 let lines = RawLines::new(&turn.content, HashMap::new());
-                let rendered = recalled.render(gate, lines);
+                let mut rendered = recalled.render(gate, lines);
+                if let Some(chance) = chance {
+                    // A pair with no affinity is on rung 1.
+                    let bond_tier = affinity.as_ref().map_or(1, Affinity::bond_tier_signed);
+                    let probability = chance.at(&BOND_RUNGS, bond_tier, fame);
+                    let (chosen, kept) =
+                        rendered.roll_profile(probability, || rand::thread_rng().gen::<f64>());
+                    tracing::info!(chosen, kept, probability, "shared memories rolled");
+                }
                 render_recall_block(views, rendered.profile_groups, rendered.relationship)
             }
         };
@@ -5451,6 +5482,8 @@ data: [DONE]\n\n";
         affinity_scope: AffinityScope,
         /// `[tasks.chat_voice] recall = …`
         recall: bool,
+        /// Appended to the turn's model config.
+        extra_toml: &'a str,
     }
 
     impl Default for RecallTurnOpts<'_> {
@@ -5462,6 +5495,7 @@ data: [DONE]\n\n";
                 memory_scope: MemoryScope::default(),
                 affinity_scope: AffinityScope::none(),
                 recall: true,
+                extra_toml: "",
             }
         }
     }
@@ -5498,8 +5532,8 @@ data: [DONE]\n\n";
         let mut state = crate::routes::companion::test_state(pool.clone());
         state.model_config = Arc::new(
             ModelConfig::from_toml_str(&format!(
-                "[tasks.chat_voice]\nmodel = \"primary\"\nmax_tokens = 100\nrecall = {}\n",
-                opts.recall
+                "[tasks.chat_voice]\nmodel = \"primary\"\nmax_tokens = 100\nrecall = {}\n{}",
+                opts.recall, opts.extra_toml
             ))
             .unwrap(),
         );
@@ -5668,6 +5702,52 @@ data: [DONE]\n\n";
             sys.contains("[relationship_memories]\n- 上次约好一起去东京"),
             "{sys}"
         );
+    }
+
+    /// Spec 2026-12-26-injection-by-chance-and-view-sources-design.md §5.2: a
+    /// voice turn rolls the shared rows its recall chose, never the raw lines.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_voice_turn_shows_a_shared_row_by_chance(pool: sqlx::PgPool) {
+        let mock = bootstrap_mock().await;
+        let embed = embed_mock(200, None).await;
+        for (lift_max, fame, shown) in [(0.0, None, false), (1.0, Some(1.0), true)] {
+            let user_id = Uuid::new_v4();
+            let instance_id = seed_instance(&pool, user_id).await;
+            let session_id = seed_session(&pool, user_id, instance_id, "voice").await;
+            seed_recallable_memories(&pool, session_id, user_id, instance_id).await;
+            if let Some(fame) = fame {
+                sqlx::query("INSERT INTO engine.user_metadata (user_id, fame) VALUES ($1, $2)")
+                    .bind(user_id)
+                    .bind(fame)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+            let extra_toml = format!(
+                "[tasks.embedding.recall_chance]\nbase_max = 0.0\nlift_max = {lift_max:?}\n"
+            );
+            let client_msg_id = format!("01J9CHANCE0000000000000{}", u8::from(shown));
+
+            let frames = run_recall_turn(
+                &pool,
+                &mock,
+                &embed,
+                session_id,
+                instance_id,
+                user_id,
+                RecallTurnOpts {
+                    client_msg_id: &client_msg_id,
+                    extra_toml: &extra_toml,
+                    ..Default::default()
+                },
+            )
+            .await;
+            assert_streamed_hi(&frames);
+
+            let sys = system_prompt_of(&last_request_body(&mock).await);
+            assert_eq!(sys.contains("喜欢在东京散步"), shown, "{sys}");
+            assert!(sys.contains("上次约好一起去东京"), "{sys}");
+        }
     }
 
     /// The happy path: this turn's utterance is embedded, the pgvector hits are
