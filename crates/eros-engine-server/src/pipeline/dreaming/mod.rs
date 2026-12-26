@@ -163,7 +163,14 @@ pub(crate) async fn bump_relationship(
 ) -> Option<Bumped> {
     let pool = &state.pool;
     let sent_at: Option<DateTime<Utc>> = match sqlx::query_scalar(
-        "SELECT m.sent_at FROM engine.chat_messages m \
+        // The first line of the turn: a burst's merged rows come before the
+        // row that drives it, and a new relationship's scan starts at them.
+        "SELECT LEAST(m.sent_at, ( \
+                 SELECT min(e.sent_at) FROM engine.chat_turn_queue d \
+                   JOIN engine.chat_turn_queue q ON q.merged_into = d.id \
+                   JOIN engine.chat_messages e ON e.id = q.user_message_id \
+                  WHERE d.user_message_id = m.id)) \
+             FROM engine.chat_messages m \
              JOIN engine.chat_sessions s ON s.id = m.session_id \
              WHERE m.id = $1 AND NOT s.archived",
     )

@@ -474,12 +474,21 @@ impl<'a> ChatRepo<'a> {
         .await
     }
 
-    /// Chat history in chronological (ascending) order, ending at the anchor
-    /// message: the newest `limit` rows at-or-before it, so the anchor is
+    /// The conversation a model reads, ascending and ending at the anchor
+    /// message: the newest `limit` messages at-or-before it, so the anchor is
     /// always the LAST element of a non-empty result. On the async worker
     /// path the driving row can be older than newer burst traffic (strict
     /// per-session LIFO answers the newest message first), and a window
     /// anchored at "now" would end on a message the reply is not for.
+    ///
+    /// A burst answered as one turn is one message here (spec
+    /// 2026-12-27-async-burst-merge-design.md §5.1): the driving row carries
+    /// every line and the merged rows are left out, before `limit` applies. A
+    /// row merged into a message newer than the anchor stands on its own.
+    ///
+    /// A reply stands right after the message it answers (§5.2). For a user
+    /// anchor that takes in the replies to the window's messages stored after
+    /// the anchor, never those to the anchor itself.
     ///
     /// `sent_at` ties break by `id` in both the filter and the sort, so the
     /// anchor's last position survives same-timestamp siblings. An anchor
@@ -491,25 +500,66 @@ impl<'a> ChatRepo<'a> {
         anchor_id: Uuid,
         limit: i64,
     ) -> Result<Vec<ChatMessage>, sqlx::Error> {
-        // Same DESC+reverse trick as `history()`. The anchor subquery is
-        // session-scoped so a foreign anchor cannot leak another session's
-        // clock into this one.
-        let mut rows = sqlx::query_as::<_, ChatMessage>(
-            "SELECT m.* FROM engine.chat_messages m, \
-                  (SELECT sent_at, id FROM engine.chat_messages \
-                   WHERE id = $2 AND session_id = $1) a \
-             WHERE m.session_id = $1 \
-               AND (m.sent_at, m.id) <= (a.sent_at, a.id) \
-             ORDER BY m.sent_at DESC, m.id DESC \
-             LIMIT $3",
+        #[derive(sqlx::FromRow)]
+        struct Row {
+            #[sqlx(flatten)]
+            message: ChatMessage,
+            burst: Option<String>,
+        }
+        // The anchor subquery is session-scoped so a foreign anchor cannot
+        // leak another session's clock into this one.
+        let rows = sqlx::query_as::<_, Row>(
+            "WITH a AS (SELECT sent_at, id, role FROM engine.chat_messages \
+                         WHERE id = $2 AND session_id = $1), \
+                  w AS ( \
+                    SELECT m.* FROM engine.chat_messages m, a \
+                     WHERE m.session_id = $1 \
+                       AND (m.sent_at, m.id) <= (a.sent_at, a.id) \
+                       AND NOT EXISTS ( \
+                         SELECT 1 FROM engine.chat_turn_queue q \
+                           JOIN engine.chat_turn_queue d ON d.id = q.merged_into \
+                           JOIN engine.chat_messages dm ON dm.id = d.user_message_id \
+                          WHERE q.user_message_id = m.id \
+                            AND (dm.sent_at, dm.id) <= (a.sent_at, a.id)) \
+                     ORDER BY m.sent_at DESC, m.id DESC \
+                     LIMIT $3), \
+                  t AS ( \
+                    SELECT * FROM w \
+                    UNION ALL \
+                    SELECT m.* FROM engine.chat_messages m, a \
+                     WHERE m.session_id = $1 AND m.role = 'assistant' AND a.role = 'user' \
+                       AND (m.sent_at, m.id) > (a.sent_at, a.id) \
+                       AND m.user_message_id IN \
+                           (SELECT id FROM w WHERE role = 'user' AND id <> $2)) \
+             SELECT t.*, \
+                    (SELECT string_agg(bm.content, E'\\n' ORDER BY b.created_at, b.id) \
+                       FROM engine.chat_turn_queue d \
+                       JOIN engine.chat_turn_queue b ON b.merged_into = d.id \
+                       JOIN engine.chat_messages bm ON bm.id = b.user_message_id \
+                      WHERE d.user_message_id = t.id) AS burst \
+               FROM t \
+               LEFT JOIN w u ON u.id = t.user_message_id AND u.role = 'user' \
+              ORDER BY (t.id = $2), \
+                       COALESCE(u.sent_at, t.sent_at), COALESCE(u.id, t.id), \
+                       (u.id IS NOT NULL), t.sent_at, t.id",
         )
         .bind(session_id)
         .bind(anchor_id)
         .bind(limit)
         .fetch_all(self.pool)
         .await?;
-        rows.reverse();
-        Ok(rows)
+        let over = rows.len().saturating_sub(limit.max(0) as usize);
+        Ok(rows
+            .into_iter()
+            .skip(over)
+            .map(|r| {
+                let mut message = r.message;
+                if let Some(earlier) = r.burst {
+                    message.content = format!("{earlier}\n{}", message.content);
+                }
+                message
+            })
+            .collect())
     }
 
     /// The newest `limit` rows stamped at or before `at`, chronological: what
@@ -573,8 +623,9 @@ impl<'a> ChatRepo<'a> {
     /// strictly before it, each with its answers, and her unprompted messages
     /// of that range. Refused actions and accepted date invitations are left
     /// out with their answers, `product_qa` and voice rows on either side.
-    /// Returns the newest `limit` rows, chronological by turn, and how many
-    /// older ones were cut.
+    /// The rows merged into the turn of `before` are left out too: they are
+    /// lines of that turn, not turns before it. Returns the newest `limit`
+    /// rows, chronological by turn, and how many older ones were cut.
     pub async fn window_rows(
         &self,
         session_id: Uuid,
@@ -601,6 +652,10 @@ impl<'a> ChatRepo<'a> {
                        AND (u.metadata->'action'->>'response') IS DISTINCT FROM 'refuse' \
                        AND NOT COALESCE(u.metadata->'action'->>'type' = 'date' \
                                     AND u.metadata->'action'->>'response' = 'accept', false) \
+                       AND NOT EXISTS ( \
+                         SELECT 1 FROM engine.chat_turn_queue q \
+                           JOIN engine.chat_turn_queue d ON d.id = q.merged_into \
+                          WHERE q.user_message_id = u.id AND d.user_message_id = $3) \
                   ) \
              SELECT m.*, count(*) OVER () AS total \
                FROM engine.chat_messages m \
@@ -1436,9 +1491,26 @@ pub(crate) async fn upsert_user_message_in_tx(
     let existing = user_row_by_client_msg_id(&mut **tx, session_id, client_msg_id).await?;
 
     if let Some(row) = existing {
+        // A message merged into a later one's turn answers as that turn: the
+        // driving message's id and ghost decision. With the driving message
+        // deleted the turn is over and has nothing left to replay.
+        let merged: Option<(Option<Uuid>, bool)> = sqlx::query_as(
+            "SELECT m.id, COALESCE(m.ghost_decision, true) \
+             FROM engine.chat_turn_queue q \
+             LEFT JOIN engine.chat_turn_queue d ON d.id = q.merged_into \
+             LEFT JOIN engine.chat_messages m ON m.id = d.user_message_id \
+             WHERE q.user_message_id = $1 AND q.status = 'merged'",
+        )
+        .bind(row.id)
+        .fetch_optional(&mut **tx)
+        .await?;
+        let (turn_id, ghosted) = match merged {
+            Some((driving, ghosted)) => (driving.unwrap_or(row.id), ghosted),
+            None => (row.id, row.ghost_decision),
+        };
         let assistant_chain: Vec<ReplayMessage> =
             sqlx::query_as::<_, ReplayMessage>(REPLAY_CHAIN_SQL)
-                .bind(row.id)
+                .bind(turn_id)
                 .fetch_all(&mut **tx)
                 .await?;
 
@@ -1448,7 +1520,7 @@ pub(crate) async fn upsert_user_message_in_tx(
                 ghost: false,
                 assistant_chain,
             }
-        } else if row.ghost_decision {
+        } else if ghosted {
             UpsertUserOutcome::Replay {
                 user_message_id: row.id,
                 ghost: true,
@@ -1707,7 +1779,8 @@ impl<'a> ChatRepo<'a> {
     }
 
     /// Stamp the current turn's user row as a product-QA question
-    /// (`channel = 'product_qa'`). Idempotent — re-marking is a no-op. Only an
+    /// (`channel = 'product_qa'`), with every row merged into its turn.
+    /// Idempotent — re-marking is a no-op. Only an
     /// unmarked (`channel IS NULL`) text row is eligible; voice rows can never
     /// reach the PDE, so the guard is belt-and-suspenders.
     pub async fn mark_user_message_product_qa(
@@ -1716,7 +1789,10 @@ impl<'a> ChatRepo<'a> {
     ) -> Result<(), sqlx::Error> {
         sqlx::query(
             "UPDATE engine.chat_messages SET channel = 'product_qa' \
-             WHERE id = $1 AND role = 'user' AND channel IS NULL",
+             WHERE (id = $1 OR id IN (SELECT q.user_message_id FROM engine.chat_turn_queue q \
+                                       JOIN engine.chat_turn_queue d ON d.id = q.merged_into \
+                                      WHERE d.user_message_id = $1)) \
+               AND role = 'user' AND channel IS NULL",
         )
         .bind(user_message_id)
         .execute(self.pool)
@@ -1748,7 +1824,8 @@ impl<'a> ChatRepo<'a> {
         Ok(res.rows_affected())
     }
 
-    /// Stamp the turn's `role='user'` row as read (migration 0053). Under the
+    /// Stamp the turn's `role='user'` row, and every row merged into its turn,
+    /// as read (migration 0053). Under the
     /// PDE's `legacy` mode the text pipeline stamps it at the instant it is
     /// handed to the PDE judge, the first generative model it is sent to; under
     /// `decisions`, once the offline rule has let the turn through, with or
@@ -1767,7 +1844,10 @@ impl<'a> ChatRepo<'a> {
     ) -> Result<(), sqlx::Error> {
         sqlx::query(
             "UPDATE engine.chat_messages SET read_at = now() \
-             WHERE id = $1 AND role = 'user' AND read_at IS NULL",
+             WHERE (id = $1 OR id IN (SELECT q.user_message_id FROM engine.chat_turn_queue q \
+                                       JOIN engine.chat_turn_queue d ON d.id = q.merged_into \
+                                      WHERE d.user_message_id = $1)) \
+               AND role = 'user' AND read_at IS NULL",
         )
         .bind(user_message_id)
         .execute(self.pool)
@@ -9224,5 +9304,197 @@ mod tests {
         let newest: Vec<String> = (5..45).map(|i| format!("m{i}")).collect();
         assert_eq!(got, newest);
         assert_eq!(cut, 5);
+    }
+
+    // ── A burst read as one message ───────────────────────────────────
+
+    /// A session's rows laid out by hand: `sent_at` runs in minutes.
+    struct Burst {
+        pool: PgPool,
+        session: Uuid,
+    }
+
+    impl Burst {
+        async fn new(pool: PgPool) -> Self {
+            let session = throwaway_session(&pool).await.id;
+            Self { pool, session }
+        }
+
+        async fn say(&self, minute: i64, role: &str, content: &str, answers: Option<Uuid>) -> Uuid {
+            sqlx::query_scalar(
+                "INSERT INTO engine.chat_messages \
+                     (session_id, role, content, user_message_id, sent_at) \
+                 VALUES ($1, $2, $3, $4, \
+                         timestamptz '2026-12-01 08:00+00' + make_interval(mins => $5::int)) \
+                 RETURNING id",
+            )
+            .bind(self.session)
+            .bind(role)
+            .bind(content)
+            .bind(answers)
+            .bind(minute)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+        }
+
+        async fn user(&self, minute: i64, content: &str) -> Uuid {
+            self.say(minute, "user", content, None).await
+        }
+
+        async fn reply(&self, minute: i64, content: &str, to: Uuid) -> Uuid {
+            self.say(minute, "assistant", content, Some(to)).await
+        }
+
+        /// Queue rows for `lines` in order, all merged into the last one.
+        async fn merge(&self, lines: &[Uuid]) {
+            let (driving, earlier) = lines.split_last().unwrap();
+            let queue = |message: Uuid, n: usize, into: Option<Uuid>| async move {
+                sqlx::query_scalar::<_, Uuid>(
+                    "INSERT INTO engine.chat_turn_queue \
+                         (session_id, user_message_id, user_id, status, merged_into, created_at) \
+                     VALUES ($1, $2, gen_random_uuid(), \
+                             CASE WHEN $3::uuid IS NULL THEN 'done' ELSE 'merged' END, $3, \
+                             now() + make_interval(secs => $4::float8)) RETURNING id",
+                )
+                .bind(self.session)
+                .bind(message)
+                .bind(into)
+                .bind(n as f64)
+                .fetch_one(&self.pool)
+                .await
+                .unwrap()
+            };
+            let into = queue(*driving, earlier.len(), None).await;
+            for (n, line) in earlier.iter().enumerate() {
+                queue(*line, n, Some(into)).await;
+            }
+        }
+
+        async fn window(&self, anchor: Uuid, limit: i64) -> Vec<String> {
+            ChatRepo { pool: &self.pool }
+                .history_up_to(self.session, anchor, limit)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|m| m.content)
+                .collect()
+        }
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn history_up_to_reads_a_burst_as_one_message(pool: PgPool) {
+        let s = Burst::new(pool).await;
+        let hi = s.user(0, "hi").await;
+        s.reply(1, "hello", hi).await;
+        let a = s.user(2, "a").await;
+        let b = s.user(3, "b").await;
+        let c = s.user(4, "c").await;
+        s.merge(&[a, b, c]).await;
+        assert_eq!(s.window(c, 2).await, ["hello", "a\nb\nc"]);
+        let rows = ChatRepo { pool: &s.pool }
+            .history_up_to(s.session, c, 2)
+            .await
+            .unwrap();
+        assert_eq!(rows[1].id, c);
+
+        // A later turn reads it the same way.
+        s.reply(5, "all three", c).await;
+        let d = s.user(6, "d").await;
+        assert_eq!(s.window(d, 3).await, ["a\nb\nc", "all three", "d"]);
+
+        // The routes' read keeps every line.
+        let stored = ChatRepo { pool: &s.pool }
+            .history(s.session, 50, 0)
+            .await
+            .unwrap();
+        assert_eq!(stored.len(), 7);
+        assert_eq!(stored[4].content, "c");
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_line_merged_into_a_newer_turn_stands_in_an_older_window(pool: PgPool) {
+        let s = Burst::new(pool).await;
+        let b = s.user(0, "b").await;
+        let x = s.user(1, "x").await;
+        let g = s.user(2, "g").await;
+        s.merge(&[b, g]).await;
+        assert_eq!(s.window(x, 10).await, ["b", "x"]);
+        assert_eq!(s.window(g, 10).await, ["x", "b\ng"]);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_reply_stored_after_the_anchor_stands_after_its_message(pool: PgPool) {
+        let s = Burst::new(pool).await;
+        let a = s.user(0, "a").await;
+        let b = s.user(1, "b").await;
+        s.reply(2, "to a", a).await;
+        s.reply(3, "to a, too", a).await;
+        s.reply(4, "to b", b).await;
+        let c = s.user(5, "c").await;
+        s.reply(6, "to c", c).await;
+        assert_eq!(s.window(b, 10).await, ["a", "to a", "to a, too", "b"]);
+        assert_eq!(s.window(b, 2).await, ["to a, too", "b"]);
+        assert_eq!(
+            s.window(c, 10).await,
+            ["a", "to a", "to a, too", "b", "to b", "c"]
+        );
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn an_assistant_anchor_is_last_and_reads_nothing_after_it(pool: PgPool) {
+        let s = Burst::new(pool).await;
+        let a = s.user(0, "a").await;
+        let b = s.user(1, "b").await;
+        let to_a = s.reply(2, "to a", a).await;
+        s.reply(3, "to b", b).await;
+        assert_eq!(s.window(to_a, 10).await, ["a", "b", "to a"]);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_stretch_leaves_out_the_lines_of_its_own_turn(pool: PgPool) {
+        let s = Burst::new(pool).await;
+        let old = s.user(0, "old").await;
+        let a = s.user(1, "a").await;
+        let x = s.user(2, "x").await;
+        s.reply(3, "to x", x).await;
+        let b = s.user(4, "b").await;
+        s.merge(&[a, b]).await;
+        let (rows, cut) = ChatRepo { pool: &s.pool }
+            .window_rows(s.session, None, b, 40)
+            .await
+            .unwrap();
+        let said: Vec<_> = rows.iter().map(|m| m.content.as_str()).collect();
+        assert_eq!((said, cut), (vec!["old", "x", "to x"], 0));
+
+        // A later stretch reads every line of that turn.
+        s.merge(&[old]).await;
+        let c = s.user(5, "c").await;
+        let (rows, _) = ChatRepo { pool: &s.pool }
+            .window_rows(s.session, None, c, 40)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 5);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn marking_a_turn_marks_all_its_lines(pool: PgPool) {
+        let s = Burst::new(pool).await;
+        let other = s.user(0, "other").await;
+        let a = s.user(1, "a").await;
+        let b = s.user(2, "b").await;
+        s.merge(&[a, b]).await;
+        let repo = ChatRepo { pool: &s.pool };
+        repo.mark_user_message_consumed(b).await.unwrap();
+        repo.mark_user_message_product_qa(b).await.unwrap();
+        let marked: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM engine.chat_messages \
+             WHERE read_at IS NOT NULL AND channel = 'product_qa' ORDER BY sent_at",
+        )
+        .fetch_all(&s.pool)
+        .await
+        .unwrap();
+        assert_eq!(marked, [a, b]);
+        assert_ne!(marked[0], other);
     }
 }

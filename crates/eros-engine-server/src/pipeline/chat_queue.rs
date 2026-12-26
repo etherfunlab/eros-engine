@@ -299,6 +299,13 @@ async fn drive_turn(
     let Some((content, Some(instance_id), _, _)) = row else {
         return TurnOutcome::Failure("user message or instance_id missing".into());
     };
+    // A burst is one user message to everything the turn runs (spec
+    // 2026-12-27-async-burst-merge-design.md §5.1).
+    let content = if turn.lines.is_empty() {
+        content
+    } else {
+        turn.lines.join("\n")
+    };
 
     // A malformed blob silently re-drives a gift / image turn as plain text,
     // so say so in the log rather than swallowing the error.
@@ -458,6 +465,7 @@ mod worker_tests {
             user_id,
             attempts: 1,
             params: Some(serde_json::json!({})),
+            lines: Vec::new(),
         };
         let state = crate::routes::companion::test_state(pool.clone());
         let outcome = drive_turn(&state, &turn, None).await;
@@ -1554,5 +1562,215 @@ data: [DONE]\n\n";
         .await
         .unwrap();
         assert!(served > 0, "the platform chain served the turn");
+    }
+
+    /// Three lines waiting on one session are answered as one message (spec
+    /// 2026-12-27-async-burst-merge-design.md §5): by the judge, the reply on
+    /// both of its request shapes, and what the turn leaves behind.
+    async fn run_burst(pool: &PgPool, tones: &str) -> Vec<serde_json::Value> {
+        const LINES: [&str; 3] = ["第一句", "第二句", "第三句"];
+        let mock = MockServer::start().await;
+        let judge = serde_json::json!({
+            "id": "gj", "model": "pde/judge",
+            "choices": [{"message": {"content":
+                r#"{"action":"reply_text","inner_state":"开心"}"#}}],
+        });
+        Mock::given(wm_path("/api/v1/chat/completions"))
+            .and(wiremock::matchers::body_string_contains("pde/judge"))
+            .respond_with(crate::pipeline::reasoning_call::test_support::sse_completion(judge))
+            .mount(&mock)
+            .await;
+        let reply = "data: {\"choices\":[{\"delta\":{\"content\":\"都看到啦\"}}],\"id\":\"g\",\"model\":\"chat/x\"}\n\n\
+                     data: [DONE]\n\n";
+        Mock::given(wm_path("/api/v1/chat/completions"))
+            .and(wiremock::matchers::body_string_contains("chat/x"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_raw(reply, "text/event-stream"),
+            )
+            .mount(&mock)
+            .await;
+        Mock::given(wm_path("/v1/embeddings"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [ { "embedding": vec![0.1_f32; 512] } ]
+            })))
+            .mount(&mock)
+            .await;
+
+        let user_id = Uuid::new_v4();
+        let instance_id = seed_persona_instance(pool, user_id).await;
+        let session_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_sessions (user_id, instance_id) \
+             VALUES ($1, $2) RETURNING id",
+        )
+        .bind(user_id)
+        .bind(instance_id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+             VALUES ($1, 'assistant', '开场。她上一句', now() - interval '1 hour')",
+        )
+        .bind(session_id)
+        .execute(pool)
+        .await
+        .unwrap();
+
+        let mut state = crate::routes::companion::test_state(pool.clone());
+        let cfg = eros_engine_llm::model_config::ModelConfig::from_toml_str(&format!(
+            "[providers.mockembed]\nembeddings = \"{}/v1/embeddings\"\n\
+             [tasks.embedding]\nmodel = \"m@mockembed\"\n\
+             [tasks.chat_companion]\nmodel = \"chat/x\"\nhistory_rows = 1\n{tones}\n\
+             [tasks.pde_decision]\nmode = \"legacy\"\nmodel = \"pde/judge\"\nfilter_prompt = \"Decide.\"\n",
+            mock.uri()
+        ))
+        .unwrap();
+        state.embed = std::sync::Arc::new(
+            eros_engine_llm::embedding::EmbeddingRouter::from_config_with(&cfg, |k| {
+                (k == "MOCKEMBED_API_KEY").then(|| "k".to_string())
+            })
+            .unwrap(),
+        );
+        state.model_config = std::sync::Arc::new(cfg);
+        state.openrouter = std::sync::Arc::new(
+            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
+                "k".into(),
+                format!("{}/api/v1/chat/completions", mock.uri()),
+            ),
+        );
+
+        let repo = ChatQueueRepo { pool };
+        let mut sent = Vec::new();
+        for (n, line) in LINES.iter().enumerate() {
+            let key = format!("01JW0000000000000000000B{n}A");
+            let EnqueueOutcome::Queued {
+                user_message_id,
+                queue_id,
+            } = repo
+                .enqueue_user_message(
+                    session_id,
+                    line,
+                    &key,
+                    "user",
+                    None,
+                    user_id,
+                    &serde_json::json!({}),
+                    20,
+                )
+                .await
+                .unwrap()
+            else {
+                panic!("expected Queued");
+            };
+            sent.push((user_message_id, queue_id));
+        }
+        let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
+        assert_eq!(drain_once(&state, &sem).await.unwrap(), 1);
+        let (driving, driving_queue) = sent[2];
+        assert_eq!(
+            wait_for_status(pool, driving_queue, &["done", "failed"]).await,
+            "done"
+        );
+        assert_eq!(
+            drain_once(&state, &sem).await.unwrap(),
+            0,
+            "nothing is left"
+        );
+
+        let answered: Vec<Option<Uuid>> = sqlx::query_scalar(
+            "SELECT user_message_id FROM engine.chat_messages \
+             WHERE session_id = $1 AND role = 'assistant' AND content <> '开场。她上一句'",
+        )
+        .bind(session_id)
+        .fetch_all(pool)
+        .await
+        .unwrap();
+        assert_eq!(answered, [Some(driving)], "one reply, to the newest line");
+        let read: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM engine.chat_messages \
+             WHERE session_id = $1 AND role = 'user' AND read_at IS NOT NULL",
+        )
+        .bind(session_id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(read, 3);
+
+        // Written by the detached post-process.
+        let mut memories: Vec<String> = Vec::new();
+        for _ in 0..200 {
+            memories = sqlx::query_scalar(
+                "SELECT content FROM engine.companion_memories \
+                 WHERE instance_id = $1 ORDER BY content",
+            )
+            .bind(instance_id)
+            .fetch_all(pool)
+            .await
+            .unwrap();
+            if memories.len() >= 3 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert_eq!(memories, ["用户：第一句", "用户：第三句", "用户：第二句"]);
+        let (turns, from_the_first): (i32, bool) = sqlx::query_as(
+            "SELECT s.pending_turns, s.scanned_through_at < m.sent_at \
+             FROM engine.relationship_scan_state s, engine.chat_messages m \
+             WHERE s.instance_id = $1 AND m.id = $2",
+        )
+        .bind(instance_id)
+        .bind(sent[0].0)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!((turns, from_the_first), (1, true));
+
+        let requests: Vec<serde_json::Value> = mock
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|r| r.url.path() == "/api/v1/chat/completions")
+            .map(|r| serde_json::from_slice(&r.body).unwrap())
+            .collect();
+        let recalled = mock.received_requests().await.unwrap().iter().any(|r| {
+            r.url.path() == "/v1/embeddings"
+                && serde_json::from_slice::<serde_json::Value>(&r.body).unwrap()["input"]
+                    == serde_json::json!(["第一句\n第二句\n第三句"])
+        });
+        // An emotional reply recalls nothing.
+        assert_eq!(
+            recalled,
+            tones.is_empty(),
+            "recall searches with every line"
+        );
+        let of = |model: &str| {
+            let sent: Vec<_> = requests.iter().filter(|r| r["model"] == model).collect();
+            assert_eq!(sent.len(), 1, "one {model} call");
+            sent[0]["messages"].as_array().unwrap().clone()
+        };
+        let judged = of("pde/judge");
+        let asked = judged.last().unwrap()["content"].as_str().unwrap();
+        assert!(asked.contains("第一句\n第二句\n第三句"), "{asked}");
+        assert_eq!(asked.matches("第一句").count(), 1, "{asked}");
+        of("chat/x")
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_burst_gets_one_reply_to_all_its_lines(pool: PgPool) {
+        let messages = run_burst(&pool, "").await;
+        assert_eq!(messages.len(), 3, "{messages:?}");
+        let hers = messages[1]["content"].as_str().unwrap();
+        assert!(hers.contains("她上一句"), "her last reply stays: {hers}");
+        assert_eq!(messages[2]["content"], "第一句\n第二句\n第三句");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_emotional_reply_reads_the_whole_burst(pool: PgPool) {
+        let messages = run_burst(&pool, "tones = { emotional = 1.0 }").await;
+        assert_eq!(messages.len(), 2, "{messages:?}");
+        assert_eq!(messages[1]["content"], "第一句\n第二句\n第三句");
     }
 }

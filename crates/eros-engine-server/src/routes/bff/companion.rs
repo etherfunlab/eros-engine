@@ -121,6 +121,11 @@ pub struct BffHistoryEntry {
     /// The member session that spoke this line (group sessions only).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speaker_session_id: Option<Uuid>,
+    /// How the turn of a `user` row stands. Omitted on every other row and on
+    /// a user message that never went through the turn queue (voice, picture
+    /// edits, old rows).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn: Option<crate::routes::companion_async::TurnView>,
 }
 
 /// Parse the raw `metadata->>'reply_to_message_id'` text the slim projection
@@ -245,6 +250,7 @@ async fn bff_get_history(
     let now = chrono::Utc::now();
     let mut receipts = crate::routes::life_choices::receipts_for(&state.pool, &ids, now).await?;
     let mut dates = crate::pipeline::activity::receipts_for(&state.pool, &ids, now).await?;
+    let mut turns = crate::routes::companion_async::turns_for(&state.pool, &ids).await?;
     let mut reactions = if session.channel == "group" {
         crate::routes::reaction::group_reactions_for(&state.pool, &ids).await?
     } else {
@@ -257,6 +263,7 @@ async fn bff_get_history(
                 id: r.id,
                 life_choice: receipts.remove(&r.id),
                 activity: dates.remove(&r.id),
+                turn: turns.remove(&r.id),
                 reactions: reactions.remove(&r.id),
                 client_msg_id: r.client_msg_id,
                 role: r.role,
@@ -329,11 +336,13 @@ async fn bff_start_chat(
         let mut receipts =
             crate::routes::life_choices::receipts_for(&state.pool, &ids, now).await?;
         let mut dates = crate::pipeline::activity::receipts_for(&state.pool, &ids, now).await?;
+        let mut turns = crate::routes::companion_async::turns_for(&state.pool, &ids).await?;
         rows.into_iter()
             .map(|r| BffHistoryEntry {
                 id: r.id,
                 life_choice: receipts.remove(&r.id),
                 activity: dates.remove(&r.id),
+                turn: turns.remove(&r.id),
                 // The start route resolves 1:1 sessions only.
                 reactions: None,
                 client_msg_id: r.client_msg_id,
@@ -1675,5 +1684,86 @@ mod tests {
             UserActionView::from_metadata_action(&serde_json::json!({"type": "bogus"})).is_none()
         );
         assert!(UserActionView::from_metadata_action(&serde_json::json!("kiss")).is_none());
+    }
+
+    /// Every response that lists history rows says how a user row's turn
+    /// stands (spec 2026-12-27-async-burst-merge-design.md §6).
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn history_rows_say_how_their_turn_stands(pool: PgPool) {
+        use eros_engine_store::chat_queue::{ChatQueueRepo, EnqueueOutcome};
+        let user_id = Uuid::new_v4();
+        let genome_id = seed_genome(&pool, "Aria").await;
+        let instance_id = seed_instance(&pool, genome_id, user_id).await;
+        let session_id = seed_session(&pool, user_id, instance_id).await;
+        sqlx::query(
+            "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+             VALUES ($1, 'user', 'spoken', now() - interval '2 minutes'), \
+                    ($1, 'assistant', 'hi', now() - interval '1 minute')",
+        )
+        .bind(session_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let repo = ChatQueueRepo { pool: &pool };
+        let mut sent = Vec::new();
+        for key in ["01JX0000000000000000000T1A", "01JX0000000000000000000T2A"] {
+            let EnqueueOutcome::Queued {
+                user_message_id, ..
+            } = repo
+                .enqueue_user_message(
+                    session_id,
+                    "line",
+                    key,
+                    "user",
+                    None,
+                    user_id,
+                    &json!({}),
+                    20,
+                )
+                .await
+                .unwrap()
+            else {
+                panic!("expected Queued");
+            };
+            sent.push(user_message_id);
+        }
+        let turn = repo.claim_next().await.unwrap().unwrap();
+        assert_eq!(turn.user_message_id, sent[1]);
+
+        let mut app = build_router(test_state(pool.clone()));
+        let token = mint_test_jwt(user_id);
+        for (queue_status, status) in [("claimed", "pending"), ("done", "answered")] {
+            sqlx::query("UPDATE engine.chat_turn_queue SET status = $2 WHERE id = $1")
+                .bind(turn.queue_id)
+                .bind(queue_status)
+                .execute(&pool)
+                .await
+                .unwrap();
+            let canonical = Request::builder()
+                .uri(format!("/comp/chat/{session_id}/history"))
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap();
+            for (request, list) in [
+                (canonical, "messages"),
+                (bff_history_request(&token, session_id, ""), "messages"),
+                (
+                    bff_start_request(&token, json!({ "genome_id": genome_id })),
+                    "history",
+                ),
+            ] {
+                let (code, body) = send_request(&mut app, request).await;
+                assert_eq!(code, StatusCode::OK, "{body}");
+                let rows = body[list].as_array().unwrap();
+                assert_eq!(rows.len(), 4);
+                assert!(rows[0].get("turn").is_none(), "no queue row: {body}");
+                assert!(rows[1].get("turn").is_none(), "an assistant row: {body}");
+                assert_eq!(
+                    rows[2]["turn"],
+                    json!({ "status": status, "merged_into": sent[1] })
+                );
+                assert_eq!(rows[3]["turn"], json!({ "status": status }));
+            }
+        }
     }
 }

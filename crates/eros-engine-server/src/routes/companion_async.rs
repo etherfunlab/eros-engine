@@ -8,6 +8,8 @@
 //! The /v2 prefix exists to avoid any confusion with the long-removed
 //! /comp/chat/{id}/message_async endpoint (deleted in v0.2.0, a3f86ea).
 
+use std::collections::HashMap;
+
 use axum::extract::{Extension, Path, State};
 use axum::http::StatusCode;
 use axum::Json;
@@ -17,7 +19,7 @@ use uuid::Uuid;
 
 use eros_engine_core::scope::MemoryScope;
 use eros_engine_store::chat::ChatRepo;
-use eros_engine_store::chat_queue::{ChatQueueRepo, EnqueueOutcome};
+use eros_engine_store::chat_queue::{ChatQueueRepo, EnqueueOutcome, TurnStatus};
 
 use crate::auth::middleware::AuthUser;
 use crate::error::{AppError, StreamPreError};
@@ -93,13 +95,64 @@ pub struct AsyncSendResponse {
     pub user_message_id: Uuid,
 }
 
+/// `pending`: waiting or being generated. `answered`: over, and she took it
+/// up. `ghosted`: over, and she left it unanswered on purpose. `failed`: over,
+/// with a `system_error` notice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnStatusDto {
+    Pending,
+    Answered,
+    Ghosted,
+    Failed,
+}
+
+/// How the turn of a `user` row stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct TurnView {
+    pub status: TurnStatusDto,
+    /// The message this one was answered together with: the reply, or the
+    /// notice, carries that message's id, and `status` is that turn's.
+    /// Omitted unless this message was merged into a later one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merged_into: Option<Uuid>,
+}
+
+/// The [`TurnView`]s of a page of history rows, by message.
+pub(crate) async fn turns_for(
+    pool: &sqlx::PgPool,
+    message_ids: &[Uuid],
+) -> Result<HashMap<Uuid, TurnView>, sqlx::Error> {
+    let states = ChatQueueRepo { pool }.turn_states(message_ids).await?;
+    Ok(states
+        .into_iter()
+        .map(|(id, t)| {
+            let status = match t.status {
+                TurnStatus::Pending => TurnStatusDto::Pending,
+                TurnStatus::Answered => TurnStatusDto::Answered,
+                TurnStatus::Ghosted => TurnStatusDto::Ghosted,
+                TurnStatus::Failed => TurnStatusDto::Failed,
+            };
+            (
+                id,
+                TurnView {
+                    status,
+                    merged_into: t.merged_into,
+                },
+            )
+        })
+        .collect())
+}
+
 /// Enqueue a chat turn for asynchronous delivery.
 ///
 /// Validates and persists the user message, then hands the turn to a
 /// background worker; the assistant reply is generated out-of-band and lands
 /// in this session's history over whatever channel the client already polls
 /// or subscribes to (SSE / GET history) — this endpoint itself never returns
-/// reply content. Idempotent on `client_msg_id`: redelivering a turn that is
+/// reply content. Plain text messages still waiting when a later one is taken
+/// up are answered together with it, by one reply to the newest; the history's
+/// `turn` says so. Idempotent on `client_msg_id`: redelivering a turn that is
 /// already queued, completed, or terminally failed returns that outcome
 /// instead of enqueueing a duplicate.
 #[utoipa::path(
