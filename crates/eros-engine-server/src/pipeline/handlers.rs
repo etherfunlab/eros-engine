@@ -1478,7 +1478,11 @@ pub(crate) async fn build_reply_request_with(
     // Shared rows are shown by chance when the deployment sets one, lifted by
     // the user's fame (spec 2026-12-26-injection-by-chance-and-view-sources-
     // design.md §5.2).
-    let chance = state.model_config.recall_chance().filter(|_| x_on);
+    // A blank query searches nothing, so there is nothing to roll.
+    let chance = state
+        .model_config
+        .recall_chance()
+        .filter(|_| x_on && !query_text.trim().is_empty());
     let ((recalled, query_embedding), fame) = tokio::join!(
         recall_memory(
             state,

@@ -5833,6 +5833,71 @@ data: [DONE]\n\n";
         }
     }
 
+    /// The roll reads the signed bond tier. With `base_max = 1.0` and no lift,
+    /// bond tier 5 shows every chosen row and bond tier -3 none; the chemistry
+    /// line sits at the other end each time.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_voice_turn_rolls_shared_rows_by_the_signed_bond_tier(pool: sqlx::PgPool) {
+        use eros_engine_store::memory::{MemoryLayer, MemoryRepo};
+        // One row per category: enough that a probability strictly between 0
+        // and 1 cannot show all of them, or none.
+        const ROWS: usize = 20;
+        let mock = bootstrap_mock().await;
+        let embed = embed_mock(200, None).await;
+        for (bond_axes, chem_axes, shown, client_msg_id) in [
+            (1.0, 0.0, ROWS, "01J9BONDTIER0000000000001"),
+            (-0.5, 1.0, 0, "01J9BONDTIER0000000000002"),
+        ] {
+            let user_id = Uuid::new_v4();
+            let instance_id = seed_instance(&pool, user_id).await;
+            let session_id = seed_session(&pool, user_id, instance_id, "voice").await;
+            for i in 0..ROWS {
+                MemoryRepo { pool: &pool }
+                    .upsert(
+                        MemoryLayer::Profile,
+                        session_id,
+                        user_id,
+                        None,
+                        &format!("第{i}号记忆"),
+                        &unit_embedding(1),
+                        Some(&format!("category-{i}")),
+                        None,
+                    )
+                    .await
+                    .unwrap();
+            }
+            seed_pair_affinity(&pool, user_id, instance_id, chem_axes, chem_axes, 0).await;
+            sqlx::query(
+                "UPDATE engine.companion_affinity SET trust = $2, intrigue = $2 \
+                 WHERE user_id = $1",
+            )
+            .bind(user_id)
+            .bind(bond_axes)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+            let frames = run_recall_turn(
+                &pool,
+                &mock,
+                &embed,
+                session_id,
+                instance_id,
+                user_id,
+                RecallTurnOpts {
+                    client_msg_id,
+                    extra_toml: "[tasks.embedding.recall_chance]\nbase_max = 1.0\nlift_max = 0.0\n",
+                    ..Default::default()
+                },
+            )
+            .await;
+            assert_streamed_hi(&frames);
+
+            let sys = system_prompt_of(&last_request_body(&mock).await);
+            assert_eq!(sys.matches("号记忆").count(), shown, "{bond_axes} {sys}");
+        }
+    }
+
     /// The happy path: this turn's utterance is embedded, the pgvector hits are
     /// rendered under `[user_profile]` / `[relationship_memories]`, and the block is
     /// the LAST thing in the system prompt — after the relationship line.
