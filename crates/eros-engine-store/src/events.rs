@@ -2170,6 +2170,13 @@ mod tests {
                 true,
                 None,
             ),
+            (
+                11,
+                json!({"type": "skinny_dip_together", "fkk": true, "response": "accept"}),
+                SkinnyDippingTogether,
+                true,
+                None,
+            ),
         ] {
             let (_, i, s) = instance_and_session(&pool).await;
             let repo = EventRepo { pool: &pool };
@@ -2209,13 +2216,13 @@ mod tests {
             let by_key = repo.by_key(s, &key).await.unwrap().expect("written");
             assert_eq!(by_key.fkk, want_fkk, "case {n}");
             assert_eq!(by_key.text.as_deref(), want_text, "case {n}");
-            // A passion row is no undressed outing, whatever it carries (spec
+            // A passion or a naturism row never counts, whatever it carries (spec
             // 2026-12-27-internet-cafe-weak-health-two-keys-avoidant-focus-
             // design.md §2), and one that ended by `since` is past.
             let undressed = repo.undressed_since(i, t("2026-10-01T10:59:59Z")).await;
             assert_eq!(
                 undressed.unwrap(),
-                want_fkk && kind != HavingSexTogether,
+                want_fkk && !matches!(kind, HavingSexTogether | SkinnyDippingTogether),
                 "case {n}"
             );
             let past = repo.undressed_since(i, t("2026-10-01T11:00:00Z")).await;

@@ -7480,6 +7480,8 @@ mod tests {
         for s in Setting::ALL {
             assert_eq!(k.fits(s), Gaming.fits(s), "{s:?}");
         }
+        assert!(k.fits(Worlds::of(&[Setting::Fantasy, Setting::Modern])));
+        assert!(!k.fits(Worlds::of(&[Setting::Fantasy, Setting::Medieval])));
     }
 
     /// Spec 2026-12-27-internet-cafe-weak-health-two-keys-avoidant-focus-
@@ -7541,6 +7543,14 @@ mod tests {
         };
         assert_eq!(at(&[]), Some(Reading));
         assert_eq!(at(&[ended(Drinking, 1)]), Some(Unwell));
+        // Beside a hit, itself a follow-on, the two multiply: `reading` 2 then
+        // `unwell` 3, or 9.
+        let at = |history: &[PastEvent]| {
+            pick_with(&weak, None, 3, history, &[Reading, Unwell], rolls(0.0, 0.3))
+        };
+        let hit = ended(GotHitByStranger, 1);
+        assert_eq!(at(&[hit]), Some(Reading));
+        assert_eq!(at(&[hit, ended(Drinking, 1)]), Some(Unwell));
     }
 
     #[test]
