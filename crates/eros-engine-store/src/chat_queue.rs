@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Queue store for the v2 async chat turn endpoint
-//! (spec: docs/superpowers/specs/2026-08-20-async-chat-endpoint-design.md).
+//! (spec: docs/superpowers/specs/2026-08-20-async-chat-endpoint-design.md;
+//! merging a burst: docs/superpowers/specs/2026-12-27-async-burst-merge-design.md).
 
 use std::time::Duration;
 
@@ -60,6 +61,39 @@ pub enum ClaimedEnqueueOutcome {
     },
 }
 
+/// SQL over a queue row `$q`: its turn is answered on its own, never merged
+/// with another. It carries an action, a picture, a quote, an outfit or a
+/// BYOK configuration, asks for a picture outright, belongs to a group, or
+/// already has its outcome (a released turn whose reply was stored).
+fn stands_alone(q: &str) -> String {
+    let carries = [
+        "action",
+        "image_url",
+        "reply_to_message_id",
+        "outfit",
+        "byok",
+    ]
+    .map(|k| format!("COALESCE({q}.params->'{k}', 'null') <> 'null'"))
+    .join(" OR ");
+    format!(
+        "({carries} \
+          OR COALESCE({q}.params->'image'->'force', 'false') = 'true' \
+          OR EXISTS (SELECT 1 FROM engine.chat_sessions s \
+                      WHERE s.id = {q}.session_id AND s.channel = 'group') \
+          OR EXISTS (SELECT 1 FROM engine.chat_messages m \
+                      WHERE m.user_message_id = {q}.user_message_id AND m.role = 'assistant') \
+          OR EXISTS (SELECT 1 FROM engine.chat_messages m \
+                      WHERE m.id = {q}.user_message_id AND m.ghost_decision))"
+    )
+}
+
+/// The status of the turn `$1` (a user message) belongs to: its own row's, or
+/// the driving row's when it was merged.
+const TURN_STATUS_SQL: &str = "SELECT COALESCE(d.status, q.status) \
+     FROM engine.chat_turn_queue q \
+     LEFT JOIN engine.chat_turn_queue d ON d.id = q.merged_into \
+     WHERE q.user_message_id = $1";
+
 impl<'a> ChatQueueRepo<'a> {
     /// User row + queue row in ONE transaction. A user row without a queue row
     /// would be a message in history nothing will ever answer — the exact hole
@@ -83,8 +117,12 @@ impl<'a> ChatQueueRepo<'a> {
         match outcome {
             UpsertUserOutcome::Inserted { message_id } => {
                 let pending: i64 = sqlx::query_scalar(
-                    "SELECT count(*) FROM engine.chat_turn_queue \
-                     WHERE session_id = $1 AND status IN ('pending','claimed')",
+                    // A row merged into an unfinished turn still counts, so
+                    // the cap also bounds how long a burst grows.
+                    "SELECT count(*) FROM engine.chat_turn_queue q \
+                     LEFT JOIN engine.chat_turn_queue d ON d.id = q.merged_into \
+                     WHERE q.session_id = $1 \
+                       AND COALESCE(d.status, q.status) IN ('pending','claimed')",
                 )
                 .bind(session_id)
                 .fetch_one(&mut *tx)
@@ -117,12 +155,10 @@ impl<'a> ChatQueueRepo<'a> {
                 Ok(EnqueueOutcome::AlreadyCompleted { user_message_id })
             }
             UpsertUserOutcome::DuplicateInProgress { user_message_id } => {
-                let status: Option<String> = sqlx::query_scalar(
-                    "SELECT status FROM engine.chat_turn_queue WHERE user_message_id = $1",
-                )
-                .bind(user_message_id)
-                .fetch_optional(&mut *tx)
-                .await?;
+                let status: Option<String> = sqlx::query_scalar(TURN_STATUS_SQL)
+                    .bind(user_message_id)
+                    .fetch_optional(&mut *tx)
+                    .await?;
                 tx.commit().await?;
                 Ok(match status.as_deref() {
                     Some("failed") => EnqueueOutcome::Failed { user_message_id },
@@ -189,12 +225,10 @@ impl<'a> ChatQueueRepo<'a> {
                 })
             }
             UpsertUserOutcome::DuplicateInProgress { user_message_id } => {
-                let status: Option<String> = sqlx::query_scalar(
-                    "SELECT status FROM engine.chat_turn_queue WHERE user_message_id = $1",
-                )
-                .bind(user_message_id)
-                .fetch_optional(&mut *tx)
-                .await?;
+                let status: Option<String> = sqlx::query_scalar(TURN_STATUS_SQL)
+                    .bind(user_message_id)
+                    .fetch_optional(&mut *tx)
+                    .await?;
                 tx.commit().await?;
                 Ok(match status.as_deref() {
                     Some("failed") => ClaimedEnqueueOutcome::DuplicateFailed { user_message_id },
@@ -218,6 +252,9 @@ pub struct ClaimedTurn {
     pub user_id: Uuid,
     pub attempts: i32,
     pub params: Option<serde_json::Value>,
+    /// Every line of a burst answered as one turn, oldest first, the driving
+    /// message last. Empty for a turn of one message.
+    pub lines: Vec<String>,
 }
 
 /// A stale claim that just went terminal `failed` — the caller owes its
@@ -238,9 +275,19 @@ impl<'a> ChatQueueRepo<'a> {
     /// EXISTS guard is evaluated against the statement snapshot, so a
     /// multi-row LIMIT could claim two rows of one session on a
     /// `created_at` tie. The worker loops this until `None`.
+    ///
+    /// In the same transaction the session's older pending rows are folded
+    /// into the claimed one, back to the first that [`stands_alone`], unless
+    /// the claimed row does itself. Rows merged into a folded row follow it, so
+    /// `merged_into` always names the row that drives the turn. A released turn
+    /// keeps its merged rows and is claimed again with them.
     pub async fn claim_next(&self) -> Result<Option<ClaimedTurn>, sqlx::Error> {
-        sqlx::query_as::<_, (Uuid, Uuid, Uuid, Uuid, i32, Option<serde_json::Value>)>(
-            "UPDATE engine.chat_turn_queue \
+        let mut tx = self.pool.begin().await?;
+        let claimed = sqlx::query_as::<
+            _,
+            (Uuid, Uuid, Uuid, Uuid, i32, Option<serde_json::Value>, bool),
+        >(&format!(
+            "UPDATE engine.chat_turn_queue t \
              SET status = 'claimed', claimed_at = now(), attempts = attempts + 1 \
              WHERE id = ( \
                  SELECT q.id FROM engine.chat_turn_queue q \
@@ -256,22 +303,63 @@ impl<'a> ChatQueueRepo<'a> {
                  LIMIT 1 \
                  FOR UPDATE SKIP LOCKED \
              ) \
-             RETURNING id, session_id, user_message_id, user_id, attempts, params",
+             RETURNING id, session_id, user_message_id, user_id, attempts, params, {}",
+            stands_alone("t")
+        ))
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((queue_id, session_id, user_message_id, user_id, attempts, params, alone)) =
+            claimed
+        else {
+            return Ok(None);
+        };
+        if !alone {
+            sqlx::query(&format!(
+                "WITH d AS (SELECT created_at, id FROM engine.chat_turn_queue WHERE id = $1), \
+                 folded AS ( \
+                     UPDATE engine.chat_turn_queue q \
+                     SET status = 'merged', merged_into = $1, claimed_at = NULL \
+                     FROM d \
+                     WHERE q.session_id = $2 AND q.status = 'pending' \
+                       AND (q.created_at, q.id) < (d.created_at, d.id) \
+                       AND NOT EXISTS ( \
+                           SELECT 1 FROM engine.chat_turn_queue b \
+                           WHERE b.session_id = $2 AND b.status = 'pending' \
+                             AND (b.created_at, b.id) >= (q.created_at, q.id) \
+                             AND (b.created_at, b.id) < (d.created_at, d.id) \
+                             AND {}) \
+                     RETURNING q.id) \
+                 UPDATE engine.chat_turn_queue SET merged_into = $1 \
+                 WHERE merged_into IN (SELECT id FROM folded)",
+                stands_alone("b")
+            ))
+            .bind(queue_id)
+            .bind(session_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        let mut lines: Vec<String> = sqlx::query_scalar(
+            "SELECT m.content FROM engine.chat_turn_queue q \
+             JOIN engine.chat_messages m ON m.id = q.user_message_id \
+             WHERE q.id = $1 OR q.merged_into = $1 \
+             ORDER BY q.created_at, q.id",
         )
-        .fetch_optional(self.pool)
-        .await
-        .map(|row| {
-            row.map(
-                |(queue_id, session_id, user_message_id, user_id, attempts, params)| ClaimedTurn {
-                    queue_id,
-                    session_id,
-                    user_message_id,
-                    user_id,
-                    attempts,
-                    params,
-                },
-            )
-        })
+        .bind(queue_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        if lines.len() == 1 {
+            lines.clear();
+        }
+        Ok(Some(ClaimedTurn {
+            queue_id,
+            session_id,
+            user_message_id,
+            user_id,
+            attempts,
+            params,
+            lines,
+        }))
     }
 
     pub async fn mark_done(&self, queue_id: Uuid) -> Result<(), sqlx::Error> {
@@ -737,7 +825,9 @@ mod tests {
         let (user_a, session_a) = seed_session(&pool).await;
         let (user_b, session_b) = seed_session(&pool).await;
         let repo = ChatQueueRepo { pool: &pool };
-        seed_queued(&pool, session_a, user_a, "a1", 40).await;
+        // An action is answered on its own, so a2 leaves a1 waiting.
+        let action = serde_json::json!({"action": {"type": "hug"}});
+        seed_with(&pool, session_a, user_a, "a1", 40, Some(action)).await;
         seed_queued(&pool, session_a, user_a, "a2", 30).await;
         seed_queued(&pool, session_b, user_b, "b1", 20).await;
 
@@ -1201,5 +1291,339 @@ mod tests {
             out,
             ClaimedEnqueueOutcome::DuplicateFailed { user_message_id } if user_message_id == mid
         ));
+    }
+
+    // ── Merging a burst ───────────────────────────────────────────────
+
+    /// [`seed_queued`] with a `params` blob.
+    async fn seed_with(
+        pool: &PgPool,
+        session_id: Uuid,
+        user_id: Uuid,
+        content: &str,
+        age_secs: i64,
+        params: Option<serde_json::Value>,
+    ) -> (Uuid, Uuid) {
+        let (mid, qid) = seed_queued(pool, session_id, user_id, content, age_secs).await;
+        sqlx::query("UPDATE engine.chat_turn_queue SET params = $2 WHERE id = $1")
+            .bind(qid)
+            .bind(params)
+            .execute(pool)
+            .await
+            .unwrap();
+        (mid, qid)
+    }
+
+    /// A queue row's `(status, merged_into)`.
+    async fn row(pool: &PgPool, queue_id: Uuid) -> (String, Option<Uuid>) {
+        sqlx::query_as("SELECT status, merged_into FROM engine.chat_turn_queue WHERE id = $1")
+            .bind(queue_id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    fn merged(into: Uuid) -> (String, Option<Uuid>) {
+        ("merged".into(), Some(into))
+    }
+
+    fn pending() -> (String, Option<Uuid>) {
+        ("pending".into(), None)
+    }
+
+    async fn reply_to(pool: &PgPool, session_id: Uuid, message_id: Uuid, content: &str) {
+        sqlx::query(
+            "INSERT INTO engine.chat_messages (session_id, role, content, user_message_id) \
+             VALUES ($1, 'assistant', $2, $3)",
+        )
+        .bind(session_id)
+        .bind(content)
+        .bind(message_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_claim_folds_the_plain_lines_waiting_before_it(pool: PgPool) {
+        let (user, session) = seed_session(&pool).await;
+        let repo = ChatQueueRepo { pool: &pool };
+        let (_, a) = seed_queued(&pool, session, user, "a", 30).await;
+        let (_, b) = seed_queued(&pool, session, user, "b", 20).await;
+        let (c_mid, c) = seed_queued(&pool, session, user, "c", 10).await;
+        let (other_user, other_session) = seed_session(&pool).await;
+        let (_, other) = seed_queued(&pool, other_session, other_user, "x", 5).await;
+
+        let t = repo.claim_next().await.unwrap().unwrap();
+        assert_eq!((t.queue_id, t.user_message_id), (c, c_mid));
+        assert_eq!(t.lines, ["a", "b", "c"]);
+        assert_eq!(row(&pool, a).await, merged(c));
+        assert_eq!(row(&pool, b).await, merged(c));
+        assert_eq!(row(&pool, other).await, pending(), "another session's row");
+
+        repo.mark_done(c).await.unwrap();
+        let t = repo.claim_next().await.unwrap().unwrap();
+        assert_eq!(t.queue_id, other);
+        assert!(t.lines.is_empty(), "one message is no burst");
+        repo.mark_done(other).await.unwrap();
+        assert!(repo.claim_next().await.unwrap().is_none());
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_turn_of_its_own_stops_the_walk(pool: PgPool) {
+        let repo = ChatQueueRepo { pool: &pool };
+        for params in [
+            serde_json::json!({"action": {"type": "hug"}}),
+            serde_json::json!({"image_url": "https://example.com/a.png"}),
+            serde_json::json!({"reply_to_message_id": Uuid::new_v4()}),
+            serde_json::json!({"outfit": "red dress"}),
+            serde_json::json!({"byok": {"fallback_to_platform": true}}),
+            serde_json::json!({"image": {"force": true}}),
+        ] {
+            let (user, session) = seed_session(&pool).await;
+            let (_, a) = seed_queued(&pool, session, user, "a", 40).await;
+            let (_, b) = seed_with(&pool, session, user, "b", 30, Some(params.clone())).await;
+            let (_, c) = seed_queued(&pool, session, user, "c", 20).await;
+            let (_, d) = seed_queued(&pool, session, user, "d", 10).await;
+
+            let t = repo.claim_next().await.unwrap().unwrap();
+            assert_eq!((t.queue_id, t.lines), (d, vec!["c".into(), "d".into()]));
+            assert_eq!(row(&pool, c).await, merged(d));
+            assert_eq!(row(&pool, a).await, pending(), "behind {params}");
+            assert_eq!(row(&pool, b).await, pending(), "{params}");
+
+            repo.mark_done(d).await.unwrap();
+            let t = repo.claim_next().await.unwrap().unwrap();
+            assert_eq!(t.queue_id, b);
+            assert!(t.lines.is_empty(), "{params} drives alone");
+            assert_eq!(row(&pool, a).await, pending());
+            repo.mark_done(b).await.unwrap();
+            let t = repo.claim_next().await.unwrap().unwrap();
+            assert_eq!(t.queue_id, a);
+            repo.mark_done(a).await.unwrap();
+        }
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn an_image_style_or_null_params_still_fold(pool: PgPool) {
+        let (user, session) = seed_session(&pool).await;
+        let repo = ChatQueueRepo { pool: &pool };
+        let styled = serde_json::json!({
+            "image": {"force": false, "style": "anime"},
+            "action": null, "image_url": null, "reply_to_message_id": null,
+        });
+        seed_with(&pool, session, user, "a", 30, None).await;
+        seed_with(&pool, session, user, "b", 20, Some(styled.clone())).await;
+        seed_with(&pool, session, user, "c", 10, Some(styled)).await;
+        let t = repo.claim_next().await.unwrap().unwrap();
+        assert_eq!(t.lines, ["a", "b", "c"]);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_released_turn_keeps_its_lines_until_a_newer_message_takes_it_over(pool: PgPool) {
+        let (user, session) = seed_session(&pool).await;
+        let repo = ChatQueueRepo { pool: &pool };
+        let (_, a) = seed_queued(&pool, session, user, "a", 40).await;
+        let (_, b) = seed_queued(&pool, session, user, "b", 30).await;
+        let (_, c) = seed_queued(&pool, session, user, "c", 20).await;
+        assert_eq!(repo.claim_next().await.unwrap().unwrap().queue_id, c);
+        repo.release(c, "upstream 500").await.unwrap();
+        let t = repo.claim_next().await.unwrap().unwrap();
+        assert_eq!((t.queue_id, t.attempts), (c, 2));
+        assert_eq!(t.lines, ["a", "b", "c"]);
+
+        repo.release(c, "upstream 500").await.unwrap();
+        let (_, d) = seed_queued(&pool, session, user, "d", 10).await;
+        let t = repo.claim_next().await.unwrap().unwrap();
+        assert_eq!((t.queue_id, t.attempts), (d, 1));
+        assert_eq!(t.lines, ["a", "b", "c", "d"]);
+        for q in [a, b, c] {
+            assert_eq!(row(&pool, q).await, merged(d));
+        }
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn an_answered_or_ghosted_message_is_not_folded(pool: PgPool) {
+        let repo = ChatQueueRepo { pool: &pool };
+        for ghosted in [false, true] {
+            let (user, session) = seed_session(&pool).await;
+            let (b_mid, b) = seed_queued(&pool, session, user, "b", 20).await;
+            if ghosted {
+                sqlx::query("UPDATE engine.chat_messages SET ghost_decision = true WHERE id = $1")
+                    .bind(b_mid)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            } else {
+                reply_to(&pool, session, b_mid, "hi").await;
+            }
+            let (_, c) = seed_queued(&pool, session, user, "c", 10).await;
+            let t = repo.claim_next().await.unwrap().unwrap();
+            assert_eq!(t.queue_id, c);
+            assert!(t.lines.is_empty());
+            assert_eq!(row(&pool, b).await, pending());
+        }
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_merged_line_still_counts_against_the_cap(pool: PgPool) {
+        let (user, session) = seed_session(&pool).await;
+        let repo = ChatQueueRepo { pool: &pool };
+        let params = serde_json::json!({});
+        let send = |n: u32| {
+            let (repo, params) = (&repo, &params);
+            async move {
+                let key = format!("01JQ0000000000000000000{n:02}B");
+                repo.enqueue_user_message(session, "x", &key, "user", None, user, params, 3)
+                    .await
+                    .unwrap()
+            }
+        };
+        for n in 0..3 {
+            assert!(matches!(send(n).await, EnqueueOutcome::Queued { .. }));
+        }
+        let t = repo.claim_next().await.unwrap().unwrap();
+        assert_eq!(t.lines.len(), 3);
+        assert!(matches!(send(3).await, EnqueueOutcome::DepthExceeded));
+        repo.mark_done(t.queue_id).await.unwrap();
+        assert!(matches!(send(4).await, EnqueueOutcome::Queued { .. }));
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn two_claims_at_once_take_a_session_once(pool: PgPool) {
+        let (user, session) = seed_session(&pool).await;
+        let repo = ChatQueueRepo { pool: &pool };
+        seed_queued(&pool, session, user, "a", 20).await;
+        seed_queued(&pool, session, user, "b", 10).await;
+        let (x, y) = tokio::join!(repo.claim_next(), repo.claim_next());
+        let taken: Vec<_> = [x.unwrap(), y.unwrap()].into_iter().flatten().collect();
+        assert_eq!(taken.len(), 1);
+        assert_eq!(taken[0].lines, ["a", "b"]);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_stream_turn_folds_nothing(pool: PgPool) {
+        let (user, session) = seed_session(&pool).await;
+        let repo = ChatQueueRepo { pool: &pool };
+        let (_, a) = seed_queued(&pool, session, user, "a", 20).await;
+        let out = repo
+            .enqueue_user_message_claimed(
+                session,
+                "b",
+                "01JQ0000000000000000000S1B",
+                "user",
+                None,
+                user,
+                &serde_json::json!({}),
+            )
+            .await
+            .unwrap();
+        let ClaimedEnqueueOutcome::Claimed { queue_id: b, .. } = out else {
+            panic!("expected Claimed, got {out:?}");
+        };
+        assert_eq!(row(&pool, a).await, pending());
+        assert!(repo.claim_next().await.unwrap().is_none());
+        repo.mark_done(b).await.unwrap();
+        assert_eq!(repo.claim_next().await.unwrap().unwrap().queue_id, a);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_merged_message_answers_a_resend_as_its_turn(pool: PgPool) {
+        let (user, session) = seed_session(&pool).await;
+        let repo = ChatQueueRepo { pool: &pool };
+        let params = serde_json::json!({});
+        let key = "01JQ0000000000000000000M1B";
+        let out = repo
+            .enqueue_user_message(session, "a", key, "user", None, user, &params, 20)
+            .await
+            .unwrap();
+        let EnqueueOutcome::Queued {
+            user_message_id: a, ..
+        } = out
+        else {
+            panic!("expected Queued, got {out:?}");
+        };
+        sqlx::query(
+            "UPDATE engine.chat_turn_queue SET created_at = now() - interval '1 minute' \
+             WHERE user_message_id = $1",
+        )
+        .bind(a)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let (b, b_queue) = seed_queued(&pool, session, user, "b", 10).await;
+        let resend = || async {
+            let on_async = repo
+                .enqueue_user_message(session, "a", key, "user", None, user, &params, 20)
+                .await
+                .unwrap();
+            let on_stream = repo
+                .enqueue_user_message_claimed(session, "a", key, "user", None, user, &params)
+                .await
+                .unwrap();
+            (on_async, on_stream)
+        };
+
+        repo.claim_next().await.unwrap().unwrap();
+        let (on_async, on_stream) = resend().await;
+        assert!(
+            matches!(on_async, EnqueueOutcome::AlreadyQueued { user_message_id } if user_message_id == a)
+        );
+        assert!(
+            matches!(on_stream, ClaimedEnqueueOutcome::DuplicateInProgress { user_message_id } if user_message_id == a)
+        );
+
+        repo.mark_failed_with_notice(b_queue, "x", "x")
+            .await
+            .unwrap();
+        let (on_async, on_stream) = resend().await;
+        assert!(matches!(on_async, EnqueueOutcome::Failed { .. }));
+        assert!(matches!(
+            on_stream,
+            ClaimedEnqueueOutcome::DuplicateFailed { .. }
+        ));
+
+        repo.mark_done(b_queue).await.unwrap();
+        reply_to(&pool, session, b, "both").await;
+        let (on_async, on_stream) = resend().await;
+        assert!(
+            matches!(on_async, EnqueueOutcome::AlreadyCompleted { user_message_id } if user_message_id == a)
+        );
+        let ClaimedEnqueueOutcome::Replay {
+            user_message_id,
+            ghost,
+            assistant_chain,
+        } = on_stream
+        else {
+            panic!("expected Replay, got {on_stream:?}");
+        };
+        assert_eq!((user_message_id, ghost), (a, false));
+        assert_eq!(assistant_chain.len(), 1);
+
+        sqlx::query("DELETE FROM engine.chat_messages WHERE user_message_id = $1")
+            .bind(b)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE engine.chat_messages SET ghost_decision = true WHERE id = $1")
+            .bind(b)
+            .execute(&pool)
+            .await
+            .unwrap();
+        for deleted in [false, true] {
+            if deleted {
+                sqlx::query("DELETE FROM engine.chat_messages WHERE id = $1")
+                    .bind(b)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+            let (on_async, on_stream) = resend().await;
+            assert!(matches!(on_async, EnqueueOutcome::AlreadyCompleted { .. }));
+            assert!(
+                matches!(&on_stream, ClaimedEnqueueOutcome::Replay { ghost: true, assistant_chain, .. } if assistant_chain.is_empty()),
+                "deleted {deleted}: {on_stream:?}"
+            );
+        }
     }
 }

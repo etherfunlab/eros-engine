@@ -1436,9 +1436,26 @@ pub(crate) async fn upsert_user_message_in_tx(
     let existing = user_row_by_client_msg_id(&mut **tx, session_id, client_msg_id).await?;
 
     if let Some(row) = existing {
+        // A message merged into a later one's turn answers as that turn: the
+        // driving message's id and ghost decision. With the driving message
+        // deleted the turn is over and has nothing left to replay.
+        let merged: Option<(Option<Uuid>, bool)> = sqlx::query_as(
+            "SELECT m.id, COALESCE(m.ghost_decision, true) \
+             FROM engine.chat_turn_queue q \
+             LEFT JOIN engine.chat_turn_queue d ON d.id = q.merged_into \
+             LEFT JOIN engine.chat_messages m ON m.id = d.user_message_id \
+             WHERE q.user_message_id = $1 AND q.status = 'merged'",
+        )
+        .bind(row.id)
+        .fetch_optional(&mut **tx)
+        .await?;
+        let (turn_id, ghosted) = match merged {
+            Some((driving, ghosted)) => (driving.unwrap_or(row.id), ghosted),
+            None => (row.id, row.ghost_decision),
+        };
         let assistant_chain: Vec<ReplayMessage> =
             sqlx::query_as::<_, ReplayMessage>(REPLAY_CHAIN_SQL)
-                .bind(row.id)
+                .bind(turn_id)
                 .fetch_all(&mut **tx)
                 .await?;
 
@@ -1448,7 +1465,7 @@ pub(crate) async fn upsert_user_message_in_tx(
                 ghost: false,
                 assistant_chain,
             }
-        } else if row.ghost_decision {
+        } else if ghosted {
             UpsertUserOutcome::Replay {
                 user_message_id: row.id,
                 ghost: true,
