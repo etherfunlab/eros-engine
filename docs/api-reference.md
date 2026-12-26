@@ -961,12 +961,37 @@ curl -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/json"
 | Session belongs to a BYOC instance | `400 byoc_unsupported` — its turn would run in a worker that never holds the card |
 | Other pre-stream failures | same `StreamPreError` shape and codes as `message/stream` above |
 
-Queue order is strict per-session LIFO — the newest pending message in a
-session is processed first — and every enqueued message eventually gets a
-turn; nothing is coalesced or dropped, only reordered. Worker config
-(`CHAT_QUEUE_*` env vars): see
+One turn of a session runs at a time, and the newest pending message goes first.
+
+**A burst is answered once.** The first message starts at once. Plain text
+messages that arrive while it is being generated wait, and are then taken
+together as one turn: one reply, attached to the newest of them, written with
+all of them in view.
+
+- A message is answered on its own, and never merged, when it carries an
+  `action`, an `image_url`, a `reply_to_message_id` or an `outfit`, or asks for
+  a picture with `image.force: true`. An `image` object that only states a
+  style or an aspect ratio does not count. Such a message also ends the merge:
+  what was sent before it is a turn of its own.
+- The turn runs with the parameters of the newest message (`tier`, the scopes,
+  `prompt_traits`, the locale).
+- To the models the burst is one user message, its lines joined by newlines.
+  Every line stays its own row: in the history, in memory, and in the exports.
+- Affinity moves once, and her reaction, if any, goes on the newest message.
+- A turn that fails for good leaves one `system_error` notice, on the newest
+  message.
+- Sending a merged message's `client_msg_id` again answers with the state of the
+  turn it was merged into.
+- Merged messages count toward `CHAT_QUEUE_PENDING_CAP` until their turn is over.
+
+The [`turn`](#get-compchatsession_idhistorylimit20offset0) of each user row in
+the history says whether she is still writing, and which message carries the
+reply.
+
+Worker config (`CHAT_QUEUE_*` env vars): see
 [Deploying → Operational notes](deploying.md#operational-notes). Design:
-[async chat endpoint spec](superpowers/specs/2026-08-20-async-chat-endpoint-design.md).
+[async chat endpoint](superpowers/specs/2026-08-20-async-chat-endpoint-design.md),
+[burst merge](superpowers/specs/2026-12-27-async-burst-merge-design.md).
 
 ### `POST /v2/comp/session/{session_id}/message/{message_id}/image/edit`
 
@@ -2311,6 +2336,28 @@ with, plus `response` (`"accept"` | `"refuse"`) once the turn took effect. A
 `sex_together`'s act is returned as `name_base64` and custom clothing as
 `custom_base64`, never in plain text, however the request sent them.
 
+`turn` (user rows only) is how the row's turn stands:
+
+```json
+{ "id": "…", "role": "user", "content": "and one more thing", "sent_at": "…",
+  "turn": { "status": "pending", "merged_into": "…" } }
+```
+
+| `status` | Meaning |
+|---|---|
+| `pending` | Waiting, or being generated |
+| `answered` | The turn is over and she took it up |
+| `ghosted` | The turn is over and she left it unanswered on purpose |
+| `failed` | The turn is over with a `system_error` notice |
+
+`merged_into` is present only when the message was
+[answered together with a later one](#post-v2compsessionsession_idmessageasync):
+it is that message's id, the one the reply or the notice names in
+`user_message_id`, and `status` is that turn's. A client that shows her typing
+stops when no user row is `pending`; a ghosted turn leaves no other sign. `turn`
+is present for streamed, async and group turns, and omitted on a row that never
+had a queued turn, such as a voice line or an image edit's instruction.
+
 `activity` (the user row of an accepted `date` invitation only, omitted on every
 other row, a refused invitation included) is the date that invitation opened, in
 the shape of the stream's `final.activity`, with `status` (`ongoing`, `ended` or
@@ -3372,7 +3419,7 @@ echoes the quote a `user` row was sent with (see the stream route's
 session; omitted on ordinary turns and on turns whose anchor failed to resolve,
 so a cold mount can re-render the quote without keeping local state.
 `action` (user rows only, omitted otherwise) is the action the row was sent
-with, plus `response` (`"accept"` | `"refuse"`) once the turn took effect, a `sex_together`'s act and custom clothing as base64 as on the canonical route. `reaction` (omitted on a row without one) is `{emoji, reacted_at}`, the user's on an assistant row and hers on a user row, as on the canonical route; the start bundle carries it too. `reactions` (a user row of a group session only, omitted on a row without any) is the canonical route's array of the group members' reactions, `{member_session_id, emoji, reacted_at}` each; the start bundle resolves 1:1 sessions only and never carries it. `occasion` (assistant rows the persona wrote on her own only, omitted otherwise) is the canonical route's field of the same name, `life_choice` and `cold_war` included; the start bundle carries it too. `life_choice` (the assistant row of her ask only, omitted otherwise) is the canonical route's receipt of the same name, `{id, kind, status, resolved_at}`, with the same five statuses and the same `resolved_at` rule; the start bundle carries it too. `activity` (the user row of an accepted date invitation only, omitted otherwise) is the canonical route's receipt of the same name, and a date's sub-session id is served here too; the start bundle carries the receipt as well. Same auth, ownership check, and
+with, plus `response` (`"accept"` | `"refuse"`) once the turn took effect, a `sex_together`'s act and custom clothing as base64 as on the canonical route. `turn` (user rows only) is the canonical route's `{status, merged_into}`, with the same four statuses; the start bundle carries it too. `reaction` (omitted on a row without one) is `{emoji, reacted_at}`, the user's on an assistant row and hers on a user row, as on the canonical route; the start bundle carries it too. `reactions` (a user row of a group session only, omitted on a row without any) is the canonical route's array of the group members' reactions, `{member_session_id, emoji, reacted_at}` each; the start bundle resolves 1:1 sessions only and never carries it. `occasion` (assistant rows the persona wrote on her own only, omitted otherwise) is the canonical route's field of the same name, `life_choice` and `cold_war` included; the start bundle carries it too. `life_choice` (the assistant row of her ask only, omitted otherwise) is the canonical route's receipt of the same name, `{id, kind, status, resolved_at}`, with the same five statuses and the same `resolved_at` rule; the start bundle carries it too. `activity` (the user row of an accepted date invitation only, omitted otherwise) is the canonical route's receipt of the same name, and a date's sub-session id is served here too; the start bundle carries the receipt as well. Same auth, ownership check, and
 `limit ∈ [1, 50]` clamp as the canonical history route. **Intentional
 divergence:** the default `limit` is 50 (the canonical route defaults to 20),
 because the BFF exists for a cold mount that wants a full backscroll in one
