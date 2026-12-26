@@ -769,11 +769,24 @@ curl -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/json"
 | 会话属于 BYOC 实例 | `400 byoc_unsupported`——它的轮次会在从不持有卡片的 worker 里运行 |
 | 其余流前失败 | 与 `message/stream` 相同的 `StreamPreError` 形状与错误码 |
 
-队列顺序是严格的单会话 LIFO——会话里最新的待处理消息最先处理——每条入队消息
-最终都会被处理；不会被合并或丢弃，只会被重新排序。Worker 配置
-（`CHAT_QUEUE_*` 环境变量）见
+一个会话同一时刻只跑一轮，最新的待处理消息最先处理。
+
+**连发只回一次。** 第一条消息立即开始生成。生成期间到达的普通文字消息先等着，然后合成一轮处理：只有一条回复，挂在其中最新的那条消息上，写的时候看得到全部几条。
+
+- 带 `action`、`image_url`、`reply_to_message_id` 或 `outfit`，或者用 `image.force: true` 指定要图的消息单独回答，不参与合并。只写了画风或宽高比的 `image` 不算。这样的消息也会截断合并：在它之前发的另成一轮。
+- 这一轮使用最新那条消息的参数（`tier`、各个 scope、`prompt_traits`、locale）。
+- 在模型眼里，连发是一条用户消息，各行用换行连接。落库时每一条仍是自己的一行，历史、记忆和导出里都是如此。
+- 好感度只动一次；她按了表情的话，按在最新那条消息上。
+- 这一轮最终失败时只留一条 `system_error` 通知，挂在最新那条消息上。
+- 重投一条已被合并的消息的 `client_msg_id`，得到的是它并入的那一轮的状态。
+- 被合并的消息在所属的那一轮结束前仍计入 `CHAT_QUEUE_PENDING_CAP`。
+
+历史里每条用户行的 [`turn`](#get-compchatsession_idhistorylimit20offset0) 说明她是否还在写，以及回复挂在哪条消息上。
+
+Worker 配置（`CHAT_QUEUE_*` 环境变量）见
 [部署 → 運維注意事項](deploying.zh.md#運維注意事項)。设计文档：
-[async chat endpoint spec](superpowers/specs/2026-08-20-async-chat-endpoint-design.md)。
+[异步对话端点](superpowers/specs/2026-08-20-async-chat-endpoint-design.md)、
+[连发合并](superpowers/specs/2026-12-27-async-burst-merge-design.md)。
 
 ### `POST /v2/comp/session/{session_id}/message/{message_id}/image/edit`
 
@@ -1679,6 +1692,22 @@ SSE 帧是整轮最后一帧且只走线上——在它发出前断线，光看 
 
 `action`（只出现在用户行上）是这一行发送时带的动作，该回合生效之后附 `response`（`"accept"` | `"refuse"`）。`sex_together` 的名称以 `name_base64`、自定义穿着以 `custom_base64` 返回，不管请求怎么发，从不返回纯文本。
 
+`turn`（只出现在用户行上）说明这一行所在的回合进行到哪一步：
+
+```json
+{ "id": "…", "role": "user", "content": "还有一件事", "sent_at": "…",
+  "turn": { "status": "pending", "merged_into": "…" } }
+```
+
+| `status` | 含义 |
+|---|---|
+| `pending` | 在等待，或正在生成 |
+| `answered` | 回合已结束，她回应了 |
+| `ghosted` | 回合已结束，她有意不回 |
+| `failed` | 回合已结束，留有一条 `system_error` 通知 |
+
+`merged_into` 只在这条消息[与后面的一条合并回答](#post-v2compsessionsession_idmessageasync)时出现：它是后面那条消息的 id，也就是回复或通知的 `user_message_id` 所指的那条，`status` 则是那一轮的状态。显示“正在输入”的客户端，在没有任何用户行处于 `pending` 时收起它；她有意不回的那一轮不会留下别的迹象。流式、异步和群聊的回合都带 `turn`；从没有过队列行的用户行省略它，例如语音里的一句话、改图的指令。
+
 `activity`（只出现在被接受的 `date` 邀约那一行用户消息上，其余行都省略，被拒的邀约也省略）是这次邀约开启的约会，形状与流里的
 `final.activity` 相同，`status`（`ongoing`、`ended` 或 `settled`）按响应时刻算。它的 `sub_session_id` 也是这个路由能读的会话：约会自己的行用这个 id 读。
 约会结算并写了事件之后，回执还带 `effective_deltas_computed` 和 `label_changes`（后者只在有标签变化时出现），与
@@ -2582,7 +2611,7 @@ canonical `/comp/*` 路由永遠不會為了遷就前端而被改形狀——而
 一节）——它引用的那条消息的 id，一定在同一个 session 里；
 普通轮次、以及锚点没解析成功的轮次都省略该字段，这样冷启动不必自己存状态
 就能把引用重新渲染出来。
-`action`（只出现在用户行上）是这一行发送时带的动作，该回合生效之后附 `response`（`"accept"` | `"refuse"`），`sex_together` 的名称和自定义穿着和规范路由一样以 base64 返回。`reaction`（没有 reaction 的行上省略）为 `{emoji, reacted_at}`，assistant 行上是用户按的，用户行上是她按的，与规范路由一致。`reactions`（只出现在群 session 的用户行上，没有 reaction 的行上省略）是规范路由那个群成员 reaction 的数组，每项为 `{member_session_id, emoji, reacted_at}`；`start` 打包的历史只解析 1:1 session，从不带它。
+`action`（只出现在用户行上）是这一行发送时带的动作，该回合生效之后附 `response`（`"accept"` | `"refuse"`），`sex_together` 的名称和自定义穿着和规范路由一样以 base64 返回。`turn`（只出现在用户行上）是规范路由的 `{status, merged_into}`，四种状态相同；`start` 打包的历史同样带它。`reaction`（没有 reaction 的行上省略）为 `{emoji, reacted_at}`，assistant 行上是用户按的，用户行上是她按的，与规范路由一致。`reactions`（只出现在群 session 的用户行上，没有 reaction 的行上省略）是规范路由那个群成员 reaction 的数组，每项为 `{member_session_id, emoji, reacted_at}`；`start` 打包的历史只解析 1:1 session，从不带它。
 鑒權、ownership 檢查、`limit ∈ [1, 50]` 夾取
 都與 canonical history 路由相同。**刻意差異：** 默認 `limit` 是 50
 （canonical 默認 20），因為 BFF 是為「冷啟動一次拉一整屏 backscroll」設計的。

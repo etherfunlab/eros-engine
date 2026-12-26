@@ -1001,6 +1001,10 @@ The rows sent can therefore differ from the number:
   `max(history_rows, 20)` rows, so below `20` a spare row takes the place of a
   dropped one; from `20` up there is none.
 
+Async messages [answered together](api-reference.md#post-v2compsessionsession_idmessageasync)
+take one row, on that turn and on every later one. A reply stands right after the
+message it answers, also when it was stored after a later message.
+
 | Reply | History |
 |---|---|
 | `emotional`, `erotic`, `drowsy` | None ([tones](#tones--chat-tones-chat-task-only)) |
