@@ -33,8 +33,8 @@ tracing-subscriber = { workspace = true }
 tower = { workspace = true }
 tower-http = { workspace = true }
 jsonwebtoken = { workspace = true }
-# JWKS fetch for Supabase asymmetric JWT validation. Workspace pins
-# rustls-tls so this stays fly.io / scratch-image friendly.
+# JWKS fetch for Supabase asymmetric JWT validation. TLS is rustls on the
+# system's CA certificates, so a runtime image needs `ca-certificates`.
 reqwest = { workspace = true }
 utoipa = { workspace = true }
 utoipa-axum = { workspace = true }

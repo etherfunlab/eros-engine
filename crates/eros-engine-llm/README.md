@@ -13,7 +13,7 @@ External LLM + embedding HTTP clients for the [`eros-engine`](https://github.com
 - `model_config` — TOML schema mapping logical tasks (chat, summarize, classify, ...) to concrete model slugs. The on-disk schema is frozen for the OSS 0.x line.
 - `error` — `LlmError` for HTTP and parse failures.
 
-`reqwest` is configured with `rustls-tls` so this works on `scratch` Docker images and Fly.io.
+`reqwest` uses rustls and the system's CA certificates: a runtime image needs `ca-certificates` (an empty `scratch` image has none). Building it needs a C compiler, for `aws-lc-sys`.
 
 ## Use it
 
