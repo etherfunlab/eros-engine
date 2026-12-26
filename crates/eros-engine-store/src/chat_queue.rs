@@ -367,8 +367,15 @@ impl<'a> ChatQueueRepo<'a> {
     /// the claimed row does itself. Rows merged into a folded row follow it, so
     /// `merged_into` always names the row that drives the turn. A released turn
     /// keeps its merged rows and is claimed again with them.
+    ///
+    /// Claims run one at a time, across machines too: two at once could each
+    /// take a row of one session, neither seeing the other's claim or fold.
     pub async fn claim_next(&self) -> Result<Option<ClaimedTurn>, sqlx::Error> {
         let mut tx = self.pool.begin().await?;
+        // Its own statement, so the claim below reads what the last one left.
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtext('engine.chat_turn_queue.claim'))")
+            .execute(&mut *tx)
+            .await?;
         let claimed = sqlx::query_as::<
             _,
             (Uuid, Uuid, Uuid, Uuid, i32, Option<serde_json::Value>, bool),
@@ -1574,6 +1581,34 @@ mod tests {
         let taken: Vec<_> = [x.unwrap(), y.unwrap()].into_iter().flatten().collect();
         assert_eq!(taken.len(), 1);
         assert_eq!(taken[0].lines, ["a", "b"]);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_claim_waits_for_the_one_before_it(pool: PgPool) {
+        let (user, session) = seed_session(&pool).await;
+        let (_, a) = seed_queued(&pool, session, user, "a", 20).await;
+        // Another worker has claimed a and not committed yet.
+        let mut other = pool.begin().await.unwrap();
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtext('engine.chat_turn_queue.claim'))")
+            .execute(&mut *other)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE engine.chat_turn_queue SET status = 'claimed' WHERE id = $1")
+            .bind(a)
+            .execute(&mut *other)
+            .await
+            .unwrap();
+        let (_, b) = seed_queued(&pool, session, user, "b", 10).await;
+
+        let second = tokio::spawn({
+            let pool = pool.clone();
+            async move { ChatQueueRepo { pool: &pool }.claim_next().await.unwrap() }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(!second.is_finished());
+        other.commit().await.unwrap();
+        assert!(second.await.unwrap().is_none(), "the session is in flight");
+        assert_eq!(row(&pool, b).await, pending());
     }
 
     #[sqlx::test(migrations = "./migrations")]

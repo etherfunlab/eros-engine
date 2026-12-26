@@ -50,6 +50,10 @@ flight. In the same transaction it then folds the session's older pending rows
 into that row, walking back from it and stopping at the first one that is not
 foldable. If the claimed row itself is not foldable, nothing is folded.
 
+Claims take a transaction-level advisory lock, so they run one at a time across
+all workers. Two at once could each take a row of one session, neither seeing the
+other's claim or fold.
+
 A row is foldable when all of these hold:
 
 - its `params` carry no `action`, `image_url`, `reply_to_message_id`, `outfit`

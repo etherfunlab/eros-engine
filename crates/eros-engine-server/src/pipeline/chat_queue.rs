@@ -1622,7 +1622,7 @@ data: [DONE]\n\n";
         let cfg = eros_engine_llm::model_config::ModelConfig::from_toml_str(&format!(
             "[providers.mockembed]\nembeddings = \"{}/v1/embeddings\"\n\
              [tasks.embedding]\nmodel = \"m@mockembed\"\n\
-             [tasks.chat_companion]\nmodel = \"chat/x\"\n{tones}\n\
+             [tasks.chat_companion]\nmodel = \"chat/x\"\nhistory_rows = 1\n{tones}\n\
              [tasks.pde_decision]\nmode = \"legacy\"\nmodel = \"pde/judge\"\nfilter_prompt = \"Decide.\"\n",
             mock.uri()
         ))
@@ -1735,6 +1735,12 @@ data: [DONE]\n\n";
             .filter(|r| r.url.path() == "/api/v1/chat/completions")
             .map(|r| serde_json::from_slice(&r.body).unwrap())
             .collect();
+        let recalled = mock.received_requests().await.unwrap().iter().any(|r| {
+            r.url.path() == "/v1/embeddings"
+                && serde_json::from_slice::<serde_json::Value>(&r.body).unwrap()["input"]
+                    == serde_json::json!(["第一句\n第二句\n第三句"])
+        });
+        assert!(recalled, "recall searches with every line");
         let of = |model: &str| {
             let sent: Vec<_> = requests.iter().filter(|r| r["model"] == model).collect();
             assert_eq!(sent.len(), 1, "one {model} call");
