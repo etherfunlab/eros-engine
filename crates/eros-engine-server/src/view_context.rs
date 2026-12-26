@@ -3,14 +3,20 @@
 //! 2026-12-24-insight-3-0-views-design.md §9.1): how the user regards people
 //! and things, one line each. The level behind each line is computed when the
 //! view is read and is not stored. The group's header tells the model not to
-//! recite a view or agree because of one.
+//! recite a view or agree because of one. A deployment may narrow what a
+//! persona reads to the views its sources give it, and show each chosen line
+//! only by chance (spec
+//! 2026-12-26-injection-by-chance-and-view-sources-design.md §5.3, §5.4).
 
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+use eros_engine_core::affinity::Affinity;
+use eros_engine_core::chance::{shows, CHEM_RUNGS};
 use eros_engine_core::scope::{InsightMode, RecallGate};
-use eros_engine_core::views::{Category, Level, Rule};
+use eros_engine_core::views::{Category, Level, Rule, Stance};
 use eros_engine_store::user_view::{LeveledView, UserViewRepo};
+use rand::Rng;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -25,6 +31,51 @@ pub(crate) struct ViewLine {
     pub category: String,
     /// The text after the bullet.
     pub line: String,
+}
+
+/// Who is reading the views: a persona, and the group session it is replying
+/// in when it is a seat.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Reader {
+    pub instance_id: Uuid,
+    pub group_session: Option<Uuid>,
+}
+
+/// Whether `view` is eligible for `reader` (spec
+/// 2026-12-26-injection-by-chance-and-view-sources-design.md §5.3): the reader
+/// is one of its supporting sources, or it has at least `min_sources` of them.
+pub(crate) fn eligible(view: &LeveledView, reader: Reader, min_sources: u32) -> bool {
+    // A scene names an instance or a group session, never both.
+    let sources: HashSet<(Option<Uuid>, Option<Uuid>)> = view
+        .scenes
+        .iter()
+        .filter(|s| s.stance == Stance::Support)
+        .map(|s| (s.instance_id, s.session_id))
+        .collect();
+    sources.len() >= min_sources as usize
+        || sources.contains(&(Some(reader.instance_id), None))
+        || reader
+            .group_session
+            .is_some_and(|g| sources.contains(&(None, Some(g))))
+}
+
+/// The views group of a turn.
+#[derive(Debug, Default)]
+pub(crate) struct ViewGroup {
+    pub lines: Vec<String>,
+    /// Lines were chosen before the roll, kept or not.
+    pub chosen: bool,
+}
+
+/// Rolls each chosen line once; a line that loses is removed. Returns the
+/// lines kept.
+pub(crate) fn roll_lines<T>(
+    mut lines: Vec<T>,
+    probability: f64,
+    mut roll: impl FnMut() -> f64,
+) -> Vec<T> {
+    lines.retain(|_| shows(probability, roll()));
+    lines
 }
 
 /// The views held at `high` or `mid`, as lines: `high` before `mid`, inside a
@@ -52,18 +103,31 @@ pub(crate) fn injectable(views: &[LeveledView]) -> Vec<ViewLine> {
         .collect()
 }
 
-/// The lines `mode` and `gate` admit, taken by category in turn, within
-/// `budget` characters, each counted as `- {line}` and joined by line breaks
-/// (spec 2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md
-/// §5.3). Round n takes the nth line of each category, in the order those
-/// lines come in `lines`. The result is in the order taken. A line that does
-/// not fit in what is left of the budget is left out.
+/// The text of [`chosen_lines`].
 pub(crate) fn gated_lines(
     lines: &[ViewLine],
     mode: InsightMode,
     gate: RecallGate,
     budget: usize,
 ) -> Vec<String> {
+    chosen_lines(lines, mode, gate, budget)
+        .into_iter()
+        .map(|l| l.line.clone())
+        .collect()
+}
+
+/// The lines `mode` and `gate` admit, taken by category in turn, within
+/// `budget` characters, each counted as `- {line}` and joined by line breaks
+/// (spec 2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md
+/// §5.3). Round n takes the nth line of each category, in the order those
+/// lines come in `lines`. The result is in the order taken. A line that does
+/// not fit in what is left of the budget is left out.
+pub(crate) fn chosen_lines(
+    lines: &[ViewLine],
+    mode: InsightMode,
+    gate: RecallGate,
+    budget: usize,
+) -> Vec<&ViewLine> {
     let mut seen: HashMap<&str, usize> = HashMap::new();
     let mut turns: Vec<(usize, &ViewLine)> = lines
         .iter()
@@ -85,52 +149,91 @@ pub(crate) fn gated_lines(
             continue;
         }
         used += cost;
-        kept.push(l.line.clone());
+        kept.push(l);
     }
     kept
 }
 
-/// [`injectable`] over the user's views, levelled under `rule`.
+/// [`injectable`] over the user's views, levelled under `rule`; with
+/// `sources`, over those eligible for that reader at that `min_sources`. Also
+/// returns how many views it read them from.
 pub(crate) async fn load_view_lines(
     pool: &PgPool,
     user_id: Uuid,
     rule: &Rule,
-) -> Result<Vec<ViewLine>, sqlx::Error> {
-    let views = UserViewRepo { pool }.read(user_id, Some(rule)).await?;
-    Ok(injectable(&views))
+    sources: Option<(Reader, u32)>,
+) -> Result<(Vec<ViewLine>, usize), sqlx::Error> {
+    let mut views = UserViewRepo { pool }.read(user_id, Some(rule)).await?;
+    if let Some((reader, min_sources)) = sources {
+        views.retain(|v| eligible(v, reader, min_sources));
+    }
+    Ok((injectable(&views), views.len()))
 }
 
 /// The views group of a chat turn. Empty, with no query, when views are off or
-/// `mode` is `Off`; a failed read is empty too.
+/// `mode` is `Off`; a failed read is empty too. With
+/// `[tasks.view_extraction.injection]`, the lines come from the views eligible
+/// for `reader`, and each is rolled by the chemistry tier and goodwill of
+/// `affinity` (spec 2026-12-26-injection-by-chance-and-view-sources-design.md
+/// §5.3, §5.4).
 pub(crate) async fn chat_view_lines(
     state: &AppState,
     user_id: Uuid,
     mode: InsightMode,
     gate: RecallGate,
-) -> Vec<String> {
+    reader: Reader,
+    affinity: &Affinity,
+) -> ViewGroup {
     let Some(settings) = state.model_config.view_settings() else {
-        return Vec::new();
+        return ViewGroup::default();
     };
     if mode == InsightMode::Off {
-        return Vec::new();
+        return ViewGroup::default();
     }
-    let loaded = load_view_lines(&state.pool, user_id, &settings.rule)
+    let injection = settings.injection;
+    let sources = injection.map(|i| (reader, i.min_sources));
+    let (loaded, eligible) = load_view_lines(&state.pool, user_id, &settings.rule, sources)
         .await
         .unwrap_or_else(|e| {
             tracing::warn!(error = %e, user_id = %user_id, "views load failed; views omitted");
-            Vec::new()
+            (Vec::new(), 0)
         });
-    let kept = gated_lines(&loaded, mode, gate, settings.prompt_chars as usize);
-    tracing::debug!(loaded = loaded.len(), kept = kept.len(), "views read");
-    kept
+    let mut lines = gated_lines(&loaded, mode, gate, settings.prompt_chars as usize);
+    let chosen = lines.len();
+    let probability = injection.map(|i| {
+        i.chance
+            .at(&CHEM_RUNGS, affinity.chem_tier_signed(), affinity.goodwill)
+    });
+    if let Some(probability) = probability {
+        lines = roll_lines(lines, probability, || rand::thread_rng().gen::<f64>());
+    }
+    // `eligible` counts every view that passes the source rule, whatever its
+    // level, and `loaded` the injectable lines among them, so `eligible` can
+    // exceed `loaded`.
+    match probability {
+        Some(probability) => tracing::info!(
+            loaded = loaded.len(),
+            eligible,
+            chosen,
+            kept = lines.len(),
+            probability,
+            "views read"
+        ),
+        None => tracing::debug!(loaded = loaded.len(), kept = lines.len(), "views read"),
+    }
+    ViewGroup {
+        lines,
+        chosen: chosen > 0,
+    }
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use chrono::{DateTime, TimeZone, Utc};
+    use eros_engine_core::affinity::Affinity;
     use eros_engine_core::scope::{InsightMode, RecallGate};
-    use eros_engine_core::views::{Confidence, Level};
-    use eros_engine_store::user_view::LeveledView;
+    use eros_engine_core::views::{Confidence, Level, Stance, Strength};
+    use eros_engine_store::user_view::{LeveledView, Scene};
     use sqlx::PgPool;
     use uuid::Uuid;
 
@@ -149,7 +252,7 @@ pub(crate) mod tests {
     }
 
     /// A view of `user` that reads at `level` under the rule of `views_toml`,
-    /// its newest piece at `newest`.
+    /// its newest piece at `newest`, supported by personas of its own.
     pub(crate) async fn seed_view(
         pool: &PgPool,
         user: Uuid,
@@ -158,17 +261,7 @@ pub(crate) mod tests {
         level: Level,
         newest: DateTime<Utc>,
     ) -> Uuid {
-        let view: Uuid = sqlx::query_scalar(
-            "INSERT INTO engine.user_views (user_id, category, statement, created_at, updated_at) \
-             VALUES ($1, $2, $3, $4, $4) RETURNING id",
-        )
-        .bind(user)
-        .bind(category)
-        .bind(statement)
-        .bind(newest)
-        .fetch_one(pool)
-        .await
-        .unwrap();
+        let view = insert_view(pool, user, category, statement, newest).await;
         let earlier = newest - chrono::Duration::days(1);
         let (personas, times, strength) = match level {
             Level::High => (2, vec![earlier, newest], "strong"),
@@ -178,38 +271,74 @@ pub(crate) mod tests {
         };
         for _ in 0..personas {
             let instance = seed_persona_instance(pool, user).await;
-            let session: Uuid = sqlx::query_scalar(
-                "INSERT INTO engine.chat_sessions (user_id, instance_id) \
-                 VALUES ($1, $2) RETURNING id",
+            let session = seed_session_of(pool, user, instance).await;
+            support(pool, view, session, &times, strength).await;
+        }
+        view
+    }
+
+    async fn insert_view(
+        pool: &PgPool,
+        user: Uuid,
+        category: &str,
+        statement: &str,
+        at: DateTime<Utc>,
+    ) -> Uuid {
+        sqlx::query_scalar(
+            "INSERT INTO engine.user_views (user_id, category, statement, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, $4) RETURNING id",
+        )
+        .bind(user)
+        .bind(category)
+        .bind(statement)
+        .bind(at)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    async fn seed_session_of(pool: &PgPool, user: Uuid, instance: Uuid) -> Uuid {
+        sqlx::query_scalar(
+            "INSERT INTO engine.chat_sessions (user_id, instance_id) \
+             VALUES ($1, $2) RETURNING id",
+        )
+        .bind(user)
+        .bind(instance)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    /// Supporting evidence for `view` from `session`, one piece at each of
+    /// `times`.
+    pub(crate) async fn support(
+        pool: &PgPool,
+        view: Uuid,
+        session: Uuid,
+        times: &[DateTime<Utc>],
+        strength: &str,
+    ) {
+        for sent_at in times {
+            let message: Uuid = sqlx::query_scalar(
+                "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+                 VALUES ($1, 'user', '话', $2) RETURNING id",
             )
-            .bind(user)
-            .bind(instance)
+            .bind(session)
+            .bind(sent_at)
             .fetch_one(pool)
             .await
             .unwrap();
-            for sent_at in &times {
-                let message: Uuid = sqlx::query_scalar(
-                    "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
-                     VALUES ($1, 'user', '话', $2) RETURNING id",
-                )
-                .bind(session)
-                .bind(sent_at)
-                .fetch_one(pool)
-                .await
-                .unwrap();
-                sqlx::query(
-                    "INSERT INTO engine.user_view_evidence (view_id, message_id, stance, strength) \
-                     VALUES ($1, $2, 'support', $3)",
-                )
-                .bind(view)
-                .bind(message)
-                .bind(strength)
-                .execute(pool)
-                .await
-                .unwrap();
-            }
+            sqlx::query(
+                "INSERT INTO engine.user_view_evidence (view_id, message_id, stance, strength) \
+                 VALUES ($1, $2, 'support', $3)",
+            )
+            .bind(view)
+            .bind(message)
+            .bind(strength)
+            .execute(pool)
+            .await
+            .unwrap();
         }
-        view
     }
 
     fn on(day: u32) -> DateTime<Utc> {
@@ -233,12 +362,26 @@ pub(crate) mod tests {
             .unwrap()
             .rule;
         assert_eq!(
-            load_view_lines(&pool, user, &rule).await.unwrap(),
+            load_view_lines(&pool, user, &rule, None).await.unwrap().0,
             [
                 l("values", "用户看重说到做到"),
                 l("life", "似乎：用户觉得工作只是谋生"),
             ]
         );
+    }
+
+    /// A reader of its own and an affinity at chemistry tier 1.
+    async fn read_chat(
+        state: &AppState,
+        user: Uuid,
+        mode: InsightMode,
+        gate: RecallGate,
+    ) -> ViewGroup {
+        let reader = Reader {
+            instance_id: Uuid::new_v4(),
+            group_session: None,
+        };
+        chat_view_lines(state, user, mode, gate, reader, &Affinity::unrecorded()).await
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -256,20 +399,146 @@ pub(crate) mod tests {
 
         let without = crate::routes::companion::test_state(pool.clone());
         assert!(
-            chat_view_lines(&without, user, InsightMode::Neutral, RecallGate::STRANGER)
+            read_chat(&without, user, InsightMode::Neutral, RecallGate::STRANGER)
                 .await
+                .lines
                 .is_empty()
         );
         let with = views_state(pool);
-        assert!(
-            chat_view_lines(&with, user, InsightMode::Off, RecallGate::OPEN)
-                .await
-                .is_empty()
-        );
+        assert!(read_chat(&with, user, InsightMode::Off, RecallGate::OPEN)
+            .await
+            .lines
+            .is_empty());
         assert_eq!(
-            chat_view_lines(&with, user, InsightMode::Neutral, RecallGate::STRANGER).await,
+            read_chat(&with, user, InsightMode::Neutral, RecallGate::STRANGER)
+                .await
+                .lines,
             ["用户看重说到做到"]
         );
+    }
+
+    /// `views_state` where two scenes read `high`, so one persona can hold a
+    /// view there, with `[tasks.view_extraction.injection]` as `injection`'s
+    /// `base_max`, `min_sources` 3.
+    fn sources_state(pool: PgPool, injection: Option<f64>) -> AppState {
+        let table = injection.map_or_else(String::new, |base_max| {
+            format!(
+                "[tasks.view_extraction.injection]\n\
+                 base_max = {base_max:?}\nlift_max = 0.0\nmin_sources = 3\n"
+            )
+        });
+        let toml = views_toml(&table).replace("high_from = 4", "high_from = 2");
+        let mut state = crate::routes::companion::test_state(pool);
+        state.model_config = std::sync::Arc::new(
+            eros_engine_llm::model_config::ModelConfig::from_toml_str(&toml).unwrap(),
+        );
+        state
+    }
+
+    /// Spec 2026-12-26-injection-by-chance-and-view-sources-design.md §5.3,
+    /// §5.4.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn chat_reads_a_view_by_its_sources_and_by_chance(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let a = seed_persona_instance(&pool, user).await;
+        let b = seed_persona_instance(&pool, user).await;
+        let view = insert_view(&pool, user, "values", "用户看重说到做到", on(5)).await;
+        let session = seed_session_of(&pool, user, a).await;
+        support(&pool, view, session, &[on(4), on(5)], "strong").await;
+
+        let mut affinity = Affinity::unrecorded();
+        affinity.intimacy = 1.0;
+        affinity.tension = 1.0;
+        assert_eq!(affinity.chem_tier_signed(), 5);
+
+        let line = vec!["用户看重说到做到".to_string()];
+        let none: Vec<String> = Vec::new();
+        for (injection, instance_id, lines, chosen) in [
+            (Some(1.0), a, &line, true),
+            (Some(1.0), b, &none, false),
+            (Some(0.0), a, &none, true),
+            (None, a, &line, true),
+            (None, b, &line, true),
+        ] {
+            let reader = Reader {
+                instance_id,
+                group_session: None,
+            };
+            let got = chat_view_lines(
+                &sources_state(pool.clone(), injection),
+                user,
+                InsightMode::Neutral,
+                RecallGate::STRANGER,
+                reader,
+                &affinity,
+            )
+            .await;
+            let case = format!("{injection:?} a={}", instance_id == a);
+            assert_eq!(&got.lines, lines, "{case}");
+            assert_eq!(got.chosen, chosen, "{case}");
+        }
+    }
+
+    fn scene(instance: Option<Uuid>, session: Option<Uuid>, day: u32, stance: Stance) -> Scene {
+        Scene {
+            instance_id: instance,
+            session_id: session,
+            day: on(day).date_naive(),
+            stance,
+            strength: Strength::Strong,
+        }
+    }
+
+    /// Spec 2026-12-26-injection-by-chance-and-view-sources-design.md §5.3.
+    #[test]
+    fn a_view_is_eligible_by_its_sources() {
+        let [a, b, c, d, g] = [1, 2, 3, 4, 5].map(Uuid::from_u128);
+        let one = |id| scene(Some(id), None, 1, Stance::Support);
+        let group = scene(None, Some(g), 1, Stance::Support);
+        let seen = |scenes: Vec<Scene>, instance_id, group_session, min| {
+            let mut view = v("values", "甲", Level::High, Some(1), 0);
+            view.scenes = scenes;
+            let reader = Reader {
+                instance_id,
+                group_session,
+            };
+            eligible(&view, reader, min)
+        };
+
+        // Support from A only.
+        assert!(seen(vec![one(a)], a, None, 3));
+        assert!(!seen(vec![one(a)], b, None, 3));
+        assert!(seen(vec![one(a)], b, None, 1));
+        // Support from A, B and C.
+        let three = vec![one(a), one(b), one(c)];
+        assert!(seen(three.clone(), d, None, 3));
+        assert!(!seen(three, d, None, 4));
+        // Three days of A are one source.
+        let days = [1, 2, 3].map(|day| scene(Some(a), None, day, Stance::Support));
+        assert!(!seen(days.to_vec(), b, None, 3));
+        assert!(!seen(days.to_vec(), b, None, 2));
+        // The opposing side is no source.
+        let split = vec![one(a), scene(Some(b), None, 1, Stance::Oppose)];
+        assert!(!seen(split.clone(), b, None, 3));
+        assert!(!seen(split, c, None, 2));
+        // A group session is a source a seat of it was among.
+        assert!(seen(vec![group.clone()], a, Some(g), 3));
+        assert!(!seen(vec![group.clone()], a, None, 3));
+        assert!(!seen(vec![group.clone()], a, Some(d), 3));
+        // And counts as one source.
+        assert!(seen(vec![group, one(b), one(c)], d, None, 3));
+    }
+
+    #[test]
+    fn roll_lines_keeps_the_winners_in_order() {
+        let lines = || vec!["甲".to_string(), "乙".into(), "丙".into()];
+        let mut rolls = [0.9, 0.1, 0.2].into_iter();
+        assert_eq!(
+            roll_lines(lines(), 0.5, || rolls.next().unwrap()),
+            ["乙", "丙"]
+        );
+        assert!(roll_lines(lines(), 0.0, || 0.0).is_empty());
+        assert_eq!(roll_lines(lines(), 1.0, || 0.999), lines());
     }
 
     fn at(hour: u32) -> DateTime<Utc> {
@@ -429,6 +698,11 @@ pub(crate) mod tests {
         let all = gated_lines(&lines, InsightMode::Full, gate(5, 5), 1000);
         // round 1: 甲 丙 戊 (each category's first, in input order); round 2: 乙 己; round 3: 丁
         assert_eq!(all, ["甲", "丙", "戊", "乙", "己", "丁"]);
+        let chosen = chosen_lines(&lines, InsightMode::Full, gate(5, 5), 1000);
+        assert_eq!(
+            chosen.iter().map(|l| l.line.as_str()).collect::<Vec<_>>(),
+            all
+        );
         // each line costs 3 ("- " + 1) and 1 for the break after the first: 3 lines fit in 11
         assert_eq!(
             gated_lines(&lines, InsightMode::Full, gate(5, 5), 11),

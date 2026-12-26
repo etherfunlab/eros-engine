@@ -3,6 +3,7 @@
 
 pub mod affinity;
 pub mod affinity_window;
+pub mod chance;
 pub mod cycle;
 pub mod drives;
 pub mod effects;
