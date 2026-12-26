@@ -159,6 +159,8 @@ fn fears(action: &UserAction, persona: &crate::events::PersonaTraits) -> bool {
 /// together action of the outdoor group reads `outdoorsy` ([`outdoorsy_taste`])
 /// after its own key (`water`, `sea_activities`, `camping`) and, for the three
 /// sea actions, ahead of `risky` (spec 2026-12-14-outdoor-group-design.md §3).
+/// An `internet_cafe_together` reads `gaming`: `love` for any of its
+/// platforms, `dislike` for `none`.
 /// An action her fear covers
 /// ([`fears`]) reads one step lower than it would, and as a `dislike` when it
 /// reads none (§2.4). `None` for every other action.
@@ -181,6 +183,13 @@ fn taste_of(
             Taste::Neutral => persona.risky,
             fighting => fighting,
         }),
+        // Spec 2026-12-27-internet-cafe-weak-health-two-keys-avoidant-focus-
+        // design.md §1: any platform of hers is a `love`, `none` a `dislike`.
+        UserAction::InternetCafeTogether => {
+            persona
+                .gamer
+                .map(|plays| if plays { Taste::Love } else { Taste::Dislike })
+        }
         // Spec 2026-12-14-outdoor-group-design.md §3: an outdoor-group action
         // reads its own key, then `outdoorsy`, then (the sea three) `risky`.
         UserAction::CampTogether => Some(match persona.camping {
@@ -3768,6 +3777,30 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Spec 2026-12-27-internet-cafe-weak-health-two-keys-avoidant-focus-
+    /// design.md §1: her platform is a `love`, `none` a
+    /// `dislike`, and a world without `gaming` refuses before the judge.
+    #[test]
+    fn an_internet_cafe_reads_gaming_and_needs_its_world() {
+        use crate::events::{PersonaTraits, Setting, Taste};
+        for (gamer, taste) in [
+            (Some(true), Some(Taste::Love)),
+            (Some(false), Some(Taste::Dislike)),
+            (None, None),
+        ] {
+            let p = PersonaTraits {
+                gamer,
+                ..Default::default()
+            };
+            assert_eq!(taste_of(&UserAction::InternetCafeTogether, &p), taste);
+        }
+        let ask = action_msg(UserAction::InternetCafeTogether);
+        assert!(!world_ruled_out(&ask, Setting::Modern));
+        assert!(!world_ruled_out(&ask, Setting::Dream));
+        assert!(world_ruled_out(&ask, Setting::Fantasy));
+        assert!(world_ruled_out(&ask, Setting::GreatDepression));
     }
 
     /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-

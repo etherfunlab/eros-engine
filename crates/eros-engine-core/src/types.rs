@@ -397,6 +397,11 @@ pub enum UserAction {
     CatchFishTogether,
     CatchFishNakedTogether,
     SeafoodTogether,
+    /// The user asks her to an internet café, to go online there together
+    /// (spec 2026-12-27-internet-cafe-weak-health-two-keys-avoidant-focus-
+    /// design.md §1): a general together action, only in the worlds that have
+    /// `gaming`, whose taste roll reads the card's `gaming`.
+    InternetCafeTogether,
     /// The user asks her to wash each other with their bodies (spec
     /// 2026-12-22-body-wash-and-hot-tub-together-design.md §3): a nude action
     /// that behaves as `shower_together` does, placing `body_washing_together`,
@@ -704,6 +709,7 @@ impl UserAction {
             UserAction::CatchFishTogether => Some(EventKind::CatchingFishTogether),
             UserAction::CatchFishNakedTogether => Some(EventKind::NakedCatchingFishTogether),
             UserAction::SeafoodTogether => Some(EventKind::EatingSeafoodTogether),
+            UserAction::InternetCafeTogether => Some(EventKind::AtInternetCafeTogether),
             UserAction::BodyWashTogether => Some(EventKind::BodyWashingTogether),
             UserAction::HotTubTogether => Some(EventKind::HotTubTogether),
             UserAction::CustomTogether { .. } => Some(EventKind::CustomTogether),
@@ -829,6 +835,7 @@ impl UserAction {
             | UserAction::CatchFishNakedTogether
             | UserAction::SeafoodTogether
             | UserAction::BodyWashTogether
+            | UserAction::InternetCafeTogether
             | UserAction::HotTubTogether
             | UserAction::Challenge
             | UserAction::Bet
@@ -4497,6 +4504,20 @@ mod tests {
         ] {
             assert_eq!(a.refusal_lines(), [Bond], "{a:?}");
         }
+    }
+
+    /// Spec 2026-12-27-internet-cafe-weak-health-two-keys-avoidant-focus-
+    /// design.md §1.
+    #[test]
+    fn an_internet_cafe_is_a_general_action_turned_down_on_chemistry() {
+        let a = UserAction::InternetCafeTogether;
+        assert_eq!(a.refusal_lines(), [AffinityLine::Chemistry]);
+        assert_eq!(a.group(), Some(ActionGroup::General));
+        assert_eq!(a.together_kind(), Some(EventKind::AtInternetCafeTogether));
+        assert_eq!(a.consumed(), None);
+        let json = serde_json::json!({ "type": "internet_cafe_together" });
+        assert_eq!(serde_json::to_value(&a).unwrap(), json);
+        assert_eq!(serde_json::from_value::<UserAction>(json).unwrap(), a);
     }
 
     #[test]

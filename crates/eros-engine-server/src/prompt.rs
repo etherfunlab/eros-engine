@@ -1406,6 +1406,7 @@ pub(crate) fn action_phrase(a: &UserAction) -> String {
         UserAction::CatchFishTogether => "想和你一起捕鱼".into(),
         UserAction::CatchFishNakedTogether => "想和你一起裸身捕鱼".into(),
         UserAction::SeafoodTogether => "想和你一起吃海鲜".into(),
+        UserAction::InternetCafeTogether => "想和你一起去网吧上网".into(),
         UserAction::CustomTogether { text } => format!("想和你一起：{text}"),
         UserAction::Challenge => "向你发起挑战".into(),
         UserAction::Bet => "想和你打个赌".into(),
@@ -1953,6 +1954,7 @@ pub(crate) fn event_label(kind: eros_engine_core::events::EventKind) -> &'static
         CatchingFishTogether => "和对方一起捕鱼",
         NakedCatchingFishTogether => "和对方一起裸身捕鱼",
         EatingSeafoodTogether => "和对方一起吃海鲜",
+        AtInternetCafeTogether => "和对方一起在网吧上网",
         OnHighSpeedRailTogether => "和对方一起坐高铁",
         CustomTogether => "和对方一起做一件事",
     }
@@ -3099,6 +3101,7 @@ pub(crate) fn persona_traits(
             .get("is_virgin")
             .and_then(|v| v.as_bool())
             .unwrap_or(false),
+        sentimental: art.get("sentimental").and_then(|v| v.as_bool()) == Some(true),
         homesick: art.get("homesick").and_then(|v| v.as_bool()),
         sex_addict: setting.sex_addict(art.get("sex_addict").and_then(|v| v.as_bool())),
         setting,
@@ -3522,6 +3525,8 @@ pub(crate) fn trait_sentences(persona: &CompanionPersona) -> String {
         taste("tv", "你爱看电视。", "你不爱看电视。"),
         taste("radio", "你爱听广播。", "你不爱听广播。"),
         taste("jewelry", "你爱珠宝首饰。", "你不爱珠宝首饰。"),
+        taste("children", "你喜欢小孩。", "你不喜欢小孩。"),
+        flag("sentimental", "你多愁善感，容易被触动。"),
         if traits.setting.lives_off_the_land() {
             NATURE_SENTENCE
         } else {
@@ -9196,6 +9201,7 @@ mod tests {
                 prefer_trip: true,
                 prefer_events: vec![EventKind::Gaming, EventKind::Reading],
                 is_virgin: true,
+                sentimental: false,
                 homesick: Some(false),
                 sex_addict: Some(true),
                 setting: Default::default(),
@@ -12683,6 +12689,44 @@ mod tests {
         );
     }
 
+    /// Spec 2026-12-27-internet-cafe-weak-health-two-keys-avoidant-focus-
+    /// design.md §3: the two keys of card 1.7.6 speak after
+    /// `jewelry` and before the nature class.
+    #[test]
+    fn the_two_keys_of_card_v1_7_6_follow_jewelry() {
+        use serde_json::json;
+        let with = |key: &str, val: serde_json::Value| {
+            let mut p = fixture_persona();
+            set_meta(&mut p, key, val);
+            p
+        };
+        for (key, val, words) in [
+            ("children", json!("love"), "你喜欢小孩。"),
+            ("children", json!("dislike"), "你不喜欢小孩。"),
+            ("children", json!("neutral"), ""),
+            ("children", json!(true), ""),
+            ("sentimental", json!(true), "你多愁善感，容易被触动。"),
+            ("sentimental", json!(false), ""),
+            ("sentimental", json!("true"), ""),
+        ] {
+            let p = with(key, val.clone());
+            assert_eq!(trait_sentences(&p), words, "{key} {val}");
+            assert_eq!(
+                persona_traits(&p).sentimental,
+                key == "sentimental" && val == json!(true),
+                "{key} {val}"
+            );
+        }
+        let mut p = with("sentimental", json!(true));
+        set_meta(&mut p, "children", json!("love"));
+        set_meta(&mut p, "jewelry", json!("love"));
+        set_meta(&mut p, "setting", json!(["fantasy", "nature"]));
+        assert_eq!(
+            trait_sentences(&p),
+            format!("你爱珠宝首饰。你喜欢小孩。你多愁善感，容易被触动。{NATURE_SENTENCE}")
+        );
+    }
+
     /// Spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-
     /// windsurf-five-life-events-served-model-and-card-v1-7-3-design.md §6:
     /// the six tastes of card 1.7.3 speak after `funny` and before the nature
@@ -15014,6 +15058,7 @@ mod tests {
             (UserAction::CatchFishTogether, "想和你一起捕鱼"),
             (UserAction::CatchFishNakedTogether, "想和你一起裸身捕鱼"),
             (UserAction::SeafoodTogether, "想和你一起吃海鲜"),
+            (UserAction::InternetCafeTogether, "想和你一起去网吧上网"),
             (UserAction::PlayMahjong, "想和你打麻将"),
             (UserAction::PlayPoker, "想和你打扑克"),
             (UserAction::ChallengeCooking, "向你发起厨艺挑战"),
@@ -15026,6 +15071,7 @@ mod tests {
             (EventKind::CatchingFishTogether, "和对方一起捕鱼"),
             (EventKind::NakedCatchingFishTogether, "和对方一起裸身捕鱼"),
             (EventKind::EatingSeafoodTogether, "和对方一起吃海鲜"),
+            (EventKind::AtInternetCafeTogether, "和对方一起在网吧上网"),
         ] {
             assert_eq!(event_label(k), label, "{k:?}");
         }

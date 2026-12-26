@@ -229,6 +229,7 @@ pub enum EventKindDto {
     CatchingFishTogether,
     NakedCatchingFishTogether,
     EatingSeafoodTogether,
+    AtInternetCafeTogether,
     CustomTogether,
 }
 
@@ -412,6 +413,7 @@ impl From<EventKindDto> for EventKind {
             EventKindDto::CatchingFishTogether => EventKind::CatchingFishTogether,
             EventKindDto::NakedCatchingFishTogether => EventKind::NakedCatchingFishTogether,
             EventKindDto::EatingSeafoodTogether => EventKind::EatingSeafoodTogether,
+            EventKindDto::AtInternetCafeTogether => EventKind::AtInternetCafeTogether,
             EventKindDto::FormalDinnerTogether => EventKind::FormalDinnerTogether,
             EventKindDto::CustomTogether => EventKind::CustomTogether,
         }
@@ -582,6 +584,7 @@ impl From<EventKind> for EventKindDto {
             EventKind::CatchingFishTogether => EventKindDto::CatchingFishTogether,
             EventKind::NakedCatchingFishTogether => EventKindDto::NakedCatchingFishTogether,
             EventKind::EatingSeafoodTogether => EventKindDto::EatingSeafoodTogether,
+            EventKind::AtInternetCafeTogether => EventKindDto::AtInternetCafeTogether,
             EventKind::FormalDinnerTogether => EventKindDto::FormalDinnerTogether,
             EventKind::CustomTogether => EventKindDto::CustomTogether,
         }
@@ -1190,6 +1193,12 @@ async fn plan_event(
         .iter()
         .map(|e| e.past())
         .collect();
+    // Spec 2026-12-27-internet-cafe-weak-health-two-keys-avoidant-focus-
+    // design.md §2.
+    let fkk_lately = traits.health == events::Health::Weak
+        && event_repo
+            .undressed_since(instance_id, events::follows_since(now))
+            .await?;
     let mut allowed = allowed_kinds(req.kinds.as_ref());
     // An offline kind is silence: it follows the ghost protection (the
     // deployment's ghosting switch and the session's message floor).
@@ -1222,6 +1231,7 @@ async fn plan_event(
         .await?;
     let Some(drawn) = events::draw(
         &DrawInput {
+            fkk_lately,
             now,
             month: local_month(
                 now,
@@ -2704,6 +2714,69 @@ mod tests {
         );
     }
 
+    /// Spec 2026-12-27-internet-cafe-weak-health-two-keys-avoidant-focus-
+    /// design.md §2: `fkk` is read back from the message
+    /// for the draw, for a persona of weak health alone.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_fkk_event_makes_a_weak_persona_likelier_unwell(pool: PgPool) {
+        for (health, fkk, kind) in [
+            ("weak", true, EventKindDto::Unwell),
+            ("weak", false, EventKindDto::Reading),
+            ("normal", true, EventKindDto::Reading),
+        ] {
+            let user_id = Uuid::new_v4();
+            let (instance_id, session_id) = setup(&pool, user_id).await;
+            seed_user_messages(&pool, session_id, 10).await;
+            set_art(&pool, instance_id, json!({ "health": health })).await;
+            let then = Utc::now() - chrono::Duration::hours(5);
+            let asked: Uuid = sqlx::query_scalar(
+                "INSERT INTO engine.chat_messages (session_id, role, content, metadata, sent_at) \
+                 VALUES ($1, 'user', '', $2, $3) RETURNING id",
+            )
+            .bind(session_id)
+            .bind(json!({"action": {"type": "jog_together", "fkk": fkk, "response": "accept"}}))
+            .bind(then)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            let mut tx = pool.begin().await.unwrap();
+            eros_engine_store::events::EventRepo::place_together_in_tx(
+                &mut tx,
+                &eros_engine_store::events::NewEvent {
+                    instance_id,
+                    session_id,
+                    event_key: "jog",
+                    kind: EventKind::JoggingTogether,
+                    started_at: then,
+                    ends_at: then + chrono::Duration::hours(1),
+                },
+                asked,
+            )
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            let mock = MockServer::start().await;
+            mount_companion(&mock, "在看书").await;
+            let state = with_companion(test_state(pool.clone()), &mock.uri());
+            // Draw order is Reading 2 then Unwell 1, or 3 for a weak persona:
+            // 0.5 × 3 = 1.5 is Reading, 0.5 × 5 = 2.5 is Unwell.
+            let out = draw_event_at(
+                &state,
+                session_id,
+                user_id,
+                req(
+                    "x1",
+                    Some(vec![EventKindDto::Reading, EventKindDto::Unwell]),
+                ),
+                Utc::now(),
+                rolls(0.5),
+            )
+            .await
+            .unwrap();
+            assert_eq!(out.event.map(|e| e.kind), Some(kind), "{health} {fkk}");
+        }
+    }
+
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_just_have_sex_row_ends_her_virginity_too(pool: PgPool) {
         let user_id = Uuid::new_v4();
@@ -3490,6 +3563,10 @@ mod tests {
                 "naked_catching_fish_together",
             ),
             (EventKind::EatingSeafoodTogether, "eating_seafood_together"),
+            (
+                EventKind::AtInternetCafeTogether,
+                "at_internet_cafe_together",
+            ),
         ] {
             let dto = EventKindDto::from(kind);
             assert_eq!(serde_json::to_value(dto).unwrap(), json!(wire));

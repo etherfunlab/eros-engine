@@ -413,6 +413,11 @@ pub enum EventKind {
     CatchingFishTogether,
     NakedCatchingFishTogether,
     EatingSeafoodTogether,
+    /// She and the user are online at an internet café: written when she
+    /// accepts the user's `internet_cafe_together` (spec 2026-12-27-internet-
+    /// cafe-weak-health-two-keys-avoidant-focus-design.md §1). It fits the
+    /// worlds `gaming` fits.
+    AtInternetCafeTogether,
     /// She and the user wash each other with their bodies: written when she
     /// accepts the user's `body_wash_together`, or the user accepts her offer
     /// of the same name (spec 2026-12-22-body-wash-and-hot-tub-together-
@@ -546,7 +551,7 @@ impl EventKind {
     ];
 
     /// Kinds the writers place directly, never drawn: parsed and stored, not in `ALL`.
-    pub const SPECIAL: [EventKind; 71] = [
+    pub const SPECIAL: [EventKind; 72] = [
         EventKind::TakingSpace,
         EventKind::FellOut,
         EventKind::TakenAway,
@@ -615,6 +620,7 @@ impl EventKind {
         EventKind::CatchingFishTogether,
         EventKind::NakedCatchingFishTogether,
         EventKind::EatingSeafoodTogether,
+        EventKind::AtInternetCafeTogether,
         EventKind::BodyWashingTogether,
         EventKind::HotTubTogether,
         EventKind::CustomTogether,
@@ -871,6 +877,7 @@ impl EventKind {
             EventKind::CatchingFishTogether => "catching_fish_together",
             EventKind::NakedCatchingFishTogether => "naked_catching_fish_together",
             EventKind::EatingSeafoodTogether => "eating_seafood_together",
+            EventKind::AtInternetCafeTogether => "at_internet_cafe_together",
             EventKind::BodyWashingTogether => "body_washing_together",
             EventKind::HotTubTogether => "hot_tub_together",
         }
@@ -1006,6 +1013,7 @@ impl EventKind {
             | FarmingTogether
             | CatchingFishTogether
             | NakedCatchingFishTogether
+            | AtInternetCafeTogether
             | TempWork
             | ExMessage
             | GotHitByStranger
@@ -1191,7 +1199,8 @@ impl EventKind {
             | FormalDinnerTogether
             | QuarrelingTogether
             | CarBuyingTogether
-            | EatingSeafoodTogether => Some(ActionGroup::General),
+            | EatingSeafoodTogether
+            | AtInternetCafeTogether => Some(ActionGroup::General),
             _ => None,
         }
     }
@@ -1367,7 +1376,13 @@ impl EventKind {
             EventKind::FightingTogether => worlds.has_weapons(),
             _ => true,
         };
-        exists && (!WORLD_BOUND.contains(&self) || worlds.has_bound(self))
+        // An internet café is where `gaming` is (spec 2026-12-27-internet-
+        // cafe-weak-health-two-keys-avoidant-focus-design.md §1).
+        let bound = match self {
+            EventKind::AtInternetCafeTogether => EventKind::Gaming,
+            k => k,
+        };
+        exists && (!WORLD_BOUND.contains(&bound) || worlds.has_bound(bound))
     }
 
     /// A scare that turns out to be nothing once it ends (spec
@@ -1560,6 +1575,7 @@ fn rule(kind: EventKind) -> Rule {
         CatchingFishTogether => (0.0, 0, Lasts::Hours(2, 3)),
         NakedCatchingFishTogether => (0.0, 0, Lasts::Hours(2, 3)),
         EatingSeafoodTogether => (0.0, 0, Lasts::Hours(1, 1)),
+        AtInternetCafeTogether => (0.0, 0, Lasts::Hours(2, 3)),
         BodyWashingTogether => (0.0, 0, Lasts::Minutes(30)),
         HotTubTogether => (0.0, 0, Lasts::Minutes(30)),
     };
@@ -2948,6 +2964,10 @@ pub struct PersonaTraits {
     /// and no `having_sex` or `just_have_sex` row ever
     /// (`DrawInput::ever_had_sex`); the first such row ends it with no write.
     pub is_virgin: bool,
+    /// `art_metadata.sentimental`: `true` weighs `pondering_life` three times
+    /// (spec 2026-12-27-internet-cafe-weak-health-two-keys-avoidant-focus-
+    /// design.md §3); the `emotional` tone reads it too ([`crate::tone::temperament`]).
+    pub sentimental: bool,
     /// `art_metadata.homesick`: `true`, her home is her base; `false`, she
     /// roams; `None`, no preference. Steers where a trip goes (§5).
     pub homesick: Option<bool>,
@@ -3284,7 +3304,7 @@ fn follow_factor(
     latest_period: Option<&PastEvent>,
     now: DateTime<Utc>,
 ) -> f64 {
-    let since = now - Duration::hours(FOLLOW_WINDOW_HOURS);
+    let since = follows_since(now);
     let mut live: Vec<EventKind> = history
         .iter()
         .chain(latest_period)
@@ -3294,6 +3314,47 @@ fn follow_factor(
     live.sort_by_key(|k| k.as_str());
     live.dedup();
     FOLLOW_FACTOR.powi(live.len() as i32)
+}
+
+/// `FOLLOW_FACTOR`, once, for `unwell` in a persona of weak health who has
+/// smoked, drunk or used weed, alone or with the user, or done something
+/// undressed with the user (`fkk_lately`), under way at `now` or ended within
+/// `FOLLOW_WINDOW_HOURS` before it (spec 2026-12-27-internet-cafe-weak-health-
+/// two-keys-avoidant-focus-design.md §2).
+fn frail_factor(
+    kind: EventKind,
+    persona: &PersonaTraits,
+    history: &[PastEvent],
+    fkk_lately: bool,
+    now: DateTime<Utc>,
+) -> f64 {
+    use EventKind::*;
+    if kind != Unwell || persona.health != Health::Weak {
+        return 1.0;
+    }
+    let since = follows_since(now);
+    let indulged = history.iter().any(|e| {
+        e.ends_at > since
+            && matches!(
+                e.kind,
+                Smoking
+                    | Drinking
+                    | SmokingWeed
+                    | SmokingTogether
+                    | DrinkingTogether
+                    | SmokingWeedTogether
+            )
+    });
+    if indulged || fkk_lately {
+        FOLLOW_FACTOR
+    } else {
+        1.0
+    }
+}
+
+/// The moment an event must have ended after to bear on a draw at `now`.
+pub fn follows_since(now: DateTime<Utc>) -> DateTime<Utc> {
+    now - Duration::hours(FOLLOW_WINDOW_HOURS)
 }
 
 /// `UNLIKELY_FACTOR` for `having_sex` and `just_have_sex` while she is a virgin, and for
@@ -3507,6 +3568,7 @@ fn trait_factor(kind: EventKind, persona: &PersonaTraits) -> f64 {
         WatchingTv => taste(persona.tv),
         ListeningToRadio => taste(persona.radio),
         PoliceEncounter if persona.loves_stealing => PREFERENCE_FACTOR,
+        PonderingLife if persona.sentimental => PREFERENCE_FACTOR,
         _ => 1.0,
     }
 }
@@ -3611,6 +3673,10 @@ pub struct DrawInput<'a> {
     pub persona: &'a PersonaTraits,
     /// The instance's events, at least `lookback()` back.
     pub history: &'a [PastEvent],
+    /// Whether something she did with the user undressed (`fkk`) is under way
+    /// or ended after [`follows_since`]; read for a persona of weak health
+    /// only, `false` for any other.
+    pub fkk_lately: bool,
     /// The kinds the caller allows.
     pub allowed: &'a [EventKind],
     /// Whether the instance has a row of any kind in [`EventKind::SEX`], ever
@@ -3763,6 +3829,7 @@ pub fn draw(input: &DrawInput, rolls: Rolls) -> Option<Drawn> {
                 * indulgence_factor(k, input.needs.as_ref())
                 * preference_factor(k, input.persona)
                 * follow_factor(k, input.history, latest_period.as_ref(), input.now)
+                * frail_factor(k, input.persona, input.history, input.fkk_lately, input.now)
                 * prior_factor(k, input.persona, input.ever_had_sex)
                 * homesick_factor(k, input.persona)
                 * sex_addict_factor(k, input.persona)
@@ -3950,6 +4017,7 @@ mod tests {
     ) -> Option<EventKind> {
         draw(
             &DrawInput {
+                fkk_lately: false,
                 now: now(),
                 month: now().month(),
                 needs,
@@ -3970,6 +4038,7 @@ mod tests {
     fn pick_romantic(rung: u8, allowed: &[EventKind], r: Rolls) -> Option<EventKind> {
         draw(
             &DrawInput {
+                fkk_lately: false,
                 now: now(),
                 month: now().month(),
                 needs: None,
@@ -4002,6 +4071,7 @@ mod tests {
     ) -> Option<Drawn> {
         draw(
             &DrawInput {
+                fkk_lately: false,
                 now: now(),
                 month: now().month(),
                 needs: None,
@@ -4394,6 +4464,7 @@ mod tests {
         let lasts = |kind: EventKind, duration: f64| {
             draw(
                 &DrawInput {
+                    fkk_lately: false,
                     now: now(),
                     month: now().month(),
                     needs: None,
@@ -4903,6 +4974,7 @@ mod tests {
         let lasts = |kind: EventKind, duration: f64| {
             draw(
                 &DrawInput {
+                    fkk_lately: false,
                     now: now(),
                     month: now().month(),
                     needs: None,
@@ -4996,7 +5068,7 @@ mod tests {
         assert!(!EventKind::ALL.contains(&TakingSpace));
         assert!(!EventKind::ALL.contains(&FellOut));
         assert_eq!(EventKind::ALL.len(), 92);
-        assert_eq!(EventKind::SPECIAL.len(), 71);
+        assert_eq!(EventKind::SPECIAL.len(), 72);
         for k in EventKind::SPECIAL {
             assert_eq!(serde_json::to_value(k).unwrap(), k.as_str());
             assert_eq!(EventKind::parse(k.as_str()), Some(k));
@@ -5107,6 +5179,7 @@ mod tests {
         let lasts = |kind: EventKind, duration: f64| {
             draw(
                 &DrawInput {
+                    fkk_lately: false,
                     now: now(),
                     month: now().month(),
                     needs: None,
@@ -5574,6 +5647,7 @@ mod tests {
     ) -> Option<EventKind> {
         draw(
             &DrawInput {
+                fkk_lately: false,
                 now: now(),
                 month: now().month(),
                 needs: None,
@@ -7303,6 +7377,7 @@ mod tests {
                         | ListeningToRadio
                         | ReadingNewspaper
                         | HotTubTogether
+                        | AtInternetCafeTogether
                 )
             {
                 continue;
@@ -7390,6 +7465,84 @@ mod tests {
     }
 
     /// Spec 2026-12-09-card-v1-6-1-design.md §5.3.
+    /// Spec 2026-12-27-internet-cafe-weak-health-two-keys-avoidant-focus-
+    /// design.md §1.
+    #[test]
+    fn an_internet_cafe_is_where_gaming_is() {
+        let k = AtInternetCafeTogether;
+        assert_eq!(k.as_str(), "at_internet_cafe_together");
+        assert_eq!(EventKind::parse("at_internet_cafe_together"), Some(k));
+        assert_eq!(k.category(), EventCategory::Mid);
+        assert_eq!(k.together_group(), Some(ActionGroup::General));
+        assert!(!k.may_be_offline());
+        assert_eq!(lasts(k, 0.0), Duration::hours(2));
+        assert_eq!(lasts(k, 0.99), Duration::hours(3));
+        for s in Setting::ALL {
+            assert_eq!(k.fits(s), Gaming.fits(s), "{s:?}");
+        }
+    }
+
+    /// Spec 2026-12-27-internet-cafe-weak-health-two-keys-avoidant-focus-
+    /// design.md §3.
+    #[test]
+    fn sentimental_weighs_pondering_life() {
+        let p = PersonaTraits {
+            sentimental: true,
+            ..Default::default()
+        };
+        assert_eq!(trait_factor(PonderingLife, &p), PREFERENCE_FACTOR);
+        assert_eq!(trait_factor(Reading, &p), 1.0);
+        assert_eq!(trait_factor(PonderingLife, &PersonaTraits::default()), 1.0);
+        for k in [WantQuarrel, GotHitByStranger] {
+            assert_eq!(moody_factor(k, &p), 1.0, "{k:?}");
+        }
+    }
+
+    /// Spec 2026-12-27-internet-cafe-weak-health-two-keys-avoidant-focus-
+    /// design.md §2: any trigger, once, for a weak persona
+    /// alone, and only within the follow-on window.
+    #[test]
+    fn a_weak_persona_is_unwell_after_a_night_out() {
+        let with = |health| PersonaTraits {
+            health,
+            ..Default::default()
+        };
+        let ended = |kind, hours_ago| PastEvent {
+            kind,
+            started_at: now() - Duration::hours(hours_ago + 1),
+            ends_at: now() - Duration::hours(hours_ago),
+        };
+        let weak = with(Health::Weak);
+        let f = |kind, p: &PersonaTraits, history: &[PastEvent], fkk| {
+            frail_factor(kind, p, history, fkk, now())
+        };
+        for k in [
+            Smoking,
+            Drinking,
+            SmokingWeed,
+            SmokingTogether,
+            DrinkingTogether,
+            SmokingWeedTogether,
+        ] {
+            assert_eq!(f(Unwell, &weak, &[ended(k, 47)], false), 3.0, "{k:?}");
+            assert_eq!(f(Unwell, &weak, &[ended(k, 48)], false), 1.0, "{k:?}");
+            assert_eq!(f(Sick, &weak, &[ended(k, 1)], false), 1.0, "{k:?}");
+            for health in [Health::Normal, Health::Strong] {
+                assert_eq!(f(Unwell, &with(health), &[ended(k, 1)], true), 1.0);
+            }
+        }
+        assert_eq!(f(Unwell, &weak, &[], true), 3.0);
+        let both = [ended(Drinking, 1), ended(SmokingTogether, 2)];
+        assert_eq!(f(Unwell, &weak, &both, true), 3.0, "once, however many");
+        assert_eq!(f(Unwell, &weak, &[ended(HavingSexTogether, 1)], false), 1.0);
+        // It reaches the draw: `reading` 2 then `unwell` 1, or 3.
+        let at = |history: &[PastEvent]| {
+            pick_with(&weak, None, 3, history, &[Reading, Unwell], rolls(0.0, 0.5))
+        };
+        assert_eq!(at(&[]), Some(Reading));
+        assert_eq!(at(&[ended(Drinking, 1)]), Some(Unwell));
+    }
+
     #[test]
     fn a_gaming_taste_weighs_the_gaming_event_and_none_never_draws_it() {
         let with = |gamer| PersonaTraits {
@@ -7795,6 +7948,7 @@ mod tests {
             DancingTogether,
             CustomTogether,
             FormalDinnerTogether,
+            AtInternetCafeTogether,
         ];
         for k in general {
             assert_eq!(k.together_group(), Some(ActionGroup::General), "{k:?}");
@@ -7848,7 +8002,7 @@ mod tests {
     /// 2026-11-24-focused-tone-four-together-actions-and-user-gender-design.md
     /// §4, §6; spec 2026-12-08-card-v1-5-persona-keys-weather-rides-and-coat-
     /// design.md §5.
-    const MODERN_ONLY: [EventKind; 29] = [
+    const MODERN_ONLY: [EventKind; 30] = [
         OnATaxi,
         OnACruise,
         OnABus,
@@ -7878,6 +8032,7 @@ mod tests {
         ListeningToRadio,
         ReadingNewspaper,
         HotTubTogether,
+        AtInternetCafeTogether,
     ];
 
     /// Spec 2026-11-19-vehicles-actions-species-design.md §3; spec
@@ -8883,6 +9038,7 @@ mod tests {
     ) -> Option<EventKind> {
         draw(
             &DrawInput {
+                fkk_lately: false,
                 now: now(),
                 month,
                 needs: None,
@@ -10188,6 +10344,8 @@ mod tests {
             for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
                 let own = if matches!(k, Strip | Streaking | ChangingClothes) {
                     s.has_clothes()
+                } else if k == AtInternetCafeTogether {
+                    s.has_bound(Gaming)
                 } else {
                     !WORLD_BOUND.contains(&k) || s.has_bound(k)
                 };
@@ -10409,6 +10567,7 @@ mod tests {
     fn pick_romantic_as(persona: &PersonaTraits, allowed: &[EventKind]) -> Option<EventKind> {
         draw(
             &DrawInput {
+                fkk_lately: false,
                 now: now(),
                 month: now().month(),
                 needs: None,
@@ -11085,7 +11244,7 @@ mod tests {
         assert_eq!(TakenAway.as_str(), "taken_away");
         assert_eq!(EventKind::parse("taken_away"), Some(TakenAway));
         assert!(EventKind::SPECIAL.contains(&TakenAway) && !EventKind::ALL.contains(&TakenAway));
-        assert_eq!(EventKind::SPECIAL.len(), 71);
+        assert_eq!(EventKind::SPECIAL.len(), 72);
         assert_eq!(TakenAway.category(), EventCategory::Mid);
         assert_eq!(TakenAway.slot(), Slot::Foreground);
         assert_eq!(TakenAway.place(), Place::Neutral);

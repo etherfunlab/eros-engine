@@ -7929,7 +7929,10 @@ pub(crate) fn run_stream_with(
         let emotional_p = (tone_on && !action_turn).then(|| {
             eros_engine_core::tone::emotional_probability(
                 tone_base,
-                crate::prompt::persona_moody(&input.persona),
+                eros_engine_core::tone::temperament(
+                    crate::prompt::persona_moody(&input.persona),
+                    traits.sentimental,
+                ),
                 turn_needs.as_ref(),
                 eros_engine_core::scope::romance_compatible(affinity_scope),
             )
@@ -7946,6 +7949,7 @@ pub(crate) fn run_stream_with(
                     current.background.as_ref().map(|e| e.kind),
                     current.foreground.as_ref().map(|e| e.kind),
                     traits.employed,
+                    crate::prompt::persona_avoidant(&input.persona) == Some(true),
                 )
             })
             .flatten();
