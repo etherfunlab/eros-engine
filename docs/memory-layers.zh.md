@@ -301,7 +301,7 @@ min(1, base_max × i / 7 + lift_max × max(fame, 0))
 - `fame` 是用户的 [fame](affinity-model.zh.md#fame)，每个用户一个值，他的所有角色共用。还没有 fame 的用户按 `0` 算，读取失败也按 `0` 算。fame 低于 `0` 时不会从基础概率里扣。
 - [亲密度门控](#亲密度门控)和相似度门槛在前，由它们选出行。两条线里较高的那一档是第 1 档时，不管概率是多少，都不显示共享行。
 - 这段关系的原文行、处境行和 `[limits]` 不掷。[观念](insights.zh.md#聊天-prompt)另有自己的一张表。
-- 适用于 1:1 回复、群聊席位（各按自己的 bond 档位）和语音。
+- 适用于 1:1 回复、角色主动发出的消息、群聊席位（各按自己的 bond 档位）和语音。
 
 没有这张表时，选中的行全部显示。
 
@@ -414,6 +414,7 @@ min(1, base_max × i / 7 + lift_max × max(fame, 0))
 - [2026-12-22-memory-recall-cleanup-design.md](superpowers/specs/2026-12-22-memory-recall-cleanup-design.md)——召回跳过什么、合并排序和相似度门槛
 - [2026-11-12-activity-sub-session-design.md](superpowers/specs/2026-11-12-activity-sub-session-design.md)——约会留下的一个片段和几条纪事，以及约会回合不进逐轮原文和 dreaming
 - [2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md](superpowers/specs/2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md)——可召回的 domain、每种 scope 下的界限、`basis` 的检查
+- [2026-12-26-injection-by-chance-and-view-sources-design.md](superpowers/specs/2026-12-26-injection-by-chance-and-view-sources-design.md)——召回的共享记忆按概率显示
 
 ## 源码
 

@@ -6,7 +6,7 @@ The engine reads **views** from what a user types: how the user regards people a
 
 - Every line [the reader reads](#what-is-read) is treated as roleplay. What is meant is not sorted from what is played; how someone chooses to play is itself what a view describes.
 - The model gives no level. A level is computed from the evidence on every read and is stored nowhere.
-- **A view belongs to the user, not to a persona.** A view drawn from what the user typed to one persona can be used by any persona of that user, within the [gates](#chat-prompt).
+- **A view belongs to the user, not to a persona.** A view drawn from what the user typed to one persona can be used by any persona of that user, within the [gates](#chat-prompt) and, where a deployment sets it, [the sources a view needs](#chat-prompt).
 
 What the user said about their own situation (work, family, health, what is going on) is not a view. It is [memory](memory-layers.md). No field for occupation, education, personality traits or MBTI is extracted anywhere.
 
@@ -259,7 +259,7 @@ Within the set, `love` and `kink` also wait for the chemistry line of this relat
 - A seat replying in a group session is among the sources of a view that session is a source of. In the same persona's 1:1 chat the session is a source like any other, and not the persona's own.
 - A view that is not eligible takes no turn among the categories and no part of the budget.
 
-*The roll.* Each line chosen for a turn is shown with a probability. Every line has a roll of its own, made anew on every turn of a text chat and once for a whole [voice call](#voice). A line that loses is left out and nothing takes its place. The probability is
+*The roll.* Each line chosen for a turn is shown with a probability. Every line has a roll of its own, made anew for every reply in a text chat, a group seat's included, and every message she sends on her own, and once for a whole [voice call](#voice). A line that loses is left out and nothing takes its place. The probability is
 
 ```
 min(1, base_max × i / 6 + lift_max × max(goodwill, 0))
@@ -554,4 +554,4 @@ The subcommand handles the history a deployment already has when it adds the sec
 - `crates/eros-engine-store/src/chat.rs` — `set_voice_bootstrap`, `action_presses`
 - `crates/eros-engine-store/migrations/0106_user_views.sql`, and `0108` for `views_presses_after`
 - `examples/model_config.d/views.toml` — `[tasks.view_extraction]`
-- Design: [2026-12-24-insight-3-0-views-design.md](superpowers/specs/2026-12-24-insight-3-0-views-design.md); the order of the lines in a prompt and room on a full list: [2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md](superpowers/specs/2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md)
+- Design: [2026-12-24-insight-3-0-views-design.md](superpowers/specs/2026-12-24-insight-3-0-views-design.md); the sources a view needs and the roll: [2026-12-26-injection-by-chance-and-view-sources-design.md](superpowers/specs/2026-12-26-injection-by-chance-and-view-sources-design.md); the order of the lines in a prompt and room on a full list: [2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md](superpowers/specs/2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md)

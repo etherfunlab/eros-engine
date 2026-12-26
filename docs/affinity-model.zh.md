@@ -572,7 +572,7 @@ goodwill = clamp(goodwill + step, −1, 1)
 
 ### goodwill 改变什么
 
-四种掷骰，每种都是 engine 在判官之前掷的 `[0, 1)` 均匀数，彼此独立，读的是回合开始时的 goodwill（`g`）。`g = 0` 时一种都不起作用，除非用户的 [fame](#fame) 让动作那一掷动起来。它们只在 1:1 聊天回合上掷：群聊、语音、她自己发的消息和她的生活选择上都不掷；生活选择里只有她提议让一起洗的澡更进一步读 goodwill，那是单独的一掷（见下）。
+四种掷骰，以及下面列表里另外说明的几处。这四种都是 engine 在判官之前掷的 `[0, 1)` 均匀数，彼此独立，读的是回合开始时的 goodwill（`g`）。`g = 0` 时一种都不起作用，除非用户的 [fame](#fame) 让动作那一掷动起来。它们只在 1:1 聊天回合上掷：群聊、语音、她自己发的消息和她的生活选择上都不掷；生活选择里只有她提议让一起洗的澡更进一步读 goodwill，那是单独的一掷（见下）。
 
 | | 何时 | 概率 | 结果 |
 |---|---|---|---|
@@ -588,7 +588,7 @@ goodwill = clamp(goodwill + step, −1, 1)
 - **离线。** 跳过离线 ghost 的那一轮照常走到回复，不再按分数掷沉默；只有 `legacy` 判官，或代替它的规则引擎，还能让它 ghost（见 [ghost-mechanics.zh.md](ghost-mechanics.zh.md#engine-强制的-ghost)）。她的离线事件仍在她的上下文里，所以她以正在忙的口吻回复（见[离线类](life-events-needs.zh.md#离线类)）。
 - **ghost。** 她欠回复的轮次从不掷：在回答她待答请求的一轮，要讲一段离线、一次分开的结束、一场虚惊或刚结束的约会的一轮，以及 goodwill 刚让它越过离线 ghost 的一轮。这次 ghost 是她自己的选择，所以和 PDE 的 ghost 一样处理：用户那一行标记为已 ghost 并带回执，`record_ghost` 计入它（`ghost_streak`、`total_ghosts`、`last_ghost_at`），硬安全保护对它和之后 PDE 自己的 ghost 都生效（见 [ghost-mechanics.zh.md](ghost-mechanics.zh.md#因-goodwill-而-ghost)）。
 - **她提议更进一步。** 用户答应她的 `bathe_together` 写下的淋浴或泡澡期间，她可能提出 `body_wash_together` 或 `hot_tub_together`。`g` 高于 `0` 时，它就是那次洗澡的一掷允许提议的概率；在 `0` 及以下从不允许。这不是上面四种掷骰之一：每次洗澡只有一掷，由那次洗澡事件的 id 定下，在洗澡进行期间每个被判官评过的回合之后检查，读的是这一回合留下的 goodwill（见[她提议更进一步](life-events-needs.zh.md#她提议更进一步)）。
-- **观念按概率显示。** 部署配置了 [`[tasks.view_extraction.injection]`](insights.zh.md#聊天-prompt) 时，`g` 高于 `0` 会提高一行观念显示的概率。这也不是上面四种掷骰之一：每行各掷一次，文字回合每轮都掷，群聊也掷，语音整通电话只掷一次。
+- **观念按概率显示。** 部署配置了 [`[tasks.view_extraction.injection]`](insights.zh.md#聊天-prompt) 时，`g` 高于 `0` 会提高一行观念显示的概率。这也不是上面四种掷骰之一：每行各掷一次，文字回复每次都掷，群聊和她自己发的消息也一样，语音整通电话只掷一次。
 
 判官从来看不到 goodwill，只知道某次掷骰定下的结果。决策审计会记下它（`companion_decision_events.inputs.goodwill`；有掷骰作用于这一轮时另有 `goodwill_roll`：`accept`、`refuse` 或 `offline_reply`；动作掷骰带加成的回合另有 `accept_chance`，即它接受的概率；喜好掷骰被软化的回合另有 `refuse_chance`，即它拒绝的概率）。八个常量在 `eros-engine-core/src/goodwill.rs` 里，不是旋钮。
 
@@ -628,7 +628,7 @@ fame = clamp(fame + 值, −1, 1)
 
 ### fame 改变什么
 
-只有一掷：就是 goodwill 表里动作那两行说的那一掷（见 [goodwill 改变什么](#goodwill-改变什么)），由 engine 在判官之前掷，对象是规则没拒、喜好掷骰也交给判官的动作。既不是加成的回合、也不是 `sex_together` 的动作，这一掷读 goodwill 与 fame 之和，所以一方可以抵掉另一方：
+一掷，部署设置了 [`recall_chance`](memory-layers.zh.md#召回) 时另加召回的共享记忆显示的概率。这一掷就是 goodwill 表里动作那两行说的那一掷（见 [goodwill 改变什么](#goodwill-改变什么)），由 engine 在判官之前掷，对象是规则没拒、喜好掷骰也交给判官的动作。既不是加成的回合、也不是 `sex_together` 的动作，这一掷读 goodwill 与 fame 之和，所以一方可以抵掉另一方：
 
 ```
 net = 0.3 × g + 0.3 × f     （ACCEPT_SCALE 或 REFUSE_SCALE，fame::SCALE）
@@ -653,7 +653,7 @@ net = 0：由判官决定
 - **`break_up` 和 `propose`** 从不掷，只由判官决定。`propose` 的回答照样挪动 fame。
 - **结果。** 掷出的结果像 goodwill 的一样并入喜好掷骰的结果：判官的 `[用户动作]` 行以 `，这次你会答应` 或 `，这次你不会答应` 结尾，拒绝的代价就是这个动作被拒的代价（见[被拒绝的动作](#被拒绝的动作)）。
 
-fame 在带动作的 1:1 回合上、这一掷之前读一次；不带动作的回合不读它，读失败时按 `0` 算。别的它都不改变：离线时的回复、ghost 那一掷、喜好掷骰、被拒时 bond 和 chemistry 两条线的代价都不变。例外是 [`[tasks.embedding.recall_chance]`](memory-layers.zh.md#召回)：配置了这张表时，召回共享记忆的回合也读 fame，不管带不带动作，群聊和语音也一样；fame 高于 `0` 会提高每条共享记忆显示的概率。
+为了这一掷，fame 在带动作的 1:1 回合上、掷之前读一次；不带动作的回合不为它读 fame，读失败时按 `0` 算。别的它都不改变：离线时的回复、ghost 那一掷、喜好掷骰、被拒时 bond 和 chemistry 两条线的代价都不变。例外是 [`[tasks.embedding.recall_chance]`](memory-layers.zh.md#召回)：配置了这张表之后，召回共享记忆时另外再读一次 fame，不管带不带动作，群聊、语音和她自己发的消息也一样；fame 高于 `0` 会提高每条共享记忆显示的概率。
 
 判官从来看不到 fame，只知道那一掷定下的结果。决策审计会记下它（`companion_decision_events.inputs.fame`，在带动作的回合上，是回合开始时读到的值；`goodwill_roll` 报告 goodwill 与 fame 合掷的那一掷）。五个常量在 `eros-engine-core/src/fame.rs` 里，不是旋钮。
 

@@ -103,6 +103,6 @@ Run the previous image; no data has to be restored. It ignores `recall_domains`,
 
 `3.3.1` of `eros-engine-core`, `eros-engine-store` and `eros-engine-llm` is yanked on crates.io, and `3.3.2` replaces it. The `v3.3.1` tag, release and image stay.
 
-- `eros-engine-core`: `events::Setting` gains `NoContraception`. `memory_domain` gains `RecallFilter`, `recall_filter` and `known_labels`. The module `chance` is new.
+- `eros-engine-core`: `events::Setting` gains `NoContraception`. `memory_domain` gains `RecallFilter`, `recall_filter` and `known_labels`. The module `chance` is new, with `Chance`, `BOND_RUNGS`, `CHEM_RUNGS` and `shows`.
 - `eros-engine-store`: `MemoryRepo::search_profile_grouped`, `MemoryRepo::search_profile_ranked` and `WorldRepo::recent_extracted_memories` take one more argument, `Option<&RecallFilter>`; `None` is what they did before.
-- `eros-engine-llm`: `TaskConfig` gains `recall_domains`, `recall_chance` and `injection`, and `ViewSettings` gains `injection`. `ModelConfig::recall_domains`, `validate_recall_domains`, `recall_chance` and `validate_recall_chance` are new.
+- `eros-engine-llm`: `TaskConfig` gains `recall_domains`, `recall_chance` and `injection`, and `ViewSettings` gains `injection`. `ModelConfig::recall_domains`, `validate_recall_domains`, `recall_chance` and `validate_recall_chance` are new, and so are the structs `RecallChanceConfig`, `ViewInjectionConfig` and `ViewInjection` in `model_config`.

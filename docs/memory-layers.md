@@ -563,8 +563,8 @@ With `base_max = 0.7`, the value in the example configuration:
   probability.
 - The relationship's raw lines, the situation lines and `[limits]` are not
   rolled. The [views](insights.md#chat-prompt) have a table of their own.
-- It applies to 1:1 replies, to group seats, each by its own bond tier, and to
-  voice.
+- It applies to 1:1 replies, to the messages she sends on her own, to group
+  seats, each by its own bond tier, and to voice.
 
 Without the table every chosen row is shown.
 
@@ -809,6 +809,7 @@ the request and [model-config.md](model-config.md) for `[tasks.chat_voice]`.
 - [2026-12-22-memory-recall-cleanup-design.md](superpowers/specs/2026-12-22-memory-recall-cleanup-design.md) — what recall skips, the single ranking and the similarity floors
 - [2026-11-12-activity-sub-session-design.md](superpowers/specs/2026-11-12-activity-sub-session-design.md) — a date's one episode and journal rows, and date turns kept out of raw-turn memory and dreaming
 - [2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md](superpowers/specs/2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md) — the recalled domains, limits in every scope, the check of `basis`
+- [2026-12-26-injection-by-chance-and-view-sources-design.md](superpowers/specs/2026-12-26-injection-by-chance-and-view-sources-design.md) — the roll on recalled shared memories
 
 ## Source
 

@@ -959,7 +959,8 @@ the date's settlement).
 
 ### What goodwill changes
 
-Four rolls, each a uniform draw in `[0, 1)` made by the engine before the judge,
+Four rolls, and what the list below adds to them. Each of the four is a uniform
+draw in `[0, 1)` made by the engine before the judge,
 independent of every other roll, on the goodwill read at the start of the turn
 (`g`). At `g = 0` none of them acts, unless the user's [fame](#fame) moves the
 action roll. They run on 1:1 chat turns only: not in a
@@ -1029,8 +1030,8 @@ own (below).
   each judged turn while the bath is under way, on the goodwill that turn left ([her offer to step the bath up](life-events-needs.md#her-offer-to-step-the-bath-up)).
 - **Views by chance.** Where a deployment sets [`[tasks.view_extraction.injection]`](insights.md#chat-prompt),
   `g` above `0` adds to the probability that a view line is shown. This is not one of
-  the four rolls either: each line has its own, on every text turn, in a group too,
-  and once for a whole voice call.
+  the four rolls either: each line has its own, for every text reply, in a group too, and
+  every message she sends on her own, and once for a whole voice call.
 
 The judge never sees goodwill: it learns only an outcome a roll decided. The
 decision audit records it (`companion_decision_events.inputs.goodwill`, and
@@ -1111,7 +1112,8 @@ An erased user gets no row and no move.
 
 ### What fame changes
 
-One roll: the one goodwill's action rows describe
+One roll, and, where a deployment sets [`recall_chance`](memory-layers.md#recall), the
+chance that a recalled shared memory is shown. The roll is the one goodwill's action rows describe
 ([what goodwill changes](#what-goodwill-changes)), made by the engine before
 the judge on an action no rule refused and the taste roll left to the judge. On
 an action that is neither lifted nor a `sex_together`, it reads goodwill and
@@ -1149,13 +1151,13 @@ goodwill's roll exactly.
   a refusal costs what a refusal of that action costs
   ([refused actions](#refused-actions)).
 
-Fame is read once, on a 1:1 turn that carries an action, before the roll; a
-turn without an action does not read it, and a failed read counts as `0`. It
+For that roll fame is read once, on a 1:1 turn that carries an action, before it; a
+turn without an action does not read it for the roll, and a failed read counts as `0`. It
 changes nothing else: not the offline reply, not the ghost roll, not the taste
 roll, not what a refusal costs on the bond and chemistry lines. The exception is
 [`[tasks.embedding.recall_chance]`](memory-layers.md#recall): with that table, a
-turn that recalls shared memories reads fame too, with or without an action, in
-a group and on voice as well, and fame above `0` adds to the probability that
+turn that recalls shared memories reads fame for that as well, with or without an
+action, in a group, on voice and for a message she sends on her own too, and fame above `0` adds to the probability that
 each is shown.
 
 The judge never sees fame: it learns only an outcome the roll decided. The

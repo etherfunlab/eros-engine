@@ -6,7 +6,7 @@
 
 - [抽取的每一行](#抽取哪些行)都当作角色扮演，不区分哪句是真话、哪句是演的；一个人选择怎么演，本身就是观念要描述的东西。
 - 模型不给可信档位。档位在每次读取时由证据算出，任何地方都不存。
-- **观念属于用户，不属于某个角色。** 从用户对一个角色说的话里读出的观念，这个用户的任何角色都可以用到，只受[门控](#聊天-prompt)限制。
+- **观念属于用户，不属于某个角色。** 从用户对一个角色说的话里读出的观念，这个用户的任何角色都可以用到，只受[门控](#聊天-prompt)限制，部署这样设定时还要看[观念需要的来源](#聊天-prompt)。
 
 用户说过的自身处境（工作、家庭、健康、眼下的事）不是观念，属于[记忆](memory-layers.zh.md)。引擎在任何地方都不抽取职业、学历、性格特质或 MBTI 这类字段。
 
@@ -259,7 +259,7 @@
 - 在群聊会话里回复的席位，算在以这个会话为来源的观念的来源之内。到了同一个角色的 1:1 聊天里，这个会话和别的来源一样，不算这个角色自己的。
 - 不可用的观念不参与各类别的轮流，也不占预算。
 
-*掷骰。* 为这一轮选中的每一行，按一个概率显示。每行各掷一次：文字聊天每一轮都重新掷，[语音](#语音)整通电话只掷一次。没掷中的行不显示，也没有别的行补上。概率是
+*掷骰。* 为这一轮选中的每一行，按一个概率显示。每行各掷一次：文字聊天的每次回复（群聊席位也在内）和她主动发出的每条消息都重新掷，[语音](#语音)整通电话只掷一次。没掷中的行不显示，也没有别的行补上。概率是
 
 ```
 min(1, base_max × i / 6 + lift_max × max(goodwill, 0))
@@ -281,7 +281,7 @@ min(1, base_max × i / 6 + lift_max × max(goodwill, 0))
 
 ### 语音
 
-语音会话的第一轮把观念冻结进 `chat_sessions.metadata.voice_bootstrap`：该轮 `memory_scope` 放行的行（已排好序），以及预算。配置了 [`[tasks.view_extraction.injection]`](#聊天-prompt) 时，掷骰就在这一轮做，整通电话只有这一次：从对这通电话的角色可用的观念里为这一轮选中的行，按这一轮的 chemistry 档位和 goodwill 掷，只冻结掷中的行。同一份快照里还有处境与健康行、界限、关系弧线、上次通话的末尾文字，以及她的余留影响与需求。之后每一轮只发送冻结的观念里被当轮的 `memory_scope` 和当时的亲密度放行的那些，放在 `[关于他]` 下，不再掷。没有这张表时冻结的快照照原样发送，不掷，也不查来源，通话期间加上这张表也一样。界限、处境行和弧线不再重新判断：之后的每一轮都按冻结时的样子发送，不管当轮的 `memory_scope` 是什么（见 [memory-layers.zh.md](memory-layers.zh.md#语音轮次)）。
+语音会话的第一轮把观念冻结进 `chat_sessions.metadata.voice_bootstrap`：该轮 `memory_scope` 放行的行（已排好序），以及预算。配置了 [`[tasks.view_extraction.injection]`](#聊天-prompt) 时，掷骰就在这一轮做，整通电话只有这一次：从对这通电话的角色可用的观念里为这一轮选中的行，按这一轮的 chemistry 档位和 goodwill 掷，只冻结掷中的行。同一份快照里还有处境与健康行、界限、关系弧线、上次通话的末尾文字，以及她的余留影响与需求。之后每一轮只发送冻结的观念里被当轮的 `memory_scope` 和当时的亲密度放行的那些，放在 `[关于他]` 下，不再掷。没有这张表时冻结的快照，发送时不掷，也不查来源，通话期间加上这张表也一样。界限、处境行和弧线不再重新判断：之后的每一轮都按冻结时的样子发送，不管当轮的 `memory_scope` 是什么（见 [memory-layers.zh.md](memory-layers.zh.md#语音轮次)）。
 
 冻结的观念不跟随之后的变化。通话期间被改写或删除的观念，仍按冻结时的样子发送，直到这通电话结束。通话结束后，这份副本留在会话的 metadata 里；其中的观念或记忆被删除、关系被归档，它都还在，只有[抹除](#抹除)会移除它。
 
@@ -554,4 +554,4 @@ eros-engine backfill-views [--user UUID]... [--dry-run] [--skip-history]
 - `crates/eros-engine-store/src/chat.rs` —— `set_voice_bootstrap`、`action_presses`
 - `crates/eros-engine-store/migrations/0106_user_views.sql`，以及加入 `views_presses_after` 的 `0108`
 - `examples/model_config.d/views.toml` —— `[tasks.view_extraction]`
-- 设计：[2026-12-24-insight-3-0-views-design.md](superpowers/specs/2026-12-24-insight-3-0-views-design.md)；prompt 里各行的顺序，以及列表满时怎么腾位置：[2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md](superpowers/specs/2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md)
+- 设计：[2026-12-24-insight-3-0-views-design.md](superpowers/specs/2026-12-24-insight-3-0-views-design.md)；观念需要的来源与掷骰：[2026-12-26-injection-by-chance-and-view-sources-design.md](superpowers/specs/2026-12-26-injection-by-chance-and-view-sources-design.md)；prompt 里各行的顺序，以及列表满时怎么腾位置：[2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md](superpowers/specs/2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md)

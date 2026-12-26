@@ -326,7 +326,7 @@ values:
 - **Relationship memory** is this persona's own: recalled lines of the user plus, on 1:1 prompts, what the user told her about their situation, the relationship's arc, latest episodes, nearest journal moments and anniversary lines ([Memory layers](memory-layers.md#relationship_memories)).
 - **The [limits](memory-layers.md#limits)** the user stated are injected under every value, `none` included.
 
-`memory_scope` is a ceiling. Within it, the relationship's affinity narrows what is injected: `love` and `kink` views need a tier on the chemistry line, and how many shared memories and lines of the user are recalled grows with the higher tier. A new relationship gets the views that have no affinity gate, the user's limits, what the user told this persona about their situation, and one line of the user's; it recalls no shared memory. The limits, the situation lines, the arc, the episodes and the journal are not gated: they render at every tier. See [Memory layers → Affinity gate](memory-layers.md#affinity-gate).
+`memory_scope` is a ceiling. Within it, the relationship's affinity narrows what is injected: `love` and `kink` views need a tier on the chemistry line, and how many shared memories and lines of the user are recalled grows with the higher tier. A new relationship gets the views that have no affinity gate (where a deployment sets [the sources a view needs](insights.md#chat-prompt), only those that have enough of them, each line shown by chance), the user's limits, what the user told this persona about their situation, and one line of the user's; it recalls no shared memory. The limits, the situation lines, the arc, the episodes and the journal are not gated: they render at every tier. See [Memory layers → Affinity gate](memory-layers.md#affinity-gate).
 
 > **Important (#40 mitigation):** The default `neutral_and_relationship` is
 > intentionally narrower than the pre-#40 behavior (which injected everything).
@@ -2561,7 +2561,9 @@ copy outlives the call ([memory-layers.md](memory-layers.md#voice-turns)).
 the same `companion_memories` layers the chat path uses, gated by
 `memory_scope` and the [affinity gate](memory-layers.md#affinity-gate), and
 budgeted at 300 ms — a timeout or search failure just
-drops the block for that turn, never an error. An utterance under 4
+drops the block for that turn, never an error. Where a deployment sets
+`recall_chance`, each shared row recalled is [rolled](memory-layers.md#recall) on
+that turn and may be left out. An utterance under 4
 alphanumeric characters after stripping whitespace/punctuation (嗯 / 好啊 /
 哈哈-style backchannels) skips recall entirely, with no embedding call.
 Deployments can force recall off regardless of the request via
