@@ -63,7 +63,6 @@
         ],
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -111,7 +110,6 @@
         ],
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -185,7 +183,6 @@
         ],
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -231,7 +228,6 @@
         },
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -332,7 +328,6 @@
         ],
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -381,7 +376,6 @@
         },
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -451,7 +445,6 @@
         ],
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -537,7 +530,6 @@
             }
           },
           "400": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -550,7 +542,6 @@
             "description": "missing or invalid bearer"
           },
           "403": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -560,7 +551,6 @@
             }
           },
           "404": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -570,7 +560,6 @@
             }
           },
           "409": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -580,7 +569,6 @@
             }
           },
           "422": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -590,7 +578,6 @@
             }
           },
           "429": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -647,7 +634,6 @@
             }
           },
           "400": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -660,7 +646,6 @@
             "description": "missing or invalid bearer"
           },
           "403": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -670,7 +655,6 @@
             }
           },
           "404": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -680,7 +664,6 @@
             }
           },
           "409": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -690,7 +673,6 @@
             }
           },
           "422": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -700,7 +682,6 @@
             }
           },
           "429": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -710,7 +691,6 @@
             }
           },
           "501": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -759,7 +739,6 @@
         ],
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -807,7 +786,6 @@
         ],
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -854,7 +832,6 @@
         ],
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -899,7 +876,6 @@
         ],
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -957,7 +933,6 @@
         },
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -967,7 +942,6 @@
             }
           },
           "400": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -980,7 +954,6 @@
             "description": "missing or invalid bearer"
           },
           "403": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -990,7 +963,6 @@
             }
           },
           "404": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -1000,7 +972,6 @@
             }
           },
           "409": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -1010,7 +981,6 @@
             }
           },
           "422": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -1063,7 +1033,6 @@
             }
           },
           "400": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -1076,7 +1045,6 @@
             "description": "missing or invalid bearer"
           },
           "403": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -1086,7 +1054,6 @@
             }
           },
           "404": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -1096,7 +1063,6 @@
             }
           },
           "409": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -1106,7 +1072,6 @@
             }
           },
           "422": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -1116,7 +1081,6 @@
             }
           },
           "429": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -1126,7 +1090,6 @@
             }
           },
           "501": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -1216,7 +1179,6 @@
             }
           },
           "400": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -1229,7 +1191,6 @@
             "description": "missing or invalid bearer"
           },
           "403": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -1242,7 +1203,6 @@
             "description": "instance not found"
           },
           "422": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -1252,7 +1212,6 @@
             }
           },
           "429": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -1265,7 +1224,6 @@
             "description": "Composer chain exhausted before any output, where the provider itself answered with a 4xx — the status is returned **verbatim**. `429 Too Many Requests` (provider rate limit) is the one a caller will actually see; note that this endpoint also returns 429 for its own per-user in-flight cap, and the two are told apart by the body (`\"error\": \"upstream\"` vs the `code`/`message`/`user_message` pre-stream shape). Body and semantics: see the 5XX entry."
           },
           "501": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -1430,7 +1388,6 @@
         ],
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -1491,7 +1448,6 @@
         ],
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -1552,7 +1508,6 @@
         ],
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -1597,7 +1552,6 @@
         ],
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -1658,7 +1612,6 @@
         ],
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -1719,7 +1672,6 @@
         ],
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -1773,7 +1725,6 @@
         },
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -1783,7 +1734,6 @@
             }
           },
           "400": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -1796,7 +1746,6 @@
             "description": "missing or invalid bearer"
           },
           "403": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -1840,7 +1789,6 @@
         ],
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -1853,7 +1801,6 @@
             "description": "missing or invalid bearer"
           },
           "403": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -1888,7 +1835,6 @@
         },
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -1964,7 +1910,6 @@
         ],
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -2007,9 +1952,7 @@
           }
         ],
         "responses": {
-          "204": {
-            "description": ""
-          },
+          "204": {},
           "404": {
             "description": "`group_not_found`",
             "content": {
@@ -2055,7 +1998,6 @@
         },
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -2121,7 +2063,6 @@
         },
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -2195,9 +2136,7 @@
           }
         ],
         "responses": {
-          "204": {
-            "description": ""
-          },
+          "204": {},
           "404": {
             "description": "`group_not_found`, or `member_not_found` when the session is not a member",
             "content": {
@@ -2251,7 +2190,6 @@
             }
           },
           "400": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -2261,7 +2199,6 @@
             }
           },
           "404": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -2271,7 +2208,6 @@
             }
           },
           "409": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -2281,7 +2217,6 @@
             }
           },
           "422": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -2291,7 +2226,6 @@
             }
           },
           "429": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -2316,7 +2250,6 @@
         "operationId": "list_groups",
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -2353,7 +2286,6 @@
         ],
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -2407,7 +2339,6 @@
         },
         "responses": {
           "201": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -2505,7 +2436,6 @@
         ],
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -2658,7 +2588,6 @@
         "operationId": "get_reaction_allowlist",
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -2710,7 +2639,6 @@
         ],
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -2723,7 +2651,6 @@
             "description": "missing or invalid bearer"
           },
           "403": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -2733,7 +2660,6 @@
             }
           },
           "404": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -2743,7 +2669,6 @@
             }
           },
           "409": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -2781,7 +2706,6 @@
         ],
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -2794,7 +2718,6 @@
             "description": "missing or invalid bearer"
           },
           "403": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -2804,7 +2727,6 @@
             }
           },
           "404": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -2814,7 +2736,6 @@
             }
           },
           "409": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -2878,7 +2799,6 @@
             }
           },
           "400": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -2891,7 +2811,6 @@
             "description": "missing or invalid bearer"
           },
           "403": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -2901,7 +2820,6 @@
             }
           },
           "404": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -2911,7 +2829,6 @@
             }
           },
           "409": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -2994,7 +2911,6 @@
             }
           },
           "400": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -3007,7 +2923,6 @@
             "description": "missing or invalid bearer"
           },
           "403": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -3017,7 +2932,6 @@
             }
           },
           "404": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -3027,7 +2941,6 @@
             }
           },
           "409": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -3102,7 +3015,6 @@
             }
           },
           "400": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -3115,7 +3027,6 @@
             "description": "missing or invalid bearer"
           },
           "403": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -3125,7 +3036,6 @@
             }
           },
           "404": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -3135,7 +3045,6 @@
             }
           },
           "409": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -3145,7 +3054,6 @@
             }
           },
           "422": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -3155,7 +3063,6 @@
             }
           },
           "429": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -3226,7 +3133,6 @@
         },
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -3310,7 +3216,6 @@
         },
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -3513,7 +3418,6 @@
         ],
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -3592,7 +3496,6 @@
             }
           },
           "400": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -3605,7 +3508,6 @@
             "description": "missing or invalid bearer"
           },
           "403": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -3615,7 +3517,6 @@
             }
           },
           "404": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -3625,7 +3526,6 @@
             }
           },
           "409": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -3702,7 +3602,6 @@
         ],
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -3799,7 +3698,6 @@
         ],
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -3912,7 +3810,6 @@
         ],
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -3979,7 +3876,6 @@
         },
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -4029,7 +3925,6 @@
         ],
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -4096,33 +3991,33 @@
           "effective_deltas": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/AffinityDeltasDto",
                 "description": "What the date moved, as its settlement's affinity event committed it.\n`null` when the settlement wrote no event: no turn of the date was\nanswered, or the relationship was archived meanwhile."
+              },
+              {
+                "type": "null"
               }
             ]
           },
           "effective_deltas_computed": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/BondChemistryDeltas",
                 "description": "Each line's delta the settlement's event committed, as the per-turn\ndelta route reports a turn. `null` when the settlement wrote no event."
+              },
+              {
+                "type": "null"
               }
             ]
           },
           "label_changes": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/TurnLabelChangesDto",
                 "description": "The tiers the date moved. `null` when none moved or the settlement\nwrote no event."
+              },
+              {
+                "type": "null"
               }
             ]
           }
@@ -4150,11 +4045,11 @@
           "effective_deltas_computed": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/BondChemistryDeltas",
                 "description": "Each line's delta, once the date is settled and its settlement wrote\nan event, as the per-turn delta route reports a turn. Omitted\notherwise."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -4172,11 +4067,11 @@
           "label_changes": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/TurnLabelChangesDto",
                 "description": "The tiers the date moved; omitted when none moved or before that."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -4449,11 +4344,11 @@
           "effective_deltas_computed": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/BondChemistryDeltas",
                 "description": "Exact per-turn bond/chemistry delta (floored), read from the stored event\ncolumn. None on pre-migration rows."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -4468,22 +4363,22 @@
           "label_changes": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/TurnLabelChangesDto",
                 "description": "Engine-authoritative per-turn tier transition; absent when no tier moved."
+              },
+              {
+                "type": "null"
               }
             ]
           },
           "life_choice": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/LifeChoiceDto",
                 "description": "The session's pending choice, whichever event this is: composed at\nserve time, present while one is unanswered and not past its 24 hours.\nAnswer it at `POST /v2/comp/session/{session_id}/life-choices/{choice_id}`.\nA client that does not know the field shows the ask as an ordinary\nmessage and its user answers in words."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -4509,11 +4404,11 @@
           "event": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/BffAffinityDelta",
                 "description": "None when no user-turn event yet (brand-new, or only time_decay), or\nwhen the latest user-turn event predates migration 0014."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -4597,11 +4492,11 @@
           "affinity": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/AffinitySnapshot",
                 "description": "None when the session has no affinity row yet. The row is created on\nthe first turn, so a just-started session legitimately has none —\nrender an empty relationship, not an error."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -4628,22 +4523,22 @@
           "action": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/UserActionView",
                 "description": "The action a user row carried and, once the turn took effect, the persona's response. Omitted on rows without an action."
+              },
+              {
+                "type": "null"
               }
             ]
           },
           "activity": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/ActivityView",
                 "description": "The date a `user` row's invitation opened, when she accepted it: its\n`sub_session_id` (whose rows this route serves under that id) and its\n`status` as of the response. Omitted on every other row, a refused\ninvitation included."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -4676,33 +4571,33 @@
           "life_choice": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/LifeChoiceReceiptDto",
                 "description": "The choice her ask row put to the user and how it stands — set on\nthat one row, omitted on every other (same key-presence contract as\n`occasion`)."
+              },
+              {
+                "type": "null"
               }
             ]
           },
           "occasion": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/GreetingOccasion",
                 "description": "Why the persona spoke on her own — set on the assistant rows she wrote\nunprompted (the row's `metadata.proactive`): a greeting, a life event,\n`life_choice` for her ask of a life choice (any kind) and what she\nsays about the answer, or `cold_war` when she says a cold war just\nstarted. A client that has adapted to the choice re-fetches the\naffinity delta on reading `life_choice`. Omitted on every other row;\nsame key-presence contract as `read_at`."
+              },
+              {
+                "type": "null"
               }
             ]
           },
           "reaction": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/ReactionView",
                 "description": "The other side's reaction to the row: the user's on an assistant row,\nhers on a user row (the `chat_reaction` task). The emoji and when it\nwas set. Omitted on rows without one."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -5042,11 +4937,11 @@
           "fallback": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/ByokFallback",
                 "description": "Sequential fallback chain."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -5103,22 +4998,22 @@
           "action": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/UserActionView",
                 "description": "The action a `user` row carried and, once the turn took effect, the\npersona's response (spec 2026-10-05). Omitted on rows without an\naction; the BFF history entry carries the same field."
+              },
+              {
+                "type": "null"
               }
             ]
           },
           "activity": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/ActivityView",
                 "description": "The date a `user` row's invitation opened, when she accepted it: its\n`sub_session_id` (whose rows this route serves under that id) and its\n`status` as of the response. Omitted on every other row, a refused\ninvitation included. The BFF history entry carries the same field."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -5147,33 +5042,33 @@
           "life_choice": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/LifeChoiceReceiptDto",
                 "description": "The choice her ask row put to the user and how it stands — set on\nthat one row, omitted on every other (same key-presence contract as\n`occasion`). The BFF history entry carries the same field."
+              },
+              {
+                "type": "null"
               }
             ]
           },
           "occasion": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/GreetingOccasion",
                 "description": "Why the persona spoke on her own — set on the assistant rows she wrote\nunprompted (the row's `metadata.proactive`): a greeting, a life event,\n`life_choice` for her ask of a life choice (any kind) and what she\nsays about the answer, or `cold_war` when she says a cold war just\nstarted. A client that has adapted to the choice re-fetches the\naffinity delta on reading `life_choice`. Omitted on every other row;\nsame key-presence contract as `read_at`. The BFF history entry carries\nthe same field."
+              },
+              {
+                "type": "null"
               }
             ]
           },
           "reaction": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/ReactionView",
                 "description": "The other side's reaction to the row: the user's on an assistant row,\nhers on a user row (the `chat_reaction` task). The emoji and when it\nwas set. Omitted on rows without one."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -5235,20 +5130,20 @@
           "active": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/SideClothingDto"
               },
               {
-                "$ref": "#/components/schemas/SideClothingDto"
+                "type": "null"
               }
             ]
           },
           "passive": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/SideClothingDto"
               },
               {
-                "$ref": "#/components/schemas/SideClothingDto"
+                "type": "null"
               }
             ]
           }
@@ -5415,20 +5310,20 @@
           "affinity_scope": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/AffinityScopeDto"
               },
               {
-                "$ref": "#/components/schemas/AffinityScopeDto"
+                "type": "null"
               }
             ]
           },
           "audit": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/LlmAuditDto"
               },
               {
-                "$ref": "#/components/schemas/LlmAuditDto"
+                "type": "null"
               }
             ]
           },
@@ -5439,22 +5334,22 @@
           "image": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/EventImageParams",
                 "description": "The caller handles images: a kind about a photo (`taking_selfie`)\nthen carries her picture, when the deployment configures\n`[tasks.chat_image_prompt_compose]`. Absent: words only."
+              },
+              {
+                "type": "null"
               }
             ]
           },
           "kinds": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/KindsDto",
                 "description": "The kinds that may be drawn. Absent: all of them. An array allows\nthe listed kinds (`[]`: none); `{\"allow\": […], \"disallow\": […]}`\nallows what `allow` lists (absent: every kind) minus what `disallow`\nlists."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -5518,33 +5413,33 @@
           "event": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/EventView",
                 "description": "The event drawn (or the key's existing one); `null` when nothing\nhappened."
+              },
+              {
+                "type": "null"
               }
             ]
           },
           "image_request": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/ImageRequestPayloadResponse",
                 "description": "Her picture on the message, the restore route's payload. Absent when\nthe message carries none, or its composed prompt was never recorded."
+              },
+              {
+                "type": "null"
               }
             ]
           },
           "message": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/GreetingDto",
                 "description": "The persona's message telling it; `null` with `event`."
+              },
+              {
+                "type": "null"
               }
             ]
           }
@@ -5618,11 +5513,11 @@
           "activity": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/ActivityView",
                 "description": "The persona's date that is `ongoing`, or `ended` and not yet settled\n(spec 2026-11-12-activity-sub-session-design.md §10): its\n`sub_session_id` is where its turns are sent. Omitted otherwise."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -5634,11 +5529,11 @@
           "background_event": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/EventView",
                 "description": "The persona's background under way now (a trip or an illness), or\n`null`."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -5653,11 +5548,11 @@
           "cycle_event": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/EventView",
                 "description": "Her period, or a late-period scare, under way now, or `null`. A\nperiod that came on her cycle has no `message_id`."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -5671,33 +5566,33 @@
           "event": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/EventView",
                 "description": "The persona's foreground event under way now, or `null`."
+              },
+              {
+                "type": "null"
               }
             ]
           },
           "needs": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/NeedsView",
                 "description": "The persona's needs and feelings as they read now; `null` before her\nfirst judged turn, or when the deployment runs no LLM judge."
+              },
+              {
+                "type": "null"
               }
             ]
           },
           "sleep": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/SleepView",
                 "description": "Her sleep; `null` for a persona whose card sets no valid `timezone`,\nwho does not sleep."
+              },
+              {
+                "type": "null"
               }
             ]
           }
@@ -5797,11 +5692,11 @@
           "next": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/ErasureCursor",
                 "description": "Present iff the page is full; `null` means the walk is complete."
+              },
+              {
+                "type": "null"
               }
             ]
           }
@@ -6301,11 +6196,11 @@
           "last_message": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/GroupLastMessageDto",
                 "description": "`null` for a group with no visible message yet."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -6439,11 +6334,11 @@
           "audit": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/LlmAuditDto",
                 "description": "The 1:1 OpenRouter audit passthrough, with the same caps; it rides\neach speaker's reply call."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -6474,10 +6369,10 @@
           "image": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/ImageReplyParams"
               },
               {
-                "$ref": "#/components/schemas/ImageReplyParams"
+                "type": "null"
               }
             ]
           },
@@ -6802,11 +6697,11 @@
           "companion": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/ImageCompanion",
                 "description": "The second person in a group picture; absent on every other row."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -6994,31 +6889,31 @@
           "affinity_scope": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/AffinityScopeDto"
               },
               {
-                "$ref": "#/components/schemas/AffinityScopeDto"
+                "type": "null"
               }
             ]
           },
           "audit": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/LlmAuditDto"
               },
               {
-                "$ref": "#/components/schemas/LlmAuditDto"
+                "type": "null"
               }
             ]
           },
           "image": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/EventImageParams",
                 "description": "The caller handles images: an accepted `bathe_together`,\n`body_wash_together` or `hot_tub_together` then carries her picture,\nwhen the deployment configures `[tasks.chat_image_prompt_compose]`.\nAbsent: words only."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -7085,33 +6980,33 @@
           "event": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/EventView",
                 "description": "The trip a `travel_together` accept started, the shower or bath a\n`bathe_together` accept started, the `body_washing_together` a\n`body_wash_together` accept started, the `hot_tub_together` a\n`hot_tub_together` accept started, the `having_sex_together` a\n`sleep_together` accept started, the `asleep_together` a\n`fall_asleep_together` accept started, the `eating_together` an\n`eat_together` accept started, or the `formal_dinner_together` a\n`formal_dinner` accept started, or the `taken_away` a `bail_out`\ndecline started. `null` after any other decline, for a `bail_out`\naccept, and for every `confess`, `partner_up`, `propose` or `break_up`\nanswer."
+              },
+              {
+                "type": "null"
               }
             ]
           },
           "image_request": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/ImageRequestPayloadResponse",
                 "description": "Her picture on the message, the restore route's payload: on an\naccepted `bathe_together`, `body_wash_together` or `hot_tub_together`\nwhose request carries `image`. Absent when the message carries none, or\nits composed prompt was never recorded."
+              },
+              {
+                "type": "null"
               }
             ]
           },
           "message": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/GreetingDto",
                 "description": "What she says back: her answer to the user's yes or no. `null` when\nthe generation failed, came back blank or a newer message landed\nfirst; the answer and its costs stand either way."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -7196,10 +7091,10 @@
           "affinity_scope": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/AffinityScopeDto"
               },
               {
-                "$ref": "#/components/schemas/AffinityScopeDto"
+                "type": "null"
               }
             ]
           },
@@ -7244,11 +7139,11 @@
           "next": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/MemoryChangesCursor",
                 "description": "Present iff the page is full; `null` means the walk is complete."
+              },
+              {
+                "type": "null"
               }
             ]
           }
@@ -7375,20 +7270,20 @@
           "affinity_scope": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/AffinityScopeDto"
               },
               {
-                "$ref": "#/components/schemas/AffinityScopeDto"
+                "type": "null"
               }
             ]
           },
           "audit": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/LlmAuditDto"
               },
               {
-                "$ref": "#/components/schemas/LlmAuditDto"
+                "type": "null"
               }
             ]
           },
@@ -7401,11 +7296,11 @@
           "occasion": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/OpenOccasion",
                 "description": "Ask the persona to speak first for this reason. Absent: the engine\ndecides, and speaks first only on the persona's birthday or a\nuser-local holiday."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -7465,11 +7360,11 @@
           "greeting": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/GreetingDto",
                 "description": "The persona's first message, or `null` when it does not speak first."
+              },
+              {
+                "type": "null"
               }
             ]
           }
@@ -7508,11 +7403,11 @@
           "next": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/OwnedMemoriesCursor",
                 "description": "Present iff the page is full; `null` means the walk is complete."
+              },
+              {
+                "type": "null"
               }
             ]
           }
@@ -7800,11 +7695,11 @@
           "last_event": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/PhiliaEventView",
                 "description": "The last time they met."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -7930,10 +7825,10 @@
           "frith": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/FrithView"
               },
               {
-                "$ref": "#/components/schemas/FrithView"
+                "type": "null"
               }
             ]
           },
@@ -7948,11 +7843,11 @@
           "philia": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/PhiliaView",
                 "description": "`null` when they never met in the World system, or the user is not\nenrolled in it."
+              },
+              {
+                "type": "null"
               }
             ]
           }
@@ -8054,11 +7949,11 @@
           "next": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/RowDeletionCursor",
                 "description": "Present iff the page is full; `null` means the walk is complete."
+              },
+              {
+                "type": "null"
               }
             ]
           }
@@ -8373,42 +8268,42 @@
           "action": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/UserActionDto",
                 "description": "Optional action this turn carries besides the text (see\n[`UserActionDto`]). With an action, `content` may be empty."
+              },
+              {
+                "type": "null"
               }
             ]
           },
           "affinity_scope": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/AffinityScopeDto"
               },
               {
-                "$ref": "#/components/schemas/AffinityScopeDto"
+                "type": "null"
               }
             ]
           },
           "audit": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/LlmAuditDto"
               },
               {
-                "$ref": "#/components/schemas/LlmAuditDto"
+                "type": "null"
               }
             ]
           },
           "byok": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/ByokRequest",
                 "description": "Bring-your-own-key configuration for this turn's reply (spec\n2026-10-08-byok-chat). Honoured only with the deployment's\n`X-Byok-Caller-Secret` header; refused on the async route."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -8428,10 +8323,10 @@
           "image": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/ImageReplyParams"
               },
               {
-                "$ref": "#/components/schemas/ImageReplyParams"
+                "type": "null"
               }
             ]
           },
@@ -8516,20 +8411,20 @@
           "bond": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/LabelTransitionDto"
               },
               {
-                "$ref": "#/components/schemas/LabelTransitionDto"
+                "type": "null"
               }
             ]
           },
           "chemistry": {
             "oneOf": [
               {
-                "type": "null"
+                "$ref": "#/components/schemas/LabelTransitionDto"
               },
               {
-                "$ref": "#/components/schemas/LabelTransitionDto"
+                "type": "null"
               }
             ]
           }
@@ -8558,22 +8453,22 @@
           "accessory": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/AccessoryDto",
                 "description": "`ask_wear_accessory` only, and required there: what she puts on over\nwhat she wears, one of `mask`, `necklace`, `earrings`, `lipstick`,\n`shoes`, `socks`, `stockings`, `hat`, `tattoo_sticker`."
+              },
+              {
+                "type": "null"
               }
             ]
           },
           "active": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/PartyDto",
                 "description": "`sex_together` only: who leads, `user` or `persona`; the other side is\npassive. Absent: a male user with a female persona leads, a female\nuser with a male persona is led, the user leads otherwise."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -8596,11 +8491,11 @@
           "duration": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/DateDurationDto",
                 "description": "`date` only, and required there: how long the date lasts."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -8621,22 +8516,22 @@
           "item": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/GivenItemDto",
                 "description": "`give` only, and required there."
+              },
+              {
+                "type": "null"
               }
             ]
           },
           "kind": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/ItemKindDto",
                 "description": "`gift` only, and required there: which list the gift joins."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -8683,11 +8578,11 @@
           "remain_clothing": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/RemainClothingDto",
                 "description": "`sex_together` only: what each side wears. `false` (the default) both\nfully naked, `true` both as they are, or `{\"active\": …, \"passive\": …}`\nwith `full_naked`, `half_naked`, `{\"custom\": \"…\"}` or\n`{\"custom_base64\": \"…\"}` per side (a missing side is `full_naked`)."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -8827,10 +8722,10 @@
               "response": {
                 "oneOf": [
                   {
-                    "type": "null"
+                    "$ref": "#/components/schemas/ActionResponseDto"
                   },
                   {
-                    "$ref": "#/components/schemas/ActionResponseDto"
+                    "type": "null"
                   }
                 ]
               }
@@ -8946,11 +8841,11 @@
           "next": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/ViewChangesCursor",
                 "description": "Present iff the page is full; `null` means the walk is complete."
+              },
+              {
+                "type": "null"
               }
             ]
           },
@@ -9039,11 +8934,11 @@
           "affinity_scope": {
             "oneOf": [
               {
-                "type": "null"
-              },
-              {
                 "$ref": "#/components/schemas/AffinityScopeDto",
                 "description": "Which affinity halves feed this turn's relationship line — same field\nname, value space, and default (`bond`) as the chat message stream:\n`\"full\" | \"bond_and_chemistry\" | \"bond\" | \"chemistry\" | \"none\"`, or an\narray of axis names such as `[\"warmth\", \"trust\"]`. Axes flatten to the\ntwo injectable halves (any bond axis ⇒ bond half, any chemistry axis ⇒\nchemistry half)."
+              },
+              {
+                "type": "null"
               }
             ]
           },

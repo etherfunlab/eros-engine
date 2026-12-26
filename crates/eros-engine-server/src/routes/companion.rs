@@ -1044,11 +1044,17 @@ pub(crate) fn test_state(pool: sqlx::PgPool) -> AppState {
             "stub".into(),
         )),
         embed: Arc::new(
+            // A closed local port: a test that embeds without a mock fails at
+            // once instead of waiting on a provider over the network.
             eros_engine_llm::embedding::EmbeddingRouter::from_config_with(
-                &eros_engine_llm::model_config::ModelConfig::default(),
-                |k| (k == "VOYAGE_API_KEY").then(|| "test-key".to_string()),
+                &eros_engine_llm::model_config::ModelConfig::from_toml_str(
+                    "[providers.closed]\nembeddings = \"http://127.0.0.1:9/v1/embeddings\"\n\
+                     [tasks.embedding]\nmodel = \"none@closed\"\n",
+                )
+                .expect("test embedding config parses"),
+                |k| (k == "CLOSED_API_KEY").then(|| "test-key".to_string()),
             )
-            .expect("test embedding router: default config resolves to Voyage with a test key"),
+            .expect("test embedding router"),
         ),
         model_config: Arc::new(eros_engine_llm::model_config::ModelConfig::default()),
         output_regex: std::sync::Arc::new(Vec::new()),

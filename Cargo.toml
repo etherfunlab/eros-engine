@@ -20,21 +20,20 @@ sqlx = { version = "0.8", features = ["runtime-tokio", "tls-rustls", "postgres",
 uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.10"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream", "http2"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "stream", "http2"] }
 thiserror = "1"
 anyhow = "1"
 tracing = "0.1"
 tracing-subscriber = "0.3"
 async-trait = "0.1"
-utoipa = { version = "5", features = ["axum_extras", "uuid", "chrono"] }
-utoipa-axum = "0.2"
-utoipa-scalar = { version = "0.3", features = ["axum"] }
+utoipa = { version = "6", features = ["axum_extras", "uuid", "chrono"] }
+utoipa-axum = "0.3"
+utoipa-scalar = { version = "0.4", features = ["axum"] }
 # v10 makes the crypto backend a selectable feature (default enables none, which
-# panics at first decode). rust_crypto = pure-Rust provider, so OSS self-hosters
-# building for musl/Alpine/cross targets don't need the aws-lc-sys C toolchain.
+# panics at first decode). rust_crypto = the pure-Rust provider.
 jsonwebtoken = { version = "10.3", features = ["rust_crypto"] }
 tower = "0.5"
-tower-http = { version = "0.6", features = ["trace", "cors"] }
+tower-http = { version = "0.7", features = ["trace", "cors"] }
 eventsource-stream = "0.2"
 futures-util       = "0.3"
 tokio-stream       = "0.1"
