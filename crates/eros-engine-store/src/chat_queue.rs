@@ -3,6 +3,7 @@
 //! (spec: docs/superpowers/specs/2026-08-20-async-chat-endpoint-design.md;
 //! merging a burst: docs/superpowers/specs/2026-12-27-async-burst-merge-design.md).
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use sqlx::PgPool;
@@ -94,6 +95,27 @@ const TURN_STATUS_SQL: &str = "SELECT COALESCE(d.status, q.status) \
      LEFT JOIN engine.chat_turn_queue d ON d.id = q.merged_into \
      WHERE q.user_message_id = $1";
 
+/// How the turn of a user message stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnStatus {
+    /// Waiting, or being generated.
+    Pending,
+    /// Over, and she took it up.
+    Answered,
+    /// Over, and she left it unanswered on purpose.
+    Ghosted,
+    /// Over, with a failure notice.
+    Failed,
+}
+
+/// The turn a user message belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TurnState {
+    pub status: TurnStatus,
+    /// The message the turn is driven by, when this one was merged into it.
+    pub merged_into: Option<Uuid>,
+}
+
 async fn turn_lines<'e, E: sqlx::PgExecutor<'e>>(
     ex: E,
     user_message_id: Uuid,
@@ -119,6 +141,44 @@ impl<'a> ChatQueueRepo<'a> {
     /// last. Empty when nothing was merged into its turn.
     pub async fn turn_lines(&self, user_message_id: Uuid) -> Result<Vec<String>, sqlx::Error> {
         turn_lines(self.pool, user_message_id).await
+    }
+
+    /// The turns of `message_ids`, by message. A merged message has the state
+    /// of the turn it was merged into; a message without a queue row has none.
+    pub async fn turn_states(
+        &self,
+        message_ids: &[Uuid],
+    ) -> Result<HashMap<Uuid, TurnState>, sqlx::Error> {
+        let rows: Vec<(Uuid, String, Option<Uuid>, bool)> = sqlx::query_as(
+            "SELECT q.user_message_id, COALESCE(d.status, q.status), d.user_message_id, \
+                    m.ghost_decision \
+               FROM engine.chat_turn_queue q \
+               LEFT JOIN engine.chat_turn_queue d ON d.id = q.merged_into \
+               JOIN engine.chat_messages m \
+                 ON m.id = COALESCE(d.user_message_id, q.user_message_id) \
+              WHERE q.user_message_id = ANY($1)",
+        )
+        .bind(message_ids)
+        .fetch_all(self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, status, merged_into, ghosted)| {
+                let status = match status.as_str() {
+                    "pending" | "claimed" => TurnStatus::Pending,
+                    "failed" => TurnStatus::Failed,
+                    _ if ghosted => TurnStatus::Ghosted,
+                    _ => TurnStatus::Answered,
+                };
+                (
+                    id,
+                    TurnState {
+                        status,
+                        merged_into,
+                    },
+                )
+            })
+            .collect())
     }
 
     /// User row + queue row in ONE transaction. A user row without a queue row
@@ -1640,5 +1700,63 @@ mod tests {
                 "deleted {deleted}: {on_stream:?}"
             );
         }
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn turn_states_follow_the_driving_row(pool: PgPool) {
+        let (user, session) = seed_session(&pool).await;
+        let repo = ChatQueueRepo { pool: &pool };
+        let (a, _) = seed_queued(&pool, session, user, "a", 20).await;
+        let (b, b_queue) = seed_queued(&pool, session, user, "b", 10).await;
+        let unqueued: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_messages (session_id, role, content) \
+             VALUES ($1, 'user', 'x') RETURNING id",
+        )
+        .bind(session)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let states = || async { repo.turn_states(&[a, b, unqueued]).await.unwrap() };
+        let of = |status, merged_into| TurnState {
+            status,
+            merged_into,
+        };
+
+        let s = states().await;
+        assert_eq!(s.get(&a), Some(&of(TurnStatus::Pending, None)));
+        assert_eq!(s.get(&unqueued), None);
+
+        repo.claim_next().await.unwrap().unwrap();
+        for (status, ghosted, expected) in [
+            ("claimed", false, TurnStatus::Pending),
+            ("failed", false, TurnStatus::Failed),
+            ("done", false, TurnStatus::Answered),
+            ("done", true, TurnStatus::Ghosted),
+        ] {
+            sqlx::query("UPDATE engine.chat_turn_queue SET status = $2 WHERE id = $1")
+                .bind(b_queue)
+                .bind(status)
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query("UPDATE engine.chat_messages SET ghost_decision = $2 WHERE id = $1")
+                .bind(b)
+                .bind(ghosted)
+                .execute(&pool)
+                .await
+                .unwrap();
+            let s = states().await;
+            assert_eq!(s.get(&a), Some(&of(expected, Some(b))), "{status}");
+            assert_eq!(s.get(&b), Some(&of(expected, None)), "{status}");
+        }
+
+        sqlx::query("DELETE FROM engine.chat_messages WHERE id = $1")
+            .bind(b)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let s = states().await;
+        assert_eq!(s.get(&a), Some(&of(TurnStatus::Answered, None)));
+        assert_eq!(s.get(&b), None);
     }
 }

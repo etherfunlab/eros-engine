@@ -2969,7 +2969,7 @@
           "companion"
         ],
         "summary": "Enqueue a chat turn for asynchronous delivery.",
-        "description": "Validates and persists the user message, then hands the turn to a\nbackground worker; the assistant reply is generated out-of-band and lands\nin this session's history over whatever channel the client already polls\nor subscribes to (SSE / GET history) — this endpoint itself never returns\nreply content. Idempotent on `client_msg_id`: redelivering a turn that is\nalready queued, completed, or terminally failed returns that outcome\ninstead of enqueueing a duplicate.",
+        "description": "Validates and persists the user message, then hands the turn to a\nbackground worker; the assistant reply is generated out-of-band and lands\nin this session's history over whatever channel the client already polls\nor subscribes to (SSE / GET history) — this endpoint itself never returns\nreply content. Plain text messages still waiting when a later one is taken\nup are answered together with it, by one reply to the newest; the history's\n`turn` says so. Idempotent on `client_msg_id`: redelivering a turn that is\nalready queued, completed, or terminally failed returns that outcome\ninstead of enqueueing a duplicate.",
         "operationId": "send_message_async",
         "parameters": [
           {
@@ -4643,6 +4643,17 @@
             "format": "uuid",
             "description": "The member session that spoke this line (group sessions only)."
           },
+          "turn": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TurnView",
+                "description": "How the turn of a `user` row stands. Omitted on every other row and on\na user message that never went through the turn queue (voice, picture\nedits, old rows)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "user_message_id": {
             "type": [
               "string",
@@ -5112,6 +5123,17 @@
             ],
             "format": "uuid",
             "description": "The member session that spoke this line (group sessions only)."
+          },
+          "turn": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TurnView",
+                "description": "How the turn of a `user` row stands. Omitted on every other row and on\na user message that never went through the turn queue (voice, picture\nedits, old rows). The BFF history entry carries the same field."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "user_message_id": {
             "type": [
@@ -8427,6 +8449,36 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "TurnStatusDto": {
+        "type": "string",
+        "description": "`pending`: waiting or being generated. `answered`: over, and she took it\nup. `ghosted`: over, and she left it unanswered on purpose. `failed`: over,\nwith a `system_error` notice.",
+        "enum": [
+          "pending",
+          "answered",
+          "ghosted",
+          "failed"
+        ]
+      },
+      "TurnView": {
+        "type": "object",
+        "description": "How the turn of a `user` row stands.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "merged_into": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The message this one was answered together with: the reply, or the\nnotice, carries that message's id, and `status` is that turn's.\nOmitted unless this message was merged into a later one."
+          },
+          "status": {
+            "$ref": "#/components/schemas/TurnStatusDto"
           }
         }
       },

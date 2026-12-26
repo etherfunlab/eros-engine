@@ -190,6 +190,11 @@ pub struct ChatHistoryEntry {
     /// invitation included. The BFF history entry carries the same field.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub activity: Option<crate::routes::dto::ActivityView>,
+    /// How the turn of a `user` row stands. Omitted on every other row and on
+    /// a user message that never went through the turn queue (voice, picture
+    /// edits, old rows). The BFF history entry carries the same field.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn: Option<crate::routes::companion_async::TurnView>,
     /// The member session that spoke this line (group sessions only).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speaker_session_id: Option<Uuid>,
@@ -663,6 +668,7 @@ async fn get_history(
     let now = chrono::Utc::now();
     let mut receipts = crate::routes::life_choices::receipts_for(&state.pool, &ids, now).await?;
     let mut dates = crate::pipeline::activity::receipts_for(&state.pool, &ids, now).await?;
+    let mut turns = crate::routes::companion_async::turns_for(&state.pool, &ids).await?;
     let mut reactions = if session.channel == "group" {
         crate::routes::reaction::group_reactions_for(&state.pool, &ids).await?
     } else {
@@ -675,6 +681,7 @@ async fn get_history(
             id: m.id,
             life_choice: receipts.remove(&m.id),
             activity: dates.remove(&m.id),
+            turn: turns.remove(&m.id),
             reactions: reactions.remove(&m.id),
             user_message_id: m.user_message_id,
             image: m.metadata.as_ref().and_then(|md| md.get("image")).is_some(),
