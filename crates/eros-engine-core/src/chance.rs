@@ -19,10 +19,15 @@ impl Chance {
     /// The probability on `tier` of the line whose rungs are `rungs`, lifted
     /// by `lift` (a value in -1..=1): equal steps from 0 on the lowest rung
     /// to `base_max` on the highest, plus `lift_max` times the positive part
-    /// of `lift`, never above 1.
+    /// of `lift`, never above 1. A line of fewer than two rungs has no step,
+    /// so its base is 0.
     pub fn at(&self, rungs: &[i8], tier: i8, lift: f64) -> f64 {
         let rung = rungs.iter().rposition(|&r| r <= tier).unwrap_or(0);
-        let base = self.base_max * (rung as f64 / (rungs.len() - 1) as f64);
+        let base = if rungs.len() < 2 {
+            0.0
+        } else {
+            self.base_max * (rung as f64 / (rungs.len() - 1) as f64)
+        };
         // A NaN is not above 0, so it lifts nothing.
         let lift = if lift > 0.0 { lift.min(1.0) } else { 0.0 };
         (base + self.lift_max * lift).min(1.0)
@@ -110,6 +115,18 @@ mod tests {
         assert!(close(MEM.at(&BOND_RUNGS, -9, 0.0), 0.0));
         assert!(close(MEM.at(&BOND_RUNGS, 9, 0.0), 0.7));
         assert!(close(VIEW.at(&CHEM_RUNGS, -3, 0.0), 0.0));
+    }
+
+    #[test]
+    fn a_line_of_fewer_than_two_rungs_has_no_base() {
+        const C: Chance = Chance {
+            base_max: 0.7,
+            lift_max: 0.3,
+        };
+        assert_eq!(C.at(&[1], 1, 0.0), 0.0);
+        assert_eq!(C.at(&[], 1, 0.0), 0.0);
+        assert!((C.at(&[1], 1, 1.0) - 0.3).abs() < 1e-9);
+        assert!((C.at(&[], 5, 0.5) - 0.15).abs() < 1e-9);
     }
 
     #[test]
