@@ -5679,7 +5679,7 @@ data: [DONE]\n\n";
 
     /// Spec 2026-12-26-injection-by-chance-and-view-sources-design.md §5.3,
     /// §5.4: the call freezes what its persona may read, and each turn rolls
-    /// what it would send.
+    /// what it would send, a later turn over the frozen lines again.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_call_freezes_eligible_views_and_rolls_them_each_turn(pool: sqlx::PgPool) {
         let mock = bootstrap_mock().await;
@@ -5723,6 +5723,42 @@ data: [DONE]\n\n";
                 "{case}: {sys}"
             );
             assert_eq!(sys.contains("[关于他]"), sent, "{case}: {sys}");
+            if !sent {
+                continue;
+            }
+
+            // The pair falls to chemistry tier -2, the lowest rung, where the
+            // probability is 0.
+            sqlx::query(
+                "UPDATE engine.companion_affinity SET intimacy = -0.3, tension = -0.3 \
+                 WHERE user_id = $1",
+            )
+            .bind(user_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+            let frames = run_configured_turn(
+                &pool,
+                &mock,
+                session_id,
+                instance_id,
+                user_id,
+                "01J9CHANCE000000000000002",
+                MemoryScope::Full,
+                &views_toml(&format!(
+                    "[tasks.view_extraction.injection]\nbase_max = {base_max:?}\n\
+                     lift_max = 0.0\nmin_sources = {min_sources}\n"
+                )),
+            )
+            .await;
+            assert_no_error_frame(&frames);
+            let sys = system_prompt_of(&last_request_body(&mock).await);
+            assert!(!sys.contains("用户看重说到做到"), "{case}: {sys}");
+            assert_eq!(
+                read_marker(&pool, session_id).await.expect("frozen"),
+                marker,
+                "{case}"
+            );
         }
     }
 

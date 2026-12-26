@@ -205,15 +205,20 @@ pub(crate) async fn chat_view_lines(
     if let Some(probability) = probability {
         lines = roll_lines(lines, probability, || rand::thread_rng().gen::<f64>());
     }
-    // A field that is `None` is left off the line.
-    tracing::info!(
-        loaded = loaded.len(),
-        eligible = injection.map(|_| views.len()),
-        chosen,
-        kept = lines.len(),
-        probability,
-        "views read"
-    );
+    // `eligible` counts every view that passes the source rule, whatever its
+    // level, and `loaded` the injectable lines among them, so `eligible` can
+    // exceed `loaded`.
+    match probability {
+        Some(probability) => tracing::info!(
+            loaded = loaded.len(),
+            eligible = views.len(),
+            chosen,
+            kept = lines.len(),
+            probability,
+            "views read"
+        ),
+        None => tracing::debug!(loaded = loaded.len(), kept = lines.len(), "views read"),
+    }
     ViewGroup {
         lines,
         chosen: chosen > 0,
