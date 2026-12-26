@@ -138,15 +138,17 @@ rolled once against the probability of §5.1 by the chemistry tier and the
 relationship's goodwill. A line that loses is left out and nothing takes its
 place.
 
-- The roll is new on every turn.
+- The roll is new on every turn of a text chat.
 - A turn whose chosen lines all lose still reads as a turn that had lines:
   the prompt does not say she has just met him. A turn with no eligible view
   to choose reads as it does today with no view to show.
 - Goodwill is the relationship's, read with its affinity.
 - It applies at every site that builds the views group: 1:1 text replies,
-  group seats (each seat by its own relationship), voice. In voice the views
-  a call freezes on its first turn are the ones eligible for the call's
-  persona; the roll is made on every turn of the call.
+  group seats (each seat by its own relationship), voice. In voice the roll
+  is made once, when a call freezes its views on its first turn: the lines
+  chosen for that turn are rolled, the ones that win are frozen, and every
+  turn of the call sends them under its own scope and gate. The prompt's
+  prefix stays byte-stable across the call.
 
 ### 5.5 Configuration
 
@@ -177,10 +179,11 @@ above.
 
 ### 5.6 What is logged
 
-The turn's existing recall line gains, for the shared rows, how many were
-chosen and how many the roll kept, and the probability. The views line gains
-how many views were eligible, how many lines were chosen, how many the roll
-kept, and the probability. No table, no column.
+The shared-memory roll is logged on a line of its own beside the recall line:
+how many rows were chosen, how many the roll kept, and the probability. The
+views roll is logged on the views line: how many views were eligible, how many
+lines were chosen, how many the roll kept, and the probability. In voice that
+line is written once per call, at the freeze. No table, no column.
 
 ### 5.7 Documents
 
@@ -231,8 +234,8 @@ The lift is near nothing today: what a deployment sees at first is the base.
 - A seat in a group session counts among the sources of what that group
   session is a source of; in its own 1:1 chat it does not.
 - The tables' names and places; each table all or nothing; no required sum.
-- In voice, eligibility is fixed with the call's snapshot and the roll is
-  per turn.
+- In voice the roll is made once per call, at the freeze, so the prefix stays
+  byte-stable.
 - The counts go to the log only.
 
 **Left to the builder:**

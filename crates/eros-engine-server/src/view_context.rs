@@ -69,11 +69,11 @@ pub(crate) struct ViewGroup {
 
 /// Rolls each chosen line once; a line that loses is removed. Returns the
 /// lines kept.
-pub(crate) fn roll_lines(
-    mut lines: Vec<String>,
+pub(crate) fn roll_lines<T>(
+    mut lines: Vec<T>,
     probability: f64,
     mut roll: impl FnMut() -> f64,
-) -> Vec<String> {
+) -> Vec<T> {
     lines.retain(|_| shows(probability, roll()));
     lines
 }
@@ -103,18 +103,31 @@ pub(crate) fn injectable(views: &[LeveledView]) -> Vec<ViewLine> {
         .collect()
 }
 
-/// The lines `mode` and `gate` admit, taken by category in turn, within
-/// `budget` characters, each counted as `- {line}` and joined by line breaks
-/// (spec 2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md
-/// §5.3). Round n takes the nth line of each category, in the order those
-/// lines come in `lines`. The result is in the order taken. A line that does
-/// not fit in what is left of the budget is left out.
+/// The text of [`chosen_lines`].
 pub(crate) fn gated_lines(
     lines: &[ViewLine],
     mode: InsightMode,
     gate: RecallGate,
     budget: usize,
 ) -> Vec<String> {
+    chosen_lines(lines, mode, gate, budget)
+        .into_iter()
+        .map(|l| l.line.clone())
+        .collect()
+}
+
+/// The lines `mode` and `gate` admit, taken by category in turn, within
+/// `budget` characters, each counted as `- {line}` and joined by line breaks
+/// (spec 2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md
+/// §5.3). Round n takes the nth line of each category, in the order those
+/// lines come in `lines`. The result is in the order taken. A line that does
+/// not fit in what is left of the budget is left out.
+pub(crate) fn chosen_lines(
+    lines: &[ViewLine],
+    mode: InsightMode,
+    gate: RecallGate,
+    budget: usize,
+) -> Vec<&ViewLine> {
     let mut seen: HashMap<&str, usize> = HashMap::new();
     let mut turns: Vec<(usize, &ViewLine)> = lines
         .iter()
@@ -136,35 +149,25 @@ pub(crate) fn gated_lines(
             continue;
         }
         used += cost;
-        kept.push(l.line.clone());
+        kept.push(l);
     }
     kept
 }
 
-/// The user's views, levelled under `rule`; with `sources`, those eligible for
-/// that reader at that `min_sources`.
-async fn read_views(
-    pool: &PgPool,
-    user_id: Uuid,
-    rule: &Rule,
-    sources: Option<(Reader, u32)>,
-) -> Result<Vec<LeveledView>, sqlx::Error> {
-    let mut views = UserViewRepo { pool }.read(user_id, Some(rule)).await?;
-    if let Some((reader, min_sources)) = sources {
-        views.retain(|v| eligible(v, reader, min_sources));
-    }
-    Ok(views)
-}
-
 /// [`injectable`] over the user's views, levelled under `rule`; with
-/// `sources`, over those eligible for that reader.
+/// `sources`, over those eligible for that reader at that `min_sources`. Also
+/// returns how many views it read them from.
 pub(crate) async fn load_view_lines(
     pool: &PgPool,
     user_id: Uuid,
     rule: &Rule,
     sources: Option<(Reader, u32)>,
-) -> Result<Vec<ViewLine>, sqlx::Error> {
-    Ok(injectable(&read_views(pool, user_id, rule, sources).await?))
+) -> Result<(Vec<ViewLine>, usize), sqlx::Error> {
+    let mut views = UserViewRepo { pool }.read(user_id, Some(rule)).await?;
+    if let Some((reader, min_sources)) = sources {
+        views.retain(|v| eligible(v, reader, min_sources));
+    }
+    Ok((injectable(&views), views.len()))
 }
 
 /// The views group of a chat turn. Empty, with no query, when views are off or
@@ -189,13 +192,12 @@ pub(crate) async fn chat_view_lines(
     }
     let injection = settings.injection;
     let sources = injection.map(|i| (reader, i.min_sources));
-    let views = read_views(&state.pool, user_id, &settings.rule, sources)
+    let (loaded, eligible) = load_view_lines(&state.pool, user_id, &settings.rule, sources)
         .await
         .unwrap_or_else(|e| {
             tracing::warn!(error = %e, user_id = %user_id, "views load failed; views omitted");
-            Vec::new()
+            (Vec::new(), 0)
         });
-    let loaded = injectable(&views);
     let mut lines = gated_lines(&loaded, mode, gate, settings.prompt_chars as usize);
     let chosen = lines.len();
     let probability = injection.map(|i| {
@@ -211,7 +213,7 @@ pub(crate) async fn chat_view_lines(
     match probability {
         Some(probability) => tracing::info!(
             loaded = loaded.len(),
-            eligible = views.len(),
+            eligible,
             chosen,
             kept = lines.len(),
             probability,
@@ -360,7 +362,7 @@ pub(crate) mod tests {
             .unwrap()
             .rule;
         assert_eq!(
-            load_view_lines(&pool, user, &rule, None).await.unwrap(),
+            load_view_lines(&pool, user, &rule, None).await.unwrap().0,
             [
                 l("values", "用户看重说到做到"),
                 l("life", "似乎：用户觉得工作只是谋生"),
@@ -696,6 +698,11 @@ pub(crate) mod tests {
         let all = gated_lines(&lines, InsightMode::Full, gate(5, 5), 1000);
         // round 1: 甲 丙 戊 (each category's first, in input order); round 2: 乙 己; round 3: 丁
         assert_eq!(all, ["甲", "丙", "戊", "乙", "己", "丁"]);
+        let chosen = chosen_lines(&lines, InsightMode::Full, gate(5, 5), 1000);
+        assert_eq!(
+            chosen.iter().map(|l| l.line.as_str()).collect::<Vec<_>>(),
+            all
+        );
         // each line costs 3 ("- " + 1) and 1 for the break after the first: 3 lines fit in 11
         assert_eq!(
             gated_lines(&lines, InsightMode::Full, gate(5, 5), 11),

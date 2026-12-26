@@ -17,7 +17,7 @@ use eros_engine_core::chance::{BOND_RUNGS, CHEM_RUNGS};
 use eros_engine_core::persona::PersonaGenome;
 use eros_engine_core::scope::{AffinityScope, InsightMode, MemoryScope, RecallGate};
 use eros_engine_core::views::Category;
-use eros_engine_llm::model_config::{ResolvedVoice, ViewSettings};
+use eros_engine_llm::model_config::{ResolvedVoice, ViewInjection, ViewSettings};
 use eros_engine_llm::openrouter::{ChatMessage as WireMessage, ChatRequest, UsageBlock};
 use eros_engine_store::affinity::AffinityRepo;
 use eros_engine_store::arc::ArcRepo;
@@ -33,7 +33,9 @@ use crate::pipeline::stream::{
 };
 use crate::prompt::{render_recall_sections, VIEWS_HEADER};
 use crate::state::AppState;
-use crate::view_context::{gated_lines, load_view_lines, roll_lines, Reader, ViewLine};
+use crate::view_context::{
+    chosen_lines, gated_lines, load_view_lines, roll_lines, Reader, ViewLine,
+};
 
 /// `chat_sessions.metadata` key holding a voice session's frozen bootstrap
 /// snapshot (write-once — see `ChatRepo::set_voice_bootstrap`).
@@ -110,11 +112,10 @@ fn render_recall_block(
 /// every heavy block the text path's `build_prompt` composes.
 ///
 /// Order matters: persona → directive → bootstrap → relationship line →
-/// recall. The bootstrap block is rendered from the call's frozen snapshot, so
-/// everything up to (and including) it is byte-stable across the call's turns
-/// while the view lines a turn sends are the same — provider-side prefix
-/// caching keeps working, and the recall block, new every turn, sits last where
-/// it disturbs the least.
+/// recall. The bootstrap block is frozen for the whole call, so everything up
+/// to (and including) it is byte-stable across the call's turns — provider-side
+/// prefix caching keeps working, and the one genuinely per-turn block sits
+/// last where it disturbs the least.
 pub fn build_voice_prompt(
     genome: &PersonaGenome,
     directive: &str,
@@ -151,8 +152,7 @@ pub fn build_voice_prompt(
 /// the exact strings that go into the prompt, never re-derived from live rows,
 /// even as the rows behind them change. Which of the frozen `views` a turn
 /// sends is decided by its recall gate, so the prefix stays byte-stable while
-/// the pair's tiers hold; with `[tasks.view_extraction.injection]` each turn
-/// also rolls them, and the prefix changes with the lines that win.
+/// the pair's tiers hold.
 ///
 /// A marker frozen before v3.3 may carry an `insights` key, which is ignored.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -192,14 +192,18 @@ pub struct VoiceBootstrap {
     #[serde(default)]
     pub limits: Vec<String>,
     /// The user's injectable views at the call's first turn, in order, those
-    /// that turn's scope admits and, with
-    /// `[tasks.view_extraction.injection]`, the call's persona may read. Each
-    /// turn gates them by category, under its own scope and affinity.
+    /// that turn's scope admits; with `[tasks.view_extraction.injection]`,
+    /// only the lines that won that turn's roll. Each turn gates them by
+    /// category, under its own scope and affinity.
     #[serde(default)]
     pub(crate) views: Vec<ViewLine>,
     /// The characters the views a turn sends are cut to.
     #[serde(default)]
     pub views_chars: usize,
+    /// How many views were eligible when the snapshot was assembled, for the
+    /// log of its roll. Not stored.
+    #[serde(skip)]
+    views_eligible: usize,
     pub created_at: DateTime<Utc>,
 }
 
@@ -238,15 +242,16 @@ fn turn_views(b: &VoiceBootstrap, mode: InsightMode, gate: RecallGate) -> Vec<St
 /// `[上次通话]` transcript, the `[身体状态]` lines (effects, then needs), then
 /// the `[limits]` block. Each sub-block is omitted when its part is empty;
 /// `None` when all are — the caller then emits no block at all (no stray blank
-/// lines). `views` are the lines this turn sends. `habits` word a craving,
-/// picked by the snapshot's `created_at` so that line stays the same for the
-/// call.
+/// lines). `mode` and `gate` are this turn's. `habits` word a craving, picked
+/// by the snapshot's `created_at` so the block stays byte-stable for the call.
 fn render_bootstrap(
     b: &VoiceBootstrap,
-    mut views: Vec<String>,
+    mode: InsightMode,
+    gate: RecallGate,
     habits: eros_engine_core::needs::Habits,
 ) -> Option<String> {
     let pick = f64::from(b.created_at.timestamp_subsec_micros()) / 1_000_000.0;
+    let mut views = turn_views(b, mode, gate);
     views.retain(|v| !v.trim().is_empty());
     let story = b.story.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let prev = b
@@ -343,8 +348,37 @@ fn render_prev_call(rows: &[ChatMessageSlim]) -> Option<String> {
     }
 }
 
-/// The views for the snapshot, those `mode` admits with every tier open, and
-/// the budget they are cut to. With views off or `mode` `Off` nothing is read.
+/// Rolls the views a first turn is about to freeze (spec
+/// 2026-12-26-injection-by-chance-and-view-sources-design.md §5.4): of the
+/// lines that turn would send, those that win are the call's.
+fn roll_bootstrap_views(
+    b: &mut VoiceBootstrap,
+    injection: ViewInjection,
+    mode: InsightMode,
+    gate: RecallGate,
+    affinity: Option<&Affinity>,
+) {
+    // A pair with no affinity is on rung 1.
+    let (chem_tier, goodwill) = affinity.map_or((1, 0.0), |a| (a.chem_tier_signed(), a.goodwill));
+    let probability = injection.chance.at(&CHEM_RUNGS, chem_tier, goodwill);
+    let lines: Vec<ViewLine> = chosen_lines(&b.views, mode, gate, b.views_chars)
+        .into_iter()
+        .cloned()
+        .collect();
+    let chosen = lines.len();
+    b.views = roll_lines(lines, probability, || rand::thread_rng().gen::<f64>());
+    tracing::info!(
+        eligible = b.views_eligible,
+        chosen,
+        kept = b.views.len(),
+        probability,
+        "views rolled for the call"
+    );
+}
+
+/// The views for the snapshot, those `mode` admits with every tier open, the
+/// budget they are cut to and how many views were eligible. With views off or
+/// `mode` `Off` nothing is read.
 /// With `[tasks.view_extraction.injection]` they are those eligible for the
 /// call's persona (spec
 /// 2026-12-26-injection-by-chance-and-view-sources-design.md §5.3).
@@ -354,20 +388,20 @@ async fn load_bootstrap_views(
     instance_id: Uuid,
     mode: InsightMode,
     settings: Option<&ViewSettings>,
-) -> Result<(Vec<ViewLine>, usize), sqlx::Error> {
+) -> Result<(Vec<ViewLine>, usize, usize), sqlx::Error> {
     let Some(settings) = settings.filter(|_| mode != InsightMode::Off) else {
-        return Ok((Vec::new(), 0));
+        return Ok((Vec::new(), 0, 0));
     };
     let reader = Reader {
         instance_id,
         group_session: None,
     };
     let sources = settings.injection.map(|i| (reader, i.min_sources));
-    let mut views = load_view_lines(pool, user_id, &settings.rule, sources).await?;
+    let (mut views, eligible) = load_view_lines(pool, user_id, &settings.rule, sources).await?;
     views.retain(|v| {
         Category::parse(&v.category).is_some_and(|c| RecallGate::OPEN.allows_view(c, mode))
     });
-    Ok((views, settings.prompt_chars as usize))
+    Ok((views, settings.prompt_chars as usize, eligible))
 }
 
 /// The previous call's tail: the latest sibling voice session for this
@@ -502,12 +536,12 @@ async fn assemble_bootstrap(
         load_bootstrap_limits(pool, user_id),
     );
     let mut complete = true;
-    let (views, views_chars) = match views_res {
+    let (views, views_chars, views_eligible) = match views_res {
         Ok(v) => v,
         Err(e) => {
             tracing::warn!(error = %e, "voice: bootstrap views read failed");
             complete = false;
-            (Vec::new(), 0)
+            (Vec::new(), 0, 0)
         }
     };
     let (prev_call, prev_session_id) = match prev_res {
@@ -569,6 +603,7 @@ async fn assemble_bootstrap(
             limits,
             views,
             views_chars,
+            views_eligible,
             created_at: Utc::now(),
         },
         complete,
@@ -890,6 +925,15 @@ pub fn run_voice_turn(
             BootstrapPlan::Malformed => None,
             BootstrapPlan::Assemble => match assembled {
                 Some((mut snapshot, complete)) => {
+                    if let Some(injection) = view_settings.as_ref().and_then(|s| s.injection) {
+                        roll_bootstrap_views(
+                            &mut snapshot,
+                            injection,
+                            insight_mode,
+                            gate,
+                            affinity.as_ref(),
+                        );
+                    }
                     if complete {
                         match serde_json::to_value(&snapshot) {
                             Ok(v) => match chat_repo.set_voice_bootstrap(turn.session_id, &v).await {
@@ -935,24 +979,12 @@ pub fn run_voice_turn(
             },
         };
         let habits = crate::prompt::persona_habits(&persona);
-        let mut views = bootstrap
-            .as_ref()
-            .map_or_else(Vec::new, |b| turn_views(b, insight_mode, gate));
-        // With an injection table each line is rolled on every turn (spec
-        // 2026-12-26-injection-by-chance-and-view-sources-design.md §5.4).
-        if let Some(injection) = view_settings.as_ref().and_then(|s| s.injection) {
-            // A pair with no affinity is on rung 1.
-            let (chem_tier, goodwill) = affinity
-                .as_ref()
-                .map_or((1, 0.0), |a| (a.chem_tier_signed(), a.goodwill));
-            let probability = injection.chance.at(&CHEM_RUNGS, chem_tier, goodwill);
-            let chosen = views.len();
-            views = roll_lines(views, probability, || rand::thread_rng().gen::<f64>());
-            tracing::info!(chosen, kept = views.len(), probability, "views rolled");
-        }
         let bootstrap_block = bootstrap
             .as_ref()
-            .and_then(|b| render_bootstrap(b, views.clone(), habits));
+            .and_then(|b| render_bootstrap(b, insight_mode, gate, habits));
+        let views = bootstrap
+            .as_ref()
+            .map_or_else(Vec::new, |b| turn_views(b, insight_mode, gate));
 
         // The call's frozen state for the caller (spec 2026-10-12-given-item-
         // lingering-effects-design.md §9.1), before the first `delta`.
@@ -1342,17 +1374,6 @@ mod tests {
         }
     }
 
-    /// The block as a turn in `mode` through `gate` renders it, no line
-    /// rolled.
-    fn render_bootstrap(
-        b: &VoiceBootstrap,
-        mode: InsightMode,
-        gate: RecallGate,
-        habits: eros_engine_core::needs::Habits,
-    ) -> Option<String> {
-        super::render_bootstrap(b, turn_views(b, mode, gate), habits)
-    }
-
     /// Affinity row landing on chosen tiers via raw axis values.
     fn affinity_at(
         warmth: f64,
@@ -1405,6 +1426,7 @@ mod tests {
                 })
                 .collect(),
             views_chars: 600,
+            views_eligible: 0,
             story: None,
             created_at: Utc::now(),
         }
@@ -5677,88 +5699,145 @@ data: [DONE]\n\n";
         system_prompt_of(&last_request_body(mock).await)
     }
 
+    /// `views_toml` with `[tasks.view_extraction.injection]`, `lift_max` 0.
+    fn injection_toml(base_max: f64, min_sources: u32) -> String {
+        views_toml(&format!(
+            "[tasks.view_extraction.injection]\nbase_max = {base_max:?}\n\
+             lift_max = 0.0\nmin_sources = {min_sources}\n"
+        ))
+    }
+
+    /// Both chemistry axes of the pair: 1.0 is the top rung, -0.3 the lowest.
+    async fn set_chemistry(pool: &sqlx::PgPool, user_id: Uuid, value: f64) {
+        sqlx::query(
+            "UPDATE engine.companion_affinity SET intimacy = $2, tension = $2 \
+             WHERE user_id = $1",
+        )
+        .bind(user_id)
+        .bind(value)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
     /// Spec 2026-12-26-injection-by-chance-and-view-sources-design.md §5.3,
-    /// §5.4: the call freezes what its persona may read, and each turn rolls
-    /// what it would send, a later turn over the frozen lines again.
+    /// §5.4: the call freezes what its persona may read and what wins its one
+    /// roll, and every turn sends that.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn a_call_freezes_eligible_views_and_rolls_them_each_turn(pool: sqlx::PgPool) {
+    async fn a_call_rolls_its_eligible_views_once_at_the_freeze(pool: sqlx::PgPool) {
         let mock = bootstrap_mock().await;
-        for (base_max, min_sources, frozen, sent) in [
-            (1.0, 2, true, true),
+        for (first_chem, later_chem, min_sources, sent) in [
+            (1.0, -0.3, 2, true),
+            (-0.3, 1.0, 2, false),
             // Held by two personas, neither of them the call's.
-            (1.0, 3, false, false),
-            (0.0, 2, true, false),
+            (1.0, 1.0, 3, false),
         ] {
             let user_id = Uuid::new_v4();
             let instance_id = seed_instance(&pool, user_id).await;
             seed_high(&pool, user_id, "values", "用户看重说到做到", 6).await;
-            seed_pair_affinity(&pool, user_id, instance_id, 1.0, 1.0, 0).await;
+            seed_pair_affinity(&pool, user_id, instance_id, first_chem, first_chem, 0).await;
             let session_id = seed_session(&pool, user_id, instance_id, "voice").await;
-            let frames = run_configured_turn(
-                &pool,
-                &mock,
-                session_id,
-                instance_id,
-                user_id,
-                "01J9CHANCE000000000000001",
-                MemoryScope::Full,
-                &views_toml(&format!(
-                    "[tasks.view_extraction.injection]\nbase_max = {base_max:?}\n\
-                     lift_max = 0.0\nmin_sources = {min_sources}\n"
-                )),
-            )
-            .await;
-            assert_no_error_frame(&frames);
-            let case = format!("{base_max} {min_sources}");
-            let marker = read_marker(&pool, session_id).await.expect("frozen");
-            assert_eq!(
-                marker["views"].as_array().unwrap().len(),
-                usize::from(frozen),
-                "{case}"
-            );
-            let sys = system_prompt_of(&last_request_body(&mock).await);
-            assert_eq!(
-                sys.contains(&about_him(&["用户看重说到做到"])),
-                sent,
-                "{case}: {sys}"
-            );
-            assert_eq!(sys.contains("[关于他]"), sent, "{case}: {sys}");
-            if !sent {
-                continue;
+            let case = format!("{first_chem} {min_sources}");
+            let mut first: Option<(String, serde_json::Value)> = None;
+            for (chem, client_msg_id) in [
+                (first_chem, "01J9CHANCE000000000000001"),
+                (later_chem, "01J9CHANCE000000000000002"),
+            ] {
+                set_chemistry(&pool, user_id, chem).await;
+                let frames = run_configured_turn(
+                    &pool,
+                    &mock,
+                    session_id,
+                    instance_id,
+                    user_id,
+                    client_msg_id,
+                    MemoryScope::Full,
+                    &injection_toml(1.0, min_sources),
+                )
+                .await;
+                assert_no_error_frame(&frames);
+                let sys = system_prompt_of(&last_request_body(&mock).await);
+                let marker = read_marker(&pool, session_id).await.expect("frozen");
+                assert_eq!(
+                    sys.contains(&about_him(&["用户看重说到做到"])),
+                    sent,
+                    "{case}: {sys}"
+                );
+                assert_eq!(sys.contains("[关于他]"), sent, "{case}: {sys}");
+                assert_eq!(
+                    marker["views"].as_array().unwrap().len(),
+                    usize::from(sent),
+                    "{case}"
+                );
+                match &first {
+                    // No affinity line and no recall here: the whole prompt
+                    // is the prefix.
+                    Some(first) => assert_eq!((&sys, &marker), (&first.0, &first.1), "{case}"),
+                    None => first = Some((sys, marker)),
+                }
             }
+        }
+    }
 
-            // The pair falls to chemistry tier -2, the lowest rung, where the
-            // probability is 0.
-            sqlx::query(
-                "UPDATE engine.companion_affinity SET intimacy = -0.3, tension = -0.3 \
-                 WHERE user_id = $1",
-            )
-            .bind(user_id)
-            .execute(&pool)
-            .await
-            .unwrap();
+    /// The roll is over the lines the first turn would send: one the budget
+    /// leaves out is not frozen.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_call_freezes_only_lines_its_first_turn_chose(pool: sqlx::PgPool) {
+        let mock = bootstrap_mock().await;
+        let user_id = Uuid::new_v4();
+        let instance_id = seed_instance(&pool, user_id).await;
+        // Either line fits the smallest budget the section takes; not both.
+        let (newer, older) = ("甲".repeat(40), "乙".repeat(40));
+        seed_high(&pool, user_id, "values", &newer, 6).await;
+        seed_high(&pool, user_id, "values", &older, 5).await;
+        seed_pair_affinity(&pool, user_id, instance_id, 1.0, 1.0, 0).await;
+        let session_id = seed_session(&pool, user_id, instance_id, "voice").await;
+        let frames = run_configured_turn(
+            &pool,
+            &mock,
+            session_id,
+            instance_id,
+            user_id,
+            "01J9CHANCE000000000000001",
+            MemoryScope::Full,
+            &injection_toml(1.0, 2).replace("prompt_chars = 600", "prompt_chars = 65"),
+        )
+        .await;
+        assert_no_error_frame(&frames);
+        let marker = read_marker(&pool, session_id).await.expect("frozen");
+        assert_eq!(
+            marker["views"],
+            serde_json::json!([{ "category": "values", "line": newer }])
+        );
+    }
+
+    /// A snapshot frozen with no injection table is sent as it is: no roll, no
+    /// source rule.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_snapshot_frozen_without_the_table_is_sent_unrolled(pool: sqlx::PgPool) {
+        let mock = bootstrap_mock().await;
+        let user_id = Uuid::new_v4();
+        let instance_id = seed_instance(&pool, user_id).await;
+        seed_high(&pool, user_id, "values", "用户看重说到做到", 6).await;
+        let session_id = seed_session(&pool, user_id, instance_id, "voice").await;
+        for (toml, client_msg_id) in [
+            (views_toml(""), "01J9CHANCE000000000000001"),
+            (injection_toml(0.0, 9), "01J9CHANCE000000000000002"),
+        ] {
             let frames = run_configured_turn(
                 &pool,
                 &mock,
                 session_id,
                 instance_id,
                 user_id,
-                "01J9CHANCE000000000000002",
+                client_msg_id,
                 MemoryScope::Full,
-                &views_toml(&format!(
-                    "[tasks.view_extraction.injection]\nbase_max = {base_max:?}\n\
-                     lift_max = 0.0\nmin_sources = {min_sources}\n"
-                )),
+                &toml,
             )
             .await;
             assert_no_error_frame(&frames);
             let sys = system_prompt_of(&last_request_body(&mock).await);
-            assert!(!sys.contains("用户看重说到做到"), "{case}: {sys}");
-            assert_eq!(
-                read_marker(&pool, session_id).await.expect("frozen"),
-                marker,
-                "{case}"
-            );
+            assert!(sys.contains(&about_him(&["用户看重说到做到"])), "{sys}");
         }
     }
 
