@@ -20,6 +20,7 @@ use eros_engine_core::types::{ActionPlan, ActionType, Event};
 use eros_engine_llm::openrouter::{ChatMessage, ChatRequest};
 use eros_engine_store::affinity::{AffinityRepo, WindowedTurn};
 use eros_engine_store::chat::ChatRepo;
+use eros_engine_store::chat_queue::ChatQueueRepo;
 use eros_engine_store::events::EventRepo;
 use eros_engine_store::memory::{MemoryLayer, MemoryRepo};
 
@@ -247,8 +248,27 @@ pub async fn run_with(
     let client_id = client_id_from_event(&event);
 
     let fut_memory = async {
-        if !on_date && should_write_user_turn(&user_msg, &produced) {
+        if on_date || !should_write_user_turn(&user_msg, &produced) {
+            return;
+        }
+        // A burst answered as one turn leaves one row per line, as if each
+        // had been its own turn (spec 2026-12-27-async-burst-merge-design.md
+        // §5.3).
+        let burst = match user_message_id {
+            Some(id) => (ChatQueueRepo { pool: &state.pool })
+                .turn_lines(id)
+                .await
+                .unwrap_or_else(|e| {
+                    tracing::warn!(%session_id, "post-process: turn lines read failed: {e}");
+                    Vec::new()
+                }),
+            None => Vec::new(),
+        };
+        if burst.is_empty() {
             write_turn(&state, session_id, user_id, instance_id, &user_msg).await;
+        }
+        for line in &burst {
+            write_turn(&state, session_id, user_id, instance_id, line).await;
         }
     };
 

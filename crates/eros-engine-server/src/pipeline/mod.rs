@@ -345,7 +345,8 @@ pub(super) fn parse_llm_json<T: serde::de::DeserializeOwned>(raw: &str) -> Optio
 /// `before` is the user row driving the turn, when one is already written: the
 /// signals then cover only the user rows strictly before it, so the turn is
 /// neither counted nor read as a gap of zero. Callers that compute before
-/// writing anything pass `None`.
+/// writing anything pass `None`. Rows merged into that turn are part of it and
+/// are left out too.
 pub async fn compute_signals_for_session(
     pool: &sqlx::PgPool,
     session_id: Uuid,
@@ -361,7 +362,11 @@ pub async fn compute_signals_for_session(
              WHERE c.session_id = $1 AND c.role = 'user' \
                AND c.channel IS NULL \
                AND ($2::uuid IS NULL OR (c.sent_at, c.id) < \
-                    (SELECT a.sent_at, a.id FROM engine.chat_messages a WHERE a.id = $2))",
+                    (SELECT a.sent_at, a.id FROM engine.chat_messages a WHERE a.id = $2)) \
+               AND NOT EXISTS ( \
+                    SELECT 1 FROM engine.chat_turn_queue q \
+                      JOIN engine.chat_turn_queue d ON d.id = q.merged_into \
+                     WHERE q.user_message_id = c.id AND d.user_message_id = $2)",
     )
     .bind(session_id)
     .bind(before)
@@ -567,6 +572,53 @@ mod tests {
             "the gap runs from the newest row before the driving one (~3.0), got {}",
             signals.hours_since_last_message
         );
+    }
+
+    /// A line merged into the turn is part of it: the gap still runs from the
+    /// message before the burst.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn signals_skip_the_lines_of_this_turn(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let (_genome_id, instance_id, session_id) = seed_session(&pool, user_id).await;
+        let mut queue: Vec<(Uuid, Uuid)> = Vec::new();
+        for (content, ago) in [
+            ("before", "2 days"),
+            ("merged", "2 minutes"),
+            ("driving", "1 minute"),
+        ] {
+            queue.push(
+                sqlx::query_as(
+                    "WITH m AS ( \
+                       INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+                       VALUES ($1, 'user', $2, now() - $3::interval) RETURNING id) \
+                     INSERT INTO engine.chat_turn_queue \
+                         (session_id, user_message_id, user_id, status) \
+                     SELECT $1, m.id, $4, 'done' FROM m RETURNING user_message_id, id",
+                )
+                .bind(session_id)
+                .bind(content)
+                .bind(ago)
+                .bind(user_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+            );
+        }
+        sqlx::query(
+            "UPDATE engine.chat_turn_queue SET status = 'merged', merged_into = $2 WHERE id = $1",
+        )
+        .bind(queue[1].1)
+        .bind(queue[2].1)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let aff = fixture_affinity(session_id, user_id, instance_id);
+        let signals = compute_signals_for_session(&pool, session_id, &aff, Some(queue[2].0))
+            .await
+            .unwrap();
+        assert_eq!(signals.message_count, 1);
+        assert!(signals.hours_since_last_message > 47.0);
     }
 
     /// Characterization: an empty session yields count 0 and 0.0 hours (the

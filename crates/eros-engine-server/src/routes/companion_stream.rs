@@ -1892,6 +1892,7 @@ pub async fn send_message_stream(
                     user_id,
                     attempts: 1,
                     params: Some(params_value),
+                    lines: Vec::new(),
                 };
                 let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<ProtocolFrame>();
                 // The detached task owns the generation (spec §3): the SSE

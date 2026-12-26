@@ -613,6 +613,7 @@ async fn send_group_message_stream(
                     user_id,
                     attempts: 1,
                     params: Some(params),
+                    lines: Vec::new(),
                 };
                 let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<ProtocolFrame>();
                 let st = state.clone();

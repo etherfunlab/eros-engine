@@ -94,7 +94,33 @@ const TURN_STATUS_SQL: &str = "SELECT COALESCE(d.status, q.status) \
      LEFT JOIN engine.chat_turn_queue d ON d.id = q.merged_into \
      WHERE q.user_message_id = $1";
 
+async fn turn_lines<'e, E: sqlx::PgExecutor<'e>>(
+    ex: E,
+    user_message_id: Uuid,
+) -> Result<Vec<String>, sqlx::Error> {
+    let mut lines: Vec<String> = sqlx::query_scalar(
+        "SELECT m.content FROM engine.chat_turn_queue d \
+         JOIN engine.chat_turn_queue q ON q.id = d.id OR q.merged_into = d.id \
+         JOIN engine.chat_messages m ON m.id = q.user_message_id \
+         WHERE d.user_message_id = $1 \
+         ORDER BY q.created_at, q.id",
+    )
+    .bind(user_message_id)
+    .fetch_all(ex)
+    .await?;
+    if lines.len() == 1 {
+        lines.clear();
+    }
+    Ok(lines)
+}
+
 impl<'a> ChatQueueRepo<'a> {
+    /// Every line of the burst `user_message_id` drives, oldest first, itself
+    /// last. Empty when nothing was merged into its turn.
+    pub async fn turn_lines(&self, user_message_id: Uuid) -> Result<Vec<String>, sqlx::Error> {
+        turn_lines(self.pool, user_message_id).await
+    }
+
     /// User row + queue row in ONE transaction. A user row without a queue row
     /// would be a message in history nothing will ever answer — the exact hole
     /// the spec forbids (§4 Atomicity).
@@ -338,19 +364,8 @@ impl<'a> ChatQueueRepo<'a> {
             .execute(&mut *tx)
             .await?;
         }
-        let mut lines: Vec<String> = sqlx::query_scalar(
-            "SELECT m.content FROM engine.chat_turn_queue q \
-             JOIN engine.chat_messages m ON m.id = q.user_message_id \
-             WHERE q.id = $1 OR q.merged_into = $1 \
-             ORDER BY q.created_at, q.id",
-        )
-        .bind(queue_id)
-        .fetch_all(&mut *tx)
-        .await?;
+        let lines = turn_lines(&mut *tx, user_message_id).await?;
         tx.commit().await?;
-        if lines.len() == 1 {
-            lines.clear();
-        }
         Ok(Some(ClaimedTurn {
             queue_id,
             session_id,
