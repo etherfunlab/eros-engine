@@ -22,7 +22,7 @@ impl Chance {
     /// of `lift`, never above 1.
     pub fn at(&self, rungs: &[i8], tier: i8, lift: f64) -> f64 {
         let rung = rungs.iter().rposition(|&r| r <= tier).unwrap_or(0);
-        let base = self.base_max * rung as f64 / (rungs.len() - 1) as f64;
+        let base = self.base_max * (rung as f64 / (rungs.len() - 1) as f64);
         // A NaN is not above 0, so it lifts nothing.
         let lift = if lift > 0.0 { lift.min(1.0) } else { 0.0 };
         (base + self.lift_max * lift).min(1.0)
@@ -64,6 +64,15 @@ mod tests {
         ] {
             assert!(close(MEM.at(&BOND_RUNGS, tier, 0.0), p), "{tier}");
         }
+        // The top rung is `base_max` itself, not an ulp off it.
+        assert_eq!(
+            Chance {
+                base_max: 0.235,
+                lift_max: 0.0
+            }
+            .at(&BOND_RUNGS, 5, 0.0),
+            0.235
+        );
         for (tier, sixths) in [
             (-2, 0.0),
             (-1, 1.0),
