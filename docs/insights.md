@@ -259,7 +259,7 @@ Within the set, `love` and `kink` also wait for the chemistry line of this relat
 - A seat replying in a group session is among the sources of a view that session is a source of. In the same persona's 1:1 chat the session is a source like any other, and not the persona's own.
 - A view that is not eligible takes no turn among the categories and no part of the budget.
 
-*The roll.* Each line chosen for a turn is shown with a probability. Every line has a roll of its own, made anew on every turn. A line that loses is left out and nothing takes its place. The probability is
+*The roll.* Each line chosen for a turn is shown with a probability. Every line has a roll of its own, made anew on every turn of a text chat and once for a whole [voice call](#voice). A line that loses is left out and nothing takes its place. The probability is
 
 ```
 min(1, base_max × i / 6 + lift_max × max(goodwill, 0))
@@ -281,7 +281,7 @@ A reply in the `emotional`, `erotic` or `drowsy` tone has no `[user_profile]` se
 
 ### Voice
 
-The first turn of a voice session freezes the views into `chat_sessions.metadata.voice_bootstrap`: the ordered lines that turn's `memory_scope` admits, and the budget. With [`[tasks.view_extraction.injection]`](#chat-prompt) they are the lines of the views eligible for the call's persona. The same snapshot holds the situation and health lines, the limits, the relationship's arc, the tail of the previous call's transcript, and her lingering effects and needs. Each turn of the call then sends those of the frozen views, under `[关于他]`, that its own `memory_scope` and the affinity at that moment admit; with the same table, each of them is rolled anew on every turn. The limits, the situation lines and the arc are not checked again: every later turn sends them as frozen, whatever its scope ([memory-layers.md](memory-layers.md#voice-turns)).
+The first turn of a voice session freezes the views into `chat_sessions.metadata.voice_bootstrap`: the ordered lines that turn's `memory_scope` admits, and the budget. With [`[tasks.view_extraction.injection]`](#chat-prompt) the roll is made here, once for the call: the lines chosen for that turn, from the views eligible for the call's persona, are rolled with that turn's chemistry tier and goodwill, and only those that win are frozen. The same snapshot holds the situation and health lines, the limits, the relationship's arc, the tail of the previous call's transcript, and her lingering effects and needs. Each turn of the call then sends those of the frozen views, under `[关于他]`, that its own `memory_scope` and the affinity at that moment admit, with no further roll. A snapshot frozen without the table is sent without a roll or a check of sources, also when the table is added during the call. The limits, the situation lines and the arc are not checked again: every later turn sends them as frozen, whatever its scope ([memory-layers.md](memory-layers.md#voice-turns)).
 
 The frozen views do not follow later changes. A view revised or deleted during a call is still sent as it was frozen until the call ends. The copy stays in the session's metadata after the call, also when a view or a memory in it is deleted or the relationship is archived. Only an [erase](#erasure) removes it.
 

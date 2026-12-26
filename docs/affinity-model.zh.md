@@ -588,7 +588,7 @@ goodwill = clamp(goodwill + step, −1, 1)
 - **离线。** 跳过离线 ghost 的那一轮照常走到回复，不再按分数掷沉默；只有 `legacy` 判官，或代替它的规则引擎，还能让它 ghost（见 [ghost-mechanics.zh.md](ghost-mechanics.zh.md#engine-强制的-ghost)）。她的离线事件仍在她的上下文里，所以她以正在忙的口吻回复（见[离线类](life-events-needs.zh.md#离线类)）。
 - **ghost。** 她欠回复的轮次从不掷：在回答她待答请求的一轮，要讲一段离线、一次分开的结束、一场虚惊或刚结束的约会的一轮，以及 goodwill 刚让它越过离线 ghost 的一轮。这次 ghost 是她自己的选择，所以和 PDE 的 ghost 一样处理：用户那一行标记为已 ghost 并带回执，`record_ghost` 计入它（`ghost_streak`、`total_ghosts`、`last_ghost_at`），硬安全保护对它和之后 PDE 自己的 ghost 都生效（见 [ghost-mechanics.zh.md](ghost-mechanics.zh.md#因-goodwill-而-ghost)）。
 - **她提议更进一步。** 用户答应她的 `bathe_together` 写下的淋浴或泡澡期间，她可能提出 `body_wash_together` 或 `hot_tub_together`。`g` 高于 `0` 时，它就是那次洗澡的一掷允许提议的概率；在 `0` 及以下从不允许。这不是上面四种掷骰之一：每次洗澡只有一掷，由那次洗澡事件的 id 定下，在洗澡进行期间每个被判官评过的回合之后检查，读的是这一回合留下的 goodwill（见[她提议更进一步](life-events-needs.zh.md#她提议更进一步)）。
-- **观念按概率显示。** 部署配置了 [`[tasks.view_extraction.injection]`](insights.zh.md#聊天-prompt) 时，`g` 高于 `0` 会提高一行观念显示的概率。这也不是上面四种掷骰之一：每行各掷一次，群聊和语音回合也掷。
+- **观念按概率显示。** 部署配置了 [`[tasks.view_extraction.injection]`](insights.zh.md#聊天-prompt) 时，`g` 高于 `0` 会提高一行观念显示的概率。这也不是上面四种掷骰之一：每行各掷一次，文字回合每轮都掷，群聊也掷，语音整通电话只掷一次。
 
 判官从来看不到 goodwill，只知道某次掷骰定下的结果。决策审计会记下它（`companion_decision_events.inputs.goodwill`；有掷骰作用于这一轮时另有 `goodwill_roll`：`accept`、`refuse` 或 `offline_reply`；动作掷骰带加成的回合另有 `accept_chance`，即它接受的概率；喜好掷骰被软化的回合另有 `refuse_chance`，即它拒绝的概率）。八个常量在 `eros-engine-core/src/goodwill.rs` 里，不是旋钮。
 

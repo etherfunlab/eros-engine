@@ -1029,7 +1029,8 @@ own (below).
   each judged turn while the bath is under way, on the goodwill that turn left ([her offer to step the bath up](life-events-needs.md#her-offer-to-step-the-bath-up)).
 - **Views by chance.** Where a deployment sets [`[tasks.view_extraction.injection]`](insights.md#chat-prompt),
   `g` above `0` adds to the probability that a view line is shown. This is not one of
-  the four rolls either: each line has its own, on group and voice turns too.
+  the four rolls either: each line has its own, on every text turn, in a group too,
+  and once for a whole voice call.
 
 The judge never sees goodwill: it learns only an outcome a roll decided. The
 decision audit records it (`companion_decision_events.inputs.goodwill`, and

@@ -724,8 +724,9 @@ the request and [model-config.md](model-config.md) for `[tasks.chat_voice]`.
 
   Each part degrades on its own, and a failed assembly leaves the marker
   unwritten so the next turn retries. The views are filtered again on every
-  turn, by that turn's `memory_scope` and tiers, and rolled where the deployment
-  [shows them by chance](insights.md#voice). The other parts, `[limits]`
+  turn, by that turn's `memory_scope` and tiers. Where the deployment
+  [shows them by chance](insights.md#voice), they are rolled once, when the
+  snapshot is frozen. The other parts, `[limits]`
   among them, are sent as frozen on every turn of the call, whatever its scope. A
   situation
   memory or a limit deleted during a call is still sent until the call ends. The

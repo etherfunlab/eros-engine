@@ -2552,8 +2552,8 @@ so the next turn retries. The views are filtered again on every turn, by that
 turn's `memory_scope` and the
 [affinity gate](memory-layers.md#affinity-gate) with that turn's tiers. Where a
 deployment injects views [by source and by chance](insights.md#voice), the
-snapshot holds only those eligible for the call's persona, and each turn rolls
-them again. The
+views are rolled once, on the turn that freezes the snapshot, and it holds only
+the lines that won. The
 others, `[limits]` included, are sent as frozen whatever a turn's scope. The
 copy outlives the call ([memory-layers.md](memory-layers.md#voice-turns)).
 

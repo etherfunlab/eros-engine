@@ -71,11 +71,11 @@ lift_max = 0.3
 min_sources = 3
 ```
 
-A view reaches a persona only when that persona is one of its sources, or when it has at least `min_sources` of them. Each view line then chosen for a turn is shown with a probability: from `0` on the lowest chemistry tier to `base_max` on tier 5, in equal steps, plus `lift_max` times the relationship's goodwill when that is above `0`. One that loses is left out of that turn, and nothing takes its place ([the rule](../insights.md#chat-prompt)).
+A view reaches a persona only when that persona is one of its sources, or when it has at least `min_sources` of them. Each view line then chosen for a turn is shown with a probability: from `0` on the lowest chemistry tier to `base_max` on tier 5, in equal steps, plus `lift_max` times the relationship's goodwill when that is above `0`. One that loses is left out of that turn, and nothing takes its place ([the rule](../insights.md#chat-prompt)). A voice call rolls once, on the turn that freezes its snapshot, and keeps the lines that won ([voice](../insights.md#voice)).
 
 - All three keys are required in the table: the first two from 0 to 1, `min_sources` at least 1. The values above are the example configuration's, where the table is commented out.
 - Without the table nothing changes: a view needs no source of the persona's, and every chosen line is shown.
-- With it, the log line `views read` is written at `info` and carries `loaded`, `eligible`, `chosen`, `kept` and `probability`. A voice turn logs `views rolled`, with `chosen`, `kept` and `probability`.
+- With it, the log line `views read` is written at `info` and carries `loaded`, `eligible`, `chosen`, `kept` and `probability`. A voice call logs `views rolled for the call` at `info` when it freezes its snapshot, with `eligible`, `chosen`, `kept` and `probability`.
 
 ### A scan prompt that asks for `basis`
 
