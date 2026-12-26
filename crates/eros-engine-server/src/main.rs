@@ -438,6 +438,11 @@ async fn build_state(cfg: &ServerConfig, with_auth: bool) -> Result<AppState> {
     if let Err(msg) = model_config.validate_recall_domains() {
         anyhow::bail!(msg);
     }
+    // The chance a recalled shared memory is shown (spec
+    // 2026-12-26-injection-by-chance-and-view-sources-design.md §5.5).
+    if let Err(msg) = model_config.validate_recall_chance() {
+        anyhow::bail!(msg);
+    }
 
     // Embedding routing (spec 2026-08-01): read/write backends resolved from
     // [tasks.embedding] + [providers]. validate_providers has already gated

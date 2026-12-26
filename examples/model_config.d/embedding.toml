@@ -32,6 +32,14 @@ model = "voyage-4-lite"
 # "limit" is not listed because [limits] always reads it.
 #recall_domains = ["romance", "everyday", "other"]
 
+# OPTIONAL: inject shared memories by chance. Each shared memory a turn would
+# show is shown with a probability that rises in equal steps from 0 on the
+# lowest bond tier to `base_max` on tier 5, plus up to `lift_max` by the user's
+# fame. Without this table every recalled memory is shown.
+#[tasks.embedding.recall_chance]
+#base_max = 0.7
+#lift_max = 0.3
+
 # OPT-IN: similarity floors for memory recall. With this table, the
 # memories of the shared layer are ranked together (6 on text, 3 on voice)
 # instead of picked per category, and a recalled row whose cosine similarity

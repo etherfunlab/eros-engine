@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! TOML-driven model orchestration config.
 
+use eros_engine_core::chance::Chance;
 use eros_engine_core::memory_domain::Domain;
 use eros_engine_core::views::{Level, Rule};
 use rand::Rng;
@@ -912,6 +913,12 @@ pub struct TaskConfig {
     /// `validate_recall_domains`.
     #[serde(default)]
     pub recall_domains: Option<Vec<String>>,
+    /// Embedding-only: the chance a recalled shared memory is shown (spec
+    /// 2026-12-26-injection-by-chance-and-view-sources-design.md §5.5).
+    /// Absent ⇒ every recalled memory is shown. Checked by
+    /// `validate_recall_chance`.
+    #[serde(default)]
+    pub recall_chance: Option<RecallChanceConfig>,
     #[serde(default)]
     pub temperature: Option<f64>,
     /// Nucleus-sampling probability mass. Valid on every task except
@@ -1143,6 +1150,11 @@ pub struct TaskConfig {
     pub prompt_chars: Option<u32>,
     #[serde(default)]
     pub only_users: Option<Vec<uuid::Uuid>>,
+    /// view_extraction-only and optional: how views are injected into chat
+    /// prompts (spec 2026-12-26-injection-by-chance-and-view-sources-design.md
+    /// §5.5). See `ViewInjection`.
+    #[serde(default)]
+    pub injection: Option<ViewInjectionConfig>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -1239,6 +1251,25 @@ fn embed_target(slug: &str) -> EmbedTarget {
 pub struct ResolvedEmbedding {
     pub read: EmbedTarget,
     pub write: EmbedTarget,
+}
+
+/// `[tasks.embedding.recall_chance]` (spec
+/// 2026-12-26-injection-by-chance-and-view-sources-design.md §5.5).
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecallChanceConfig {
+    pub base_max: f64,
+    pub lift_max: f64,
+}
+
+/// `[tasks.view_extraction.injection]` (spec
+/// 2026-12-26-injection-by-chance-and-view-sources-design.md §5.5).
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ViewInjectionConfig {
+    pub base_max: f64,
+    pub lift_max: f64,
+    pub min_sources: u32,
 }
 
 /// `[tasks.embedding.recall_floors]` (spec 2026-12-22-memory-recall-cleanup-design.md
@@ -1851,6 +1882,18 @@ pub struct ViewSettings {
     pub prompt_chars: u32,
     /// When set, nobody else is read.
     pub only_users: Option<Vec<uuid::Uuid>>,
+    /// `None` when the deployment sets no `[tasks.view_extraction.injection]`.
+    pub injection: Option<ViewInjection>,
+}
+
+/// `[tasks.view_extraction.injection]`, resolved (spec
+/// 2026-12-26-injection-by-chance-and-view-sources-design.md §5.3, §5.5).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ViewInjection {
+    /// The chance a chosen view line is shown.
+    pub chance: Chance,
+    /// A view with this many sources reaches every persona.
+    pub min_sources: u32,
 }
 
 impl ViewSettings {
@@ -3056,6 +3099,43 @@ impl ModelConfig {
         Ok(())
     }
 
+    /// The chance a recalled shared memory is shown, `None` when
+    /// `[tasks.embedding.recall_chance]` is absent.
+    pub fn recall_chance(&self) -> Option<Chance> {
+        let c = self.tasks.get("embedding")?.recall_chance?;
+        Some(Chance {
+            base_max: c.base_max,
+            lift_max: c.lift_max,
+        })
+    }
+
+    /// `[tasks.embedding.recall_chance]` (spec
+    /// 2026-12-26-injection-by-chance-and-view-sources-design.md §5.5): on the
+    /// embedding task alone, both numbers from 0 to 1.
+    pub fn validate_recall_chance(&self) -> Result<(), String> {
+        let mut tasks: Vec<&String> = self.tasks.keys().collect();
+        tasks.sort();
+        for name in tasks {
+            if name != "embedding" && self.tasks[name].recall_chance.is_some() {
+                return Err(format!(
+                    "[tasks.{name}.recall_chance]: only [tasks.embedding] takes this table"
+                ));
+            }
+        }
+        let Some(c) = self.recall_chance() else {
+            return Ok(());
+        };
+        for (key, value) in [("base_max", c.base_max), ("lift_max", c.lift_max)] {
+            // A NaN is in no range.
+            if !(0.0..=1.0).contains(&value) {
+                return Err(format!(
+                    "[tasks.embedding.recall_chance].{key}: must be from 0 to 1, got {value}"
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// The domains of `[tasks.embedding].recall_domains` in the order written,
     /// `None` when the key is absent.
     pub fn recall_domains(&self) -> Option<Vec<Domain>> {
@@ -3679,6 +3759,33 @@ impl ModelConfig {
             );
         }
 
+        let injection = match task.injection {
+            None => None,
+            Some(i) => {
+                let refuse = |key: &str, value: &dyn std::fmt::Display, rule: &str| {
+                    Err(format!(
+                        "[tasks.view_extraction.injection].{key} = {value}: {rule}"
+                    ))
+                };
+                for (key, value) in [("base_max", i.base_max), ("lift_max", i.lift_max)] {
+                    // A NaN is in no range.
+                    if !(0.0..=1.0).contains(&value) {
+                        return refuse(key, &value, "must be from 0 to 1");
+                    }
+                }
+                if i.min_sources == 0 {
+                    return refuse("min_sources", &i.min_sources, "must be at least 1");
+                }
+                Some(ViewInjection {
+                    chance: Chance {
+                        base_max: i.base_max,
+                        lift_max: i.lift_max,
+                    },
+                    min_sources: i.min_sources,
+                })
+            }
+        };
+
         let settings = ViewSettings {
             batch_lines,
             idle_secs,
@@ -3695,6 +3802,7 @@ impl ModelConfig {
             },
             prompt_chars,
             only_users: task.only_users.clone(),
+            injection,
         };
         Ok(Some((settings, prompt)))
     }
@@ -3866,8 +3974,18 @@ impl ModelConfig {
     }
 
     /// Boot gate for `[tasks.view_extraction]`: an absent section is `Ok`, a
-    /// present one carries its `filter_prompt` and every number, in range.
+    /// present one carries its `filter_prompt` and every number, in range, its
+    /// optional `injection` table included. No other task takes that table.
     pub fn validate_view_extraction(&self) -> Result<(), String> {
+        let mut tasks: Vec<&String> = self.tasks.keys().collect();
+        tasks.sort();
+        for name in tasks {
+            if name != VIEW_EXTRACTION_TASK && self.tasks[name].injection.is_some() {
+                return Err(format!(
+                    "[tasks.{name}.injection]: only [tasks.view_extraction] takes this table"
+                ));
+            }
+        }
         self.view_section().map(drop)
     }
 
@@ -7671,6 +7789,7 @@ prompt_chars = 600
             },
             prompt_chars: 600,
             only_users: None,
+            injection: None,
         }
     }
 
@@ -8785,6 +8904,256 @@ temperature = 0.8
             err.contains("[tasks.chat_companion].recall_domains"),
             "{err}"
         );
+    }
+
+    const CHANCE: &str = "[tasks.embedding.recall_chance]\nbase_max = 0.7\nlift_max = 0.3\n";
+    const INJECTION: &str =
+        "[tasks.view_extraction.injection]\nbase_max = 0.5\nlift_max = 0.3\nmin_sources = 3\n";
+
+    /// `table` with `key`'s line replaced by `line`.
+    fn table_with(table: &str, key: &str, line: &str) -> String {
+        let prefix = format!("{key} = ");
+        assert!(table.lines().any(|l| l.starts_with(&prefix)), "{key}");
+        table
+            .lines()
+            .map(|l| if l.starts_with(&prefix) { line } else { l })
+            .map(|l| format!("{l}\n"))
+            .collect()
+    }
+
+    #[test]
+    fn recall_chance_absent_means_none() {
+        for text in ["", "[tasks.embedding]\nmodel = \"voyage-4-lite\"\n"] {
+            let cfg = ModelConfig::from_toml_str(text).unwrap();
+            assert_eq!(cfg.validate_recall_chance(), Ok(()));
+            assert_eq!(cfg.recall_chance(), None);
+        }
+    }
+
+    #[test]
+    fn recall_chance_reads_both_numbers() {
+        let cfg = ModelConfig::from_toml_str(CHANCE).unwrap();
+        assert_eq!(cfg.validate_recall_chance(), Ok(()));
+        assert_eq!(
+            cfg.recall_chance(),
+            Some(Chance {
+                base_max: 0.7,
+                lift_max: 0.3
+            })
+        );
+    }
+
+    #[test]
+    fn recall_chance_takes_zero_to_one_inclusive() {
+        for key in ["base_max", "lift_max"] {
+            for good in ["0.0", "1.0"] {
+                let text = table_with(CHANCE, key, &format!("{key} = {good}"));
+                let cfg = ModelConfig::from_toml_str(&text).unwrap();
+                assert_eq!(cfg.validate_recall_chance(), Ok(()), "{key} = {good}");
+            }
+            for bad in ["-0.1", "1.1", "nan", "inf", "-inf"] {
+                let text = table_with(CHANCE, key, &format!("{key} = {bad}"));
+                let cfg = ModelConfig::from_toml_str(&text).unwrap();
+                let err = cfg.validate_recall_chance().unwrap_err();
+                let want = format!("[tasks.embedding.recall_chance].{key}");
+                assert!(err.contains(&want), "{key} = {bad}: {err}");
+            }
+        }
+    }
+
+    #[test]
+    fn recall_chance_requires_every_key_and_no_other() {
+        for key in ["base_max", "lift_max"] {
+            let err = ModelConfig::from_toml_str(&table_with(CHANCE, key, ""))
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains(key), "{key}: {err}");
+        }
+        assert!(ModelConfig::from_toml_str(&format!("{CHANCE}typo = 0.5\n")).is_err());
+    }
+
+    #[test]
+    fn recall_chance_belongs_to_the_embedding_task() {
+        let text = CHANCE.replace("tasks.embedding", "tasks.chat_companion");
+        let cfg = ModelConfig::from_toml_str(&text).unwrap();
+        assert_eq!(
+            cfg.validate_recall_chance(),
+            Err(
+                "[tasks.chat_companion.recall_chance]: only [tasks.embedding] takes this table"
+                    .to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn view_injection_absent_means_none() {
+        let cfg = ModelConfig::from_toml_str(VIEWS).unwrap();
+        assert_eq!(cfg.validate_view_extraction(), Ok(()));
+        assert_eq!(cfg.view_settings().expect("settings").injection, None);
+    }
+
+    #[test]
+    fn view_injection_reads_its_three_keys() {
+        let cfg = ModelConfig::from_toml_str(&format!("{VIEWS}{INJECTION}")).unwrap();
+        assert_eq!(cfg.validate_view_extraction(), Ok(()));
+        assert_eq!(
+            cfg.view_settings().expect("settings").injection,
+            Some(ViewInjection {
+                chance: Chance {
+                    base_max: 0.5,
+                    lift_max: 0.3
+                },
+                min_sources: 3
+            })
+        );
+    }
+
+    #[test]
+    fn view_injection_refuses_values_out_of_range() {
+        for key in ["base_max", "lift_max"] {
+            for good in ["0.0", "1.0"] {
+                let table = table_with(INJECTION, key, &format!("{key} = {good}"));
+                let cfg = ModelConfig::from_toml_str(&format!("{VIEWS}{table}")).unwrap();
+                assert_eq!(cfg.validate_view_extraction(), Ok(()), "{key} = {good}");
+            }
+        }
+        for (key, bad) in [
+            ("base_max", "-0.1"),
+            ("base_max", "1.1"),
+            ("base_max", "nan"),
+            ("base_max", "inf"),
+            ("lift_max", "-0.1"),
+            ("lift_max", "1.1"),
+            ("lift_max", "nan"),
+            ("lift_max", "inf"),
+            ("min_sources", "0"),
+        ] {
+            let table = table_with(INJECTION, key, &format!("{key} = {bad}"));
+            let cfg = ModelConfig::from_toml_str(&format!("{VIEWS}{table}")).unwrap();
+            let err = cfg.validate_view_extraction().unwrap_err();
+            let want = format!("[tasks.view_extraction.injection].{key}");
+            assert!(err.contains(&want), "{key} = {bad}: {err}");
+            assert_eq!(cfg.view_settings(), None, "{key} = {bad}");
+        }
+        let table = table_with(INJECTION, "min_sources", "min_sources = 1");
+        let cfg = ModelConfig::from_toml_str(&format!("{VIEWS}{table}")).unwrap();
+        assert_eq!(cfg.validate_view_extraction(), Ok(()));
+    }
+
+    #[test]
+    fn view_injection_requires_every_key_and_no_other() {
+        for key in ["base_max", "lift_max", "min_sources"] {
+            let table = table_with(INJECTION, key, "");
+            let err = ModelConfig::from_toml_str(&format!("{VIEWS}{table}"))
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains(key), "{key}: {err}");
+        }
+        assert!(ModelConfig::from_toml_str(&format!("{VIEWS}{INJECTION}typo = 1\n")).is_err());
+    }
+
+    #[test]
+    fn view_injection_belongs_to_the_view_extraction_task() {
+        let table = INJECTION.replace("tasks.view_extraction", "tasks.chat_companion");
+        for views in ["", VIEWS] {
+            let cfg = ModelConfig::from_toml_str(&format!("{views}{table}")).unwrap();
+            assert_eq!(
+                cfg.validate_view_extraction(),
+                Err(
+                    "[tasks.chat_companion.injection]: only [tasks.view_extraction] takes \
+                     this table"
+                        .to_string()
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn view_injection_without_the_views_section_is_refused() {
+        let cfg = ModelConfig::from_toml_str(INJECTION).unwrap();
+        let err = cfg.validate_view_extraction().unwrap_err();
+        assert!(err.contains("[tasks.view_extraction]"), "{err}");
+    }
+
+    /// The example leaves both tables commented out; uncommented where they
+    /// stand, they read as the numbers beside them.
+    #[test]
+    fn the_example_injection_tables_are_off_until_uncommented() {
+        for (text, chance, injection) in [
+            (
+                include_str!("../../../examples/model_config.toml").to_string(),
+                true,
+                true,
+            ),
+            (
+                include_str!("../../../examples/model_config.d/embedding.toml").to_string(),
+                true,
+                false,
+            ),
+            (
+                concat!(
+                    include_str!("../../../examples/model_config.d/presets.toml"),
+                    include_str!("../../../examples/model_config.d/views.toml")
+                )
+                .to_string(),
+                false,
+                true,
+            ),
+        ] {
+            let off = ModelConfig::from_toml_str(&text).unwrap();
+            assert_eq!(off.validate_recall_chance(), Ok(()));
+            assert_eq!(off.validate_view_extraction(), Ok(()));
+            assert_eq!(off.recall_chance(), None);
+            assert_eq!(off.view_settings().and_then(|s| s.injection), None);
+
+            let on = ModelConfig::from_toml_str(&uncommented(
+                &text,
+                &[
+                    "[tasks.embedding.recall_chance]",
+                    "[tasks.view_extraction.injection]",
+                ],
+            ))
+            .unwrap();
+            assert_eq!(on.validate_recall_chance(), Ok(()));
+            assert_eq!(on.validate_view_extraction(), Ok(()));
+            assert_eq!(
+                on.recall_chance(),
+                chance.then_some(Chance {
+                    base_max: 0.7,
+                    lift_max: 0.3
+                })
+            );
+            assert_eq!(
+                on.view_settings().and_then(|s| s.injection),
+                injection.then_some(ViewInjection {
+                    chance: Chance {
+                        base_max: 0.5,
+                        lift_max: 0.3
+                    },
+                    min_sources: 3
+                })
+            );
+        }
+    }
+
+    /// `text` with the `#` taken off each of `headers` and off the commented
+    /// lines that follow it, up to the first blank line.
+    fn uncommented(text: &str, headers: &[&str]) -> String {
+        let mut on = false;
+        text.lines()
+            .map(|line| {
+                let bare = line.strip_prefix('#');
+                on = match bare {
+                    Some(bare) => on || headers.contains(&bare),
+                    None => false,
+                };
+                let line = match bare {
+                    Some(bare) if on => bare,
+                    _ => line,
+                };
+                format!("{line}\n")
+            })
+            .collect()
     }
 
     #[test]

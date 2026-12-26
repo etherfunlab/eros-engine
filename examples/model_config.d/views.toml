@@ -78,3 +78,14 @@ filter_prompt = """
 只输出 JSON：
 {"ops":[{"op":"support","view":编号,"strength":"stated|strong|weak","lines":[行号]},{"op":"revise","view":编号,"merge":编号或 null,"statement":"…","strength":"…","lines":[行号]},{"op":"oppose","view":编号,"strength":"…","lines":[行号]},{"op":"add","category":"values|love|life|friendship|world|kink|taste","statement":"…","strength":"…","lines":[行号]}]}
 """
+
+# OPTIONAL: inject views by chance. Each view line a turn would show is shown
+# with a probability that rises in equal steps from 0 on the lowest chemistry
+# tier to `base_max` on tier 5, plus up to `lift_max` by the relationship's
+# goodwill. With this table a view reaches a persona only when that persona is
+# one of its sources or it has `min_sources` sources. Without it every chosen
+# line is shown, and to every persona.
+#[tasks.view_extraction.injection]
+#base_max = 0.5
+#lift_max = 0.3
+#min_sources = 3
