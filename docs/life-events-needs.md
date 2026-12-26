@@ -403,7 +403,7 @@ not need the LLM judge. Without a valid `timezone` on the card she does not slee
 | absent, or any other word | 01:00 to 07:00 |
 | `"nightowl"` | 04:00 to 10:00 |
 
-`chronotype` is a key of [the character card](eros-character/eros-character-v1.7.5.md), read
+`chronotype` is a key of [the character card](eros-character/eros-character-v1.7.6.md), read
 from `art_metadata` like `timezone`.
 
 **Asleep.** Inside her window she is asleep at a moment when both hold:
@@ -492,10 +492,10 @@ cooldowns and ranges are in `rule`, and the category values in `category_rule`, 
 
 A duration written as a range is drawn uniformly in whole hours when the event starts.
 
-Seventy-one more kinds are never drawn: `taking_space` (说好暂时分开), `fell_out`
+Seventy-two more kinds are never drawn: `taking_space` (说好暂时分开), `fell_out`
 (为分开的事闹得不愉快), `traveling_together` (和对方一起旅行), `bathing_together`
 (和对方一起洗澡), `on_a_date` (和对方约会), `showering_together` (和对方一起淋浴),
-`sauna_together` (和对方一起蒸桑拿), the sixty-one kinds of the other together actions, from
+`sauna_together` (和对方一起蒸桑拿), the sixty-two kinds of the other together actions, from
 `using_toilet_together` to `hot_tub_together`
 ([together actions](#showering-bathing-and-the-sauna-together)), `formal_dinner_together`
 (和对方一起吃正式大餐, [a meal or a formal dinner](#a-meal-or-a-formal-dinner)), `custom_together`
@@ -510,13 +510,13 @@ user accepts her suggestion ([going away together](#going-away-together)),
 accepts her ask for a bath, one or the other at even odds ([a bath together](#a-bath-together)),
 or when she accepts the user's `shower_together` or `bath_together`, `sauna_together` a 1-hour
 `short` incident it writes when she accepts the user's `sauna_together`
-([together actions](#showering-bathing-and-the-sauna-together)), the sixty-one others the incidents
+([together actions](#showering-bathing-and-the-sauna-together)), the sixty-two others the incidents
 it writes when she accepts the user's other together actions, all `short` but the `mid`
 `asleep_together`, `fighting_together`, `hiking_together`, `skiing_together`, `adventuring_together`, `fishing_together`,
 `naked_hiking_together`, `naked_skiing_together`, `disco_together`, `rock_climbing_together`,
 `eating_mushrooms_together`, `on_high_speed_rail_together`, `camping_together`,
-`hunting_together`, `farming_together`, `catching_fish_together` and
-`naked_catching_fish_together` (`having_sex_together` and
+`hunting_together`, `farming_together`, `catching_fish_together`,
+`naked_catching_fish_together` and `at_internet_cafe_together` (`having_sex_together` and
 `asleep_together` are also written when the user accepts her `sleep_together` or `fall_asleep_together`,
 [the romantic choices](#the-romantic-choices), `eating_together` when the user accepts her
 `eat_together`, and `body_washing_together` and `hot_tub_together` when the user accepts her
@@ -527,7 +527,7 @@ writes when she accepts the user's `custom_together`, `on_a_date` a `short`
 incident of 1 or 4 hours it writes when she accepts the user's date invitation
 ([activities.md](activities.md#the-event)), and `taken_away` a `mid` incident of 12 hours it
 writes when the user declines her `bail_out` ([the arrest](#the-arrest)).
-None of the seventy-one has a draw rule, and the caller's `kinds` rejects them.
+None of the seventy-two has a draw rule, and the caller's `kinds` rejects them.
 
 ### The draw
 
@@ -557,7 +557,7 @@ the length).
    [`sex_addict`](#persona-settings), [`hygienic`](#persona-settings),
    [`employed`](#persona-settings), [`moody`](#persona-settings),
    [`outdoorsy`](#outdoors-or-in), [`reading`, `narcissistic`, `fear_heat`, `sea_activities`,
-   `water`, `tv`, `radio` and `loves_stealing`](#persona-settings)) or
+   `water`, `tv`, `radio`, `loves_stealing` and `sentimental`](#persona-settings)) or
    her world's weight ([world rules](#world-rules)). A second roll picks
    one.
 4. **Duration.** A fixed length is taken as is; a range is rolled. `period` and `period_scare`
@@ -669,36 +669,36 @@ The rung (1 to 3) is read from the session's affinity, time-decayed as in a chat
 
 ### Persona settings
 
-Fifty-two keys in the persona genome's `art_metadata`, read by the engine and written by whoever
+Fifty-four keys in the persona genome's `art_metadata`, read by the engine and written by whoever
 authors the persona, sit beside `gender`, `birthday` and `timezone`:
 
 | key | value | effect |
 |---|---|---|
 | `prefer_events` | array of `mid` kinds | each listed kind weighs 3 times as much within `mid` |
-| `health` | `"weak"`, `"normal"` (default), `"strong"` | the `body` category weighs 2 times, 1 time, half as much; her period lasts 5, 3, 1 days ([her cycle](#her-cycle)) |
+| `health` | `"weak"`, `"normal"` (default), `"strong"` | the `body` category weighs 2 times, 1 time, half as much; her period lasts 5, 3, 1 days ([her cycle](#her-cycle)). With `weak`, `unwell` weighs 3 times after smoking, drinking, weed or something done together with `fkk` ([follow-on factors](#follow-on-factors)) |
 | `prefer_trip` | `true`, `false` (default) | the `trip` category weighs 3 times as much |
 | `homesick` | `true`, `false`, absent (default) | within `trip`: `true` weighs `hometown_visit` 3 times and `short_trip` / `long_trip` a third; `false` weighs `hometown_visit` a third; `business_trip` is work and untouched either way |
 | `is_virgin` | `true`, `false` (default) | while she is a virgin, `having_sex` weighs a fifth within `mid` and `just_have_sex` a fifth within `short`. With `true` on the card she is never answered in the `erotic` tone below chemistry tier 4 ([when she wants you](#when-she-wants-you)), and she turns down a `sex_together` asked without protection two times in three before the judge, unless `risky` is `love` ([the passion group](#the-passion-group)) |
 | `sex_addict` | `true`, `false`, absent (default) | within `short`: `true` weighs `sudden_desire`, `strip`, `streaking` and `just_have_sex` 3 times, `false` a third; their gates hold either way. Only `true` lets her draw `having_sex` and `masturbating`. `true` also gives her everyday turns a 1 in 8 chance of the `erotic` tone ([when she wants you](#when-she-wants-you)). In `eros_first` an absent key reads as `true` ([world rules](#world-rules)) |
 | `hygienic` | `true`, `false`, absent (default) | within `short`: `true` weighs `showering`, `bathing`, `want_hot_spring` and `want_sauna` 3 times, `false` a third; `false` also keeps her from asking for [a bath together](#a-bath-together). In `outbreak` an absent key reads as `true` ([world rules](#world-rules)) |
-| `employed` | `"free"`, `"part_time"` (default), `"full_time"` | how much of her day is work: `temp_work`, `business_trip` and the eight kinds that name someone above her or a client ([conflict](#conflict-by-target)) weigh a third, 1 time, 3 times within their categories; a `free` persona never draws `want_to_quit_job`; any other value reads as `part_time`. `full_time` also makes her career-minded: with `tones.focused` above 0, a turn that may draw a tone, off work and with no incident under way, is `focused` 1 time in 8 ([at work](#at-work)) |
+| `employed` | `"free"`, `"part_time"` (default), `"full_time"` | how much of her day is work: `temp_work`, `business_trip` and the eight kinds that name someone above her or a client ([conflict](#conflict-by-target)) weigh a third, 1 time, 3 times within their categories; a `free` persona never draws `want_to_quit_job`; any other value reads as `part_time`. `full_time` also makes her career-minded: with `tones.focused` above 0, a turn that may draw a tone, off work and with no incident under way, is `focused` 1 time in 8, or 1 in 4 when `avoidant` is `true` too ([at work](#at-work)) |
 | `outdoorsy` | `"outdoor"`, `"neutral"` (default), `"indoor"` | within each category, `outdoor` weighs the outdoor kinds 3 times and the indoor kinds a third, `indoor` the reverse; neutral kinds are untouched ([below](#outdoors-or-in)). With `outdoor` or `indoor` it is the key every together action of the outdoor group rolls on before the judge, after the action's own key ([what she loves and dislikes](#what-she-loves-and-dislikes)); any other value reads as `neutral` |
-| `moody` | `true`, `false`, absent (default) | within their categories: `true` weighs the thirteen conflict kinds ([conflict](#conflict-by-target)) 3 times, `false` a third; `got_bumped`, an accident, is untouched; a value that is not a boolean reads as absent. With `tones.emotional` above 0 it also scales how often an everyday reply is `emotional` ([chat tones](model-config.md#tones--chat-tones-chat-task-only)), and with `tones.mean` above 0 a `true` lets a high `irritability` alone make a turn `mean` ([in a cold war, or on edge](#in-a-cold-war-or-on-edge)) |
-| `setting` | `"modern"` (default) and eighty-two more ([her world](#her-world)), or an array of them, up to five places and eight premises | the world she lives in ([below](#her-world)), or the worlds she lives in at once, whose lists unite and where one member's prohibition decides for them all ([several worlds](#several-worlds)): a kind her world lacks is never drawn, and she refuses the user's `fight_together`, `cycle_together`, `disco_together`, `hot_tub_together`, `view_house_together`, `high_speed_rail_together` and `buy_car_together` when her world lacks its event ([together actions](#showering-bathing-and-the-sauna-together)). In `"unclothed"` she wears nothing in every picture and reply and refuses the user's `ask_wear`, `strip`, `ask_strip` and a `gift` of clothing ([a world without clothes](#a-world-without-clothes)); in `"battle_maidens"` a neutral `naturism` reads as `love` and a fight or a spar tears her clothes ([the battle maidens' world](#the-battle-maidens-world)); `"no_toilets"` has no toilets, `"undersea"` has no weather and no sea to go and see, `"no_firearms"` and `"atlantis"` refuse a give of a weapon, `"outbreak"`, `"boom_years"`, `"body_cult"`, `"drinkers"` and `"eros_first"` each read one card key their own way and `"crime_city"` two, `"uncanny_powers"` and `"crime_city"` give `fighting_together` over any place, `"no_underwear"`, `"no_outerwear"` and `"leaf_clothes"` rule out `ask_wear` styles, `"always_raining"`, `"artists"` and `"no_contraception"` weigh kinds, `"no_contraception"` also takes every `sex_together` in as one with protection, and a place of the nature class or `"nature"` changes how she dresses and adds a sentence to her reply prompt ([world rules](#world-rules)); any other value reads as `modern` |
+| `moody` | `true`, `false`, absent (default) | within their categories: `true` weighs the thirteen conflict kinds ([conflict](#conflict-by-target)) 3 times, `false` a third; `got_bumped`, an accident, is untouched; a value that is not a boolean reads as absent. With `tones.emotional` above 0 it also scales, together with `sentimental`, how often an everyday reply is `emotional` ([chat tones](model-config.md#tones--chat-tones-chat-task-only)), and with `tones.mean` above 0 a `true` lets a high `irritability` alone make a turn `mean` ([in a cold war, or on edge](#in-a-cold-war-or-on-edge)) |
+| `setting` | `"modern"` (default) and eighty-two more ([her world](#her-world)), or an array of them, up to five places and eight premises | the world she lives in ([below](#her-world)), or the worlds she lives in at once, whose lists unite and where one member's prohibition decides for them all ([several worlds](#several-worlds)): a kind her world lacks is never drawn, and she refuses the user's `fight_together`, `cycle_together`, `disco_together`, `hot_tub_together`, `view_house_together`, `high_speed_rail_together`, `internet_cafe_together` and `buy_car_together` when her world lacks its event ([together actions](#showering-bathing-and-the-sauna-together)). In `"unclothed"` she wears nothing in every picture and reply and refuses the user's `ask_wear`, `strip`, `ask_strip` and a `gift` of clothing ([a world without clothes](#a-world-without-clothes)); in `"battle_maidens"` a neutral `naturism` reads as `love` and a fight or a spar tears her clothes ([the battle maidens' world](#the-battle-maidens-world)); `"no_toilets"` has no toilets, `"undersea"` has no weather and no sea to go and see, `"no_firearms"` and `"atlantis"` refuse a give of a weapon, `"outbreak"`, `"boom_years"`, `"body_cult"`, `"drinkers"` and `"eros_first"` each read one card key their own way and `"crime_city"` two, `"uncanny_powers"` and `"crime_city"` give `fighting_together` over any place, `"no_underwear"`, `"no_outerwear"` and `"leaf_clothes"` rule out `ask_wear` styles, `"always_raining"`, `"artists"` and `"no_contraception"` weigh kinds, `"no_contraception"` also takes every `sex_together` in as one with protection, and a place of the nature class or `"nature"` changes how she dresses and adds a sentence to her reply prompt ([world rules](#world-rules)); any other value reads as `modern` |
 | `species` | any word | `"robot"` and `"android"` are machines: she has no period, never draws `pregnancy_scare` or `using_toilet`, and refuses the user's `toilet_together` ([together actions](#showering-bathing-and-the-sauna-together)). Any other word but `"human"` gives her no period unless `period` is `true`, and leaves the rest of the draw alone. What the word does to the prompt is in [eros-character-v1.1.md](eros-character/eros-character-v1.1.md) |
 | `period` | `true`, `false`, absent (default) | whether she has a period ([her cycle](#her-cycle)). Absent: a female human (`species` absent, blank or `"human"`) has one, a female of any other species none. `true` or `false` decides for a female who is not a machine; a machine, and a persona whose `gender` is not `"female"`, never has one |
 | `smoking`, `alcoholic`, `drug`, `coffee`, `gluttony`, `sugar`, `salty`, `spicy`, `hotpot`, `ice`, `milk_tea`, `cooking` | each `true`, `false`, absent (default) | whether she smokes, drinks, uses weed, drinks coffee, loves good food (`false`: she keeps off rich food), has a sweet tooth, a taste for salt, a taste for spice, loves hot pot, loves something cold, loves milk tea, loves to cook: where `indulgence` rests and how fast it comes back ([time between turns](#time-between-turns)), what a high `indulgence` names in the reply, and how she takes a give of that thing (`sugar`: a `dessert`; `ice`: an `ice_treat`; `milk_tea`: a `milk_tea`; `salty`, `spicy` and `cooking` are the key of no item), or the user's ask to smoke, smoke weed, drink, eat hot pot, cook, barbecue or eat seafood with her, and a meal or a milk tea the user treats her to or asks her to treat (below); `smoking`, `alcoholic` and `drug` set to `true` also let her draw `smoking`, `drinking` and `smoking_weed`; `gluttony` or `cooking` set to `true` lets a high `indulgence` make her want to eat with the user ([a meal or a formal dinner](#a-meal-or-a-formal-dinner)). In `drinkers` an absent `alcoholic` reads as `true` ([world rules](#world-rules)) |
 | `diet` | `true`, `false`, absent (default) | `true`: she is on a diet, and a give of `food`, `cuisine`, `dessert` or `ice_treat`, a `hotpot_together`, a `cook_together`, a `bbq_together`, a `seafood_together`, and a `treat_meal` or `ask_treat_meal`, take the habit roll (below), whatever her other keys say; a `milk_tea`, given or treated, passes, as every drink does. It is not a habit: it does not move `indulgence` and is never named |
-| `dance`, `naturism`, `risky`, `bet` | each `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | how she takes a dance, a naturism together action or an `ask_wear` of `underwear` (while `underwear` is `neutral`), `towel`, `leaves`, `leaf` or `naked_apron`, and a thrill together action, a surf, a windsurf or a scuba dive (while `sea_activities` and `outdoorsy` are both `neutral`), an `ask_wear` of `topless` or a bet: a bet reads `bet` when it is not `neutral`, and a fight or a spar `fighting` when it is not `neutral`, `risky` otherwise; a game of mahjong or poker reads `bet` alone, and only when it is not `neutral` ([what she loves and dislikes](#what-she-loves-and-dislikes)); `risky` also on a `sex_together` asked without protection, together with `is_virgin` ([the passion group](#the-passion-group)). In `crime_city` a `neutral` or absent `risky` reads as `love` ([world rules](#world-rules)). No life event reads them. `dance`, `naturism` and `risky` reach no prompt; `bet` adds a sentence to her reply prompt ([the character card](eros-character/eros-character-v1.7.5.md#the-trait-sentences)) |
+| `dance`, `naturism`, `risky`, `bet` | each `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | how she takes a dance, a naturism together action or an `ask_wear` of `underwear` (while `underwear` is `neutral`), `towel`, `leaves`, `leaf` or `naked_apron`, and a thrill together action, a surf, a windsurf or a scuba dive (while `sea_activities` and `outdoorsy` are both `neutral`), an `ask_wear` of `topless` or a bet: a bet reads `bet` when it is not `neutral`, and a fight or a spar `fighting` when it is not `neutral`, `risky` otherwise; a game of mahjong or poker reads `bet` alone, and only when it is not `neutral` ([what she loves and dislikes](#what-she-loves-and-dislikes)); `risky` also on a `sex_together` asked without protection, together with `is_virgin` ([the passion group](#the-passion-group)). In `crime_city` a `neutral` or absent `risky` reads as `love` ([world rules](#world-rules)). No life event reads them. `dance`, `naturism` and `risky` reach no prompt; `bet` adds a sentence to her reply prompt ([the character card](eros-character/eros-character-v1.7.6.md#the-trait-sentences)) |
 | `reading` | `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | within `mid`: `love` weighs `reading` 3 times, `dislike` a third. `love` and `dislike` each add a sentence to her reply prompt |
 | `narcissistic` | `true`, `false`, absent (default) | within `short`: `true` weighs `taking_selfie` 3 times, and adds a sentence to her reply prompt |
 | `fear_heat` | `true`, `false`, absent (default) | within `short`: `true` weighs `want_hot_spring` and `want_sauna` a third, so she seldom asks for what she then turns down: she refuses the user's sauna, hot spring, sunbathing and hot pot two times in three ([what she loves and dislikes](#what-she-loves-and-dislikes)). It adds a sentence to her reply prompt, and the [wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in) reads it |
 | `fear_cold` | `true`, `false`, absent (default) | no event reads it. `true` makes her refuse the user's ski two times in three ([what she loves and dislikes](#what-she-loves-and-dislikes)) and keeps a coat on her when the engine has her naked on dry land, in every world but `unclothed` ([the coat](#the-coat)); it adds a sentence to her reply prompt, and the wardrobe steward reads it |
 | `loves_money` | `true`, `false`, absent (default) | no event reads it. `true` makes her take a `tip` or a give of a valuable two times in three before the judge (a `jewelry`, `necklace` or `gem` only while the `jewelry` key is `neutral`), and turn down the user's `ask_treat_meal` and `ask_treat_milk_tea` two times in three ([what she loves and dislikes](#what-she-loves-and-dislikes)), and adds a sentence to her reply prompt. In `boom_years` an absent key reads as `true` ([world rules](#world-rules)) |
-| `gaming` | `"nintendo"`, `"microsoft"`, `"sony"`, `"arcade"`, `"retro"`, `"none"`, absent (default); any other value reads as absent | within `mid`: one of the five platforms weighs `gaming` 3 times; `none` never draws it, whatever the request's `kinds` or her `prefer_events` say ([gates](#gates)). Each value adds a sentence to her reply prompt. The event's cue names no platform, and it is drawn only in a world that has it ([her world](#her-world)) |
+| `gaming` | `"nintendo"`, `"microsoft"`, `"sony"`, `"arcade"`, `"retro"`, `"none"`, absent (default); any other value reads as absent | within `mid`: one of the five platforms weighs `gaming` 3 times; `none` never draws it, whatever the request's `kinds` or her `prefer_events` say ([gates](#gates)). It is also the key an `internet_cafe_together` rolls on before the judge: a platform reads as `love`, `none` as `dislike` ([what she loves and dislikes](#what-she-loves-and-dislikes)). Each value adds a sentence to her reply prompt. The event's cue names no platform, and it is drawn only in a world that has it ([her world](#her-world)) |
 | `love_animal` | `"dog"`, `"cat"`, `"cow"`, `"sheep"`, `"chicken"`, `"bird"`, `"penguin"`, `"monkey"`, `"human"`, `"none"`, `"scare"`, absent (default); any other value reads as absent | within `short`: one of the first eight weighs `animal_encounter` 3 times, and `bird` weighs `bird_encounter` 3 times too; `human`, `none` and `scare` move no weight. No value gates either event: a persona who fears animals still meets one. Each value adds a sentence to her reply prompt; neither cue names an animal |
 | `carsick` | `true`, `false`, absent (default) | no event's weight reads it. `true` closes the cue of `on_a_bus`, `on_a_taxi` and `on_a_carriage` with one more sentence ([on the move](#on-the-move)) and adds a sentence to her reply prompt |
-| `avoidant` | `true`, `false`, absent (default); a value that is not a boolean reads as absent | her attachment: `true` avoidant, `false` anxious, absent secure. No event reads it. It sets how many judged turns her `confess`, `partner_up` and `propose` count and how many end a cold war ([her attachment](#her-attachment)); `true` and `false` each add a sentence to her reply prompt |
+| `avoidant` | `true`, `false`, absent (default); a value that is not a boolean reads as absent | her attachment: `true` avoidant, `false` anxious, absent secure. No event reads it. It sets how many judged turns her `confess`, `partner_up` and `propose` count and how many end a cold war ([her attachment](#her-attachment)), and `true` makes the `focused` tone likelier off work ([at work](#at-work)); `true` and `false` each add a sentence to her reply prompt |
 | `underwear` | `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | no event reads it. With `love` or `dislike` it is the key an `ask_wear` of `underwear` or `lingerie` rolls before the judge ([what she loves and dislikes](#what-she-loves-and-dislikes)); each adds a sentence to her reply prompt, and the [wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in) reads it. In `no_underwear` the world refuses both asks before the roll, and neither the steward nor her reply prompt reads the key ([world rules](#world-rules)) |
 | `fighting`, `camping` | each `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | no event reads them. With `love` or `dislike`, `fighting` is the key a `fight_together` or `spar_together` rolls on before the judge, in place of `risky`; `camping` is the key of `camp_together` ([what she loves and dislikes](#what-she-loves-and-dislikes)). `love` and `dislike` each add a sentence to her reply prompt |
 | `decorum` | `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | no event's draw reads it. `love` keeps her dressed while `doing_makeup` is under way, where any other value has her half undone ([doing her makeup, changing clothes](#doing-her-makeup-changing-clothes)); `love` and `dislike` each add a sentence to her reply prompt, and the wardrobe steward reads them |
@@ -709,6 +709,8 @@ authors the persona, sit beside `gender`, `birthday` and `timezone`:
 | `water` | `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | within `short`: `love` weighs `want_to_play_water` and `want_to_swim` 3 times, `dislike` a third. With `love` or `dislike` it is the key a `swim_together` rolls on before the judge ([what she loves and dislikes](#what-she-loves-and-dislikes)). `love` and `dislike` each add a sentence to her reply prompt |
 | `tv`, `radio` | each `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | within `short`: `love` weighs `watching_tv` (`tv`) or `listening_to_radio` (`radio`) 3 times, `dislike` a third ([television, radio and the paper](#television-radio-and-the-paper)). `love` and `dislike` each add a sentence to her reply prompt |
 | `jewelry` | `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | no event reads it. With `love` or `dislike` it is the key a `give` of `jewelry`, `necklace` or `gem` rolls on before the judge, ahead of `loves_money`, and the key of an `ask_wear_accessory` of `necklace` or `earrings` ([what she loves and dislikes](#what-she-loves-and-dislikes)). `love` and `dislike` each add a sentence to her reply prompt |
+| `children` | `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | whether she likes children. No event and no roll reads it: `love` and `dislike` each add a sentence to her reply prompt |
+| `sentimental` | `true`, `false`, absent (default) | only `true` counts: she is easily moved. Within `mid` it weighs `pondering_life` 3 times, with `tones.emotional` above 0 it makes an everyday reply 3 times as likely to be `emotional`, once also with `moody: true` ([chat tones](model-config.md#tones--chat-tones-chat-task-only)), and it adds a sentence to her reply prompt. It weighs no conflict kind and leaves `mean` alone |
 | `chronotype` | `"nightowl"`; absent (default) or any other word is the ordinary pattern | which six hours of the card's clock she sleeps: 01:00 to 07:00, or 04:00 to 10:00 for a night owl, and with them the hours she asks to fall asleep together ([the romantic choices](#the-romantic-choices)). It does nothing without a valid `timezone` on the card, which is what makes her sleep at all ([Sleep](#sleep)). No event's draw reads it and it reaches no prompt |
 
 `prefer_trip` says whether she moves at all; `homesick` says where she goes when she does. A
@@ -726,7 +728,7 @@ you](#when-she-wants-you)).
 `hygienic`, `employed`, `outdoorsy` and `moody` reach no prompt and are not habits: they do not move `indulgence`.
 `hygienic` and `moody` are factors of their own, so they multiply with a needs factor on the same kind. `employed`
 leaves `busy` and `in_battle` alone, and changes no cooldown or length. `reading`, `narcissistic`,
-`fear_heat`, `gaming`, `love_animal`, `sea_activities`, `water`, `tv`, `radio` and `loves_stealing` are one more factor, and `lucky` another, each multiplied with the others: a
+`fear_heat`, `gaming`, `love_animal`, `sea_activities`, `water`, `tv`, `radio`, `loves_stealing` and `sentimental` are one more factor, and `lucky` another, each multiplied with the others: a
 persona whose `hygienic` and `fear_heat` are both `true` weighs `want_hot_spring` and
 `want_sauna` as one with neither. They change no cooldown or length, and no gate but `gaming`'s
 `none`.
@@ -831,6 +833,13 @@ touches the first stage, and does not shorten a cooldown.
 `having_sex_together` started in the three days before her period is due
 ([her cycle](#her-cycle)).
 
+For a persona of `weak` [health](#persona-settings), `unwell` weighs 3 times, once however many,
+when one of these is under way or ended within the same 48 hours: `smoking`, `drinking`,
+`smoking_weed`, `smoking_together`, `drinking_together`, `smoking_weed_together`, or a together event
+whose ask carried `fkk`, for any pair. An accepted `sex_together` does not count, nor does an action
+of the naturism group, which takes no `fkk`. The factor multiplies with the table's: her period and
+a night of drinking make it 9 times.
+
 One kind is weighed down rather than ruled out while what leads to it has never happened:
 `pregnancy_scare` weighs a fifth while the instance has no `having_sex`, `just_have_sex` or
 `having_sex_together` event, ever. There is no hard "only after" gate and no state machine: a deployment where none of them ever happens
@@ -856,7 +865,7 @@ kinds out without freezing the rest, so a kind the engine adds later is drawn to
 key in the object or an unknown kind anywhere rejects the request, so a misspelt `disallow`
 cannot quietly serve a kind it meant to exclude; a caller lists a new kind only once the
 engine knows it. Naming `snowing` does not lift its season: outside December, January and
-February it is not drawn ([rain and snow](#rain-and-snow)). `taking_space`, `fell_out`, `traveling_together`, `bathing_together`, `on_a_date`, `showering_together`, `sauna_together`, the sixty-one kinds of the other together actions, `formal_dinner_together`, `custom_together` and `taken_away` are never drawn, so naming one anywhere in
+February it is not drawn ([rain and snow](#rain-and-snow)). `taking_space`, `fell_out`, `traveling_together`, `bathing_together`, `on_a_date`, `showering_together`, `sauna_together`, the sixty-two kinds of the other together actions, `formal_dinner_together`, `custom_together` and `taken_away` are never drawn, so naming one anywhere in
 `kinds` is rejected the same way.
 
 Seven kinds carry adult themes: `sudden_desire`, `strip`, `streaking`, `having_sex`, `just_have_sex`, `masturbating`, and `pregnancy_scare`, which implies sex. The
@@ -1036,7 +1045,8 @@ neither is offline, so only a persona whose world has one of them is ever at wor
 | the turn | chance it is `focused` |
 |---|---|
 | she is at work | the value of `tones.focused` |
-| off work, `employed` is `"full_time"` ([persona settings](#persona-settings)), no incident under way, any background | 1 in 8, whatever the key's value |
+| off work, no incident under way, any background: `employed` is `"full_time"` and `avoidant` is `true` ([persona settings](#persona-settings)) | 1 in 4, whatever the value of `tones.focused` |
+| the same, with only one of the two | 1 in 8, whatever the value of `tones.focused` |
 | any other | none |
 
 Only a 1:1 text turn without a user action draws, and a turn that comes up `emotional` stays
@@ -1477,8 +1487,9 @@ without a style. `ask_dancing` places no event; its picture reads the style from
 Ten card keys say how she takes a kind of action: `dance`, `naturism`, `risky`, `bet`,
 `underwear`, `fighting`, `camping`, `sea_activities`, `water` and `jewelry`, each `"love"`,
 `"neutral"` or `"dislike"` ([persona settings](#persona-settings)). Four booleans read some actions as one of those
-tastes: `loves_money`, `loves_stealing`, `fear_cold` and `fear_heat`. So does `outdoorsy`:
-`outdoor` reads as `love` and `indoor` as `dislike`.
+tastes: `loves_money`, `loves_stealing`, `fear_cold` and `fear_heat`. So do `outdoorsy`, whose
+`outdoor` reads as `love` and `indoor` as `dislike`, and `gaming`, whose five platforms read as
+`love` and `"none"` as `dislike`.
 
 | key | the actions it reads |
 |---|---|
@@ -1492,6 +1503,7 @@ tastes: `loves_money`, `loves_stealing`, `fear_cold` and `fear_heat`. So does `o
 | `sea_activities` | `surf_together`, `windsurf_together` and `scuba_dive_together`, when it is `love` or `dislike`; when it is `neutral` they are `outdoorsy`'s, and `risky`'s only when `outdoorsy` is `neutral` too. The naked sea actions (`surf_naked_together`, `free_dive_together`) stay `naturism`'s |
 | `water` | `swim_together`, when it is `love` or `dislike`; when it is `neutral` a swim is `outdoorsy`'s. `skinny_dip_together` stays `naturism`'s |
 | `outdoorsy: "outdoor"` (read as `love`) or `"indoor"` (read as `dislike`) | every together action of the outdoor group ([groups](#together-action-groups)), after the action's own key: `swim_together` reads `water` first, `surf_together`, `windsurf_together` and `scuba_dive_together` read `sea_activities` first, `camp_together` reads `camping` first, and `outdoorsy` reads the action only when that key is `neutral`. The thrill and naturism actions done outdoors (a ski, a rock climb, a streak and the like) do not read it |
+| `gaming`: one of the five platforms (read as `love`) or `"none"` (read as `dislike`) | `internet_cafe_together`; absent, it rolls nothing |
 | `jewelry` | a `give` of `jewelry`, `necklace` or `gem`, ahead of `loves_money`, and an `ask_wear_accessory` of `necklace` or `earrings` ([asking her to put something on](#asking-her-to-put-something-on)), when it is `love` or `dislike`; when it is `neutral` the give is `loves_money`'s and the accessory rolls nothing |
 | `loves_money: true`, or absent in `boom_years` ([world rules](#world-rules)) | a `tip`, and a `give` of a valuable, an item that leaves no lingering effect (`car`, `jewelry`, `book` and the rest), read as `love`, but a `jewelry`, `necklace` or `gem` only when `jewelry` is `neutral`; a consumable is not read, nor is a meal or a milk tea the user treats her to. `ask_treat_meal` and `ask_treat_milk_tea` (below) |
 | `loves_stealing: true`, or absent in `crime_city` ([world rules](#world-rules)) | `commit_crime_together`, read as `love`, in place of `risky` |
@@ -1523,7 +1535,7 @@ when that did not refuse. Her world comes first too: in a world without `fightin
 `naturism`, `risky` or `underwear` rolls ([world rules](#world-rules)). `dance`, `naturism`, `risky` and `outdoorsy` reach no prompt: a persona whose love of
 dancing should colour her talk says so in her persona text. `bet`, `underwear`, `fighting`,
 `camping`, `sea_activities`, `water`, `jewelry`, `loves_money`, `loves_stealing`, `fear_cold` and `fear_heat` each add a sentence to her reply prompt
-([the character card](eros-character/eros-character-v1.7.5.md#the-trait-sentences)), and the roll
+([the character card](eros-character/eros-character-v1.7.6.md#the-trait-sentences)), and the roll
 reads them as it reads the others. `fighting` reads neither a quarrel nor a hunt, and no fear reads
 a fight, a spar or a camp.
 
@@ -1834,7 +1846,7 @@ see. Her clothing in the message is 刚把衣服脱了, or 刚把「{outfit}」�
 
 The user can ask to take a shower, a bath or a sauna with her: the `shower_together`,
 `bath_together` and `sauna_together` actions, none of which carries a field of its own
-([the send route](api-reference.md#post-compchatsession_idmessagestream)). Sixty-three more
+([the send route](api-reference.md#post-compchatsession_idmessagestream)). Sixty-four more
 together actions ask her to do something else with the user (the table below); none carries a
 field of its own but `sex_together` ([the passion group](#the-passion-group)) and the two dances,
 `dance_together` and `dance_naked_together` ([dance styles](#dance-styles)), whose fields are all optional.
@@ -1848,7 +1860,7 @@ or the pair is [at chemistry tier 5](#a-pair-at-chemistry-tier-5);
 so, below that tier, is such a pair's `body_wash_together` or `hot_tub_together`, which no field
 takes past the gate; so is a `toilet_together` for a machine persona ([persona settings](#persona-settings)),
 and an action whose event does not fit her world ([her world](#her-world)): a `fight_together`,
-`cycle_together`, `disco_together`, `hot_tub_together`, `view_house_together`, `high_speed_rail_together` or
+`cycle_together`, `disco_together`, `hot_tub_together`, `view_house_together`, `high_speed_rail_together`, `internet_cafe_together` or
 `buy_car_together` for a persona whose world lacks its event (`atlantis`, a world without
 weapons, has no `fighting_together`), and a `toilet_together` in
 `no_toilets`, which has no toilets ([world rules](#world-rules)). She refuses whatever
@@ -1947,20 +1959,22 @@ An accepted one puts her in an event, written in the same transaction as the sto
 | `catch_fish_together` | `catching_fish_together` | 和对方一起捕鱼 | 2–3 h | outdoor | |
 | `catch_fish_naked_together` | `naked_catching_fish_together` | 和对方一起裸身捕鱼 | 2–3 h | naturism | |
 | `seafood_together` | `eating_seafood_together` | 和对方一起吃海鲜 | 1 h | general | |
+| `internet_cafe_together` | `at_internet_cafe_together` | 和对方一起在网吧上网 | 2–3 h | general | |
 
 Each is a `short` incident but `asleep_together`, `fighting_together`, `hiking_together`, `skiing_together`,
 `adventuring_together`, `fishing_together`, `naked_hiking_together`, `naked_skiing_together`, `disco_together`,
 `rock_climbing_together`, `eating_mushrooms_together`, `on_high_speed_rail_together`, `camping_together`,
-`hunting_together`, `farming_together`, `catching_fish_together` and `naked_catching_fish_together`, `mid` ones whose length is drawn in whole hours. Starting it ends an incident under way and leaves a background going, as the bath she asks for
+`hunting_together`, `farming_together`, `catching_fish_together`,
+`naked_catching_fish_together` and `at_internet_cafe_together`, `mid` ones whose length is drawn in whole hours. Starting it ends an incident under way and leaves a background going, as the bath she asks for
 does. The event is keyed on the user's message, so a re-driven turn places it once. While a date
 of hers is on, nothing is placed: the date's `on_a_date` stays as it is and the date goes on.
 She does not tell the event, since her reply to the action already does; none is offline, so she
-still answers during `asleep_together`, and none of the sixty-four kinds is drawn. Each fits every world
+still answers during `asleep_together`, and none of the sixty-five kinds is drawn. Each fits every world
 but `fighting_together`, `cycling_together`, `disco_together`, `hot_tub_together`, `house_viewing_together`,
-`on_high_speed_rail_together` and `car_buying_together` ([her world](#her-world)). While it lasts it is the
+`on_high_speed_rail_together`, `at_internet_cafe_together` and `car_buying_together` ([her world](#her-world)). While it lasts it is the
 incident under way, so `正在经历`, the judge and the picture composer read it like any incident.
 The naturism kinds, `having_sex_together`, `using_toilet_together` and `asleep_together` stay out
-of the story director's events, as the outcome of her sleep ask does; the other forty-five reach it.
+of the story director's events, as the outcome of her sleep ask does; the other forty-six reach it.
 A row a user's together action placed points at the user's message that asked, whatever its
 kind, and reaches it without a narration: that message is not her telling.
 
@@ -2125,6 +2139,13 @@ world, and none happens in water, so her period rolls nothing for any.
   read it. `fear_heat` does not read it, and a refusal drops
   chemistry. It has no naturism counterpart, so `fkk` puts both of them naked for any pair.
 
+`internet_cafe_together` asks her to go online with the user at an internet café; its words are
+想和你一起去网吧上网. It is a general action of two to three hours without a field of its own, and it
+is not in water. Its event is bound to a world: where her world has no `gaming` it is refused before
+the judge at no cost, as `view_house_together` is ([her world](#her-world)). The card's `gaming` key
+rolls before the judge ([what she loves and dislikes](#what-she-loves-and-dislikes)), and a refusal
+drops chemistry. It has no naturism counterpart, so `fkk` puts both of them naked for any pair.
+
 `sex_together` is her own `sleep_together` ask made by the user, with optional fields of its own
 ([the passion group](#the-passion-group)). An accepted one settles her ask
 for the session ([the romantic choices](#the-romantic-choices)), and her accepted
@@ -2155,7 +2176,7 @@ Every together action, and the kind it places, is in one of five groups:
 
 | group | actions |
 |---|---|
-| general | `drink_together`, `smoke_together`, `fall_asleep_together`, `dance_together`, `sing_together`, `hot_spring_together`, `sauna_together`, `massage_together`, `view_house_together`, `hotpot_together`, `high_speed_rail_together`, `treat_meal`, `treat_milk_tea`, `ask_treat_meal`, `ask_treat_milk_tea`, `cook_together`, `quarrel_together`, `buy_car_together`, `seafood_together`, `custom_together` |
+| general | `drink_together`, `smoke_together`, `fall_asleep_together`, `dance_together`, `sing_together`, `hot_spring_together`, `sauna_together`, `massage_together`, `view_house_together`, `hotpot_together`, `high_speed_rail_together`, `treat_meal`, `treat_milk_tea`, `ask_treat_meal`, `ask_treat_milk_tea`, `cook_together`, `quarrel_together`, `buy_car_together`, `seafood_together`, `internet_cafe_together`, `custom_together` |
 | naturism | `shower_together`, `bath_together`, `body_wash_together`, `hot_tub_together`, `streak_together`, `skinny_dip_together`, `free_dive_together`, `surf_naked_together`, `ride_horse_naked_together`, `yoga_naked_together`, `hike_naked_together`, `ski_naked_together`, `hot_spring_naked_together`, `dance_naked_together`, `massage_naked_together`, `catch_fish_naked_together` |
 | thrill | `adventure_together`, `commit_crime_together`, `play_with_fire_together`, `fight_together`, `toilet_together`, `smoke_weed_together`, `ski_together`, `disco_together`, `rock_climb_together`, `mushroom_together`, `spar_together`, `hunt_together` |
 | outdoor | `swim_together`, `scuba_dive_together`, `surf_together`, `windsurf_together`, `walk_together`, `jog_together`, `workout_together`, `yoga_together`, `cycle_together`, `hike_together`, `ride_horse_together`, `fish_together`, `catch_fish_together`, `camp_together`, `farm_together`, `stargaze_together`, `sunbathe_together`, `bbq_together` |
@@ -3027,18 +3048,19 @@ No word is a country, a region or a city of today, and a finer worldview is writ
 is `modern`, or `nature`, `steppe` or `seaside` when she lives off the land, with the place in her
 `backstory` and her clock in `timezone`. Fifty-seven of the words are places and twenty-six are
 premises ([several worlds](#several-worlds)). What each world is is in
-[the character card](eros-character/eros-character-v1.7.5.md#the-worlds). `setting` may also be an
+[the character card](eros-character/eros-character-v1.7.6.md#the-worlds). `setting` may also be an
 array of those words, up to five places and eight premises: she then lives in all of them at once
 ([several worlds](#several-worlds)). The rest of this section, down to that heading, is said of a
 card that names one world.
 
-Thirty-two kinds are bound to a world:
+Thirty-three kinds are bound to a world:
 
 - **the modern kinds:** `police_encounter`, `showering`, `taking_selfie`, `gaming`,
   `watching_show`, `business_trip`, `hospitalized`, `post_surgery`, `temp_work`,
   `want_to_quit_job`, `on_a_cruise`, `on_a_bus`, `on_a_taxi`, `on_a_train`, `on_a_plane`,
   `driving`, `saw_bag`, `saw_clothes`, `out_shopping`, `admiring_art`, `cycling_together`,
-  `disco_together`, `hot_tub_together`, `house_viewing_together`, `on_high_speed_rail_together`;
+  `disco_together`, `hot_tub_together`, `house_viewing_together`, `on_high_speed_rail_together`,
+  `at_internet_cafe_together`;
 - **the three media kinds:** `watching_tv`, `listening_to_radio`, `reading_newspaper`;
 - **the other four:** `on_the_road`, `on_a_carriage`, `fighting_together`, `car_buying_together`.
 
@@ -3067,15 +3089,15 @@ and planes. `ancient` and `nature` are premises: their class writes the list eac
 the list each gives when no place is among her worlds ([several worlds](#several-worlds)).
 
 **Each world's list** is its class's base list, plus the kinds it adds, minus the kinds it
-removes. `dream` alone is not written this way: it has all thirty-two.
+removes. `dream` alone is not written this way: it has all thirty-three.
 
 | world | adds | removes |
 |---|---|---|
 | `modern`, `technocracy`, `alien_arrival`, `artists`, `philosophers`, `economists`, `eternal_night`, `eternal_day`, `survival_crisis`, `beastfolk_town`, `police_state`, `penguin_rule`, `time_currency`, `drinkers`, `eros_first`, `no_underwear`, `no_outerwear`, `leaf_clothes`, `no_firearms`, `always_raining`, `no_toilets`, `undersea`, `no_contraception` |  |  |
 | `monster_trainer` | `on_the_road`, `fighting_together` | `on_a_plane` |
-| `industrial_revolution` | `on_a_carriage` | `taking_selfie`, `gaming`, `on_a_bus`, `on_a_taxi`, `on_a_plane`, `driving`, `disco_together`, `hot_tub_together`, `on_high_speed_rail_together`, `watching_tv`, `listening_to_radio` |
+| `industrial_revolution` | `on_a_carriage` | `taking_selfie`, `gaming`, `at_internet_cafe_together`, `on_a_bus`, `on_a_taxi`, `on_a_plane`, `driving`, `disco_together`, `hot_tub_together`, `on_high_speed_rail_together`, `watching_tv`, `listening_to_radio` |
 | `communist_utopia` |  | `police_encounter`, `saw_bag`, `saw_clothes`, `out_shopping`, `house_viewing_together`, `want_to_quit_job`, `car_buying_together` |
-| `wartime_spy` | `fighting_together` | `taking_selfie`, `gaming`, `disco_together`, `hot_tub_together`, `on_high_speed_rail_together`, `watching_tv` |
+| `wartime_spy` | `fighting_together` | `taking_selfie`, `gaming`, `at_internet_cafe_together`, `disco_together`, `hot_tub_together`, `on_high_speed_rail_together`, `watching_tv` |
 | `unclothed` |  | `saw_clothes` |
 | `upheaval`, `great_depression` | `on_a_carriage` | what `wartime_spy` removes |
 | `rebuilding` |  | what `wartime_spy` removes |
@@ -3094,7 +3116,7 @@ removes. `dream` alone is not written this way: it has all thirty-two.
 | `wasteland` | `driving`, `on_the_road`, `fighting_together`, `listening_to_radio` | every kind of the base but `cycling_together` and `car_buying_together` |
 | `steampunk` | `reading_newspaper` |  |
 | `atompunk` | `watching_tv`, `listening_to_radio`, `reading_newspaper` |  |
-| `space` | `taking_selfie`, `gaming`, `on_a_bus`, `on_a_taxi`, `on_a_plane`, `driving`, `disco_together`, `hot_tub_together`, `on_high_speed_rail_together`, `fighting_together`, `watching_tv`, `listening_to_radio` | `on_a_carriage` |
+| `space` | `taking_selfie`, `gaming`, `at_internet_cafe_together`, `on_a_bus`, `on_a_taxi`, `on_a_plane`, `driving`, `disco_together`, `hot_tub_together`, `on_high_speed_rail_together`, `fighting_together`, `watching_tv`, `listening_to_radio` | `on_a_carriage` |
 | `last_train` | `fighting_together` | `business_trip`, `on_a_cruise`, `saw_bag`, `saw_clothes`, `out_shopping`, `admiring_art`, `cycling_together`, `house_viewing_together`, `on_a_carriage`, `car_buying_together` |
 | `deep_space`, `mecha_war` | what `space` adds | `on_a_carriage` |
 | `cyberpunk`, `video_game` |  |  |
@@ -3103,9 +3125,9 @@ removes. `dream` alone is not written this way: it has all thirty-two.
 | `drowned_world` | `fighting_together` | every kind of the base but `on_a_cruise` |
 | `frozen` | `fighting_together` | every kind of the base but `driving`, `cycling_together`, `on_the_road`, `car_buying_together` and `listening_to_radio` |
 | `remote_island` |  | `on_a_plane`, `on_a_train`, `business_trip`, `on_a_carriage` |
-| `wild_west` | `fighting_together` | `taking_selfie`, `gaming`, `on_a_bus`, `on_a_taxi`, `on_a_plane`, `driving`, `watching_tv`, `listening_to_radio` |
+| `wild_west` | `fighting_together` | `taking_selfie`, `gaming`, `at_internet_cafe_together`, `on_a_bus`, `on_a_taxi`, `on_a_plane`, `driving`, `watching_tv`, `listening_to_radio` |
 
-So `drowned_world` has `on_a_cruise` and `fighting_together` and nothing else of the thirty-two,
+So `drowned_world` has `on_a_cruise` and `fighting_together` and nothing else of the thirty-three,
 `frozen` has `cycling_together`, `driving`, `on_the_road`, `car_buying_together`,
 `listening_to_radio` and `fighting_together`, the list `wasteland` has, and `last_train` has `police_encounter`, `showering`, `watching_show`,
 `hospitalized`, `post_surgery`, `temp_work`, `want_to_quit_job`, `on_a_train` and
@@ -3120,7 +3142,8 @@ scene tasks read.
 | `listening_to_radio` | `modern`, `cyber`, `nature` | `space`, `deep_space`, `mecha_war`, `atompunk`, `wasteland` | `industrial_revolution`, `wild_west`, `drowned_world` |
 | `reading_newspaper` | `modern`, `nature` | `steampunk`, `atompunk` | `frozen`, `drowned_world` |
 
-So television is in every world that has `gaming`, and in `atompunk`; `frozen` keeps the radio;
+`at_internet_cafe_together` is in the worlds that have `gaming`, and in no other. Television is in
+those and in `atompunk`; `frozen` keeps the radio;
 and `wartime_spy`, `upheaval`, `rebuilding` and `great_depression` have the radio and the paper
 without television. A premise beside a place brings none of the three, and alone reads its class's
 base, as with every bound kind ([several worlds](#several-worlds)).
@@ -3132,10 +3155,10 @@ be bought in every world of the `modern`, `scifi`, `cyber` and `nature` classes,
 
 A persona whose `prefer_events` lists a kind her world lacks keeps a value that does nothing.
 `fighting_together`, `cycling_together`, `disco_together`, `hot_tub_together`, `house_viewing_together`,
-`on_high_speed_rail_together` and `car_buying_together` are never drawn: a together action whose
+`on_high_speed_rail_together`, `at_internet_cafe_together` and `car_buying_together` are never drawn: a together action whose
 event does not fit her world is refused before the judge and costs nothing, so the user's
 `fight_together`, `cycle_together`, `disco_together`, `hot_tub_together`, `view_house_together`,
-`high_speed_rail_together` or `buy_car_together` is accepted only by a persona whose world has its
+`high_speed_rail_together`, `internet_cafe_together` or `buy_car_together` is accepted only by a persona whose world has its
 event ([together actions](#showering-bathing-and-the-sauna-together)). In `unclothed` the user's
 `ask_wear`, `strip`, `ask_strip` and a `gift` of clothing are refused the same way
 ([a world without clothes](#a-world-without-clothes)); so are, in `no_toilets`, the user's
@@ -3409,7 +3432,7 @@ among them still takes it away ([several worlds](#several-worlds)).
   style is refused.
 - **How she sees getting by.** Her reply prompt gains one trait sentence, the last of them:
   `你靠土地和时令过日子，看重实在的东西：收成、手艺、身边的人。`
-  ([the trait sentences](eros-character/eros-character-v1.7.5.md#the-trait-sentences)). The voice
+  ([the trait sentences](eros-character/eros-character-v1.7.6.md#the-trait-sentences)). The voice
   prompt does not carry it, as it carries no trait sentence.
 
 No other class has an effect of its own.
@@ -3567,7 +3590,7 @@ their payloads ([World system](world-system.md#worldview)).
 ## How the two interact
 
 The needs factors below are second-stage factors; the others ([follow-on
-factors](#follow-on-factors), `prefer_events`, `is_virgin`, `homesick`, `sex_addict`, `hygienic`, `employed`, `outdoorsy`, `moody`, `reading`, `narcissistic`, `fear_heat`, `sea_activities`, `water`, `tv`, `radio`, `loves_stealing`) read no need.
+factors](#follow-on-factors), `prefer_events`, `is_virgin`, `homesick`, `sex_addict`, `hygienic`, `employed`, `outdoorsy`, `moody`, `reading`, `narcissistic`, `fear_heat`, `sea_activities`, `water`, `tv`, `radio`, `loves_stealing`, `sentimental`) read no need.
 
 ### 1. Needs weight the kind pick
 
