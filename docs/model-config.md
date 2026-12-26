@@ -2259,6 +2259,31 @@ percentile. Then count, on the same users' own rows, how many turns keep nothing
 and how many memories you know to match would be lost. Read real replies before
 turning it on for everyone: a floor set too high sounds like forgetting.
 
+### `[tasks.embedding.recall_chance]` — shared memories by chance (opt-in)
+
+With this table each shared memory a turn's recall has chosen is shown with a
+probability that rises with the relationship's bond tier and the user's fame.
+The formula, and what is not rolled, are in
+[Memory layers → Recall](memory-layers.md#recall). Without it every chosen memory
+is shown.
+
+```toml
+#[tasks.embedding.recall_chance]
+#base_max = 0.7
+#lift_max = 0.3
+```
+
+| Key | Type | Range | What it sets |
+|---|---|---|---|
+| `base_max` | `f64` | 0 to 1, both included | The probability at bond tier 5 before the lift. On the lowest bond tier it is `0` |
+| `lift_max` | `f64` | 0 to 1, both included | What fame `1` adds. Fame `0` or below adds nothing |
+
+- Both keys are required once the table is there. The fragment is commented out,
+  as in the example configuration.
+- The two may add up to more than 1: the probability stops at 1.
+- A value out of range, a missing key, a key the table does not have, or the
+  table on any other task refuses to boot.
+
 ### `[tasks.view_extraction]` — views (opt-in)
 
 Reads the lines a user typed, across every persona, and extracts the user's
@@ -2308,6 +2333,7 @@ filter_prompt = """…the seven categories, the four operations, the JSON contra
 | `stated_floor` | yes | `"low"`, `"mid"` or `"high"` | The lowest level of a view with a supporting `stated` scene and a net of at least 1 |
 | `prompt_chars` | yes | at least `statement_max_chars` + 5 | Budget of the views in a chat prompt, in characters |
 | `only_users` | no | user ids | Read these users only |
+| `injection` | no | a table | Which views a persona reads, and the chance a line is shown ([below](#tasksview_extractioninjection--views-by-source-and-by-chance-opt-in)) |
 
 The values in the fragment are the example configuration's, and starting points.
 `batch_lines`, `statement_max_chars`, `scenes_per_persona`,
@@ -2329,6 +2355,34 @@ production deployment's history; `max_views`, `stated_floor`, `context_chars`,
   any task the generic `resolve()` serves.
 
 Call site: `crates/eros-engine-server/src/pipeline/view_extraction.rs`.
+
+### `[tasks.view_extraction.injection]` — views by source and by chance (opt-in)
+
+With this table a view reaches a persona only when that persona is one of its
+sources or when it has enough of them, and each view line chosen for a turn is
+shown with a probability that rises with the relationship's chemistry tier and
+its goodwill. The rules are in [Insights → Chat prompt](insights.md#chat-prompt).
+Without it neither applies. It changes nothing about what is read or stored.
+
+```toml
+#[tasks.view_extraction.injection]
+#base_max = 0.5
+#lift_max = 0.3
+#min_sources = 3
+```
+
+| Key | Type | Range | What it sets |
+|---|---|---|---|
+| `base_max` | `f64` | 0 to 1, both included | The probability at chemistry tier 5 before the lift. On the lowest chemistry tier it is `0` |
+| `lift_max` | `f64` | 0 to 1, both included | What goodwill `1` adds. Goodwill `0` or below adds nothing |
+| `min_sources` | `u32` | at least 1 | The sources from which a view reaches every persona |
+
+- All three keys are required once the table is there. The fragment is commented
+  out, as in the example configuration.
+- The first two may add up to more than 1: the probability stops at 1.
+- A value out of range, a missing key, a key the table does not have, or the
+  table on any other task refuses to boot. So does the table without the rest of
+  `[tasks.view_extraction]`: to turn views off, remove both.
 
 ### `[tasks.dreaming_scan]` — relationship scan (opt-in)
 

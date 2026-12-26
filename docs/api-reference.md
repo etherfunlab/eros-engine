@@ -326,7 +326,7 @@ values:
 - **Relationship memory** is this persona's own: recalled lines of the user plus, on 1:1 prompts, what the user told her about their situation, the relationship's arc, latest episodes, nearest journal moments and anniversary lines ([Memory layers](memory-layers.md#relationship_memories)).
 - **The [limits](memory-layers.md#limits)** the user stated are injected under every value, `none` included.
 
-`memory_scope` is a ceiling. Within it, the relationship's affinity narrows what is injected: `love` and `kink` views need a tier on the chemistry line, and how many shared memories and lines of the user are recalled grows with the higher tier. A new relationship gets the views that have no affinity gate, the user's limits, what the user told this persona about their situation, and one line of the user's; it recalls no shared memory. The limits, the situation lines, the arc, the episodes and the journal are not gated: they render at every tier. See [Memory layers → Affinity gate](memory-layers.md#affinity-gate).
+`memory_scope` is a ceiling. Within it, the relationship's affinity narrows what is injected: `love` and `kink` views need a tier on the chemistry line, and how many shared memories and lines of the user are recalled grows with the higher tier. A new relationship gets the views that have no affinity gate (where a deployment sets [the sources a view needs](insights.md#chat-prompt), only those that have enough of them, each line shown by chance), the user's limits, what the user told this persona about their situation, and one line of the user's; it recalls no shared memory. The limits, the situation lines, the arc, the episodes and the journal are not gated: they render at every tier. See [Memory layers → Affinity gate](memory-layers.md#affinity-gate).
 
 > **Important (#40 mitigation):** The default `neutral_and_relationship` is
 > intentionally narrower than the pre-#40 behavior (which injected everything).
@@ -2550,7 +2550,10 @@ The call keeps her effects and needs as they were and does not advance them. The
 parts degrade independently and silently — a failed assembly leaves the marker unwritten
 so the next turn retries. The views are filtered again on every turn, by that
 turn's `memory_scope` and the
-[affinity gate](memory-layers.md#affinity-gate) with that turn's tiers. The
+[affinity gate](memory-layers.md#affinity-gate) with that turn's tiers. Where a
+deployment injects views [by source and by chance](insights.md#voice), the
+views are rolled once, on the turn that freezes the snapshot, and it holds only
+the lines that won. The
 others, `[limits]` included, are sent as frozen whatever a turn's scope. The
 copy outlives the call ([memory-layers.md](memory-layers.md#voice-turns)).
 
@@ -2558,7 +2561,9 @@ copy outlives the call ([memory-layers.md](memory-layers.md#voice-turns)).
 the same `companion_memories` layers the chat path uses, gated by
 `memory_scope` and the [affinity gate](memory-layers.md#affinity-gate), and
 budgeted at 300 ms — a timeout or search failure just
-drops the block for that turn, never an error. An utterance under 4
+drops the block for that turn, never an error. Where a deployment sets
+`recall_chance`, each shared row recalled is [rolled](memory-layers.md#recall) on
+that turn and may be left out. An utterance under 4
 alphanumeric characters after stripping whitespace/punctuation (嗯 / 好啊 /
 哈哈-style backchannels) skips recall entirely, with no embedding call.
 Deployments can force recall off regardless of the request via
@@ -3591,7 +3596,8 @@ date's sub-session never has one: its relationship is read at the parent's id.
   actions are received, one value per user shared by every relationship of
   theirs, −1 to 1, `0` until an answer that moves it has been stored. Read-only:
   it moves only when an action's answer is stored, and changes the odds of the
-  roll before the judge on an action; no prompt reads it
+  roll before the judge on an action and, where a deployment sets it, the chance a
+  [shared memory is shown](memory-layers.md#recall); no prompt reads it
   ([fame](affinity-model.md#fame)). Present when `affinity` is `null`.
 
 `apply_time_decay()` + `refresh_endpoints()` run before the response is

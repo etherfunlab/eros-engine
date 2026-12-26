@@ -210,7 +210,8 @@ The snapshot is fixed for the turn, so a member kicked mid-turn may finish it.
 **Speakers run one after another.** Each finishes, and its rows are persisted,
 before the next starts. Every request is the 1:1 reply request, built with that
 member's own keys: affinity and feeling clause, private and shared
-memory recall, the user's [views](insights.md) as that member's affinity admits them,
+memory recall, the user's [views](insights.md) as that member's affinity admits them
+and, where configured, [by the sources a view needs and a roll per line](insights.md#chat-prompt),
 [`[limits]`](memory-layers.md), world and stories context, items and wardrobe, the
 local time and holiday, `prompt_traits` filtered by the tier, the 1:1 reply
 plan and `TurnNudges` rolled from that member's affinity. Clothing comes from

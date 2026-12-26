@@ -285,9 +285,29 @@ LIMIT $3;
 
 **相似度门槛（opt-in）。** 配置了 [`[tasks.embedding.recall_floors]`](model-config.zh.md#tasksembeddingrecall_floors--召回的相似度门槛opt-in) 之后，抽取行不分类别一起排序：文字最多 6 条，语音最多 3 条，在 prompt 里仍按类别分组。两层里与查询的相似度低于各自门槛的行都不注入（共享行看 `profile`，原文行看 `relationship`），所以一轮里可以一条都不召回。处境记忆和界限不受门槛约束。
 
-检索找到了行、但一条都没留下时，prompt 里不出现这一部分。占位语（「刚认识，还不了解他」「还没有专属记忆，慢慢来」）只在检索对这对组合什么都没找到、或根本没有检索，而且这一段也没有其他内容时出现。被 `recall_domains` 排除在外的共享行算作找到了。界限不在这次检索之内：一个用户的共享行如果只有界限，又没有可发送的观念，prompt 里仍是「刚认识，还不了解他」，旁边是有内容的 `[limits]`。
+**按概率显示（opt-in）。** 配置了 [`[tasks.embedding.recall_chance]`](model-config.zh.md#tasksembeddingrecall_chance--按概率显示共享记忆opt-in) 之后，召回为这一轮选中的每一条共享行，按一个概率显示。每行各掷一次，每一轮都重新掷。没掷中的行不进这一轮的 prompt，也没有别的行补上。概率是
 
-真正检索过的召回各写一条 `info` 日志 `memory recall`，只有计数、没有原文：每次检索找到多少行、最高的相似度，以及在名额取满之前，各条规则各跳过多少、门控扣下多少、低于门槛多少、留下多少。
+```
+min(1, base_max × i / 7 + lift_max × max(fame, 0))
+```
+
+`i` 是 bond 线的档位从最低一档数起的序号，所以基础概率从 `0` 到 `base_max` 逐档等量上升。没有亲密度记录的组合按第 1 档算。以示例配置里的 `base_max = 0.7` 为例：
+
+| bond 档位 | −3 | −2 | −1 | 1 | 2 | 3 | 4 | 5 |
+|-----------|----|----|----|---|---|---|---|---|
+| `i` | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+| 基础概率 | 0 | 0.1 | 0.2 | 0.3 | 0.4 | 0.5 | 0.6 | 0.7 |
+
+- `fame` 是用户的 [fame](affinity-model.zh.md#fame)，每个用户一个值，他的所有角色共用。还没有 fame 的用户按 `0` 算，读取失败也按 `0` 算。fame 低于 `0` 时不会从基础概率里扣。
+- [亲密度门控](#亲密度门控)和相似度门槛在前，由它们选出行。两条线里较高的那一档是第 1 档时，不管概率是多少，都不显示共享行。
+- 这段关系的原文行、处境行和 `[limits]` 不掷。[观念](insights.zh.md#聊天-prompt)另有自己的一张表。
+- 适用于 1:1 回复、角色主动发出的消息、群聊席位（各按自己的 bond 档位）和语音。
+
+没有这张表时，选中的行全部显示。
+
+检索找到了行、但一条都没留下时，prompt 里不出现这一部分。占位语（「刚认识，还不了解他」「还没有专属记忆，慢慢来」）只在检索对这对组合什么都没找到、或根本没有检索，而且这一段也没有其他内容时出现。被 `recall_domains` 排除在外的共享行算作找到了，掷完一条都没留下的也算。界限不在这次检索之内：一个用户的共享行如果只有界限，又没有可发送的观念，prompt 里仍是「刚认识，还不了解他」，旁边是有内容的 `[limits]`。
+
+真正检索过的召回各写一条 `info` 日志 `memory recall`，只有计数、没有原文：每次检索找到多少行、最高的相似度，以及在名额取满之前，各条规则各跳过多少、门控扣下多少、低于门槛多少、留下多少。配置了 `recall_chance` 时，从共享层召回的一轮还会再写一条 `info` 日志 `shared memories rolled`，记下选中的行数 `chosen`、掷完留下的行数 `kept` 和概率 `probability`。
 
 ### `[relationship_memories]`
 
@@ -369,7 +389,7 @@ LIMIT $3;
   | 通话开始时角色的需求 | `[身体状态]` | |
   | 界限，最多 400 字 | `[limits]` | |
 
-  各部分各自独立降级，组装失败时标记不落，下一轮重试。只有观念每轮再过滤一次，按当轮的 `memory_scope` 和档位。其余部分，包括 `[limits]`，在通话的每一轮都按冻结时的样子发送，不看当轮的 scope。通话期间删除的处境记忆或界限，仍会发送到这通电话结束。通话结束后，这份副本留在 session 的 metadata 里，记忆被删除或关系被归档时也在；[抹除](insights.zh.md#抹除)会移除它。
+  各部分各自独立降级，组装失败时标记不落，下一轮重试。只有观念每轮再过滤一次，按当轮的 `memory_scope` 和档位；部署[按概率显示观念](insights.zh.md#语音)时，只在冻结快照时掷一次。其余部分，包括 `[limits]`，在通话的每一轮都按冻结时的样子发送，不看当轮的 scope。通话期间删除的处境记忆或界限，仍会发送到这通电话结束。通话结束后，这份副本留在 session 的 metadata 里，记忆被删除或关系被归档时也在；[抹除](insights.zh.md#抹除)会移除它。
 - **逐轮召回。** 与文字路径相同的 `companion_memories` 检索（受 `memory_scope` 门控，经 `memory_hygiene` 做跨层去重），但 K 小得多：共享记忆每类 1 条（配置了相似度门槛时一共 3 条）、原话行 2 条（文字路径分别是 2 或 6 条、3 条），等这对组合的亲密度（并行读取，和文字一样做时间衰减）返回后再由[亲密度门控](#亲密度门控)裁剪。整体包在 300 ms 预算里：超时或检索出错只丢掉这一轮的召回块，打一条 warn 日志，绝不是 error 帧。去掉空白和标点后不足 4 个字母数字字符的话语（嗯 / 好啊 / 哈哈）跳过召回，也不发 embedding 调用。语音的逐轮召回不检索纪事。`[tasks.chat_voice] recall = false`（默认 `true`）关闭召回，优先级高于请求的 `memory_scope`。
 - **写入都经由 dreaming。** 语音轮次自己不写任何记忆：没有原文行，没有好感度评估。它的那一行会被[观念的读取](insights.zh.md#何时运行)读到，但语音轮次本身不触发读取。它计入所在关系的 [dreaming](#dreaming)，但从不就地扫描；关系闲置且待扫轮数至少 3 之后由清扫器扫描，文字轮次的就地扫描也会读到范围内的语音行。扫描把通话和这段关系的文字行放在一起读，像对文字一样写出记忆、片段和纪事；之后的通话和文字聊天都能召回它们。`DREAMING_VOICE_DISABLED=1` 把语音 session 排除在扫描之外，语音轮次也不再计数。游标按时间前进，所以开关打开期间被越过的语音行，关掉开关后也不会再读。
 - **被打断的那轮留下什么。** 被打断的轮次存下的是客户端上报的「实际播出」文本，而不是完整生成内容，所以 dreaming 读到的是用户**听到**的东西。在第一个可听的词之前就被切断的轮次只存用户那一行，因为根本没有写入助手行。
@@ -394,11 +414,13 @@ LIMIT $3;
 - [2026-12-22-memory-recall-cleanup-design.md](superpowers/specs/2026-12-22-memory-recall-cleanup-design.md)——召回跳过什么、合并排序和相似度门槛
 - [2026-11-12-activity-sub-session-design.md](superpowers/specs/2026-11-12-activity-sub-session-design.md)——约会留下的一个片段和几条纪事，以及约会回合不进逐轮原文和 dreaming
 - [2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md](superpowers/specs/2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md)——可召回的 domain、每种 scope 下的界限、`basis` 的检查
+- [2026-12-26-injection-by-chance-and-view-sources-design.md](superpowers/specs/2026-12-26-injection-by-chance-and-view-sources-design.md)——召回的共享记忆按概率显示
 
 ## 源码
 
 - `crates/eros-engine-core/src/memory_domain.rs`——各个 domain、它们的标签，以及各自所属的层
 - `crates/eros-engine-core/src/scope.rs`——`memory_scope` 与亲密度门控
+- `crates/eros-engine-core/src/chance.rs`——共享行显示的概率
 - `crates/eros-engine-store/src/memory.rs`——`MemoryRepo`：`companion_memories` 的写入与检索
 - `crates/eros-engine-server/src/memory_hygiene.rs`——召回的原文行怎么取舍，以及跨层去重
 - `crates/eros-engine-store/src/scan_state.rs`、`episode.rs`、`arc.rs`、`journal.rs`、`scan_event.rs`——关系各表：游标与认领、片段与分段读取、弧线、纪事（含引擎自己写的行）、事件行

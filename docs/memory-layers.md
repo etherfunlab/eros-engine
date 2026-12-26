@@ -536,10 +536,43 @@ either layer whose similarity to the query is below its floor (`profile` for the
 shared rows, `relationship` for the raw lines) is left out, so a turn may recall
 nothing at all. The situation memories and the limits answer to no floor.
 
+**Shown by chance (opt-in).** With
+[`[tasks.embedding.recall_chance]`](model-config.md#tasksembeddingrecall_chance--shared-memories-by-chance-opt-in)
+each shared row that recall has chosen for a turn is shown with a probability.
+Every row has a roll of its own, made anew on every turn. A row that loses is
+left out of that prompt and nothing takes its place. The probability is
+
+```
+min(1, base_max × i / 7 + lift_max × max(fame, 0))
+```
+
+where `i` counts the rungs of the bond line from the lowest, so the base rises
+in equal steps from `0` to `base_max`. A pair with no affinity row is on tier 1.
+With `base_max = 0.7`, the value in the example configuration:
+
+| Bond tier | −3 | −2 | −1 | 1 | 2 | 3 | 4 | 5 |
+|-----------|----|----|----|---|---|---|---|---|
+| `i` | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+| Base | 0 | 0.1 | 0.2 | 0.3 | 0.4 | 0.5 | 0.6 | 0.7 |
+
+- `fame` is the user's [fame](affinity-model.md#fame), one value for all their
+  personas. A user with none counts as `0`, and so does a failed read. Fame
+  below `0` takes nothing off the base.
+- The [affinity gate](#affinity-gate) and the floors come first and choose the
+  rows. A pair whose higher tier is 1 is shown no shared row, whatever the
+  probability.
+- The relationship's raw lines, the situation lines and `[limits]` are not
+  rolled. The [views](insights.md#chat-prompt) have a table of their own.
+- It applies to 1:1 replies, to the messages she sends on her own, to group
+  seats, each by its own bond tier, and to voice.
+
+Without the table every chosen row is shown.
+
 When a search found rows and none was kept, that part of the prompt is left out.
 The placeholders (「刚认识，还不了解他」, 「还没有专属记忆，慢慢来」) show only when
 the search found nothing for the pair or did not run, and nothing else fills the
-section. Shared rows that `recall_domains` leaves out count as found. The limits
+section. Shared rows that `recall_domains` leaves out count as found, and so do
+rows that all lose their roll. The limits
 are not part of that search: a user whose only shared rows
 are limits, and who has no view to show, still reads as 「刚认识，还不了解他」
 beside a filled `[limits]`.
@@ -547,7 +580,9 @@ beside a filled `[limits]`.
 Each recall that searched writes one `info` log line, `memory recall`, with
 counts and no text: per search the rows found, the best similarity, and, up to
 where the places were filled, the rows skipped by each rule, withheld by the
-gate, below the floor and kept.
+gate, below the floor and kept. With `recall_chance`, a turn that recalls from
+the shared layer writes a second `info` line, `shared memories rolled`, with the
+rows `chosen`, the rows `kept` by the roll and the `probability`.
 
 ### `[relationship_memories]`
 
@@ -689,7 +724,9 @@ the request and [model-config.md](model-config.md) for `[tasks.chat_voice]`.
 
   Each part degrades on its own, and a failed assembly leaves the marker
   unwritten so the next turn retries. The views are filtered again on every
-  turn, by that turn's `memory_scope` and tiers. The other parts, `[limits]`
+  turn, by that turn's `memory_scope` and tiers. Where the deployment
+  [shows them by chance](insights.md#voice), they are rolled once, when the
+  snapshot is frozen. The other parts, `[limits]`
   among them, are sent as frozen on every turn of the call, whatever its scope. A
   situation
   memory or a limit deleted during a call is still sent until the call ends. The
@@ -772,11 +809,13 @@ the request and [model-config.md](model-config.md) for `[tasks.chat_voice]`.
 - [2026-12-22-memory-recall-cleanup-design.md](superpowers/specs/2026-12-22-memory-recall-cleanup-design.md) — what recall skips, the single ranking and the similarity floors
 - [2026-11-12-activity-sub-session-design.md](superpowers/specs/2026-11-12-activity-sub-session-design.md) — a date's one episode and journal rows, and date turns kept out of raw-turn memory and dreaming
 - [2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md](superpowers/specs/2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md) — the recalled domains, limits in every scope, the check of `basis`
+- [2026-12-26-injection-by-chance-and-view-sources-design.md](superpowers/specs/2026-12-26-injection-by-chance-and-view-sources-design.md) — the roll on recalled shared memories
 
 ## Source
 
 - `crates/eros-engine-core/src/memory_domain.rs` — the domains, their labels, and the layer each belongs to
 - `crates/eros-engine-core/src/scope.rs` — `memory_scope` and the affinity gate
+- `crates/eros-engine-core/src/chance.rs` — the probability a shared row is shown with
 - `crates/eros-engine-store/src/memory.rs` — `MemoryRepo`: `companion_memories` writes and search
 - `crates/eros-engine-server/src/memory_hygiene.rs` — the rules for a recalled raw line, and the dedup across layers
 - `crates/eros-engine-store/src/scan_state.rs`, `episode.rs`, `arc.rs`, `journal.rs`, `scan_event.rs` — the relationship tables: cursor and claims, episodes and the segment read, the arc, the journal (including the engine's own rows), the event rows

@@ -288,7 +288,7 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 - **关系记忆**只属于这个角色：召回的用户原话，在 1:1 prompt 上还包括用户告诉过她的处境、这段关系的弧线、最新的片段、最相近的纪事和纪念日行（见[记忆层](memory-layers.zh.md#relationship_memories)）。
 - 用户说过的**[界限](memory-layers.zh.md#limits)**在每个取值下都注入，`none` 也一样。
 
-`memory_scope` 是上限。在它之内，这段关系的亲密度会再收窄注入的内容：`love` 和 `kink` 两类观念要 chemistry 线达到某一档，共享记忆和用户原话召回多少条也随较高的那一档增加。刚开始的关系拿到的是不受亲密度门控的观念、用户的界限、用户告诉过这个角色的处境，以及一条用户原话；共享记忆一条也不召回。界限、处境行、弧线、片段和纪事不受门控，在任何档位都会渲染。见 [记忆层 → 亲密度门控](memory-layers.zh.md#亲密度门控)。
+`memory_scope` 是上限。在它之内，这段关系的亲密度会再收窄注入的内容：`love` 和 `kink` 两类观念要 chemistry 线达到某一档，共享记忆和用户原话召回多少条也随较高的那一档增加。刚开始的关系拿到的是不受亲密度门控的观念（部署设定了[观念需要的来源](insights.zh.md#聊天-prompt)时，只有来源足够多的那些，每行再按概率显示）、用户的界限、用户告诉过这个角色的处境，以及一条用户原话；共享记忆一条也不召回。界限、处境行、弧线、片段和纪事不受门控，在任何档位都会渲染。见 [记忆层 → 亲密度门控](memory-layers.zh.md#亲密度门控)。
 
 > **重要（#40 缓解措施）：** 默认的 `neutral_and_relationship` 有意比
 > #40 之前的行为更窄（旧行为注入全部内容）。**省略 `memory_scope` 并不
@@ -1865,12 +1865,13 @@ prompt 精简但不失忆：人格 + 语音指令 + 首轮生成、此后每轮�
 
 整通电话保持她的余效和需求不变，不推进。各部分独立、静默降级——组装失败时标记位不落，下一轮重试。
 其中观念每轮都要再过滤一次，按当轮的 `memory_scope`，以及当轮档位下的[亲密度门控](memory-layers.zh.md#亲密度门控)。
+部署[按来源与概率注入观念](insights.zh.md#语音)时，只在冻结快照的那一轮掷一次，快照里只有掷中的行。
 其余按冻结时的样子发送，`[limits]` 不看任何一轮的 scope。通话结束后，这份副本仍然留着
 （见 [memory-layers.zh.md](memory-layers.zh.md#语音轮次)）。
 
 **每轮召回**（每轮都跑，只读）：对聊天路径同样的 `companion_memories` 分层
 做一次更小的向量检索，受 `memory_scope` 和[亲密度门控](memory-layers.zh.md#亲密度门控)约束，300 ms 预算内完成——超时或
-检索失败只是丢掉这一轮的召回块，绝不报错。去掉空白和标点后不足 4 个字母
+检索失败只是丢掉这一轮的召回块，绝不报错。部署设置了 `recall_chance` 时，这一轮召回的每条共享行还要[掷一次](memory-layers.zh.md#召回)，可能不显示。去掉空白和标点后不足 4 个字母
 数字字符的话语（嗯 / 好啊 / 哈哈这类应和词）直接跳过召回，不发起 embedding
 调用。部署方可以用 `[tasks.chat_voice] recall = false`（默认 `true`）强制
 关闭召回，不管请求里传了什么 `memory_scope`——详见
@@ -2744,7 +2745,7 @@ session 403）。
   两条线都在第 1 档或第 −1 档时为 `null`。`relationship_status` 是 `ex` 时，它改为十二个前任关系之一，从不为 `null`：`severed_ex`、`estranged_ex`、`ill_fated_ex`、`love_hate_ex`、`bitter_ex`、`parted_ex`、`lingering_ex`、`rekindled_ex`、`entangled_ex`、`amicable_ex`、`tender_ex` 或 `mending_ex`，按 bond 档分三段、chemistry 档分四段来取（见[前任关系](affinity-model.zh.md#前任关系)）。它是真实档位那一格：不套用这一对的相容与否，虽然她的提示词对不相容的一对读 chemistry 第 1 列的名字
   （见[组合关系](affinity-model.zh.md#组合关系)）。
 - `goodwill` —— 她怎么看用户这个人，−1 到 1，从 0 开始。只读：它只在评过的回合和结算的约会上挪动，在判官之前改变少数几种结果的概率，也是她提议让一起洗的澡更进一步的概率；没有提示词读它（见 [goodwill](affinity-model.zh.md#goodwill)）。要不要展示由客户端决定。
-- `fame` —— 在顶层，与 `session_id` 并列，不在 `affinity` 里：用户的动作被接受得怎样，每个用户一份、他所有关系共用，−1 到 1，存下第一个会挪动它的回答之前为 `0`。只读：只在动作的回答存下时挪动，改变判官之前对动作那一掷的概率；没有提示词读它（见 [fame](affinity-model.zh.md#fame)）。`affinity` 为 `null` 时它也在。
+- `fame` —— 在顶层，与 `session_id` 并列，不在 `affinity` 里：用户的动作被接受得怎样，每个用户一份、他所有关系共用，−1 到 1，存下第一个会挪动它的回答之前为 `0`。只读：只在动作的回答存下时挪动，改变判官之前对动作那一掷的概率，部署这样设置时也改变[共享记忆显示](memory-layers.zh.md#召回)的概率；没有提示词读它（见 [fame](affinity-model.zh.md#fame)）。`affinity` 为 `null` 时它也在。
 
 响应序列化前会跑 `apply_time_decay()` + `refresh_endpoints()`，这正是要调这条
 路由而不是直读 `engine.companion_affinity` 的理由：`warmth` 与 `patience` 由判官

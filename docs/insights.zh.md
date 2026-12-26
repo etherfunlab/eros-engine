@@ -6,7 +6,7 @@
 
 - [抽取的每一行](#抽取哪些行)都当作角色扮演，不区分哪句是真话、哪句是演的；一个人选择怎么演，本身就是观念要描述的东西。
 - 模型不给可信档位。档位在每次读取时由证据算出，任何地方都不存。
-- **观念属于用户，不属于某个角色。** 从用户对一个角色说的话里读出的观念，这个用户的任何角色都可以用到，只受[门控](#聊天-prompt)限制。
+- **观念属于用户，不属于某个角色。** 从用户对一个角色说的话里读出的观念，这个用户的任何角色都可以用到，只受[门控](#聊天-prompt)限制，部署这样设定时还要看[观念需要的来源](#聊天-prompt)。
 
 用户说过的自身处境（工作、家庭、健康、眼下的事）不是观念，属于[记忆](memory-layers.zh.md)。引擎在任何地方都不抽取职业、学历、性格特质或 MBTI 这类字段。
 
@@ -251,11 +251,37 @@
 | `love` | 全部 | chemistry 第 2 档 |
 | `kink` | 全部 | chemistry 第 4 档 |
 
+**按来源与概率（opt-in）。** [`[tasks.view_extraction.injection]`](model-config.zh.md#tasksview_extractioninjection--观念按来源与概率注入opt-in) 在选行之前加一个条件，在选行之后加一次掷骰。
+
+*观念需要的来源。* 一条观念对某个角色可用，要么这个角色是它的来源之一，要么它至少有 `min_sources` 个来源。
+
+- 来源是在支持一侧有证据的角色实例，或群聊会话。不管有多少天，一个来源只算一次。反对的一侧不算来源。
+- 在群聊会话里回复的席位，算在以这个会话为来源的观念的来源之内。到了同一个角色的 1:1 聊天里，这个会话和别的来源一样，不算这个角色自己的。
+- 不可用的观念不参与各类别的轮流，也不占预算。
+
+*掷骰。* 为这一轮选中的每一行，按一个概率显示。每行各掷一次：文字聊天的每次回复（群聊席位也在内）和她主动发出的每条消息都重新掷，[语音](#语音)整通电话只掷一次。没掷中的行不显示，也没有别的行补上。概率是
+
+```
+min(1, base_max × i / 6 + lift_max × max(goodwill, 0))
+```
+
+`i` 是 chemistry 线的档位从最低一档数起的序号，所以基础概率从 `0` 到 `base_max` 逐档等量上升。没有亲密度记录的组合按第 1 档算。以示例配置里的 `base_max = 0.5` 为例：
+
+| chemistry 档位 | −2 | −1 | 1 | 2 | 3 | 4 | 5 |
+|----------------|----|----|---|---|---|---|---|
+| `i` | 0 | 1 | 2 | 3 | 4 | 5 | 6 |
+| 基础概率 | 0 | 0.083 | 0.167 | 0.25 | 0.333 | 0.417 | 0.5 |
+
+- `goodwill` 是这段关系的 [goodwill](affinity-model.zh.md#goodwill)。低于 `0` 时不会从基础概率里扣。
+- 选中的行一条都没掷中时，prompt 仍然不会写她刚认识他。用户的观念没有一条可用、因而无从选行时，按没有观念的用户处理。
+
+没有这张表时，观念对 `memory_scope` 与亲密度放行的每个角色都可用，选中的行全部显示。
+
 `emotional`、`erotic`、`drowsy` 三种语气的回复没有 `[user_profile]` 段，也就不带观念。群聊里的每个席位按自己与用户的亲密度读观念。回复之前运行的判官不读观念。
 
 ### 语音
 
-语音会话的第一轮把观念冻结进 `chat_sessions.metadata.voice_bootstrap`：该轮 `memory_scope` 放行的行（已排好序），以及预算。同一份快照里还有处境与健康行、界限、关系弧线、上次通话的末尾文字，以及她的余留影响与需求。之后每一轮只发送冻结的观念里被当轮的 `memory_scope` 和当时的亲密度放行的那些，放在 `[关于他]` 下。界限、处境行和弧线不再重新判断：之后的每一轮都按冻结时的样子发送，不管当轮的 `memory_scope` 是什么（见 [memory-layers.zh.md](memory-layers.zh.md#语音轮次)）。
+语音会话的第一轮把观念冻结进 `chat_sessions.metadata.voice_bootstrap`：该轮 `memory_scope` 放行的行（已排好序），以及预算。配置了 [`[tasks.view_extraction.injection]`](#聊天-prompt) 时，掷骰就在这一轮做，整通电话只有这一次：从对这通电话的角色可用的观念里为这一轮选中的行，按这一轮的 chemistry 档位和 goodwill 掷，只冻结掷中的行。同一份快照里还有处境与健康行、界限、关系弧线、上次通话的末尾文字，以及她的余留影响与需求。之后每一轮只发送冻结的观念里被当轮的 `memory_scope` 和当时的亲密度放行的那些，放在 `[关于他]` 下，不再掷。没有这张表时冻结的快照，发送时不掷，也不查来源，通话期间加上这张表也一样。界限、处境行和弧线不再重新判断：之后的每一轮都按冻结时的样子发送，不管当轮的 `memory_scope` 是什么（见 [memory-layers.zh.md](memory-layers.zh.md#语音轮次)）。
 
 冻结的观念不跟随之后的变化。通话期间被改写或删除的观念，仍按冻结时的样子发送，直到这通电话结束。通话结束后，这份副本留在会话的 metadata 里；其中的观念或记忆被删除、关系被归档，它都还在，只有[抹除](#抹除)会移除它。
 
@@ -438,7 +464,7 @@ ORDER BY e.created_at DESC;
 
 ## 配置
 
-`[tasks.view_extraction]` 段打开抽取。**引擎对下表的任何键都没有默认值。** 有这个段时，除 `only_users` 外，`filter_prompt` 和其余每个键都必填；缺少或超出范围时拒绝启动，并指出第一个有问题的键。模型、fallback、temperature、`max_tokens` 与 `timeout_secs` 的设置方式与其他任务相同（[model-config.zh.md](model-config.zh.md#任务名)）。
+`[tasks.view_extraction]` 段打开抽取。**引擎对下表的任何键都没有默认值。** 有这个段时，除 `only_users` 和 `injection` 外，`filter_prompt` 和其余每个键都必填；缺少或超出范围时拒绝启动，并指出第一个有问题的键。模型、fallback、temperature、`max_tokens` 与 `timeout_secs` 的设置方式与其他任务相同（[model-config.zh.md](model-config.zh.md#任务名)）。
 
 示例值只是起点。标为「是」的一组在一个生产部署的历史上整体回放过，其余没有这样测过。
 
@@ -458,6 +484,7 @@ ORDER BY e.created_at DESC;
 | `idle_min_lines` | `20` | 否 | 清扫器抽取所需的未读行数。至少 1，至多 `batch_lines`。 |
 | `prompt_chars` | `400` | 否 | 聊天 prompt 里观念的预算，按字符计。不小于 `statement_max_chars` + 5。 |
 | `only_users` | 未设置 | | 可选的用户 id 列表。只读这些用户。 |
+| `injection` | 未设置 | | 可选的表：观念需要的来源，以及一行显示的概率（[model-config.zh.md](model-config.zh.md#tasksview_extractioninjection--观念按来源与概率注入opt-in)）。 |
 
 `only_users` 只限制抽取：已经存下的观念照样进 prompt，也照样列出。拼错的键与任何未知键一样被忽略，所以 `only_users` 拼错时会读所有人，而启动时不会把解析后的设置写进日志。`eros-engine backfill-views --dry-run` 不调用模型，会打印将抽取多少用户；启动 `serve` 之前先核对这个数。
 
@@ -496,7 +523,7 @@ eros-engine backfill-views [--user UUID]... [--dry-run] [--skip-history]
 
 ## 已知限制
 
-- **观念会跨角色。** 用户在一个角色面前表现出来的，会影响其他角色怎么对待他，只受 `memory_scope` 与亲密度的门控。用户本人的列表会显示每条观念来自哪些角色。
+- **观念会跨角色。** 用户在一个角色面前表现出来的，会影响其他角色怎么对待他，只受 `memory_scope` 与亲密度的门控，以及部署设定的[观念需要的来源](#聊天-prompt)限制。用户本人的列表会显示每条观念来自哪些角色。
 - **观念里能写什么，取决于部署的 prompt。** 示例 prompt 要求不写职业、学历、家庭、住处、财产，也不从这些推断观念。引擎不检查陈述的内容。
 - 观念可能是错的。引擎数的是同一种解读出现了多少次，不判断它是否属实。
 - 连续第三次失败会让游标越过一批，这些行不再重试。
@@ -511,6 +538,7 @@ eros-engine backfill-views [--user UUID]... [--dry-run] [--skip-history]
 
 - `crates/eros-engine-core/src/views.rs` —— 词表、`confidence`、`check`
 - `crates/eros-engine-core/src/scope.rs` —— `memory_scope` 与亲密度门控
+- `crates/eros-engine-core/src/chance.rs` —— 一行显示的概率
 - `crates/eros-engine-store/src/user_view.rs` —— `UserViewRepo`：行、认领、游标、写入、读取
 - `crates/eros-engine-store/src/session_archive.rs` —— 归档怎样处理证据
 - `crates/eros-engine-store/src/erasure.rs` —— `erase_user`、删除与清空的表清单、用户抹除流
@@ -518,7 +546,7 @@ eros-engine backfill-views [--user UUID]... [--dry-run] [--skip-history]
 - `crates/eros-engine-llm/src/model_config.rs` —— `ViewSettings`、这个段的启动检查
 - `crates/eros-engine-server/src/pipeline/view_extraction.rs` —— 一次运行、轮后触发、清扫器
 - `crates/eros-engine-server/src/pipeline/press_habits.rs` —— 计数的动作、时间窗与门槛
-- `crates/eros-engine-server/src/view_context.rs` —— 聊天 prompt 里的行与预算
+- `crates/eros-engine-server/src/view_context.rs` —— 聊天 prompt 里的行、预算、来源与掷骰
 - `crates/eros-engine-server/src/pipeline/voice.rs` —— 语音 bootstrap
 - `crates/eros-engine-server/src/routes/user_rows.rs` —— 用户本人的列表与删除
 - `crates/eros-engine-server/src/routes/svc.rs` —— `/svc/v1/*` 各子树
@@ -526,4 +554,4 @@ eros-engine backfill-views [--user UUID]... [--dry-run] [--skip-history]
 - `crates/eros-engine-store/src/chat.rs` —— `set_voice_bootstrap`、`action_presses`
 - `crates/eros-engine-store/migrations/0106_user_views.sql`，以及加入 `views_presses_after` 的 `0108`
 - `examples/model_config.d/views.toml` —— `[tasks.view_extraction]`
-- 设计：[2026-12-24-insight-3-0-views-design.md](superpowers/specs/2026-12-24-insight-3-0-views-design.md)；prompt 里各行的顺序，以及列表满时怎么腾位置：[2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md](superpowers/specs/2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md)
+- 设计：[2026-12-24-insight-3-0-views-design.md](superpowers/specs/2026-12-24-insight-3-0-views-design.md)；观念需要的来源与掷骰：[2026-12-26-injection-by-chance-and-view-sources-design.md](superpowers/specs/2026-12-26-injection-by-chance-and-view-sources-design.md)；prompt 里各行的顺序，以及列表满时怎么腾位置：[2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md](superpowers/specs/2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md)
