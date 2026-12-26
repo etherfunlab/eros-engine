@@ -1740,7 +1740,12 @@ data: [DONE]\n\n";
                 && serde_json::from_slice::<serde_json::Value>(&r.body).unwrap()["input"]
                     == serde_json::json!(["第一句\n第二句\n第三句"])
         });
-        assert!(recalled, "recall searches with every line");
+        // An emotional reply recalls nothing.
+        assert_eq!(
+            recalled,
+            tones.is_empty(),
+            "recall searches with every line"
+        );
         let of = |model: &str| {
             let sent: Vec<_> = requests.iter().filter(|r| r["model"] == model).collect();
             assert_eq!(sent.len(), 1, "one {model} call");
