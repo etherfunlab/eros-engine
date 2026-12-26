@@ -28,7 +28,7 @@ use crate::error::AppError;
 use crate::pipeline::turn::{with_image, TurnFacts, UserImage};
 use crate::prompt::{build_prompt, VIEWS_HEADER};
 use crate::state::AppState;
-use crate::view_context::chat_view_lines;
+use crate::view_context::{chat_view_lines, Reader};
 
 /// Memory recall fan-out size — mirrors the gateway's Mem0 era default
 /// (`relationship=3`). Tunable later if recall quality drifts.
@@ -1599,16 +1599,27 @@ pub(crate) async fn build_reply_request_with(
         // group seat reads none: it is not voiced in front of the others.
         read_situation(&state.pool, user_id, instance_id, y_on && group.is_none()),
         read_limits(&state.pool, user_id),
-        // A group seat gates by its own affinity.
-        chat_view_lines(state, user_id, mem_mode, gate),
+        // A group seat gates and rolls by its own affinity.
+        chat_view_lines(
+            state,
+            user_id,
+            mem_mode,
+            gate,
+            Reader {
+                instance_id,
+                group_session: group.map(|g| g.group_session_id),
+            },
+            &input.affinity,
+        ),
     );
     // The first group of [user_profile] is the user's views.
-    if !views.is_empty() {
-        profile_groups.insert(0, (VIEWS_HEADER.into(), views));
+    if !views.lines.is_empty() {
+        profile_groups.insert(0, (VIEWS_HEADER.into(), views.lines));
     }
-    // Rows were found and none fits this line: an empty group keeps
-    // `build_prompt` from saying she has just met him.
-    if profile_groups.is_empty() && profile_found {
+    // Rows were found and none fits this line, or view lines were chosen and
+    // none won its roll: an empty group keeps `build_prompt` from saying she
+    // has just met him.
+    if profile_groups.is_empty() && (profile_found || views.chosen) {
         profile_groups.push((String::new(), vec![]));
     }
 
@@ -2091,7 +2102,7 @@ mod tests {
 
     use crate::pipeline::view_extraction::tests::views_toml;
     use crate::routes::companion::testutil::seed_persona_instance;
-    use crate::view_context::tests::{seed_view, views_state};
+    use crate::view_context::tests::{seed_view, support, views_state};
     use eros_engine_core::views::Level;
     use eros_engine_store::memory::{MemoryLayer, MemoryRepo};
     use sqlx::PgPool;
@@ -6489,6 +6500,11 @@ mod tests {
         views: &'a [(&'a str, &'a str, Level)],
         /// Leave `[tasks.view_extraction]` out though views are seeded.
         no_view_section: bool,
+        /// Seed one more `values` view, supported only by the turn's own
+        /// source: the group session for a seat, else the 1:1 session.
+        own_view: Option<&'a str>,
+        /// `[tasks.view_extraction.injection]` as `(base_max, min_sources)`.
+        view_injection: Option<(f64, u32)>,
     }
 
     /// Extracted shared `limit` rows of `owner`, the first the newest, a
@@ -6620,7 +6636,8 @@ mod tests {
         }
 
         let mut state = crate::routes::companion::test_state(pool.clone());
-        if turn.floors || !turn.views.is_empty() || turn.recall_chance.is_some() {
+        let views_seeded = !turn.views.is_empty() || turn.own_view.is_some();
+        if turn.floors || views_seeded || turn.recall_chance.is_some() {
             let mut toml = String::from("[tasks.chat_companion]\nmodel = \"x/y\"\n");
             if turn.floors {
                 toml.push_str(
@@ -6629,8 +6646,16 @@ mod tests {
                      profile = 0.5\nrelationship = 0.5\n",
                 );
             }
-            if !turn.views.is_empty() && !turn.no_view_section {
-                toml.push_str(&views_toml(""));
+            if views_seeded && !turn.no_view_section {
+                let table =
+                    turn.view_injection
+                        .map_or_else(String::new, |(base_max, min_sources)| {
+                            format!(
+                                "[tasks.view_extraction.injection]\nbase_max = {base_max:?}\n\
+                             lift_max = 0.0\nmin_sources = {min_sources}\n"
+                            )
+                        });
+                toml.push_str(&views_toml(&table));
             }
             if let Some((base_max, lift_max)) = turn.recall_chance {
                 toml.push_str(&format!(
@@ -6646,6 +6671,20 @@ mod tests {
         for (i, (category, statement, level)) in (0..).zip(turn.views) {
             let at = newest - chrono::Duration::hours(i);
             seed_view(pool, owner, category, statement, *level, at).await;
+        }
+        if let Some(statement) = turn.own_view {
+            // `mid` under `views_toml`: one persona, stated.
+            let view: Uuid = sqlx::query_scalar(
+                "INSERT INTO engine.user_views (user_id, category, statement) \
+                 VALUES ($1, 'values', $2) RETURNING id",
+            )
+            .bind(owner)
+            .bind(statement)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+            let source = group_session_id.unwrap_or(session_id);
+            support(pool, view, source, &[newest], "stated").await;
         }
         for content in turn.shared {
             seed_profile_row(
@@ -7394,6 +7433,55 @@ mod tests {
             .await;
             let block = format!("{}{expected}\n\n", profile_head());
             assert!(system.contains(&block), "{axes}: {system}");
+        }
+    }
+
+    /// Spec 2026-12-26-injection-by-chance-and-view-sources-design.md §5.3:
+    /// the reader is the persona replying, and for a seat its group session
+    /// too.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_turn_reads_the_views_of_its_own_sources(pool: PgPool) {
+        for group in [false, true] {
+            let system = relationship_turn_system(
+                &pool,
+                RelationshipTurn {
+                    group,
+                    axes: Some(1.0),
+                    own_view: Some("用户甲"),
+                    // Held by two other personas.
+                    views: &[("values", "用户乙", Level::High)],
+                    view_injection: Some((1.0, 3)),
+                    ..Default::default()
+                },
+            )
+            .await;
+            let block = format!("{}- 似乎：用户甲\n\n", profile_head());
+            assert!(system.contains(&block), "{group}: {system}");
+            assert!(!system.contains("用户乙"), "{group}: {system}");
+        }
+    }
+
+    /// Lines that all lose leave no views group and no "just met" placeholder;
+    /// with no eligible view the turn reads as one with no view.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_turn_whose_view_lines_all_lose_still_reads_as_one_that_had_lines(pool: PgPool) {
+        for (min_sources, new_to_him) in [(2, false), (3, true)] {
+            let system = relationship_turn_system(
+                &pool,
+                RelationshipTurn {
+                    axes: Some(1.0),
+                    views: &[("values", "用户甲", Level::High)],
+                    view_injection: Some((0.0, min_sources)),
+                    ..Default::default()
+                },
+            )
+            .await;
+            assert!(!system.contains("用户甲"), "{min_sources}: {system}");
+            assert_eq!(
+                system.contains(NEW_TO_HIM),
+                new_to_him,
+                "{min_sources}: {system}"
+            );
         }
     }
 

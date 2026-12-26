@@ -13,7 +13,7 @@ use ulid::Ulid;
 use uuid::Uuid;
 
 use eros_engine_core::affinity::{Affinity, BondLabel, ChemistryLabel};
-use eros_engine_core::chance::BOND_RUNGS;
+use eros_engine_core::chance::{BOND_RUNGS, CHEM_RUNGS};
 use eros_engine_core::persona::PersonaGenome;
 use eros_engine_core::scope::{AffinityScope, InsightMode, MemoryScope, RecallGate};
 use eros_engine_core::views::Category;
@@ -33,7 +33,7 @@ use crate::pipeline::stream::{
 };
 use crate::prompt::{render_recall_sections, VIEWS_HEADER};
 use crate::state::AppState;
-use crate::view_context::{gated_lines, load_view_lines, ViewLine};
+use crate::view_context::{gated_lines, load_view_lines, roll_lines, Reader, ViewLine};
 
 /// `chat_sessions.metadata` key holding a voice session's frozen bootstrap
 /// snapshot (write-once — see `ChatRepo::set_voice_bootstrap`).
@@ -110,10 +110,11 @@ fn render_recall_block(
 /// every heavy block the text path's `build_prompt` composes.
 ///
 /// Order matters: persona → directive → bootstrap → relationship line →
-/// recall. The bootstrap block is frozen for the whole call, so everything up
-/// to (and including) it is byte-stable across the call's turns — provider-side
-/// prefix caching keeps working, and the one genuinely per-turn block sits
-/// last where it disturbs the least.
+/// recall. The bootstrap block is rendered from the call's frozen snapshot, so
+/// everything up to (and including) it is byte-stable across the call's turns
+/// while the view lines a turn sends are the same — provider-side prefix
+/// caching keeps working, and the recall block, new every turn, sits last where
+/// it disturbs the least.
 pub fn build_voice_prompt(
     genome: &PersonaGenome,
     directive: &str,
@@ -150,7 +151,8 @@ pub fn build_voice_prompt(
 /// the exact strings that go into the prompt, never re-derived from live rows,
 /// even as the rows behind them change. Which of the frozen `views` a turn
 /// sends is decided by its recall gate, so the prefix stays byte-stable while
-/// the pair's tiers hold.
+/// the pair's tiers hold; with `[tasks.view_extraction.injection]` each turn
+/// also rolls them, and the prefix changes with the lines that win.
 ///
 /// A marker frozen before v3.3 may carry an `insights` key, which is ignored.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -190,8 +192,9 @@ pub struct VoiceBootstrap {
     #[serde(default)]
     pub limits: Vec<String>,
     /// The user's injectable views at the call's first turn, in order, those
-    /// that turn's scope admits. Each turn gates them by category, under its
-    /// own scope and affinity.
+    /// that turn's scope admits and, with
+    /// `[tasks.view_extraction.injection]`, the call's persona may read. Each
+    /// turn gates them by category, under its own scope and affinity.
     #[serde(default)]
     pub(crate) views: Vec<ViewLine>,
     /// The characters the views a turn sends are cut to.
@@ -235,16 +238,15 @@ fn turn_views(b: &VoiceBootstrap, mode: InsightMode, gate: RecallGate) -> Vec<St
 /// `[上次通话]` transcript, the `[身体状态]` lines (effects, then needs), then
 /// the `[limits]` block. Each sub-block is omitted when its part is empty;
 /// `None` when all are — the caller then emits no block at all (no stray blank
-/// lines). `mode` and `gate` are this turn's. `habits` word a craving, picked
-/// by the snapshot's `created_at` so the block stays byte-stable for the call.
+/// lines). `views` are the lines this turn sends. `habits` word a craving,
+/// picked by the snapshot's `created_at` so that line stays the same for the
+/// call.
 fn render_bootstrap(
     b: &VoiceBootstrap,
-    mode: InsightMode,
-    gate: RecallGate,
+    mut views: Vec<String>,
     habits: eros_engine_core::needs::Habits,
 ) -> Option<String> {
     let pick = f64::from(b.created_at.timestamp_subsec_micros()) / 1_000_000.0;
-    let mut views = turn_views(b, mode, gate);
     views.retain(|v| !v.trim().is_empty());
     let story = b.story.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let prev = b
@@ -343,16 +345,25 @@ fn render_prev_call(rows: &[ChatMessageSlim]) -> Option<String> {
 
 /// The views for the snapshot, those `mode` admits with every tier open, and
 /// the budget they are cut to. With views off or `mode` `Off` nothing is read.
+/// With `[tasks.view_extraction.injection]` they are those eligible for the
+/// call's persona (spec
+/// 2026-12-26-injection-by-chance-and-view-sources-design.md §5.3).
 async fn load_bootstrap_views(
     pool: &PgPool,
     user_id: Uuid,
+    instance_id: Uuid,
     mode: InsightMode,
     settings: Option<&ViewSettings>,
 ) -> Result<(Vec<ViewLine>, usize), sqlx::Error> {
     let Some(settings) = settings.filter(|_| mode != InsightMode::Off) else {
         return Ok((Vec::new(), 0));
     };
-    let mut views = load_view_lines(pool, user_id, &settings.rule).await?;
+    let reader = Reader {
+        instance_id,
+        group_session: None,
+    };
+    let sources = settings.injection.map(|i| (reader, i.min_sources));
+    let mut views = load_view_lines(pool, user_id, &settings.rule, sources).await?;
     views.retain(|v| {
         Category::parse(&v.category).is_some_and(|c| RecallGate::OPEN.allows_view(c, mode))
     });
@@ -482,7 +493,7 @@ async fn assemble_bootstrap(
     views: Option<&ViewSettings>,
 ) -> (VoiceBootstrap, bool) {
     let (views_res, prev_res, effects_res, needs_res, story_res, situation_res, limits_res) = tokio::join!(
-        load_bootstrap_views(pool, user_id, insight_mode, views),
+        load_bootstrap_views(pool, user_id, instance_id, insight_mode, views),
         load_bootstrap_prev_call(pool, user_id, instance_id, session_id),
         load_bootstrap_effects(pool, user_id, instance_id),
         load_bootstrap_needs(pool, instance_id, needs_enabled),
@@ -924,12 +935,24 @@ pub fn run_voice_turn(
             },
         };
         let habits = crate::prompt::persona_habits(&persona);
-        let bootstrap_block = bootstrap
-            .as_ref()
-            .and_then(|b| render_bootstrap(b, insight_mode, gate, habits));
-        let views = bootstrap
+        let mut views = bootstrap
             .as_ref()
             .map_or_else(Vec::new, |b| turn_views(b, insight_mode, gate));
+        // With an injection table each line is rolled on every turn (spec
+        // 2026-12-26-injection-by-chance-and-view-sources-design.md §5.4).
+        if let Some(injection) = view_settings.as_ref().and_then(|s| s.injection) {
+            // A pair with no affinity is on rung 1.
+            let (chem_tier, goodwill) = affinity
+                .as_ref()
+                .map_or((1, 0.0), |a| (a.chem_tier_signed(), a.goodwill));
+            let probability = injection.chance.at(&CHEM_RUNGS, chem_tier, goodwill);
+            let chosen = views.len();
+            views = roll_lines(views, probability, || rand::thread_rng().gen::<f64>());
+            tracing::info!(chosen, kept = views.len(), probability, "views rolled");
+        }
+        let bootstrap_block = bootstrap
+            .as_ref()
+            .and_then(|b| render_bootstrap(b, views.clone(), habits));
 
         // The call's frozen state for the caller (spec 2026-10-12-given-item-
         // lingering-effects-design.md §9.1), before the first `delta`.
@@ -1317,6 +1340,17 @@ mod tests {
             tip_personality: None,
             art_metadata: serde_json::json!({}),
         }
+    }
+
+    /// The block as a turn in `mode` through `gate` renders it, no line
+    /// rolled.
+    fn render_bootstrap(
+        b: &VoiceBootstrap,
+        mode: InsightMode,
+        gate: RecallGate,
+        habits: eros_engine_core::needs::Habits,
+    ) -> Option<String> {
+        super::render_bootstrap(b, turn_views(b, mode, gate), habits)
     }
 
     /// Affinity row landing on chosen tiers via raw axis values.
@@ -5641,6 +5675,55 @@ data: [DONE]\n\n";
         .await;
         assert_no_error_frame(&frames);
         system_prompt_of(&last_request_body(mock).await)
+    }
+
+    /// Spec 2026-12-26-injection-by-chance-and-view-sources-design.md §5.3,
+    /// §5.4: the call freezes what its persona may read, and each turn rolls
+    /// what it would send.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_call_freezes_eligible_views_and_rolls_them_each_turn(pool: sqlx::PgPool) {
+        let mock = bootstrap_mock().await;
+        for (base_max, min_sources, frozen, sent) in [
+            (1.0, 2, true, true),
+            // Held by two personas, neither of them the call's.
+            (1.0, 3, false, false),
+            (0.0, 2, true, false),
+        ] {
+            let user_id = Uuid::new_v4();
+            let instance_id = seed_instance(&pool, user_id).await;
+            seed_high(&pool, user_id, "values", "用户看重说到做到", 6).await;
+            seed_pair_affinity(&pool, user_id, instance_id, 1.0, 1.0, 0).await;
+            let session_id = seed_session(&pool, user_id, instance_id, "voice").await;
+            let frames = run_configured_turn(
+                &pool,
+                &mock,
+                session_id,
+                instance_id,
+                user_id,
+                "01J9CHANCE000000000000001",
+                MemoryScope::Full,
+                &views_toml(&format!(
+                    "[tasks.view_extraction.injection]\nbase_max = {base_max:?}\n\
+                     lift_max = 0.0\nmin_sources = {min_sources}\n"
+                )),
+            )
+            .await;
+            assert_no_error_frame(&frames);
+            let case = format!("{base_max} {min_sources}");
+            let marker = read_marker(&pool, session_id).await.expect("frozen");
+            assert_eq!(
+                marker["views"].as_array().unwrap().len(),
+                usize::from(frozen),
+                "{case}"
+            );
+            let sys = system_prompt_of(&last_request_body(&mock).await);
+            assert_eq!(
+                sys.contains(&about_him(&["用户看重说到做到"])),
+                sent,
+                "{case}: {sys}"
+            );
+            assert_eq!(sys.contains("[关于他]"), sent, "{case}: {sys}");
+        }
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
