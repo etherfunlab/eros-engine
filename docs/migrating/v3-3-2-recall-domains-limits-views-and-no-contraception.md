@@ -4,7 +4,7 @@
 - callers that send `memory_scope` as `relationship_only`, `neutral_only`, `insights_only` or `none`: the user's stated limits now reach those prompts;
 - deployments with `[tasks.view_extraction]`: the order of the view lines in a prompt, and what a full list does;
 - deployments whose `[tasks.dreaming_scan]` prompt asks for `basis`: the engine now checks it;
-- deployments that want fewer shared memories recalled;
+- deployments that want fewer shared memories recalled, or fewer shared memories and views shown;
 - downstreams that author character cards, and clients that list the worlds or send `sex_together`;
 - crate users of `eros-engine-core`, `eros-engine-store` or `eros-engine-llm`.
 
@@ -15,7 +15,7 @@ No migration, no new required configuration key, and no route, field or response
 The rules are in:
 - [Memory layers](../memory-layers.md#recall) (the recalled domains, [`[limits]`](../memory-layers.md#limits), [what a memory rests on](../memory-layers.md#dreaming));
 - [Insights](../insights.md#chat-prompt) (the order of the lines, [room on a full list](../insights.md#operations-and-checks));
-- [the model config](../model-config.md#tasksembedding--active) (`recall_domains`);
+- [the model config](../model-config.md#tasksembedding--active) (`recall_domains`, [`recall_chance`](../model-config.md#tasksembeddingrecall_chance--shared-memories-by-chance-opt-in), [`injection`](../model-config.md#tasksview_extractioninjection--views-by-source-and-by-chance-opt-in));
 - [life events](../life-events-needs.md#world-rules) and [the character card](../eros-character/eros-character-v1.7.5.md#the-worlds) (the premise).
 
 ## What changes without touching anything
@@ -48,6 +48,35 @@ The shared domains that chat and the world director may recall, out of `romance`
 
 To go back, remove the key. No data changes either way.
 
+### `[tasks.embedding.recall_chance]`
+
+```toml
+[tasks.embedding.recall_chance]
+base_max = 0.7
+lift_max = 0.3
+```
+
+Each shared memory a turn's recall has chosen is shown with a probability: from `0` on the lowest bond tier to `base_max` on tier 5, in equal steps, plus `lift_max` times the user's fame when that is above `0`. One that loses its roll is left out of that turn, and nothing takes its place. The relationship's raw lines, the situation lines and `[limits]` are not rolled ([the rule](../memory-layers.md#recall)).
+
+- Both keys are required in the table, each from 0 to 1. The values above are the example configuration's, where the table is commented out.
+- Without the table nothing changes: every chosen memory is shown.
+- With it, a turn that recalls from the shared layer logs `shared memories rolled` at `info`, with `chosen`, `kept` and `probability`.
+
+### `[tasks.view_extraction.injection]`
+
+```toml
+[tasks.view_extraction.injection]
+base_max = 0.5
+lift_max = 0.3
+min_sources = 3
+```
+
+A view reaches a persona only when that persona is one of its sources, or when it has at least `min_sources` of them. Each view line then chosen for a turn is shown with a probability: from `0` on the lowest chemistry tier to `base_max` on tier 5, in equal steps, plus `lift_max` times the relationship's goodwill when that is above `0`. One that loses is left out of that turn, and nothing takes its place ([the rule](../insights.md#chat-prompt)).
+
+- All three keys are required in the table: the first two from 0 to 1, `min_sources` at least 1. The values above are the example configuration's, where the table is commented out.
+- Without the table nothing changes: a view needs no source of the persona's, and every chosen line is shown.
+- With it, the log line `views read` is written at `info` and carries `loaded`, `eligible`, `chosen`, `kept` and `probability`. A voice turn logs `views rolled`, with `chosen`, `kept` and `probability`.
+
 ### A scan prompt that asks for `basis`
 
 The scan prompt of [`examples/model_config.d/memory.toml`](../../examples/model_config.d/memory.toml) now asks each memory for the rows it rests on, and says that a memory resting on a line of the persona's is not to be written. To have the check with a prompt of your own, take over its `basis` line and the `basis` key of its output example. An element names row 3 as `"#3"`, `"3"` or `3`. The key is still not stored. The check stops a memory that cites the persona's row; it does not stop one that cites the user's row and misstates it.
@@ -68,12 +97,12 @@ The premise rules no event, action or item in or out. Its scene line is `世界�
 
 ### Rolling back
 
-Run the previous image; no data has to be restored. It ignores `recall_domains`. It refuses `spec_version` `"1.7.5"` on the BYOC routes and the genome write routes, and reads a stored `no_contraception` as a word it does not know: alone as `modern`, in an array as absent.
+Run the previous image; no data has to be restored. It ignores `recall_domains`, `recall_chance` and `injection`. It refuses `spec_version` `"1.7.5"` on the BYOC routes and the genome write routes, and reads a stored `no_contraception` as a word it does not know: alone as `modern`, in an array as absent.
 
 ## Crate users
 
 `3.3.1` of `eros-engine-core`, `eros-engine-store` and `eros-engine-llm` is yanked on crates.io, and `3.3.2` replaces it. The `v3.3.1` tag, release and image stay.
 
-- `eros-engine-core`: `events::Setting` gains `NoContraception`. `memory_domain` gains `RecallFilter`, `recall_filter` and `known_labels`.
+- `eros-engine-core`: `events::Setting` gains `NoContraception`. `memory_domain` gains `RecallFilter`, `recall_filter` and `known_labels`. The module `chance` is new.
 - `eros-engine-store`: `MemoryRepo::search_profile_grouped`, `MemoryRepo::search_profile_ranked` and `WorldRepo::recent_extracted_memories` take one more argument, `Option<&RecallFilter>`; `None` is what they did before.
-- `eros-engine-llm`: `TaskConfig` gains `recall_domains`. `ModelConfig::recall_domains` and `validate_recall_domains` are new.
+- `eros-engine-llm`: `TaskConfig` gains `recall_domains`, `recall_chance` and `injection`, and `ViewSettings` gains `injection`. `ModelConfig::recall_domains`, `validate_recall_domains`, `recall_chance` and `validate_recall_chance` are new.

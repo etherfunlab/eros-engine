@@ -1865,6 +1865,7 @@ prompt 精简但不失忆：人格 + 语音指令 + 首轮生成、此后每轮�
 
 整通电话保持她的余效和需求不变，不推进。各部分独立、静默降级——组装失败时标记位不落，下一轮重试。
 其中观念每轮都要再过滤一次，按当轮的 `memory_scope`，以及当轮档位下的[亲密度门控](memory-layers.zh.md#亲密度门控)。
+部署[按来源与概率注入观念](insights.zh.md#语音)时，快照里只有对这通电话的角色可用的观念，每轮还要重新掷。
 其余按冻结时的样子发送，`[limits]` 不看任何一轮的 scope。通话结束后，这份副本仍然留着
 （见 [memory-layers.zh.md](memory-layers.zh.md#语音轮次)）。
 
@@ -2744,7 +2745,7 @@ session 403）。
   两条线都在第 1 档或第 −1 档时为 `null`。`relationship_status` 是 `ex` 时，它改为十二个前任关系之一，从不为 `null`：`severed_ex`、`estranged_ex`、`ill_fated_ex`、`love_hate_ex`、`bitter_ex`、`parted_ex`、`lingering_ex`、`rekindled_ex`、`entangled_ex`、`amicable_ex`、`tender_ex` 或 `mending_ex`，按 bond 档分三段、chemistry 档分四段来取（见[前任关系](affinity-model.zh.md#前任关系)）。它是真实档位那一格：不套用这一对的相容与否，虽然她的提示词对不相容的一对读 chemistry 第 1 列的名字
   （见[组合关系](affinity-model.zh.md#组合关系)）。
 - `goodwill` —— 她怎么看用户这个人，−1 到 1，从 0 开始。只读：它只在评过的回合和结算的约会上挪动，在判官之前改变少数几种结果的概率，也是她提议让一起洗的澡更进一步的概率；没有提示词读它（见 [goodwill](affinity-model.zh.md#goodwill)）。要不要展示由客户端决定。
-- `fame` —— 在顶层，与 `session_id` 并列，不在 `affinity` 里：用户的动作被接受得怎样，每个用户一份、他所有关系共用，−1 到 1，存下第一个会挪动它的回答之前为 `0`。只读：只在动作的回答存下时挪动，改变判官之前对动作那一掷的概率；没有提示词读它（见 [fame](affinity-model.zh.md#fame)）。`affinity` 为 `null` 时它也在。
+- `fame` —— 在顶层，与 `session_id` 并列，不在 `affinity` 里：用户的动作被接受得怎样，每个用户一份、他所有关系共用，−1 到 1，存下第一个会挪动它的回答之前为 `0`。只读：只在动作的回答存下时挪动，改变判官之前对动作那一掷的概率，部署这样设置时也改变[共享记忆显示](memory-layers.zh.md#召回)的概率；没有提示词读它（见 [fame](affinity-model.zh.md#fame)）。`affinity` 为 `null` 时它也在。
 
 响应序列化前会跑 `apply_time_decay()` + `refresh_endpoints()`，这正是要调这条
 路由而不是直读 `engine.companion_affinity` 的理由：`warmth` 与 `patience` 由判官

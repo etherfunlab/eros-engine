@@ -1868,6 +1868,25 @@ write 全部路由离开 Voyage 的部署不再需要这个变量。
 
 **没有可以照抄的数值。** 不相干的文本得多少分，取决于模型，也取决于拿什么跟什么比，所以要用自己的数据量：把近期的用户消息按召回的方式算向量（read 模型、query 输入类型），逐种配对与*其他*用户的行打分，先取第 95 百分位。再用这些用户自己的行数一数：多少轮一条都不剩，多少条已知该匹配的记忆会丢。全量开启之前先读一批真实回复：门槛太高，听起来就像她忘了。
 
+### `[tasks.embedding.recall_chance]` — 按概率显示共享记忆（opt-in）
+
+有了这张表，一轮召回选中的每一条共享记忆按一个概率显示，概率随这段关系的 bond 档位和用户的 fame 上升。公式，以及哪些内容不掷，见[记忆层 → 召回](memory-layers.zh.md#召回)。没有这张表时，选中的记忆全部显示。
+
+```toml
+#[tasks.embedding.recall_chance]
+#base_max = 0.7
+#lift_max = 0.3
+```
+
+| 键 | 类型 | 范围 | 作用 |
+|---|---|---|---|
+| `base_max` | `f64` | 0 到 1，含两端 | bond 第 5 档、未计加成时的概率。bond 最低一档为 `0` |
+| `lift_max` | `f64` | 0 到 1，含两端 | fame 为 `1` 时加多少。fame 不高于 `0` 时不加 |
+
+- 有这张表时，两个键都必填。上面的代码块和示例配置里一样是注释掉的。
+- 两个值之和可以超过 1：概率到 1 为止。
+- 值超出范围、缺键、写了表里没有的键，或把这张表写在别的任务下，都拒绝启动。
+
 ### `[tasks.view_extraction]` — 观念（opt-in）
 
 读用户跨所有角色打的行，从中抽取用户的观念，也就是他怎样看待人和事。观念是什么、抽取何时运行、一条观念有多可信、用在哪里，见 [insights.zh.md](insights.zh.md)。本节只说每个键的作用。
@@ -1910,6 +1929,7 @@ filter_prompt = """…七个类别、四种操作、JSON 契约…"""
 | `stated_floor` | 是 | `"low"`、`"mid"` 或 `"high"` | 净值至少为 1、又有 `stated` 支持场景的观念，最低是哪一档 |
 | `prompt_chars` | 是 | 不小于 `statement_max_chars` + 5 | 聊天 prompt 里观念的预算，按字符计 |
 | `only_users` | 否 | 用户 id 列表 | 只读这些用户 |
+| `injection` | 否 | 一张表 | 角色读哪些观念，以及一行显示的概率（[见下](#tasksview_extractioninjection--观念按来源与概率注入opt-in)） |
 
 代码块里的数值来自示例配置，只是起点。`batch_lines`、`statement_max_chars`、`scenes_per_persona`、`mid_from`、`high_from` 和 `high_strong_share` 作为一组在一个生产部署的历史上回放过；`max_views`、`stated_floor`、`context_chars`、`idle_secs`、`idle_min_lines` 和 `prompt_chars` 没有。
 
@@ -1918,6 +1938,27 @@ filter_prompt = """…七个类别、四种操作、JSON 契约…"""
 - `timeout_secs` 默认 `120`，管整次调用，含 fallback，最大 539（见[时限](#时限)）。`retry_depth` 默认 `2`，与走通用 `resolve()` 的任务相同。
 
 调用点：`crates/eros-engine-server/src/pipeline/view_extraction.rs`。
+
+### `[tasks.view_extraction.injection]` — 观念按来源与概率注入（opt-in）
+
+有了这张表，一条观念只有在某个角色是它的来源之一，或来源足够多时，才对这个角色可用；为一轮选中的每一行观念按一个概率显示，概率随这段关系的 chemistry 档位和 goodwill 上升。规则见[洞察 → 聊天 prompt](insights.zh.md#聊天-prompt)。没有这张表时，两条都不适用。它不改变读什么、存什么。
+
+```toml
+#[tasks.view_extraction.injection]
+#base_max = 0.5
+#lift_max = 0.3
+#min_sources = 3
+```
+
+| 键 | 类型 | 范围 | 作用 |
+|---|---|---|---|
+| `base_max` | `f64` | 0 到 1，含两端 | chemistry 第 5 档、未计加成时的概率。chemistry 最低一档为 `0` |
+| `lift_max` | `f64` | 0 到 1，含两端 | goodwill 为 `1` 时加多少。goodwill 不高于 `0` 时不加 |
+| `min_sources` | `u32` | 至少 1 | 有多少个来源的观念对每个角色都可用 |
+
+- 有这张表时，三个键都必填。上面的代码块和示例配置里一样是注释掉的。
+- 前两个值之和可以超过 1：概率到 1 为止。
+- 值超出范围、缺键、写了表里没有的键，或把这张表写在别的任务下，都拒绝启动。只有这张表、没有 `[tasks.view_extraction]` 的其余内容，同样拒绝启动：要关掉观念，两者一起删。
 
 ### `[tasks.dreaming_scan]` — 关系扫描（opt-in）
 

@@ -251,11 +251,37 @@ Within the set, `love` and `kink` also wait for the chemistry line of this relat
 | `love` | Full | Chemistry tier 2 |
 | `kink` | Full | Chemistry tier 4 |
 
+**By source and by chance (opt-in).** [`[tasks.view_extraction.injection]`](model-config.md#tasksview_extractioninjection--views-by-source-and-by-chance-opt-in) adds a condition before the lines are chosen and a roll after.
+
+*The sources a view needs.* A view is eligible for a persona when that persona is one of its sources, or when it has at least `min_sources` of them.
+
+- A source is a persona instance, or a group session, with evidence on the supporting side. It counts once, whatever the number of days. The opposing side adds none.
+- A seat replying in a group session is among the sources of a view that session is a source of. In the same persona's 1:1 chat the session is a source like any other, and not the persona's own.
+- A view that is not eligible takes no turn among the categories and no part of the budget.
+
+*The roll.* Each line chosen for a turn is shown with a probability. Every line has a roll of its own, made anew on every turn. A line that loses is left out and nothing takes its place. The probability is
+
+```
+min(1, base_max × i / 6 + lift_max × max(goodwill, 0))
+```
+
+where `i` counts the rungs of the chemistry line from the lowest, so the base rises in equal steps from `0` to `base_max`. A pair with no affinity row is on tier 1. With `base_max = 0.5`, the value in the example configuration:
+
+| Chemistry tier | −2 | −1 | 1 | 2 | 3 | 4 | 5 |
+|----------------|----|----|---|---|---|---|---|
+| `i` | 0 | 1 | 2 | 3 | 4 | 5 | 6 |
+| Base | 0 | 0.083 | 0.167 | 0.25 | 0.333 | 0.417 | 0.5 |
+
+- `goodwill` is the relationship's [goodwill](affinity-model.md#goodwill). Below `0` it takes nothing off the base.
+- When the lines chosen all lose, the prompt still does not say she has just met him. A user with no view to choose from, because none is eligible, reads as a user with no view.
+
+Without the table a view reaches every persona the scope and the affinity admit it to, and every chosen line is shown.
+
 A reply in the `emotional`, `erotic` or `drowsy` tone has no `[user_profile]` section and carries no views. A seat in a group reads views by its own affinity with the user. The judge that runs before the reply reads no views.
 
 ### Voice
 
-The first turn of a voice session freezes the views into `chat_sessions.metadata.voice_bootstrap`: the ordered lines that turn's `memory_scope` admits, and the budget. The same snapshot holds the situation and health lines, the limits, the relationship's arc, the tail of the previous call's transcript, and her lingering effects and needs. Each turn of the call then sends those of the frozen views, under `[关于他]`, that its own `memory_scope` and the affinity at that moment admit. The limits, the situation lines and the arc are not checked again: every later turn sends them as frozen, whatever its scope ([memory-layers.md](memory-layers.md#voice-turns)).
+The first turn of a voice session freezes the views into `chat_sessions.metadata.voice_bootstrap`: the ordered lines that turn's `memory_scope` admits, and the budget. With [`[tasks.view_extraction.injection]`](#chat-prompt) they are the lines of the views eligible for the call's persona. The same snapshot holds the situation and health lines, the limits, the relationship's arc, the tail of the previous call's transcript, and her lingering effects and needs. Each turn of the call then sends those of the frozen views, under `[关于他]`, that its own `memory_scope` and the affinity at that moment admit; with the same table, each of them is rolled anew on every turn. The limits, the situation lines and the arc are not checked again: every later turn sends them as frozen, whatever its scope ([memory-layers.md](memory-layers.md#voice-turns)).
 
 The frozen views do not follow later changes. A view revised or deleted during a call is still sent as it was frozen until the call ends. The copy stays in the session's metadata after the call, also when a view or a memory in it is deleted or the relationship is archived. Only an [erase](#erasure) removes it.
 
@@ -438,7 +464,7 @@ See [llm-audit.md](llm-audit.md#reading-it).
 
 ## Configuration
 
-`[tasks.view_extraction]` turns the reader on. **The engine has no default for any key in this table.** With the section present, `filter_prompt` and every other key but `only_users` is required, and boot is refused with the name of the first one missing or out of range. The model, its fallback, temperature, `max_tokens` and `timeout_secs` are set as on any task ([model-config.md](model-config.md#task-names)).
+`[tasks.view_extraction]` turns the reader on. **The engine has no default for any key in this table.** With the section present, `filter_prompt` and every other key but `only_users` and `injection` is required, and boot is refused with the name of the first one missing or out of range. The model, its fallback, temperature, `max_tokens` and `timeout_secs` are set as on any task ([model-config.md](model-config.md#task-names)).
 
 The example values are starting points. Those marked "replayed" were run on a production deployment's history as one set; the others were not tested that way.
 
@@ -458,6 +484,7 @@ The example values are starting points. Those marked "replayed" were run on a pr
 | `idle_min_lines` | `20` | no | Unread lines the sweeper needs. At least 1, at most `batch_lines`. |
 | `prompt_chars` | `400` | no | Budget of the views in a chat prompt, in characters. At least `statement_max_chars` + 5. |
 | `only_users` | unset | | Optional list of user ids. Only these users are read. |
+| `injection` | unset | | Optional table: the sources a view needs and the chance a line is shown ([model-config.md](model-config.md#tasksview_extractioninjection--views-by-source-and-by-chance-opt-in)). |
 
 `only_users` limits the reading and nothing else: views already stored still enter prompts and are still listed. A misspelled key is ignored like any unknown key, so with `only_users` misspelled everybody is read, and boot does not log the resolved settings. `eros-engine backfill-views --dry-run` prints how many users would be read, without calling a model; check that number before starting `serve`.
 
@@ -496,7 +523,7 @@ The subcommand handles the history a deployment already has when it adds the sec
 
 ## Known limits
 
-- **A view crosses personas.** What the user shows to one persona shapes how the others treat them, within the scope and affinity gates. The owner's list shows which personas each view rests on.
+- **A view crosses personas.** What the user shows to one persona shapes how the others treat them, within the scope and affinity gates and [the sources a view needs](#chat-prompt) where a deployment sets them. The owner's list shows which personas each view rests on.
 - **What a view may contain is up to the deployment's prompt.** The example prompt asks for no occupation, education, family, home or property and no inference from them. The engine does not check a statement for its content.
 - A view can be wrong. The engine counts how often a reading recurs, not whether it is true.
 - The third failure in a row moves the cursor past a batch, and its lines are not tried again.
@@ -511,6 +538,7 @@ The subcommand handles the history a deployment already has when it adds the sec
 
 - `crates/eros-engine-core/src/views.rs` — the vocabulary, `confidence`, `check`
 - `crates/eros-engine-core/src/scope.rs` — `memory_scope` and the affinity gate
+- `crates/eros-engine-core/src/chance.rs` — the probability a line is shown with
 - `crates/eros-engine-store/src/user_view.rs` — `UserViewRepo`: lines, claim, cursor, writes, reads
 - `crates/eros-engine-store/src/session_archive.rs` — what an archive does to evidence
 - `crates/eros-engine-store/src/erasure.rs` — `erase_user`, the deleted and blanked table lists, the user-erasure stream
@@ -518,7 +546,7 @@ The subcommand handles the history a deployment already has when it adds the sec
 - `crates/eros-engine-llm/src/model_config.rs` — `ViewSettings`, the boot checks of the section
 - `crates/eros-engine-server/src/pipeline/view_extraction.rs` — the run, the inline trigger, the sweeper
 - `crates/eros-engine-server/src/pipeline/press_habits.rs` — the counted actions, the window and the threshold
-- `crates/eros-engine-server/src/view_context.rs` — the lines of a chat prompt and their budget
+- `crates/eros-engine-server/src/view_context.rs` — the lines of a chat prompt, their budget, the sources and the roll
 - `crates/eros-engine-server/src/pipeline/voice.rs` — the voice bootstrap
 - `crates/eros-engine-server/src/routes/user_rows.rs` — the owner's list and delete
 - `crates/eros-engine-server/src/routes/svc.rs` — the `/svc/v1/*` sub-trees

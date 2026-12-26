@@ -2550,7 +2550,10 @@ The call keeps her effects and needs as they were and does not advance them. The
 parts degrade independently and silently — a failed assembly leaves the marker unwritten
 so the next turn retries. The views are filtered again on every turn, by that
 turn's `memory_scope` and the
-[affinity gate](memory-layers.md#affinity-gate) with that turn's tiers. The
+[affinity gate](memory-layers.md#affinity-gate) with that turn's tiers. Where a
+deployment injects views [by source and by chance](insights.md#voice), the
+snapshot holds only those eligible for the call's persona, and each turn rolls
+them again. The
 others, `[limits]` included, are sent as frozen whatever a turn's scope. The
 copy outlives the call ([memory-layers.md](memory-layers.md#voice-turns)).
 
@@ -3591,7 +3594,8 @@ date's sub-session never has one: its relationship is read at the parent's id.
   actions are received, one value per user shared by every relationship of
   theirs, −1 to 1, `0` until an answer that moves it has been stored. Read-only:
   it moves only when an action's answer is stored, and changes the odds of the
-  roll before the judge on an action; no prompt reads it
+  roll before the judge on an action and, where a deployment sets it, the chance a
+  [shared memory is shown](memory-layers.md#recall); no prompt reads it
   ([fame](affinity-model.md#fame)). Present when `affinity` is `null`.
 
 `apply_time_decay()` + `refresh_endpoints()` run before the response is
