@@ -48,6 +48,8 @@ as likely, not 9. With `moody: false` and `sentimental: true` the two cancel.
 
 The two sentences come after `jewelry`'s, before the nature class's.
 
+The engine accepts `spec_version` `"1.7.6"` wherever it takes a card.
+
 ## 4. `focused` off work
 
 The chance of a `focused` turn off work with no incident under way:
