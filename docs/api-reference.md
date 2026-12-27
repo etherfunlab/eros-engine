@@ -3111,6 +3111,55 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 
 All chat sessions for `user_id`. The path's `user_id` MUST match the JWT's user_id; otherwise 403. Returns `{ "sessions": [...] }`, each entry carrying `session_id`, `instance_id`, `is_converted`, `last_active_at`, and `channel`. Group sessions are not listed; they come from `GET /v2/comp/groups`. A date's sub-session is not listed either: it is reached through its parent's history and effects ([activities.md](activities.md)).
 
+### `POST /v2/comp/user/{user_id}/messages/search`
+
+Searches the user's messages with every persona, newest first. Covers what both sides said in every conversation the user has not deleted. Same `user_id` equality check as above. It is a POST so that the words a user searches for stay out of URL logs.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `q` | required | 1 to 100 characters, split into words on whitespace |
+| `session_id` | none | only this conversation |
+| `channels` | every kind | only conversations of these kinds: one or more of `text`, `voice`, `group` and `activity` (a date) |
+| `limit` | 20 | clamped to 1..=50 |
+| `before` | none | RFC 3339; messages strictly before `(before, before_id)` |
+| `before_id` | none | comes with `before` — pass `next.id` |
+
+A message matches when it contains every word, in any order, ignoring case. Chinese is matched the same way, without cutting it into words: `电影` finds `我们周末去看电影吧`. Traditional and simplified characters do not match each other.
+
+```json
+{
+  "messages": [
+    {
+      "id": "7d10…",
+      "session_id": "a41b…",
+      "channel": "text",
+      "instance_id": "b2a1c9de-…",
+      "speaker_session_id": null,
+      "role": "assistant",
+      "content": "我们周末去看电影吧",
+      "sent_at": "2026-12-20T12:00:00.123456Z"
+    }
+  ],
+  "next": null
+}
+```
+
+- `channel` is the conversation's kind.
+- `instance_id` is the persona of the conversation. In a group it is the persona who spoke, and `null` on the user's own message.
+- `speaker_session_id` is set only on a persona's message in a group.
+- `content` is the whole message; cutting and highlighting it is the client's.
+
+To open a result, ask for [the history](#get-bffv1compchatsession_idhistorylimit50offset0) of its `session_id` with `around` set to its `id`.
+
+Messages are ordered by `(sent_at, id)` descending. `next` (`{sent_at, id}`) is present iff the page is full; pass both fields back verbatim as `before` and `before_id` until `next` is `null`.
+
+| Status | When |
+|---|---|
+| `400` | `q` has no word or is over 100 characters; `channels` is an empty list; only one of `before` and `before_id` |
+| `403` | `user_id` is not the caller, or `session_id` belongs to someone else |
+| `404` | `session_id` does not exist or was deleted |
+| `422` | a malformed body, or an unknown value in `channels` |
+
 ### `GET /v2/comp/user/{user_id}/views`
 
 The user's [views](insights.md): how the engine reads the user's regard for people and things, one sentence each, so that the user can see them and delete one. The path's `user_id` MUST match the JWT's user_id; otherwise 403. Every level is listed, the newest created first, in one response without paging.

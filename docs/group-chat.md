@@ -529,7 +529,7 @@ them, for 1:1 and groups alike.
 
 - Async send, voice, and user image upload (vision).
 - User actions, gifts and tips.
-- The persona's lingering effects, needs and feelings, sleep and life events: a speaker's prompt and the director's context carry none of them, and a group message does not wake her. Only a speaker's picture reads her own events, for the composer's `[此刻状态]`.
+- The persona's lingering effects, needs and feelings, sleep and life events: a speaker's prompt and the director's context carry none of them, and a group message does not wake her. A speaker's own events show in two places only. Her picture reads them for the composer's `[此刻状态]` and `[此刻穿着]`. Her reply reads them for its outfit line: half undone while `doing_makeup`, `changing_clothes` or an `fkk` event leaves her so, and torn by a fight or a spar in `battle_maidens`. The reply is not told what she is doing.
 - The user's reaction on a member's line, image edit and the video prompt composer.
 - BYOK on the group route.
 - Proactive group messages: the director only answers the user.

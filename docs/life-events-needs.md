@@ -37,7 +37,7 @@ about how the pieces work and how they fit together.
 | Picture composer sees | — | the `[此刻状态]` section |
 | Caller gets | `needs` on the `body_state` frame and on `GET …/effects` | the events route response; `event`, `background_event` and `cycle_event` on `GET …/effects` |
 
-Voice calls read needs and no events. Group turns read neither in the reply; only a group picture's composer reads the speaker's events. Her night's sleep is derived from her card's clock and stored nowhere; a caller reads it as `sleep` on `GET …/effects` ([sleep](#sleep)). Details follow.
+Voice calls read needs and no events. A group turn reads no needs. It reads the speaker's events for her picture and, in her reply, for the outfit line alone ([group chat](group-chat.md#not-in-v1)). Her night's sleep is derived from her card's clock and stored nowhere; a caller reads it as `sleep` on `GET …/effects` ([sleep](#sleep)). Details follow.
 
 ## Needs
 
@@ -982,7 +982,8 @@ on, the story and world directors read them too ([Beyond the chat](#beyond-the-c
   carries it: the judge's `[近期事件]`, the composer's `[此刻状态]` and the scene tasks read the
   label alone.
   This works with or without the LLM judge. `/open` greetings and event messages carry the same
-  line. The reply prompts of voice calls, group turns and image edits read no events. While the
+  line. The reply prompts of voice calls and image edits read no events, and a group speaker's reads
+  them for her outfit line alone ([group chat](group-chat.md#not-in-v1)). While the
   [scene director](model-config.md#taskspde_scene--the-scene-director-opt-in) is on, a
   `- 此刻所在：` line (the turn's scene) or a `- 刚才所在：` line (the place from before the turn)
   sits between the anniversary lines and `正在经历`; the event draw reads neither.
