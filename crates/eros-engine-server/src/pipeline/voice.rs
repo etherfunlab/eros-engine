@@ -1531,6 +1531,7 @@ mod tests {
             speaker_session_id: None,
             reaction: None,
             reacted_at: None,
+            sources: None,
         }
     }
 

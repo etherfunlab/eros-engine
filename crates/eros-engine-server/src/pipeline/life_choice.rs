@@ -2700,6 +2700,7 @@ mod tests {
                     action,
                     outfit: None,
                     fkk: false,
+                    web_search: false,
                 },
                 None,
             )

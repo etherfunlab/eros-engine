@@ -477,6 +477,7 @@ fn endpoint(scope: &str, p: &ByokProvider) -> Result<ProviderEndpoint, String> {
         api_key: p.api_key.clone(),
         headers: map,
         body_rules: Vec::new(),
+        web_search: None,
     })
 }
 

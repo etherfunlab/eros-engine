@@ -23,6 +23,53 @@ pub struct ProviderEndpoint {
     /// `[[providers.<name>.body]]` rules, applied per-request to chat bodies.
     /// Empty by default.
     pub body_rules: Vec<crate::model_config::BodyRule>,
+    /// How this endpoint is asked for a web search; `None` ⇒ it never is.
+    pub web_search: Option<WebSearch>,
+}
+
+/// How an endpoint is asked for a web search (spec 2026-12-27-web-search-
+/// design.md §2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WebSearch {
+    /// OpenRouter's server tool, with the engine it searches by.
+    OpenRouter { engine: String },
+    /// Venice's `venice_parameters`.
+    Venice,
+}
+
+impl WebSearch {
+    /// The engines OpenRouter's search tool knows.
+    const ENGINES: [&'static str; 6] = [
+        "auto",
+        "native",
+        "exa",
+        "firecrawl",
+        "parallel",
+        "perplexity",
+    ];
+
+    /// The `web_search` value of the `[providers]` entry `provider`: an
+    /// engine on `openrouter`, `venice` on any other.
+    pub fn parse(provider: &str, value: &str) -> Result<Self, String> {
+        if provider == "openrouter" {
+            if Self::ENGINES.contains(&value) {
+                return Ok(Self::OpenRouter {
+                    engine: value.to_string(),
+                });
+            }
+            return Err(format!(
+                "[providers].openrouter.web_search: unknown engine `{value}` — one of {}",
+                Self::ENGINES.join(", ")
+            ));
+        }
+        if value == "venice" {
+            return Ok(Self::Venice);
+        }
+        Err(format!(
+            "[providers].{provider}.web_search: unknown value `{value}` — a custom \
+             provider takes `venice`, for an endpoint that reads Venice's search parameters"
+        ))
+    }
 }
 
 impl fmt::Debug for ProviderEndpoint {
@@ -41,6 +88,7 @@ impl fmt::Debug for ProviderEndpoint {
             .field("api_key", &"<redacted>")
             .field("headers", &"<redacted>")
             .field("body_rules", &self.body_rules.len())
+            .field("web_search", &self.web_search)
             .finish()
     }
 }
@@ -157,6 +205,7 @@ mod tests {
             api_key: "sk-live-SUPER-SECRET-KEY".to_string(),
             headers: reqwest::header::HeaderMap::new(),
             body_rules: Vec::new(),
+            web_search: None,
         };
         let dbg = format!("{ep:?}");
         assert!(
@@ -177,6 +226,7 @@ mod tests {
             api_key: "sk-live-key".to_string(),
             headers,
             body_rules: Vec::new(),
+            web_search: None,
         };
         let dbg = format!("{ep:?}");
         assert!(
@@ -334,6 +384,7 @@ mod tests {
             api_key: "k".into(),
             headers: reqwest::header::HeaderMap::new(),
             body_rules: Vec::new(),
+            web_search: None,
         };
         let dbg = format!("{ep:?}");
         assert!(

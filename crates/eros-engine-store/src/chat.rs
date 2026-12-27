@@ -200,6 +200,10 @@ pub struct ChatMessageSlim {
     /// stored; the caller maps the name it knows and drops the rest.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proactive: Option<String>,
+    /// The row's `metadata.sources` as stored: the pages the reply's web
+    /// search returned. Raw JSON, parsed by the caller like `action`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sources: Option<serde_json::Value>,
     /// The `role='user'` row that drove the turn this row belongs to. Set on
     /// assistant rows, and on the `system_error` notices the queue worker and
     /// the stale-claim reaper write (#295) — those are written after the client
@@ -225,6 +229,7 @@ const SLIM_COLUMNS: &str = "id, role, content, sent_at, client_msg_id, \
      metadata->>'reply_to_message_id' AS reply_to_message_id, \
      metadata->'action' AS action, \
      metadata->>'proactive' AS proactive, \
+     metadata->'sources' AS sources, \
      user_message_id, speaker_session_id";
 
 /// A user message that carries an action, as the count of presses reads it

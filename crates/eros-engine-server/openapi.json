@@ -4635,6 +4635,16 @@
             "type": "string",
             "format": "date-time"
           },
+          "sources": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/WebSourceView"
+            },
+            "description": "The pages this reply's web search returned: title and URL, not a claim\nthat the reply used each. Set on an `assistant` row whose turn was sent\nwith `web_search` and searched; omitted on every other."
+          },
           "speaker_session_id": {
             "type": [
               "string",
@@ -5115,6 +5125,16 @@
           "sent_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "sources": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/WebSourceView"
+            },
+            "description": "The pages this reply's web search returned: title and URL, not a claim\nthat the reply used each. Set on an `assistant` row whose turn was sent\nwith `web_search` and searched; omitted on every other. The BFF history\nentry carries the same field."
           },
           "speaker_session_id": {
             "type": [
@@ -8424,6 +8444,10 @@
               "null"
             ],
             "description": "The user's IANA timezone. The `[now]` persona clock falls back to it\nwhen the persona has none, and it dates the user-side holiday line.\nUnparseable ⇒ treated as absent; the turn proceeds."
+          },
+          "web_search": {
+            "type": "boolean",
+            "description": "Lets this turn's reply search the web; the model decides whether the\nmessage needs it. Default `false`. Read on a 1:1 text turn, where the\ndeployment has a search configured for the serving endpoint; ignored\nanywhere else, a BYOK reply included. The pages found come as a\n`sources` frame and as `sources` on the history entry."
           }
         }
       },
@@ -9008,6 +9032,24 @@
               "null"
             ],
             "description": "How much long-term memory this turn may use — same field name, enum,\nwire values, and default (`neutral_and_relationship`) as the chat\nstream. The first successfully-assembling turn's resolved insight\ntier is frozen into the bootstrap snapshot and never changes for the\nrest of the call."
+          }
+        }
+      },
+      "WebSourceView": {
+        "type": "object",
+        "description": "One page a reply's web search returned.",
+        "required": [
+          "title",
+          "url"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Empty when the search gave none."
+          },
+          "url": {
+            "type": "string",
+            "description": "Always `http` or `https`."
           }
         }
       },

@@ -103,6 +103,10 @@ pub struct ChatRequest {
     /// design.md §6.2). Sent by the streaming path only; `None` leaves the
     /// wire as it is without it.
     pub image_url: Option<String>,
+    /// The reply may search the web (spec 2026-12-27-web-search-design.md).
+    /// Read by the streaming path only, and only for an endpoint that has a
+    /// search configured ([`OpenRouterClient::searches`]).
+    pub web_search: bool,
 }
 
 /// One-shot multimodal request: a system prompt, and a user message whose
@@ -573,6 +577,103 @@ fn apply_body_rules(
     }
 }
 
+/// The most results one search brings back.
+const SEARCH_RESULTS: u32 = 3;
+
+/// Ask for a web search in the endpoint's own terms (spec 2026-12-27-web-
+/// search-design.md §3), beside whatever the body rules put there: call it
+/// after [`apply_body_rules`].
+fn apply_web_search(
+    body: &mut serde_json::Map<String, serde_json::Value>,
+    search: &crate::provider::WebSearch,
+) {
+    use crate::provider::WebSearch;
+    match search {
+        WebSearch::OpenRouter { engine } => {
+            let tool = serde_json::json!({
+                "type": "openrouter:web_search",
+                "parameters": {
+                    "engine": engine,
+                    "max_results": SEARCH_RESULTS,
+                    "max_total_results": SEARCH_RESULTS,
+                },
+            });
+            match body.get_mut("tools").and_then(|t| t.as_array_mut()) {
+                Some(tools) => tools.push(tool),
+                None => {
+                    body.insert("tools".into(), serde_json::json!([tool]));
+                }
+            }
+        }
+        WebSearch::Venice => {
+            let params = serde_json::json!({
+                "enable_web_search": "auto",
+                "enable_web_citations": false,
+                "include_search_results_in_stream": true,
+            });
+            match (
+                body.get_mut("venice_parameters")
+                    .and_then(|v| v.as_object_mut()),
+                params,
+            ) {
+                (Some(own), serde_json::Value::Object(params)) => own.extend(params),
+                (_, params) => {
+                    body.insert("venice_parameters".into(), params);
+                }
+            }
+        }
+    }
+}
+
+/// The most characters kept of a page's title.
+const TITLE_MAX: usize = 200;
+
+/// One page a search returned: where a reply's facts may come from.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WebSource {
+    #[serde(default)]
+    pub title: String,
+    pub url: String,
+}
+
+/// The pages in one stream frame: OpenRouter's `url_citation` annotations and
+/// Venice's `web_search_citations`. Anything that is not an http(s) URL is
+/// dropped, since a client links to it. A title is a page's own text: it is
+/// cut to [`TITLE_MAX`] characters and loses its control characters, of which
+/// a NUL would keep the reply's row out of the database.
+fn frame_sources(
+    annotations: Option<&serde_json::Value>,
+    venice_parameters: Option<&serde_json::Value>,
+) -> Vec<WebSource> {
+    let list = |v: Option<&serde_json::Value>| {
+        v.and_then(serde_json::Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let cited = list(annotations)
+        .into_iter()
+        .filter_map(|mut a| a.get_mut("url_citation").map(serde_json::Value::take));
+    let found = list(venice_parameters.and_then(|v| v.get("web_search_citations")));
+    cited
+        .chain(found)
+        .filter_map(|page| {
+            let text = |key: &str| page.get(key).and_then(serde_json::Value::as_str);
+            let url = text("url")?.trim();
+            let web = url.starts_with("https://") || url.starts_with("http://");
+            (web && !url.contains(char::is_control)).then(|| WebSource {
+                title: text("title")
+                    .unwrap_or_default()
+                    .trim()
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(TITLE_MAX)
+                    .collect(),
+                url: url.to_string(),
+            })
+        })
+        .collect()
+}
+
 #[derive(Debug, Deserialize)]
 struct WireMessage {
     #[serde(default)]
@@ -660,6 +761,8 @@ pub struct DeltaChunk {
     pub usage: Option<UsageBlock>,
     pub generation_id: Option<String>,
     pub model: Option<String>,
+    /// The pages a web search returned, as this frame lists them.
+    pub sources: Vec<WebSource>,
 }
 
 /// Opaque wrapper around a boxed SSE delta stream. Implements [`Debug`] so
@@ -697,6 +800,9 @@ struct WireStreamDelta {
     /// same string-only rule.
     #[serde(default)]
     reasoning_content: Option<serde_json::Value>,
+    /// OpenRouter's citations; raw JSON for the same reason as `reasoning`.
+    #[serde(default)]
+    annotations: Option<serde_json::Value>,
 }
 
 /// The reasoning text of one delta: a non-empty string `reasoning` wins, else a
@@ -740,6 +846,9 @@ struct WireStreamFrame {
     usage: Option<UsageBlock>,
     #[serde(default)]
     cost: Option<serde_json::Value>,
+    /// Venice's echo of its parameters, where its search results come.
+    #[serde(default)]
+    venice_parameters: Option<serde_json::Value>,
     #[serde(default)]
     choices: Vec<WireStreamChoice>,
     #[serde(default)]
@@ -761,6 +870,10 @@ pub struct OpenRouterClient {
     /// endpoints carry their own rules on `ProviderEndpoint.body_rules`
     /// instead.
     openrouter_body_rules: Vec<crate::model_config::BodyRule>,
+    /// The built-in endpoint's web search. `None` by default; installed at
+    /// boot via [`OpenRouterClient::with_openrouter_web_search`]. Custom
+    /// providers carry theirs on `ProviderEndpoint`.
+    openrouter_web_search: Option<crate::provider::WebSearch>,
     /// HTTP client WITHOUT the `[providers].openrouter.headers` default
     /// headers, used for every custom-provider post. Those default headers
     /// are baked into `http` at boot via [`OpenRouterClient::with_openrouter_headers`]
@@ -812,6 +925,7 @@ impl OpenRouterClient {
             base_url,
             providers: Arc::new(HashMap::new()),
             openrouter_body_rules: Vec::new(),
+            openrouter_web_search: None,
             byok: false,
         }
     }
@@ -859,6 +973,29 @@ impl OpenRouterClient {
         self
     }
 
+    /// Install the built-in endpoint's web search. Consuming builder,
+    /// boot-chained.
+    pub fn with_openrouter_web_search(
+        mut self,
+        search: Option<crate::provider::WebSearch>,
+    ) -> Self {
+        self.openrouter_web_search = search;
+        self
+    }
+
+    /// Whether the endpoint `slug` goes to has a web search configured.
+    pub fn searches(&self, slug: &str) -> bool {
+        self.resolve_endpoint(slug)
+            .is_ok_and(|(_, ep)| self.web_search_of(&ep).is_some())
+    }
+
+    fn web_search_of(&self, ep: &Endpoint<'_>) -> Option<&crate::provider::WebSearch> {
+        match ep.name {
+            None => self.openrouter_web_search.as_ref(),
+            Some(p) => self.providers.get(p)?.web_search.as_ref(),
+        }
+    }
+
     /// A per-turn client for an end user's own endpoints (spec
     /// 2026-10-08-byok-chat §7.1). It has no built-in endpoint: a slug
     /// without a suffix naming one of `providers` fails with
@@ -875,6 +1012,7 @@ impl OpenRouterClient {
             base_url: String::new(),
             providers: Arc::new(providers),
             openrouter_body_rules: Vec::new(),
+            openrouter_web_search: None,
             byok: true,
         }
     }
@@ -1465,9 +1603,14 @@ impl OpenRouterClient {
         if let Some(h) = ep.headers {
             builder = builder.headers(h.clone());
         }
-        let resp = if rules
-            .iter()
-            .any(|r| rule_matches(r, req_task, req_tone, &bare_model))
+        let search = req.web_search.then(|| self.web_search_of(&ep)).flatten();
+        // Pages are read only from a call that asked for a search: a BYOK
+        // endpoint never did.
+        let searching = search.is_some();
+        let resp = if search.is_some()
+            || rules
+                .iter()
+                .any(|r| rule_matches(r, req_task, req_tone, &bare_model))
         {
             let mut v = serde_json::to_value(&wire)
                 .map_err(|e| LlmError::Config(format!("openrouter: wire serialize: {e}")))?;
@@ -1475,6 +1618,9 @@ impl OpenRouterClient {
                 .as_object_mut()
                 .expect("WireRequest always serializes to a JSON object");
             apply_body_rules(map, rules, req_task, req_tone, &bare_model);
+            if let Some(search) = search {
+                apply_web_search(map, search);
+            }
             builder
                 .json(&v)
                 .send()
@@ -1602,6 +1748,14 @@ impl OpenRouterClient {
                                     )));
                                 }
                                 let reasoning = delta_reasoning(&choice.delta);
+                                let sources = if searching {
+                                    frame_sources(
+                                        choice.delta.annotations.as_ref(),
+                                        frame.venice_parameters.as_ref(),
+                                    )
+                                } else {
+                                    Vec::new()
+                                };
                                 Some(Ok(DeltaChunk {
                                     content: choice.delta.content.filter(|s| !s.is_empty()),
                                     reasoning,
@@ -1628,6 +1782,7 @@ impl OpenRouterClient {
                                             crate::provider::escape_model_id(&echo)
                                         ),
                                     }),
+                                    sources,
                                 }))
                             }
                             // A BYOK hop scrubs the frame before the cut, so
@@ -1906,6 +2061,7 @@ mod tests {
                     model_rule(&["x/y"], serde_json::json!({"bare": true})),
                     model_rule(&["x/y@venice"], serde_json::json!({"suffixed": true})),
                 ],
+                web_search: None,
             },
         );
         let client = OpenRouterClient::with_base_url("k".into(), "http://unused".into())
@@ -2167,6 +2323,7 @@ mod tests {
                 api_key: "vk".into(),
                 headers: ep_headers,
                 body_rules: Vec::new(),
+                web_search: None,
             },
         );
         let client = OpenRouterClient::with_base_url("test-key".into(), "http://unused/".into())
@@ -3158,6 +3315,141 @@ data: [DONE]\n\n";
         assert_eq!(last_model.as_deref(), Some("x-ai/grok-4-fast"));
     }
 
+    /// Spec 2026-12-27-web-search-design.md §3: beside what a rule put there.
+    #[test]
+    fn a_web_search_joins_what_the_body_rules_set() {
+        use crate::provider::WebSearch;
+        let body = |v: serde_json::Value| v.as_object().unwrap().clone();
+        let exa = WebSearch::OpenRouter {
+            engine: "exa".into(),
+        };
+        let tool = serde_json::json!({
+            "type": "openrouter:web_search",
+            "parameters": {"engine": "exa", "max_results": 3, "max_total_results": 3},
+        });
+        let mut bare = body(serde_json::json!({"model": "m"}));
+        apply_web_search(&mut bare, &exa);
+        assert_eq!(bare["tools"], serde_json::json!([tool]));
+        let mut own = body(serde_json::json!({"tools": [{"type": "openrouter:datetime"}]}));
+        apply_web_search(&mut own, &exa);
+        assert_eq!(
+            own["tools"],
+            serde_json::json!([{"type": "openrouter:datetime"}, tool])
+        );
+
+        let mut bare = body(serde_json::json!({"model": "m"}));
+        apply_web_search(&mut bare, &WebSearch::Venice);
+        assert_eq!(
+            bare["venice_parameters"],
+            serde_json::json!({
+                "enable_web_search": "auto",
+                "enable_web_citations": false,
+                "include_search_results_in_stream": true,
+            })
+        );
+        let mut own = body(serde_json::json!({
+            "venice_parameters": {"include_venice_system_prompt": false, "enable_web_search": "off"},
+        }));
+        apply_web_search(&mut own, &WebSearch::Venice);
+        assert_eq!(
+            own["venice_parameters"],
+            serde_json::json!({
+                "include_venice_system_prompt": false,
+                "enable_web_search": "auto",
+                "enable_web_citations": false,
+                "include_search_results_in_stream": true,
+            })
+        );
+    }
+
+    /// Spec §4: the shape of either provider, http(s) pages only, and any
+    /// other shape is no source.
+    #[test]
+    fn sources_are_read_from_either_provider() {
+        let page = |title: &str, url: &str| WebSource {
+            title: title.into(),
+            url: url.into(),
+        };
+        let annotations = serde_json::json!([
+            {"type": "url_citation", "url_citation": {"url": "https://a/1", "title": "A\u{0}\n"}},
+            {"type": "url_citation", "url_citation": {"url": "https://a/\u{0}", "title": "C"}},
+            {"type": "url_citation", "url_citation": {"url": "javascript:x", "title": "B"}},
+            {"type": "file"},
+        ]);
+        assert_eq!(
+            frame_sources(Some(&annotations), None),
+            [page("A", "https://a/1")]
+        );
+        let venice = serde_json::json!({
+            "enable_web_search": "auto",
+            "web_search_citations": [{"url": "http://b/2", "content": "text"}],
+        });
+        assert_eq!(frame_sources(None, Some(&venice)), [page("", "http://b/2")]);
+        for odd in [serde_json::json!("x"), serde_json::json!({"a": 1})] {
+            assert!(frame_sources(Some(&odd), Some(&odd)).is_empty());
+        }
+    }
+
+    /// Spec §2, §3: a custom endpoint is asked only when it has a search and
+    /// the request wants one, and its pages come through the stream.
+    #[tokio::test]
+    async fn a_venice_endpoint_searches_when_asked() {
+        use futures_util::StreamExt;
+        let server = MockServer::start().await;
+        let body = "\
+data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n\
+data: {\"choices\":[],\"venice_parameters\":{\"web_search_citations\":[{\"title\":\"T\",\"url\":\"https://a/1\"}]}}\n\n\
+data: [DONE]\n\n";
+        Mock::given(wiremock::matchers::any())
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_raw(body, "text/event-stream"),
+            )
+            .mount(&server)
+            .await;
+        let endpoint = |web_search| crate::provider::ProviderEndpoint {
+            base_url: format!("{}/v1", server.uri()),
+            api_key: "k".into(),
+            headers: Default::default(),
+            body_rules: Vec::new(),
+            web_search,
+        };
+        let client = OpenRouterClient::new("k".into()).with_providers(HashMap::from([
+            (
+                "venice".to_string(),
+                endpoint(Some(crate::provider::WebSearch::Venice)),
+            ),
+            ("other".to_string(), endpoint(None)),
+        ]));
+        assert!(client.searches("m@venice"));
+        assert!(!client.searches("m@other"));
+        assert!(!client.searches("m"), "no search on the built-in endpoint");
+
+        for (model, web_search, asked) in [
+            ("m@venice", true, true),
+            ("m@venice", false, false),
+            ("m@other", true, false),
+        ] {
+            let mut stream = client
+                .execute_stream(ChatRequest {
+                    model: model.into(),
+                    web_search,
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            let mut sources = Vec::new();
+            while let Some(chunk) = stream.next().await {
+                sources.extend(chunk.unwrap().sources);
+            }
+            assert_eq!(sources.len(), usize::from(asked), "{model}");
+            let sent = server.received_requests().await.unwrap();
+            let sent: serde_json::Value = sent.last().unwrap().body_json().unwrap();
+            assert_eq!(sent.get("venice_parameters").is_some(), asked, "{model}");
+        }
+    }
+
     #[tokio::test]
     async fn execute_stream_surfaces_reasoning_deltas() {
         use futures_util::StreamExt;
@@ -3661,6 +3953,7 @@ data: [DONE]\n\n";
                         api_key: "v-key".into(),
                         headers: reqwest::header::HeaderMap::new(),
                         body_rules: Vec::new(),
+                        web_search: None,
                     },
                 )]));
         let req = ChatRequest {
@@ -3728,6 +4021,7 @@ data: [DONE]\n\n";
                         api_key: "v-key".into(),
                         headers: reqwest::header::HeaderMap::new(),
                         body_rules: Vec::new(),
+                        web_search: None,
                     },
                 )]));
         let req = ChatRequest {
@@ -3945,6 +4239,7 @@ data: [DONE]\n\n";
                     api_key: "v-key".into(),
                     headers: reqwest::header::HeaderMap::new(),
                     body_rules: Vec::new(),
+                    web_search: None,
                 },
             )]))
     }
@@ -4096,6 +4391,7 @@ data: [DONE]\n\n";
                         api_key: String::new(),
                         headers: reqwest::header::HeaderMap::new(),
                         body_rules: Vec::new(),
+                        web_search: None,
                     },
                 )]));
         assert!(matches!(
@@ -4663,6 +4959,7 @@ data: [DONE]\n\n";
                         api_key: "v-key".into(),
                         headers: reqwest::header::HeaderMap::new(),
                         body_rules: Vec::new(),
+                        web_search: None,
                     },
                 )]));
         let resp = client
@@ -5106,6 +5403,7 @@ data: [DONE]\n\n";
                 api_key: "v-key".into(),
                 headers: reqwest::header::HeaderMap::new(),
                 body_rules: Vec::new(),
+                web_search: None,
             },
         )]));
         let mut meta = serde_json::Map::new();
@@ -5173,6 +5471,7 @@ data: [DONE]\n\n";
                         api_key: "v-key".into(),
                         headers: reqwest::header::HeaderMap::new(),
                         body_rules: Vec::new(),
+                        web_search: None,
                     },
                 )]));
         let resp = client
@@ -5215,6 +5514,7 @@ data: [DONE]\n\n";
                         api_key: "v-key".into(),
                         headers: reqwest::header::HeaderMap::new(),
                         body_rules: Vec::new(),
+                        web_search: None,
                     },
                 )]));
         let resp = client
@@ -5259,6 +5559,7 @@ data: [DONE]\n\n";
                 api_key: "v-key".into(),
                 headers: reqwest::header::HeaderMap::new(),
                 body_rules: Vec::new(),
+                web_search: None,
             },
         )]));
         let resp = client
@@ -5425,6 +5726,7 @@ data: [DONE]\n\n";
                         "reasoning": {"strip_thinking_response": true},
                     }),
                 )],
+                web_search: None,
             },
         );
         let client = OpenRouterClient::with_base_url("k".into(), "http://unused".into())
@@ -5601,6 +5903,7 @@ data: [DONE]\n\n";
                     None,
                     serde_json::json!({"venice_parameters": {"x": 1}}),
                 )],
+                web_search: None,
             },
         );
         let client = OpenRouterClient::with_base_url("k".into(), format!("{}/or/chat", mock.uri()))
@@ -5884,6 +6187,7 @@ data: [DONE]\n\n";
                                 "reasoning": {"strip_thinking_response": true},
                             }),
                         )],
+                        web_search: None,
                     },
                 )]));
         client
@@ -5918,6 +6222,7 @@ data: [DONE]\n\n";
                         api_key: "v-key".into(),
                         headers: reqwest::header::HeaderMap::new(),
                         body_rules: Vec::new(),
+                        web_search: None,
                     },
                 )]))
                 .with_openrouter_body_rules(vec![rule(
@@ -5950,6 +6255,7 @@ data: [DONE]\n\n";
                 api_key: key.to_string(),
                 headers,
                 body_rules: Vec::new(),
+                web_search: None,
             },
         );
         OpenRouterClient::byok(crate::byok::build_http(true), providers)
@@ -6076,6 +6382,7 @@ data: [DONE]\n\n";
                 api_key: "sk".into(),
                 headers: reqwest::header::HeaderMap::new(),
                 body_rules: Vec::new(),
+                web_search: None,
             },
         );
         let client = OpenRouterClient::byok(crate::byok::build_http(true), providers);
@@ -6304,6 +6611,7 @@ data: [DONE]\n\n";
                 api_key: KEY.to_string(),
                 headers,
                 body_rules: Vec::new(),
+                web_search: None,
             },
         );
         let client = OpenRouterClient::byok(crate::byok::build_http(true), providers);

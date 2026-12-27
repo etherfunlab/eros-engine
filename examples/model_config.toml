@@ -13,9 +13,9 @@
 #
 # ── Custom providers (optional) ──────────────────────────────────────────────
 # Route model slugs to your own endpoints. Each entry is a table with up to
-# four keys — `chat` (an OpenAI-compatible chat-completions URL), `embeddings`
+# five keys — `chat` (an OpenAI-compatible chat-completions URL), `embeddings`
 # (an OpenRouter-compatible embeddings URL), `headers` (sent verbatim on every
-# request to this entry's endpoints), and `body` (rules below):
+# request to this entry's endpoints), `body` and `web_search` (rules below):
 #
 #   [providers.venice]
 #   chat    = "https://api.venice.ai/api/v1/chat/completions"
@@ -56,6 +56,21 @@
 # - Custom providers receive a strict OpenAI-compatible request plus exactly
 #   the headers (and any [[providers.<name>.body]] rules, see below) you
 #   declare for that entry.
+# - `web_search` lets a 1:1 text reply search the web when the request carries
+#   `web_search = true`; without the key an entry never searches. On
+#   `openrouter` it names the engine of OpenRouter's search tool (auto |
+#   native | exa | firecrawl | parallel | perplexity; `auto` and `native` cost
+#   what the reply model's own search costs). On any other entry the one value
+#   is "venice", for an endpoint that reads Venice's search parameters. The
+#   provider charges per search, inside the call's `usage.cost`.
+#
+#   [providers.openrouter]
+#   web_search = "exa"
+#
+#   [providers.venice]
+#   chat       = "https://api.venice.ai/api/v1/chat/completions"
+#   web_search = "venice"
+#
 # - Under MODEL_CONFIG_DIR, [providers] merges as ONE top-level key.
 #
 # Per-provider custom body parameters. `params` is merged into the request

@@ -592,6 +592,10 @@ pub struct ProviderEntry {
     pub embeddings: Option<String>,
     pub headers: Option<BTreeMap<String, String>>,
     pub body: Option<Vec<BodyRule>>,
+    /// The endpoint's web search: an engine of OpenRouter's search tool on
+    /// `openrouter`, `venice` on an entry that reads Venice's parameters
+    /// (`provider::WebSearch::parse`).
+    pub web_search: Option<String>,
 }
 
 /// Error taught to an operator whose `[providers]` entry is still the 0.9.3
@@ -645,6 +649,8 @@ impl<'de> Deserialize<'de> for ProviderEntry {
             headers: Option<BTreeMap<String, String>>,
             #[serde(default)]
             body: Option<Vec<BodyRule>>,
+            #[serde(default)]
+            web_search: Option<String>,
         }
 
         struct ProviderEntryVisitor;
@@ -710,6 +716,7 @@ impl<'de> Deserialize<'de> for ProviderEntry {
                     embeddings: table.embeddings,
                     headers: table.headers,
                     body: table.body,
+                    web_search: table.web_search,
                 })
             }
         }
@@ -725,6 +732,13 @@ impl ProviderEntry {
             && self.embeddings.is_none()
             && self.headers.is_none()
             && self.body.is_none()
+            && self.web_search.is_none()
+    }
+
+    /// The parsed `web_search`; `None` for an unknown value, which boot
+    /// refuses.
+    fn search(&self, name: &str) -> Option<crate::provider::WebSearch> {
+        crate::provider::WebSearch::parse(name, self.web_search.as_deref()?).ok()
     }
 
     /// Boot gate for the `headers` table: engine-owned names are rejected
@@ -4531,7 +4545,7 @@ impl ModelConfig {
                 return Err(format!(
                     "[providers].{name}: entry is empty — declare at least one of \
                      `chat = \"<url>\"` or `embeddings = \"<url>\"` (or `headers` / \
-                     `body` on the `openrouter` entry)"
+                     `body` / `web_search` on the `openrouter` entry)"
                 ));
             }
             if let Some(url) = self.providers[name].chat.as_deref() {
@@ -4545,6 +4559,15 @@ impl ModelConfig {
                 }
             }
             self.providers[name].validate_headers(name)?;
+            if let Some(value) = self.providers[name].web_search.as_deref() {
+                crate::provider::WebSearch::parse(name, value)?;
+                if name != "openrouter" && self.providers[name].chat.is_none() {
+                    return Err(format!(
+                        "[providers].{name}: declares `web_search` but no `chat` URL — a \
+                         search is part of a chat reply"
+                    ));
+                }
+            }
 
             if let Some(rules) = &self.providers[name].body {
                 if name != "openrouter" && self.providers[name].chat.is_none() {
@@ -4842,6 +4865,7 @@ impl ModelConfig {
                         api_key: key,
                         headers: entry.header_map(),
                         body_rules: entry.body.clone().unwrap_or_default(),
+                        web_search: entry.search(name),
                     },
                 ))
             })
@@ -4873,6 +4897,12 @@ impl ModelConfig {
             .get("openrouter")
             .and_then(|e| e.body.clone())
             .unwrap_or_default()
+    }
+
+    /// `[providers].openrouter.web_search`, installed at boot via
+    /// `OpenRouterClient::with_openrouter_web_search`.
+    pub fn openrouter_web_search(&self) -> Option<crate::provider::WebSearch> {
+        self.providers.get("openrouter")?.search("openrouter")
     }
 
     /// Reject config blocks for features that were removed, so an operator
@@ -11763,6 +11793,56 @@ output_regex = [ { models = ["x/y"], pattern = '[' } ]
             64
         );
         assert!(map["other"].body_rules.is_empty(), "no body ⇒ empty vec");
+    }
+
+    /// Spec 2026-12-27-web-search-design.md §2.
+    #[test]
+    fn web_search_is_an_engine_on_openrouter_and_venice_elsewhere() {
+        use crate::provider::WebSearch;
+        let boot = |toml: &str| {
+            let cfg = ModelConfig::from_toml_str(toml).unwrap();
+            cfg.validate_providers_with(|_| Some("k".into()))
+                .map(|()| cfg)
+        };
+        let cfg = boot(
+            "[providers.openrouter]\nweb_search = \"exa\"\n\
+             [providers.venice]\nchat = \"https://x/v1\"\nweb_search = \"venice\"\n\
+             [providers.other]\nchat = \"https://y/v1\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            cfg.openrouter_web_search(),
+            Some(WebSearch::OpenRouter {
+                engine: "exa".into()
+            })
+        );
+        let map = cfg.build_providers_with(|_| Some("k".into()));
+        assert_eq!(map["venice"].web_search, Some(WebSearch::Venice));
+        assert_eq!(map["other"].web_search, None);
+        assert_eq!(
+            ModelConfig::from_toml_str("")
+                .unwrap()
+                .openrouter_web_search(),
+            None
+        );
+
+        for (toml, says) in [
+            (
+                "[providers.openrouter]\nweb_search = \"venice\"\n",
+                "[providers].openrouter.web_search: unknown engine `venice`",
+            ),
+            (
+                "[providers.other]\nchat = \"https://y/v1\"\nweb_search = \"exa\"\n",
+                "[providers].other.web_search: unknown value `exa`",
+            ),
+            (
+                "[providers.venice]\nembeddings = \"https://y/v1\"\nweb_search = \"venice\"\n",
+                "[providers].venice: declares `web_search` but no `chat` URL",
+            ),
+        ] {
+            let err = boot(toml).unwrap_err();
+            assert!(err.contains(says), "{err}");
+        }
     }
 
     #[test]

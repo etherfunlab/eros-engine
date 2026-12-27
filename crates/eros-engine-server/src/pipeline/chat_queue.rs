@@ -373,6 +373,7 @@ async fn drive_turn(
         action: params.action.as_ref().and_then(|a| a.to_core().ok()),
         outfit: params.outfit.clone(),
         fkk: params.action.as_ref().is_some_and(UserActionDto::fkk),
+        web_search: params.web_search,
     };
 
     drive_to_exhaustion(Arc::new(state.clone()), user_msg, None, tap, None).await

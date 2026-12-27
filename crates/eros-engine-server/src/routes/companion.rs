@@ -184,6 +184,12 @@ pub struct ChatHistoryEntry {
     /// `occasion`). The BFF history entry carries the same field.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub life_choice: Option<crate::routes::life_choices::LifeChoiceReceiptDto>,
+    /// The pages this reply's web search returned: title and URL, not a claim
+    /// that the reply used each. Set on an `assistant` row whose turn was sent
+    /// with `web_search` and searched; omitted on every other. The BFF history
+    /// entry carries the same field.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sources: Option<Vec<WebSourceView>>,
     /// The date a `user` row's invitation opened, when she accepted it: its
     /// `sub_session_id` (whose rows this route serves under that id) and its
     /// `status` as of the response. Omitted on every other row, a refused
@@ -685,6 +691,7 @@ async fn get_history(
             reactions: reactions.remove(&m.id),
             user_message_id: m.user_message_id,
             image: m.metadata.as_ref().and_then(|md| md.get("image")).is_some(),
+            sources: WebSourceView::list(m.metadata.as_ref().and_then(|md| md.get("sources"))),
             reply_to_message_id: m
                 .metadata
                 .as_ref()
@@ -722,6 +729,30 @@ async fn get_history(
         messages: entries,
         total,
     }))
+}
+
+/// One page a reply's web search returned.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct WebSourceView {
+    /// Empty when the search gave none.
+    pub title: String,
+    /// Always `http` or `https`.
+    pub url: String,
+}
+
+impl WebSourceView {
+    /// The pages of a row's stored `metadata.sources`; `None` when it has
+    /// none.
+    pub(crate) fn list(stored: Option<&serde_json::Value>) -> Option<Vec<Self>> {
+        let views: Vec<Self> = crate::pipeline::stream::stored_sources(stored)
+            .into_iter()
+            .map(|s| Self {
+                title: s.title,
+                url: s.url,
+            })
+            .collect();
+        (!views.is_empty()).then_some(views)
+    }
 }
 
 /// The recoverable `image_request` payload (same fields as the SSE frame,
@@ -2493,6 +2524,41 @@ mod tests {
             messages[1]
         );
         assert_eq!(messages[2]["image"], true, "image turn is flagged");
+    }
+
+    /// The pages a reply's search returned read back on its row; a row
+    /// without any has no key (spec 2026-12-27-web-search-design.md §4).
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn history_carries_the_sources_of_a_reply(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let genome_id = seed_genome(&pool, "Nova").await;
+        let instance_id = seed_instance(&pool, genome_id, user_id).await;
+        let session_id = seed_session(&pool, user_id, instance_id).await;
+        let pages = serde_json::json!([{"title": "T", "url": "https://a.example/1"}]);
+        sqlx::query(
+            "INSERT INTO engine.chat_messages (session_id, role, content, metadata, sent_at) \
+             VALUES ($1, 'user', 'who won', NULL, now() - interval '1 second'), \
+                    ($1, 'assistant', 'they did', jsonb_build_object('sources', $2::jsonb), now())",
+        )
+        .bind(session_id)
+        .bind(&pages)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let jwt = mint_test_jwt(user_id);
+        let mut router = build_router(test_state(pool.clone()));
+        let (status, body) = send_request(
+            &mut router,
+            Request::builder()
+                .uri(format!("/comp/chat/{session_id}/history"))
+                .header(header::AUTHORIZATION, format!("Bearer {jwt}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body["messages"][0].get("sources").is_none(), "{body}");
+        assert_eq!(body["messages"][1]["sources"], pages, "{body}");
     }
 
     /// Her reaction to the user's message reads back on the user's row,
