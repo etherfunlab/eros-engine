@@ -54,11 +54,12 @@ pub(crate) fn classify_outcome(done_frames: usize, last_error: Option<String>) -
 pub(crate) const RELEASED_AT_SHUTDOWN: &str = "released at shutdown";
 
 /// The turns this process's worker has claimed and is driving: the drive
-/// tasks, and the queue row each one holds.
+/// tasks, and the claim each one holds — the queue row and the attempt it was
+/// claimed on.
 #[derive(Default)]
 pub(crate) struct InFlight {
     tasks: tokio::task::JoinSet<()>,
-    queue_ids: HashMap<tokio::task::Id, Uuid>,
+    claims: HashMap<tokio::task::Id, (Uuid, i32)>,
 }
 
 impl InFlight {
@@ -69,7 +70,7 @@ impl InFlight {
                 Ok((task, ())) => task,
                 Err(e) => e.id(),
             };
-            self.queue_ids.remove(&task);
+            self.claims.remove(&task);
         }
     }
 }
@@ -79,15 +80,16 @@ impl InFlight {
 /// persist a reply after another instance has claimed the turn; a reply
 /// persisted before the abort is caught by the next claimer's replay guard.
 /// A drive that ended on its own has settled its row, and one that panicked
-/// is left to the stale window, as it is without a stop. Returns how many
-/// claims went back.
+/// is left to the stale window, as it is without a stop. A row that went back
+/// and was claimed again while this ran is on a later attempt, so it is not
+/// touched. Returns how many claims went back.
 pub(crate) async fn release_in_flight(state: &AppState, mut in_flight: InFlight) -> u64 {
     in_flight.tasks.abort_all();
     let mut cut = Vec::new();
     while let Some(ended) = in_flight.tasks.join_next_with_id().await {
         if let Err(e) = ended {
             if e.is_cancelled() {
-                cut.extend(in_flight.queue_ids.get(&e.id()));
+                cut.extend(in_flight.claims.get(&e.id()));
             }
         }
     }
@@ -174,12 +176,12 @@ pub(crate) async fn drain_once(
         match repo.claim_next().await? {
             Some(turn) => {
                 let st = state.clone();
-                let queue_id = turn.queue_id;
+                let claim = (turn.queue_id, turn.attempts);
                 let task = in_flight.tasks.spawn(async move {
                     let _permit = permit;
                     process_turn(st, turn).await;
                 });
-                in_flight.queue_ids.insert(task.id(), queue_id);
+                in_flight.claims.insert(task.id(), claim);
                 spawned += 1;
             }
             None => {
@@ -1252,15 +1254,9 @@ data: [DONE]\n\n";
         .unwrap()
     }
 
-    /// Spec 2026-12-28-group-user-reaction-and-claims-released-on-stop-design.md
-    /// §2: a stop aborts the drive and puts the claim back, the attempt kept,
-    /// with nothing written to the session.
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn a_stop_releases_the_turn_the_worker_is_driving(pool: PgPool) {
-        let (state, mock, user_message_id) =
-            seed_driveable_turn(&pool, "01JW00000000000000000000S1").await;
-        // A model that does not answer in time: the drive is mid-generation
-        // when the stop arrives.
+    /// A model that does not answer in time, so a drive is still generating
+    /// when the stop arrives.
+    async fn slow_model(mock: &MockServer) {
         mock.reset().await;
         Mock::given(wm_path("/api/v1/chat/completions"))
             .respond_with(
@@ -1268,18 +1264,50 @@ data: [DONE]\n\n";
                     .set_delay(std::time::Duration::from_secs(30))
                     .set_body_raw("data: [DONE]\n\n", "text/event-stream"),
             )
-            .mount(&mock)
+            .mount(mock)
             .await;
-        let (queue_id, ..) = queue_row(&pool, user_message_id).await;
+    }
 
-        let (stop, stopped) = tokio::sync::watch::channel(false);
-        let running = tokio::spawn(worker(state.clone(), stopped));
-        wait_for_status(&pool, queue_id, &["claimed"]).await;
+    /// Wait until the drive has sent its request to the model.
+    async fn generating(mock: &MockServer) {
+        tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            while mock
+                .received_requests()
+                .await
+                .unwrap_or_default()
+                .is_empty()
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the drive should reach the model");
+    }
+
+    async fn stop_and_wait(
+        stop: tokio::sync::watch::Sender<bool>,
+        running: tokio::task::JoinHandle<()>,
+    ) {
         stop.send(true).unwrap();
         tokio::time::timeout(std::time::Duration::from_secs(5), running)
             .await
             .expect("the worker ends without waiting for the model")
             .unwrap();
+    }
+
+    /// Spec 2026-12-28-group-user-reaction-and-claims-released-on-stop-design.md
+    /// §2: a stop aborts a drive that is generating and puts the claim back,
+    /// the attempt kept, with nothing written to the session.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_stop_releases_the_turn_the_worker_is_driving(pool: PgPool) {
+        let (state, mock, user_message_id) =
+            seed_driveable_turn(&pool, "01JW00000000000000000000S1").await;
+        slow_model(&mock).await;
+
+        let (stop, stopped) = tokio::sync::watch::channel(false);
+        let running = tokio::spawn(worker(state.clone(), stopped));
+        generating(&mock).await;
+        stop_and_wait(stop, running).await;
 
         let (_, status, attempts, last_error) = queue_row(&pool, user_message_id).await;
         assert_eq!(
@@ -1298,28 +1326,33 @@ data: [DONE]\n\n";
     }
 
     /// A claim this worker did not make — a turn its own request claimed,
-    /// another instance's — is not the worker's to release.
+    /// another instance's — is not the worker's to release, also when the
+    /// worker has a claim of its own to put back.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_stop_leaves_claims_the_worker_does_not_hold(pool: PgPool) {
-        let (state, _mock, user_message_id) =
+        let (_, _their_mock, their_message) =
             seed_driveable_turn(&pool, "01JW00000000000000000000S2").await;
         let theirs = ChatQueueRepo { pool: &pool }
             .claim_next()
             .await
             .unwrap()
             .unwrap();
+        let (state, mock, own_message) =
+            seed_driveable_turn(&pool, "01JW00000000000000000000S3").await;
+        slow_model(&mock).await;
 
         let (stop, stopped) = tokio::sync::watch::channel(false);
         let running = tokio::spawn(worker(state.clone(), stopped));
-        // Let the worker run its first pass before the stop.
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-        stop.send(true).unwrap();
-        tokio::time::timeout(std::time::Duration::from_secs(5), running)
-            .await
-            .expect("the worker ends")
-            .unwrap();
+        generating(&mock).await;
+        stop_and_wait(stop, running).await;
 
-        let (queue_id, status, attempts, last_error) = queue_row(&pool, user_message_id).await;
+        let (_, status, _, last_error) = queue_row(&pool, own_message).await;
+        assert_eq!(
+            (status.as_str(), last_error.as_deref()),
+            ("pending", Some("released at shutdown")),
+            "the worker's own claim went back"
+        );
+        let (queue_id, status, attempts, last_error) = queue_row(&pool, their_message).await;
         assert_eq!(queue_id, theirs.queue_id);
         assert_eq!(
             (status.as_str(), attempts, last_error),

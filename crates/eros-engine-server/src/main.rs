@@ -278,26 +278,31 @@ async fn run_server() -> Result<()> {
 }
 
 /// Resolves when the process is asked to stop: SIGTERM or SIGINT, Ctrl-C where
-/// there are no unix signals.
+/// there are no unix signals. A signal whose handler cannot be installed is
+/// never reported: the process then stops on it as it does without a handler.
 async fn stop_signal() {
+    async fn interrupt() {
+        if let Err(e) = tokio::signal::ctrl_c().await {
+            tracing::warn!("no SIGINT handler: {e}");
+            std::future::pending::<()>().await;
+        }
+    }
     #[cfg(unix)]
     {
         use tokio::signal::unix::{signal, SignalKind};
         match signal(SignalKind::terminate()) {
             Ok(mut term) => tokio::select! {
                 _ = term.recv() => {}
-                _ = tokio::signal::ctrl_c() => {}
+                _ = interrupt() => {}
             },
             Err(e) => {
-                tracing::warn!("no SIGTERM handler, listening for SIGINT only: {e}");
-                let _ = tokio::signal::ctrl_c().await;
+                tracing::warn!("no SIGTERM handler: {e}");
+                interrupt().await;
             }
         }
     }
     #[cfg(not(unix))]
-    {
-        let _ = tokio::signal::ctrl_c().await;
-    }
+    interrupt().await;
 }
 
 async fn connect_pool() -> Result<sqlx::PgPool> {
