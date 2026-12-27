@@ -221,6 +221,9 @@ prompt、completion、total 三项 token 数、cost，以及供应商原样发�
 `OPENROUTER_USAGE_HIDDEN_KEYS` 只在返回给 client 的那份上剔除 key（见上文），
 不影响数据库里存的内容。
 
+落库之后，engine 只在一种情况下往 `usage` 里补东西：Venice 调用的金额，稍后从账单流水里读回来
+（[见下](#venice-的金额)）。
+
 按任务统计某个时间窗口的花费。**求 `cost` 的和时，必须同时数出有多少行真的
 带了这个键：**
 
@@ -246,8 +249,9 @@ GROUP BY task ORDER BY cost_of_priced DESC NULLS LAST;
 非数字、键不存在、`usage` 整个为 `NULL` 这四种情况一律为假。
 
 **`cost` 是取决于供应商的键，不是保证有的。** OpenRouter 会在 `usage` 里返回
-它，Venice 直连则完全不发这个键。同时用了两者的部署——参考部署就是——只有一部分
-行带 `cost`。
+它，那就是实际扣的金额。Venice 直连完全不发这个键：只有设了
+[`VENICE_ADMIN_API_KEY`](#venice-的金额)，它的行才会有 `cost`，而且最多晚一小时左右。
+同时用了两者、又没设这把 key 的部署，只有一部分行带 `cost`。
 
 `priced` 是让这个和能读的那一列：它数的是带着**数值型** cost 的行，也正是那个
 sum 求和的范围。整条链路都跑在不带价的供应商上的 task，和是 `NULL`，这很诚实、
@@ -259,6 +263,35 @@ engine 不会拿 token 数乘一张价格表去折算缺失的成本。那等于
 调用花了多少钱」的第二个权威来源，而那张表会跟供应商的真实定价漂移，且漂了没有
 任何信号。不带价的那些行，权威在供应商自己的后台，`generation_id` 就是 join
 过去的那把键——这正是这张表存在的意义。
+
+#### Venice 的金额
+
+设了 `VENICE_ADMIN_API_KEY` 之后，一个后台任务在启动时、之后每小时读一次 Venice 的账单流水，
+按 `generation_id` 对到行上，往该行的 `usage` 里写两个键：
+
+| 键 | 内容 |
+|---|---|
+| `cost` | 这次调用的总额，单位美元，和 OpenRouter 的行一样。DIEM 和套餐内额度按 1:1 折算。 |
+| `billed` | 按流水里的币种分开的金额，例如 `{"USD": 0.0012}` 或 `{"BUNDLED_CREDITS": 0.0012}`。 |
+
+所以 `cost` 是这次调用值多少钱，`billed` 是用什么付的：记在套餐内额度上的金额没有动用美元余额。
+
+- **哪些行。** 有 `generation_id`、没有 `cost`、写入时间在 10 分钟到 7 天之前的行。已经有 `cost` 的行
+  不会再被改写，BYOK 的行从不在内。
+- **哪些仍然没有金额。** 上一次读取之后才写入的行；第一次设 key 时已经超过 7 天的行；其他不发 `cost`
+  的供应商的行。没拿到 id 就失败的调用根本没有行，流水里图片和视频的条目也不带请求 id，这两类都不计入。
+- **读取失败**时什么也不写，打一条 `venice cost: sweep failed`，下一个小时再试。
+- **client 看不到这两个键。** `done` 帧和那次调用的日志行，都在金额出来之前就发出去了。
+
+各币种各付了多少：
+
+```sql
+SELECT b.key AS currency, count(*) AS calls, sum(b.value::numeric) AS amount
+FROM engine.llm_generations g
+CROSS JOIN LATERAL jsonb_each_text(g.usage->'billed') b
+WHERE g.created_at >= now() - interval '7 days'
+GROUP BY b.key ORDER BY amount DESC;
+```
 
 推理 token 在 `completion_tokens_details` 里，供应商报了的话键名是 `reasoning_tokens`。所以不管是不是流式，
 一个任务花了多少 token 在思考上，都能从它的行里读出来：
