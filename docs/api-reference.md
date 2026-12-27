@@ -3133,7 +3133,7 @@ The user's [views](insights.md): how the engine reads the user's regard for peop
 
 Delete one view. `204` when it went; `404 not_found` when no such view belongs to the user (an unknown id, another user's view, or one already deleted, so a repeat is `404`). Same `user_id` equality check as above.
 
-The delete writes a `view` tombstone to [`GET /svc/v1/rows/deletions`](#get-svcv1rowsdeletions). The chat lines behind the view stay. Lines the reader has already read are not read again, and button presses made before the delete are not counted again; what the user does afterwards, and lines typed before the delete that had not been read yet, can bring the view back, as a new row with a new id. A voice call in progress keeps the views it froze. See [Insights → Deleting a view, a message, a relationship](insights.md#deleting-a-view-a-message-a-relationship).
+The delete writes a `view` tombstone to [`GET /svc/v1/rows/deletions`](#get-svcv1rowsdeletions). The chat lines behind the view stay. Lines the reader has already read are not read again, and button presses made before the delete are not counted again; what the user does afterwards, and lines typed before the delete that had not been read yet, can bring the view back, as a new row with a new id. A voice call in progress keeps the views it froze. The user's [bio](insights.md#the-bio) is cleared in the same transaction and written again within minutes. See [Insights → Deleting a view, a message, a relationship](insights.md#deleting-a-view-a-message-a-relationship).
 
 ### `GET /v2/comp/user/{user_id}/memories`
 
@@ -3179,7 +3179,7 @@ Rows are ordered by `(created_at, id)` descending. `created_at` never changes, s
 
 ### `DELETE /v2/comp/user/{user_id}/memories/{memory_id}`
 
-Delete one extracted memory of either layer, a row the memories list returns. `204`, or `404 not_found` when no such memory belongs to the user, one already deleted included; a raw line is also `404`. Same `user_id` equality check as above. The delete writes a `memory` tombstone to [`GET /svc/v1/rows/deletions`](#get-svcv1rowsdeletions), except for a memory migration `0105` had moved, where the migration's tombstone stands with its own `deleted_at`. The memory is not recalled again; a voice call in progress keeps the copy it froze. The lines it came from, the arc, the episodes and the journal can still hold the same thing ([Memory layers](memory-layers.md#archive-and-erasure)).
+Delete one extracted memory of either layer, a row the memories list returns. `204`, or `404 not_found` when no such memory belongs to the user, one already deleted included; a raw line is also `404`. Same `user_id` equality check as above. The delete writes a `memory` tombstone to [`GET /svc/v1/rows/deletions`](#get-svcv1rowsdeletions), except for a memory migration `0105` had moved, where the migration's tombstone stands with its own `deleted_at`. The memory is not recalled again; a voice call in progress keeps the copy it froze. Deleting a shared one also clears the user's [bio](insights.md#the-bio), which is written again within minutes. The lines it came from, the arc, the episodes and the journal can still hold the same thing ([Memory layers](memory-layers.md#archive-and-erasure)).
 
 ### `GET /v2/comp/instance/{instance_id}/items`
 
@@ -3739,12 +3739,12 @@ Service-to-service routes under `/svc/v1/*`. They are admitted by a shared secre
 | Secret | Header | Routes |
 |---|---|---|
 | `INSIGHTS_EXPORT_SECRET` | `x-insights-export-secret` | [`memories/changes`](#get-svcv1memorieschanges), [`insights/deletions`](#get-svcv1insightsdeletions) |
-| `VIEWS_EXPORT_SECRET` | `x-views-export-secret` | [`views/changes`](#get-svcv1viewschanges), [`views/deletions`](#get-svcv1viewsdeletions) |
+| `VIEWS_EXPORT_SECRET` | `x-views-export-secret` | [`views/changes`](#get-svcv1viewschanges), [`views/deletions`](#get-svcv1viewsdeletions), [`bios/changes`](#get-svcv1bioschanges) |
 | either of the two above | its own header | [`rows/deletions`](#get-svcv1rowsdeletions) |
 | `USER_ERASE_SECRET` | `x-user-erase-secret` | [`POST users/{user_id}/erase`](#post-svcv1usersuser_iderase) |
 | `GENOME_WRITE_SECRET` | `x-genome-write-secret` | [`POST genomes`](#post-svcv1genomes), [`PUT genomes/{id}`](#put-svcv1genomesid) |
 
-`SUPER_SECRET` is accepted in place of any of these secrets, in the same header, and mounts every sub-tree by itself. `ADMIN_SECRET` does the same for every sub-tree except user erase ([Deploying](deploying.md#operational-notes)). Both cover the views sub-tree: a deployment that has either of them set serves `views/changes` and `views/deletions` without `VIEWS_EXPORT_SECRET`. Views have a secret of their own because `world` views hold political and religious positions.
+`SUPER_SECRET` is accepted in place of any of these secrets, in the same header, and mounts every sub-tree by itself. `ADMIN_SECRET` does the same for every sub-tree except user erase ([Deploying](deploying.md#operational-notes)). Both cover the views sub-tree: a deployment that has either of them set serves `views/changes`, `views/deletions` and `bios/changes` without `VIEWS_EXPORT_SECRET`. Views have a secret of their own because `world` views hold political and religious positions.
 
 All the streams are keyset-paged the same way. What stands behind them is in [Insights](insights.md#exports-and-deletions).
 
@@ -3850,6 +3850,35 @@ All seven categories and all four levels are exported, `low` and `past` included
 ### `GET /svc/v1/views/deletions`
 
 The same erasure stream as [`insights/deletions`](#get-svcv1insightsdeletions) — same query, same response, same meaning — admitted with `x-views-export-secret`, for the mirror of views. A mirror that holds views must drop every `user_id` it reads here.
+
+### `GET /svc/v1/bios/changes`
+
+The [bios](insights.md#the-bio) written or cleared since a keyset cursor: one short paragraph per user, for a downstream service that has to know what kind of person someone is. Requires `x-views-export-secret` (403 when missing or wrong), because a bio is drawn from views.
+
+| Query | Default | Meaning |
+|---|---|---|
+| `since` | Unix epoch | RFC 3339 timestamp; rows strictly after `(since, after_user)` |
+| `after_user` | nil UUID | tie-break within `since` — pass `next.user_id` |
+| `limit` | 500 | clamped to 1..=1000 |
+
+```bash
+curl -H "x-views-export-secret: $VIEWS_EXPORT_SECRET" \
+  "http://localhost:8080/svc/v1/bios/changes?limit=1"
+```
+
+```json
+{
+  "bios": [
+    { "user_id": "8d1f…", "bio": "这位用户喜欢安静……", "changed_at": "2026-12-27T21:40:03.518204Z" }
+  ],
+  "next": { "changed_at": "2026-12-27T21:40:03.518204Z", "user_id": "8d1f…" }
+}
+```
+
+- **`bio: null` is a cleared bio.** Drop the copy. It is cleared when the user deletes a shared memory or a view, and when too little is left to write one from.
+- **A user has one row**, which moves to the end each time the bio changes. Keep the last one read for each `user_id`; a bio cleared and written again between two polls shows up only as the new one.
+- **An erased user has no row here.** Drop every `user_id` that [`views/deletions`](#get-svcv1viewsdeletions) names.
+- **Resuming the next poll** works as on [`views/changes`](#get-svcv1viewschanges): start a few seconds before the last `changed_at`.
 
 ### `GET /svc/v1/rows/deletions`
 

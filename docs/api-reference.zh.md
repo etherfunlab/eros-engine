@@ -2343,7 +2343,7 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 
 删除一条观念。删掉了回 `204`；这个用户没有这条观念时回 `404 not_found`（未知 id、别人的观念，或已经删过的，所以重复删除也是 `404`）。`user_id` 等值检查同上。
 
-删除会在 [`GET /svc/v1/rows/deletions`](#get-svcv1rowsdeletions) 写一条 `view` 墓碑。观念所依据的聊天记录保留。已经读过的行不会再读，删除之前的按钮点击也不再计数；用户之后的言行，以及删除之前打的、还没读过的行，可能让这条观念回来，那时它是一条新 id 的新行。正在进行的语音通话继续用它冻结的观念。见[洞察 → 删除观念、消息或关系](insights.zh.md#删除观念消息或关系)。
+删除会在 [`GET /svc/v1/rows/deletions`](#get-svcv1rowsdeletions) 写一条 `view` 墓碑。观念所依据的聊天记录保留。已经读过的行不会再读，删除之前的按钮点击也不再计数；用户之后的言行，以及删除之前打的、还没读过的行，可能让这条观念回来，那时它是一条新 id 的新行。正在进行的语音通话继续用它冻结的观念。用户的[小传](insights.zh.md#小传)在同一个事务里清空，几分钟内重写。见[洞察 → 删除观念、消息或关系](insights.zh.md#删除观念消息或关系)。
 
 ### `GET /v2/comp/user/{user_id}/memories`
 
@@ -2389,7 +2389,7 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 
 ### `DELETE /v2/comp/user/{user_id}/memories/{memory_id}`
 
-删除一条抽取出的记忆，哪一层的都可以，即记忆列表返回的那种行。删掉了回 `204`；这个用户没有这条记忆时回 `404 not_found`，已经删过的也是；逐轮原文行同样是 `404`。`user_id` 等值检查同上。删除会在 [`GET /svc/v1/rows/deletions`](#get-svcv1rowsdeletions) 写一条 `memory` 墓碑；迁移 `0105` 移过的记忆例外，迁移写的那条墓碑保留，`deleted_at` 不变。这条记忆不再被召回；正在进行的语音通话继续用它冻结的副本。它所依据的原话，以及弧线、片段和纪事，里面可能还留着同一件事（见[记忆层](memory-layers.zh.md#归档与抹除)）。
+删除一条抽取出的记忆，哪一层的都可以，即记忆列表返回的那种行。删掉了回 `204`；这个用户没有这条记忆时回 `404 not_found`，已经删过的也是；逐轮原文行同样是 `404`。`user_id` 等值检查同上。删除会在 [`GET /svc/v1/rows/deletions`](#get-svcv1rowsdeletions) 写一条 `memory` 墓碑；迁移 `0105` 移过的记忆例外，迁移写的那条墓碑保留，`deleted_at` 不变。这条记忆不再被召回；正在进行的语音通话继续用它冻结的副本。删掉的是共享记忆时，用户的[小传](insights.zh.md#小传)也同时清空，几分钟内重写。它所依据的原话，以及弧线、片段和纪事，里面可能还留着同一件事（见[记忆层](memory-layers.zh.md#归档与抹除)）。
 
 ### `GET /v2/comp/instance/{instance_id}/items`
 
@@ -2848,12 +2848,12 @@ session 403）。
 | Secret | Header | 路由 |
 |---|---|---|
 | `INSIGHTS_EXPORT_SECRET` | `x-insights-export-secret` | [`memories/changes`](#get-svcv1memorieschanges)、[`insights/deletions`](#get-svcv1insightsdeletions) |
-| `VIEWS_EXPORT_SECRET` | `x-views-export-secret` | [`views/changes`](#get-svcv1viewschanges)、[`views/deletions`](#get-svcv1viewsdeletions) |
+| `VIEWS_EXPORT_SECRET` | `x-views-export-secret` | [`views/changes`](#get-svcv1viewschanges)、[`views/deletions`](#get-svcv1viewsdeletions)、[`bios/changes`](#get-svcv1bioschanges) |
 | 以上两者任一 | 各自的 header | [`rows/deletions`](#get-svcv1rowsdeletions) |
 | `USER_ERASE_SECRET` | `x-user-erase-secret` | [`POST users/{user_id}/erase`](#post-svcv1usersuser_iderase) |
 | `GENOME_WRITE_SECRET` | `x-genome-write-secret` | [`POST genomes`](#post-svcv1genomes)、[`PUT genomes/{id}`](#put-svcv1genomesid) |
 
-`SUPER_SECRET` 可以代替以上任何一个 secret，填在同一个 header 里，并且单独设置它就会挂载全部子树。`ADMIN_SECRET` 同样如此，但不包括用户抹除这棵子树（[部署](deploying.zh.md)）。两者都覆盖观念子树：设置了其中任何一个的部署，不设 `VIEWS_EXPORT_SECRET` 也会提供 `views/changes` 和 `views/deletions`。观念有单独的 secret，是因为 `world` 类观念包含政治与宗教立场。
+`SUPER_SECRET` 可以代替以上任何一个 secret，填在同一个 header 里，并且单独设置它就会挂载全部子树。`ADMIN_SECRET` 同样如此，但不包括用户抹除这棵子树（[部署](deploying.zh.md)）。两者都覆盖观念子树：设置了其中任何一个的部署，不设 `VIEWS_EXPORT_SECRET` 也会提供 `views/changes`、`views/deletions` 和 `bios/changes`。观念有单独的 secret，是因为 `world` 类观念包含政治与宗教立场。
 
 所有的流都用同样的方式 keyset 分页。它们背后是什么，见[洞察](insights.zh.md#导出与删除)。
 
@@ -2959,6 +2959,35 @@ curl -H "x-views-export-secret: $VIEWS_EXPORT_SECRET" \
 ### `GET /svc/v1/views/deletions`
 
 与 [`insights/deletions`](#get-svcv1insightsdeletions) 是同一条抹除流——相同的 query、相同的响应、相同的含义——用 `x-views-export-secret` 放行，供观念的镜像使用。持有观念的镜像必须丢弃它在这里读到的每个 `user_id`。
+
+### `GET /svc/v1/bios/changes`
+
+自某个 keyset 游标以来写成或清空的[小传](insights.zh.md#小传)：每个用户一小段文字，供需要知道「这是个怎样的人」的下游服务使用。需要 `x-views-export-secret`（缺失或错误回 403），因为小传的材料里有观念。
+
+| Query | 默认 | 含义 |
+|---|---|---|
+| `since` | Unix epoch | RFC 3339 时间戳；取严格晚于 `(since, after_user)` 的行 |
+| `after_user` | nil UUID | `since` 相同时的次序，传 `next.user_id` |
+| `limit` | 500 | 限制在 1..=1000 |
+
+```bash
+curl -H "x-views-export-secret: $VIEWS_EXPORT_SECRET" \
+  "http://localhost:8080/svc/v1/bios/changes?limit=1"
+```
+
+```json
+{
+  "bios": [
+    { "user_id": "8d1f…", "bio": "这位用户喜欢安静……", "changed_at": "2026-12-27T21:40:03.518204Z" }
+  ],
+  "next": { "changed_at": "2026-12-27T21:40:03.518204Z", "user_id": "8d1f…" }
+}
+```
+
+- **`bio: null` 表示小传已清空**，把手里的副本删掉。用户删掉一条共享记忆或一条观念时会清空，剩下的材料不够写时也会清空。
+- **每个用户只有一行**，小传每变一次，这一行就移到最后。每个 `user_id` 以最后读到的为准；两次轮询之间清空又重写的，只会看到新的那段。
+- **被抹除的用户在这里没有行。** [`views/deletions`](#get-svcv1viewsdeletions) 里出现的 `user_id` 都要丢弃。
+- **续接轮询**与 [`views/changes`](#get-svcv1viewschanges) 相同：从最后一个 `changed_at` 往前退几秒开始。
 
 ### `GET /svc/v1/rows/deletions`
 

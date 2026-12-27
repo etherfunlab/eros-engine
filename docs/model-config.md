@@ -1066,7 +1066,7 @@ anything else refuses to boot. What one deadline covers differs by task:
 | `chat_companion` | 120 | A streamed attempt after it opened. A reply that is not streamed (a proactive message without a stream, the text half of an edited picture) as a whole call |
 | `chat_voice`, `chat_speech`, `chat_product_qa` | 120 | A streamed attempt after it opened |
 | `group_director` | 120 | Each attempt, with `open_timeout_secs` on top |
-| `dreaming_scan`, `arc_rewrite`, `view_extraction`, `turn_signal` | 120 | The call, fallbacks included |
+| `dreaming_scan`, `arc_rewrite`, `view_extraction`, `auto_bio`, `turn_signal` | 120 | The call, fallbacks included |
 | `chat_video_prompt_compose` | 120 | Each attempt |
 | `world_director`, `world_stories_director` | 100 | Each of up to two calls |
 | `world_comment`, `world_reply` | none | The call, when set |
@@ -1133,6 +1133,7 @@ The example configuration keeps reasoning off for every task but
 | `affinity_summary` | `pipeline::post_process::summarize_feeling` (rewrites `companion_affinity.feeling_clause` — the `[feelings]` block's first-person narrative — from band labels and recent judge reasons; runs after the affinity write, movement turns only (any nonzero judge grade, an endpoint level off baseline, or a refused action's tier drop; a ghost turn never reaches post-process) and only when the request actually injects an affinity axis; request-scoped and billed to the turn's user, not a sweeper. **Takes no `filter_prompt`** — the prompt is engine-owned, same policy as `affinity_evaluation`, and setting the key refuses to boot. Block absent ⇒ `feeling_clause` stays `NULL` and `[feelings]` never renders) | live (opt-in) |
 | `chat_reaction` | `pipeline::reaction::react`, from `pipeline::post_process::run_with` via `resolve_reaction()` (her reaction to the user's message: after a 1:1 chat turn she answered the engine rolls a dice, `probability`, and on a hit one call picks an emoji or none, stored on the user's row; after a group turn each seated member rolls for herself, seven at most, `pipeline::reaction::react_in_group` from `pipeline::post_process::run_group`, each hit one call, stored in `engine.chat_message_reactions`; off when the task block is absent or its `filter_prompt` blank. See [below](#taskschat_reaction--she-reacts-to-the-users-message-opt-in)) | live (opt-in) |
 | `activity_judge` | `pipeline::activity` via `resolve_activity_judge()` (settles a [date](activities.md): one call after the date ends returns the verdict on the whole date in the per-turn evaluator's ordinal shape, the date's episode and its journal moments. **Parameters-only, takes no `filter_prompt`** — the prompt is engine-owned, so setting the key refuses to boot, **in any shape, an explicit blank included** — same treatment as `affinity_evaluation`. Absent block ⇒ the judge resolves on `affinity_evaluation`'s model/budget (and on the global defaults only when that block is absent too); `max_tokens` is raised to at least 1200 either way. See [below](#tasksactivity_judge--the-dates-judge)) | live |
+| `auto_bio` | `pipeline::auto_bio` via the generic `resolve()` (writes each user's [short bio](insights.md#the-bio) from their shared memories and views, from its own sweeper. Prompt-bearing; with the task block absent no bio is written. See [below](#tasksauto_bio--a-short-bio-of-the-user-opt-in)) | live (opt-in) |
 | `view_extraction` | `pipeline::view_extraction` via `resolve_view_extraction()` (reads the user's own lines into their list of views, one run at a time per user: inline after a 1:1 text turn or a group turn, by the sweeper for idle users, and by `backfill-views`. Prompt-bearing, and every number of the reader is required beside the prompt. This block is the switch of views — with the task block absent nothing is read and no view enters a prompt. See [below](#tasksview_extraction--views-opt-in)) | live (opt-in) |
 | `dreaming_scan` | `pipeline::dreaming::scan` via `resolve_dreaming_scan()` (the relationship scan: one call per stretch of a relationship's conversation returns memories of the user, an episode summary and journal moments; run inline at 20 pending turns, by the dreaming sweeper and by `backfill-dreaming`. Prompt-bearing, with `filter_prompt` required. This block is the scan's on/off switch — off when the task block is absent. The per-memory `domain` label the prompt emits decides which layer a memory is written to, and whether it is written at all. Contract: [below](#tasksdreaming_scan--relationship-scan-opt-in)) | live (opt-in) |
 | `arc_rewrite` | `pipeline::dreaming::scan` via `resolve_arc_rewrite()` (folds every fourth episode into the relationship arc. **Parameters-only, takes no `filter_prompt`** — the prompt is engine-owned and the arc guard parses its reply, so setting the key refuses to boot, **in any shape, an explicit blank included**. Absent block ⇒ arc rewrites are skipped with one warning and episodes stay unfolded. See [below](#tasksarc_rewrite--relationship-arc-rewrite)) | live (opt-in) |
@@ -1152,6 +1153,7 @@ A `[tasks.<name>]` entry is only meaningful if the engine actually calls `model_
 - `crates/eros-engine-server/src/pipeline/handlers.rs` → `chat_companion`
 - `crates/eros-engine-server/src/pipeline/post_process.rs` → `affinity_evaluation`, `affinity_summary`; `scene_extraction` via `resolve_scene_secretary()` (the scene secretary, opt-in, 1:1 chat turns only); `chat_reaction` via `resolve_reaction()` (her reaction to the user's message, opt-in, 1:1 chat turns and group turns, resolved only on a turn that can carry one); `turn_signal` via `resolve_turn_signal()` (the label on the user's message, opt-in, 1:1 chat turns only)
 - `crates/eros-engine-server/src/pipeline/stream.rs` → `pde_decision` via `resolve_pde()` (only when `filter_prompt` is set; under `mode = "decisions"` only on a turn that asks the judge something); `pde_scene` via `resolve_scene_director()` (the scene director, opt-in, resolved on every 1:1 chat turn outside a date); `chat_image_prompt_compose` via `resolve_image_prompt_compose()` (image-prompt composer, required for image turns, resolved lazily only on image turns); `pde_wardrobe` via `resolve_wardrobe()` inside `build_delegated_image_prompt_for` (the wardrobe steward, opt-in, resolved only for a picture nothing else has dressed); `chat_vision` via `resolve_vision()` (vision pre-stage, opt-in); `chat_product_qa` via `resolve_product_qa()` (product-QA executor, opt-in); `chat_input_filter` via `resolve_input_filter()` (input rewrite, opt-in); `chat_output_filter` via `resolve_output_filter()`
+- `crates/eros-engine-server/src/pipeline/auto_bio.rs` → `auto_bio` (each user's short bio, opt-in; from its own sweeper)
 - `crates/eros-engine-server/src/pipeline/view_extraction.rs` → `view_extraction` via `resolve_view_extraction()` (the views reader, opt-in; reached from post-process, from the views sweeper, and from the `backfill-views` subcommand)
 - `crates/eros-engine-server/src/routes/voice.rs` → `chat_voice` via `resolve_voice()`
 - `crates/eros-engine-server/src/routes/speech.rs` → `chat_speech` via `resolve_speech()`
@@ -2427,6 +2429,42 @@ Without it neither applies. It changes nothing about what is read or stored.
   table on any other task refuses to boot. So does the table without the rest of
   `[tasks.view_extraction]`: to turn views off, remove both.
 
+### `[tasks.auto_bio]` — a short bio of the user (opt-in)
+
+One short paragraph per user, written from their shared memories and views. What goes in,
+when it is written and who reads it are in [Insights → The bio](insights.md#the-bio).
+Without the section no bio is written and the world director reads none; those already
+stored are still exported.
+
+```toml
+[tasks.auto_bio]
+model_preset = "analysis"
+temperature = 0.4
+max_tokens = 1024
+filter_prompt = """
+…
+"""
+```
+
+| Key | Required | Value | What it sets |
+|---|---|---|---|
+| `filter_prompt` | yes | text | The system instruction. The material comes as a separate user message under 【相处中记下的事】 and 【他怎样看待人和事】, and the reply is `{"bio":"…"}` |
+| `min_sources` | no, `8` | at least 1 | The memories and views a user needs before a bio is written |
+| `view_categories` | no, all but `kink` | category names | The views a bio may be written from |
+| `only_users` | no | user ids | Write for these users only. A bio someone else already has stays as it is |
+
+- The memories follow `[tasks.embedding].recall_domains`. Where that is unset they are the
+  `everyday`, `romance` and `other` ones.
+- Views count only while [`[tasks.view_extraction]`](#tasksview_extraction--views-opt-in)
+  is there, since its rule gives a view its level.
+- To let `kink` in, name it in `view_categories` and take the line that forbids it out of
+  the prompt. Every reader of the bio then gets it.
+- A changed `filter_prompt` rewrites every bio over the next day.
+- **The section is live in the example configuration.** The first day makes one call for
+  each user with enough material.
+
+Call site: `crates/eros-engine-server/src/pipeline/auto_bio.rs`.
+
 ### `[tasks.dreaming_scan]` — relationship scan (opt-in)
 
 One call per stretch of a relationship's conversation (at most 60 rows) returns
@@ -2834,6 +2872,7 @@ What may still change without notice:
   `output_filter`, and `inline_prompt` (optional, `[tasks.chat_output_filter]`
   and per-tier): added in v3.1.5. A config that uses none of them loads and
   behaves as before.
+- v3.4 adds `[tasks.auto_bio]` (new task). A config without it behaves as before.
 - v3.3 adds `[tasks.view_extraction]` and `[tasks.turn_signal]` (new tasks);
   `mode` and `ghost_chance` on `[tasks.pde_decision]`; `styles`, `history_rows`
   and `open_timeout_secs` on `[tasks.chat_companion]`; `wait_secs` on
