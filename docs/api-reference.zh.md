@@ -2314,6 +2314,55 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 
 該 `user_id` 名下的所有 chat sessions。路徑裡的 `user_id` **必須** 等於 JWT 裡的 user_id；否則 403。返回 `{ "sessions": [...] }`，每條帶 `session_id`、`instance_id`、`is_converted`、`last_active_at`、`channel`。群 session 不在此列，群由 `GET /v2/comp/groups` 返回。约会的子会话也不在此列：它经由父会话的历史和 effects 找到（见 [activities.zh.md](activities.zh.md)）。
 
+### `POST /v2/comp/user/{user_id}/messages/search`
+
+搜索这个用户与所有角色的消息，从新到旧。范围是用户没有删除的每个会话，双方说的话都搜。`user_id` 等值检查同上。用 POST 是为了不让搜索词进入 URL 日志。
+
+| 字段 | 默认 | 含义 |
+|---|---|---|
+| `q` | 必填 | 1 到 100 个字符，按空白切成词 |
+| `session_id` | 无 | 只搜这个会话 |
+| `channels` | 全部 | 只搜这些种类的会话：`text`、`voice`、`group`、`activity`（约会）中的一个或多个 |
+| `limit` | 20 | 夹在 1..=50 |
+| `before` | 无 | RFC 3339；返回严格早于 `(before, before_id)` 的消息 |
+| `before_id` | 无 | 与 `before` 一起传——传 `next.id` |
+
+消息包含每一个词就算命中，不论先后，不分大小写。中文同样按字面匹配，不做分词：`电影` 能搜到 `我们周末去看电影吧`。繁体与简体互不匹配。
+
+```json
+{
+  "messages": [
+    {
+      "id": "7d10…",
+      "session_id": "a41b…",
+      "channel": "text",
+      "instance_id": "b2a1c9de-…",
+      "speaker_session_id": null,
+      "role": "assistant",
+      "content": "我们周末去看电影吧",
+      "sent_at": "2026-12-20T12:00:00.123456Z"
+    }
+  ],
+  "next": null
+}
+```
+
+- `channel` 是会话的种类。
+- `instance_id` 是会话的角色。群聊里是说话的那个角色，用户自己的消息为 `null`。
+- `speaker_session_id` 只在群聊里角色说的消息上有值。
+- `content` 是整条消息，截断与高亮由客户端做。
+
+要打开一条结果，用它的 `session_id` 请求[历史](#get-bffv1compchatsession_idhistorylimit50offset0)，`around` 传它的 `id`。
+
+消息按 `(sent_at, id)` 降序排列。页满时才有 `next`（`{sent_at, id}`）；把它的两个字段原样传回 `before` 与 `before_id`，直到 `next` 为 `null`。
+
+| 状态码 | 何时 |
+|---|---|
+| `400` | `q` 里没有词，或超过 100 个字符；`channels` 是空列表；`before` 与 `before_id` 只传了一个 |
+| `403` | `user_id` 不是调用者本人，或 `session_id` 是别人的 |
+| `404` | `session_id` 不存在或已删除 |
+| `422` | 请求体格式不对，或 `channels` 里有不认识的值 |
+
 ### `GET /v2/comp/user/{user_id}/views`
 
 用户的[观念](insights.zh.md)：引擎读出的、用户怎样看待人和事，每条一句话，让用户看得到，也能逐条删除。路径里的 `user_id` **必须**等于 JWT 里的 user_id，否则 403。所有档位都列出，最新创建的在前，一次返回，不分页。
