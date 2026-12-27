@@ -66,9 +66,9 @@ model_name_display_override = true
 #   compatible, capped at 1;
 # - a reply to french_kiss, tease, hug_from_behind, touch, strip, ask_strip,
 #   shower_together, bath_together, body_wash_together, hot_tub_together,
-#   streak_together, skinny_dip_together, free_dive_together, surf_naked_together, ride_horse_naked_together,
-#   yoga_naked_together, hike_naked_together, ski_naked_together,
-#   hot_spring_naked_together, dance_naked_together, massage_naked_together,
+#   streak_together, free_dive_together, ride_horse_naked_together,
+#   yoga_naked_together, hike_naked_together, hot_spring_naked_together,
+#   dance_naked_together, massage_naked_together,
 #   catch_fish_naked_together, sex_together, quarrel_together, an ask_wear of
 #   underwear, towel, leaves, leaf, naked_apron, lingerie or sexy_pajamas,
 #   propose, break_up, threaten or tip, accepted or refused, and
@@ -82,13 +82,15 @@ model_name_display_override = true
 # come up `emotional` is `focused` with that probability while she is at
 # work (a temp_work incident, or a business_trip with no incident under
 # way), and 1 time in 8 off work for a persona whose art_metadata.employed
-# is full_time and who has no incident under way. A focused reply keeps the
+# is full_time and who has no incident under way (the 30-minute cooldown of
+# a together action counts as one). A focused reply keeps the
 # history and the relationship, and is brief: at most one sentence and 40
 # characters.
 # With `erotic` above 0, four moments are `erotic` with that probability, for
 # a romantically compatible pair outside a cold war: her reply to an accepted
-# sex_together, her reply to an accepted french_kiss, tease, lick, touch or
-# ask_massage (the gestures with the passion attribute), her reply to an
+# sex_together, body_wash_together or hot_tub_together, her reply to an
+# accepted french_kiss, tease, lick, touch or ask_massage (the gestures with
+# the passion attribute), her reply to an
 # accepted sleep_together, bathe_together, body_wash_together or
 # hot_tub_together ask, and the start message of sudden_desire. A persona whose
 # art_metadata.sex_addict is true also draws it 1 time in 8 on an everyday

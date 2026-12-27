@@ -473,7 +473,9 @@ An **incident** is a foreground event: she is called in to work, an ex texts, sh
 in the shower, not looking at her phone. A **background** is a state that lasts days (a trip,
 an illness) and incidents still happen inside it. `period` and `period_scare` keep their
 categories, `body` and `short`, but while they last they are neither: they are
-[her cycle](#her-cycle), which has a slot of its own. The kinds, their durations and
+[her cycle](#her-cycle), which has a slot of its own. What the pair starts doing together has a
+slot of its own too: [a cooldown](#the-cooldown-of-a-together-action), in which nothing is drawn.
+The kinds, their durations and
 what each means are in
 [the events route](api-reference.md#post-v2compsessionsession_idevents). Per-kind weights,
 cooldowns and ranges are in `rule`, and the category values in `category_rule`, in
@@ -481,10 +483,10 @@ cooldowns and ranges are in `rule`, and the category values in `category_rule`, 
 
 A duration written as a range is drawn uniformly in whole hours when the event starts.
 
-Seventy-two more kinds are never drawn: `taking_space` (说好暂时分开), `fell_out`
+Sixty-nine more kinds are never drawn: `taking_space` (说好暂时分开), `fell_out`
 (为分开的事闹得不愉快), `traveling_together` (和对方一起旅行), `bathing_together`
 (和对方一起洗澡), `on_a_date` (和对方约会), `showering_together` (和对方一起淋浴),
-`sauna_together` (和对方一起蒸桑拿), the sixty-two kinds of the other together actions, from
+`sauna_together` (和对方一起蒸桑拿), the fifty-nine kinds of the other together actions, from
 `using_toilet_together` to `hot_tub_together`
 ([together actions](#showering-bathing-and-the-sauna-together)), `formal_dinner_together`
 (和对方一起吃正式大餐, [a meal or a formal dinner](#a-meal-or-a-formal-dinner)), `custom_together`
@@ -495,28 +497,25 @@ retired ask for space: the engine no longer writes them, and they remain only in
 `mid` incidents by shape, and `taking_space` is the one that outlasts the category's four
 hours: it lasts 12 to 24. `traveling_together` is a `trip` background the engine writes when the
 user accepts her suggestion ([going away together](#going-away-together)),
-`showering_together` and `bathing_together` 30-minute `short` incidents it writes when the user
-accepts her ask for a bath, one or the other at even odds ([a bath together](#a-bath-together)),
-or when she accepts the user's `shower_together` or `bath_together`, `sauna_together` a 1-hour
-`short` incident it writes when she accepts the user's `sauna_together`
-([together actions](#showering-bathing-and-the-sauna-together)), the sixty-two others the incidents
-it writes when she accepts the user's other together actions, all `short` but the `mid`
-`asleep_together`, `fighting_together`, `hiking_together`, `skiing_together`, `adventuring_together`, `fishing_together`,
-`naked_hiking_together`, `naked_skiing_together`, `disco_together`, `rock_climbing_together`,
-`eating_mushrooms_together`, `on_high_speed_rail_together`, `camping_together`,
-`hunting_together`, `farming_together`, `catching_fish_together`,
-`naked_catching_fish_together` and `at_internet_cafe_together` (`having_sex_together` and
-`asleep_together` are also written when the user accepts her `sleep_together` or `fall_asleep_together`,
-[the romantic choices](#the-romantic-choices), `eating_together` when the user accepts her
-`eat_together`, and `body_washing_together` and `hot_tub_together` when the user accepts her
-`body_wash_together` or `hot_tub_together`, [her offer to step the bath up](#her-offer-to-step-the-bath-up)), `formal_dinner_together` a `mid` incident of 2 to 3 hours it writes only when the
-user accepts her `formal_dinner` ([a meal or a formal dinner](#a-meal-or-a-formal-dinner)),
-`custom_together` a 1-hour `short` incident it
-writes when she accepts the user's `custom_together`, `on_a_date` a `short`
-incident of 1 or 4 hours it writes when she accepts the user's date invitation
+`showering_together` or `bathing_together` a kind it writes when the user accepts her ask for a
+bath, one or the other at even odds ([a bath together](#a-bath-together)), or when she accepts the
+user's `shower_together` or `bath_together`, and `sauna_together` and the fifty-nine others the
+kinds it writes when she accepts the user's other together actions
+([together actions](#showering-bathing-and-the-sauna-together)). All of these last 30 minutes but
+`asleep_together`, which lasts one to four hours, and all but `having_sex_together` and
+`asleep_together` are not incidents but [a cooldown](#the-cooldown-of-a-together-action).
+`having_sex_together` and `asleep_together` are also written when the user accepts her
+`sleep_together` or `fall_asleep_together` ([the romantic choices](#the-romantic-choices)),
+`eating_together` when the user accepts her `eat_together`, and `body_washing_together` and
+`hot_tub_together` when the user accepts her `body_wash_together` or `hot_tub_together`
+([her offer to step the bath up](#her-offer-to-step-the-bath-up)).
+`formal_dinner_together`, which the engine writes only when the user accepts her `formal_dinner`
+([a meal or a formal dinner](#a-meal-or-a-formal-dinner)), and `custom_together`, which it writes
+when she accepts the user's `custom_together`, are cooldowns of 30 minutes too. `on_a_date` is a
+`short` incident of 1 or 4 hours it writes when she accepts the user's date invitation
 ([activities.md](activities.md#the-event)), and `taken_away` a `mid` incident of 12 hours it
 writes when the user declines her `bail_out` ([the arrest](#the-arrest)).
-None of the seventy-two has a draw rule, and the caller's `kinds` rejects them.
+None of the sixty-nine has a draw rule, and the caller's `kinds` rejects them.
 
 ### The draw
 
@@ -565,6 +564,8 @@ eligible kind drops out of the first stage and the others share its weight.
 
 - While an incident is under way no draw happens at all, not even for a background. A
   `period_scare` under way is not an incident and stops nothing ([her cycle](#her-cycle)).
+- While [the cooldown of a together action](#the-cooldown-of-a-together-action) runs no draw
+  happens at all either.
 - While a background is under way, no second background is drawn. Incidents still are, except
   that during `hospitalized` and `post_surgery` the ones that need her out and about are not:
   `temp_work`, `police_encounter`, `animal_encounter`, `want_quarrel_stranger`,
@@ -599,7 +600,7 @@ eligible kind drops out of the first stage and the others share its weight.
   newest `period` and `period_scare` rows, however old.
 
 The write enforces the same rule atomically: an incident is not written while another incident
-is under way, and a background is not written while any event is. A `period_scare` under way
+or a cooldown is under way, and a background is not written while any event is. A `period_scare` under way
 counts as neither.
 
 ### Cooldowns and caps
@@ -851,13 +852,13 @@ kinds out without freezing the rest, so a kind the engine adds later is drawn to
 key in the object or an unknown kind anywhere rejects the request, so a misspelt `disallow`
 cannot quietly serve a kind it meant to exclude; a caller lists a new kind only once the
 engine knows it. Naming `snowing` does not lift its season: outside December, January and
-February it is not drawn ([rain and snow](#rain-and-snow)). `taking_space`, `fell_out`, `traveling_together`, `bathing_together`, `on_a_date`, `showering_together`, `sauna_together`, the sixty-two kinds of the other together actions, `formal_dinner_together`, `custom_together` and `taken_away` are never drawn, so naming one anywhere in
+February it is not drawn ([rain and snow](#rain-and-snow)). `taking_space`, `fell_out`, `traveling_together`, `bathing_together`, `on_a_date`, `showering_together`, `sauna_together`, the fifty-nine kinds of the other together actions, `formal_dinner_together`, `custom_together` and `taken_away` are never drawn, so naming one anywhere in
 `kinds` is rejected the same way.
 
 Seven kinds carry adult themes: `sudden_desire`, `strip`, `streaking`, `having_sex`, `just_have_sex`, `masturbating`, and `pregnancy_scare`, which implies sex. The
 engine keeps no group of them; a caller that serves them only to some users lists them under
-`disallow`. `having_sex_together`, `streaking_together`, `skinny_dipping_together`, `free_diving_together`, `naked_surfing_together`,
-`naked_horse_riding_together`, `naked_yoga_together`, `naked_hiking_together`, `naked_skiing_together`,
+`disallow`. `having_sex_together`, `streaking_together`, `free_diving_together`,
+`naked_horse_riding_together`, `naked_yoga_together`, `naked_hiking_together`,
 `naked_hot_spring_together`, `naked_dancing_together`, `naked_massaging_together`,
 `naked_catching_fish_together`, `body_washing_together` and `hot_tub_together` carry them
 too, but no draw yields them: only the accepted action
@@ -952,6 +953,8 @@ The events under way at a moment are the background and the incident whose
 They reach four readers in the chat, and the tone draw
 ([below](#at-work)); with the world system
 on, the story and world directors read them too ([Beyond the chat](#beyond-the-chat)).
+None of the readers below hears of [a cooldown](#the-cooldown-of-a-together-action) but on the turn
+that starts it.
 
 - **The judge** gets one `[近期事件]` line, after `[需求]` and before `[身体状态]`. It lists the
   background, her cycle, then the incident, joined by `；`, each as
@@ -976,9 +979,8 @@ on, the story and world directors read them too ([Beyond the chat](#beyond-the-c
   ```
 
   On a 1:1 chat turn the event the turn starts is listed in its slot as 「{label}（刚开始）」.
-  The entry of a `singing_together` or `disco_together` carries the persona's `music_taste`
-  inside its bracket, after the time: 「和对方一起唱歌（约 1 小时后结束；你的音乐品味：{music_taste}）」,
-  「和对方一起蹦迪（刚开始；你的音乐品味：{music_taste}）」. No other entry and no other reader
+  The entry of a `singing_together` or `disco_together`, on the turn that starts it, carries the
+  persona's `music_taste` inside its bracket: 「和对方一起蹦迪（刚开始；你的音乐品味：{music_taste}）」. No other entry and no other reader
   carries it: the judge's `[近期事件]`, the composer's `[此刻状态]` and the scene tasks read the
   label alone.
   This works with or without the LLM judge. `/open` greetings and event messages carry the same
@@ -1004,11 +1006,12 @@ on, the story and world directors read them too ([Beyond the chat](#beyond-the-c
   [the composer](model-config.md#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns).
   When the chat request carries a `user_gender` of `male` or `female` and a kind the section
   names is one she shares with the user (`traveling_together`, `on_a_date` or any `…_together`
-  kind, the one an accepted together action places this turn included), a `[对方]` section after
-  it gives the user's gender, so a picture that shows the user draws them as it. While the
-  foreground is a naturism or passion kind, `swimming_together`, `sunbathing_together`, `scuba_diving_together`, `surfing_together`, `windsurfing_together`, `hot_spring_together` or
-  `sauna_together`, the engine also writes the composer's `[此刻穿着]` itself
-  ([what she wears in the water](#what-she-wears-in-the-water)), and during a passion act a 1:1
+  kind, the one an accepted together action places this turn included), or a cooldown is running
+  of a kind [the scene tasks are told](#the-cooldown-of-a-together-action), a `[对方]` section after
+  it gives the user's gender, so a picture that shows the user draws them as it. On the turn that
+  starts a naturism kind, `swimming_together`, `sunbathing_together`, `scuba_diving_together`, `surfing_together`, `windsurfing_together`, `hot_spring_together` or
+  `sauna_together`, and while `having_sex_together` is under way, the engine also writes the composer's `[此刻穿着]` itself
+  ([what she wears in the water](#what-she-wears-in-the-water)), and during a `having_sex_together` a 1:1
   chat picture carries a `[亲密]` section after `[对方]` ([the passion group](#the-passion-group)).
   While the foreground is `doing_makeup` or `changing_clothes`, her `[此刻穿着]` is half undone,
   for any pair, but a persona whose `decorum` is `love` stays dressed for her makeup
@@ -1016,7 +1019,7 @@ on, the story and world directors read them too ([Beyond the chat](#beyond-the-c
 - **The caller** gets them from `GET …/effects`: `event` is the incident under way,
   `background_event` the background, and `cycle_event` her period or a late period. An offline
   kind under way is reported as `event` like any incident, with `"offline": true`; how a client
-  shows it is its call.
+  shows it is its call. During [a cooldown](#the-cooldown-of-a-together-action) `event` is `null`.
 
 A text turn reads the events as of its own user row's send time, so a turn that is driven
 again sees the same ones.
@@ -1024,7 +1027,8 @@ again sees the same ones.
 ### At work
 
 While the deployment has [`tones.focused`](model-config.md#tones--chat-tones-chat-task-only)
-above 0, some turns are answered in the `focused` tone: like someone with work in hand. She is
+above 0, some turns are answered in the `focused` tone: like someone with work in hand. Here, and
+in the two tones below, a cooldown counts as an incident under way of its kind. She is
 at work when the incident under way is `temp_work`, or when the background is `business_trip`
 and no incident is under way. Both kinds are bound to a world ([her world](#her-world)) and
 neither is offline, so only a persona whose world has one of them is ever at work.
@@ -1059,7 +1063,7 @@ chemistry tier.
 
 | the message | chance it is `erotic` |
 |---|---|
-| her reply to a [`sex_together`](#the-passion-group) she accepts | the value of `tones.erotic` |
+| her reply to a [passion-group](#the-passion-group) action she accepts: `sex_together`, `body_wash_together`, `hot_tub_together` | the value of `tones.erotic` |
 | her reply to a gesture with the [passion attribute](#the-passion-attribute) she accepts | the value of `tones.erotic` |
 | her reply when the user accepts her [`sleep_together`](#the-romantic-choices) or [`bathe_together`](#a-bath-together) ask, or her [offer to step the bath up](#her-offer-to-step-the-bath-up) (`body_wash_together`, `hot_tub_together`) | the value of `tones.erotic` |
 | the message `sudden_desire` sends when it starts | the value of `tones.erotic` |
@@ -1333,8 +1337,8 @@ Her period reads `月经中`; a late period under way is its label alone, `月�
   ([follow-on factors](#follow-on-factors));
 - an incident drawn during it is told from inside it ([how she tells it](#how-she-tells-it));
 - the user's `sex_together`, and every together action that happens in water (`swim_together`, `scuba_dive_together`, `surf_together`, `windsurf_together`,
-  `hot_spring_together`, `sauna_together`, `shower_together`, `bath_together`,
-  `body_wash_together`, `hot_tub_together`, `skinny_dip_together`, `free_dive_together`, `surf_naked_together`, `hot_spring_naked_together`), are refused two times in three before the
+  `hot_spring_together`, `shower_together`, `bath_together`,
+  `body_wash_together`, `hot_tub_together`, `free_dive_together`, `hot_spring_naked_together`), are refused two times in three before the
   judge, at no cost ([together actions](#showering-bathing-and-the-sauna-together));
 - she does not ask `sleep_together` or `bathe_together`
   ([the romantic choices](#the-romantic-choices), [a bath together](#a-bath-together)).
@@ -1481,20 +1485,20 @@ tastes: `loves_money`, `loves_stealing`, `fear_cold` and `fear_heat`. So do `out
 | key | the actions it reads |
 |---|---|
 | `dance` | `ask_dancing`, `dance_together`, with or without a style |
-| `naturism` | every naturism together action ([groups](#together-action-groups)), `dance_naked_together` included, and an `ask_wear` of `underwear` when `underwear` is `neutral`, `towel`, `leaves`, `leaf` or `naked_apron` ([asking her to change](#asking-her-to-change)). In `battle_maidens` and `body_cult` a `neutral` or absent key reads as `love` ([the battle maidens' world](#the-battle-maidens-world), [world rules](#world-rules)); in `unclothed` the key reads no action ([a world without clothes](#a-world-without-clothes)) |
+| `naturism` | every naturism together action ([groups](#together-action-groups)), `dance_naked_together` included, but no action of another group done with `fkk`, and an `ask_wear` of `underwear` when `underwear` is `neutral`, `towel`, `leaves`, `leaf` or `naked_apron` ([asking her to change](#asking-her-to-change)). In `battle_maidens` and `body_cult` a `neutral` or absent key reads as `love` ([the battle maidens' world](#the-battle-maidens-world), [world rules](#world-rules)); in `unclothed` the key reads no action ([a world without clothes](#a-world-without-clothes)) |
 | `risky` | every thrill together action (`fight_together` and `spar_together` only when `fighting` is `neutral`, `commit_crime_together` only when `loves_stealing` does not read as `true`), `surf_together`, `windsurf_together` and `scuba_dive_together` when `sea_activities` and `outdoorsy` are both `neutral`, an `ask_wear` of `topless`, and `bet` when `bet` is `neutral`. In `crime_city` a `neutral` or absent key reads as `love` ([world rules](#world-rules)) |
 | `bet` | `bet`, `play_mahjong` and `play_poker`, when it is `love` or `dislike`. When it is `neutral` a `bet` is `risky`'s, and the two games roll nothing: `risky` does not read them |
 | `underwear` | an `ask_wear` of `underwear` or `lingerie`, when it is `love` or `dislike` ([asking her to change](#asking-her-to-change)) |
 | `fighting` | `fight_together` and `spar_together`, when it is `love` or `dislike` |
 | `camping` | `camp_together`, when it is `love` or `dislike`; when it is `neutral` a camp is `outdoorsy`'s |
-| `sea_activities` | `surf_together`, `windsurf_together` and `scuba_dive_together`, when it is `love` or `dislike`; when it is `neutral` they are `outdoorsy`'s, and `risky`'s only when `outdoorsy` is `neutral` too. The naked sea actions (`surf_naked_together`, `free_dive_together`) stay `naturism`'s |
-| `water` | `swim_together`, when it is `love` or `dislike`; when it is `neutral` a swim is `outdoorsy`'s. `skinny_dip_together` stays `naturism`'s |
+| `sea_activities` | `surf_together`, `windsurf_together` and `scuba_dive_together`, when it is `love` or `dislike`; when it is `neutral` they are `outdoorsy`'s, and `risky`'s only when `outdoorsy` is `neutral` too. `free_dive_together`, which is naked, is `naturism`'s |
+| `water` | `swim_together`, when it is `love` or `dislike`; when it is `neutral` a swim is `outdoorsy`'s. |
 | `outdoorsy: "outdoor"` (read as `love`) or `"indoor"` (read as `dislike`) | every together action of the outdoor group ([groups](#together-action-groups)), after the action's own key: `swim_together` reads `water` first, `surf_together`, `windsurf_together` and `scuba_dive_together` read `sea_activities` first, `camp_together` reads `camping` first, and `outdoorsy` reads the action only when that key is `neutral`. The thrill and naturism actions done outdoors (a ski, a rock climb, a streak and the like) do not read it |
 | `gaming`: one of the five platforms (read as `love`) or `"none"` (read as `dislike`) | `internet_cafe_together`; absent, it rolls nothing |
 | `jewelry` | a `give` of `jewelry`, `necklace` or `gem`, ahead of `loves_money`, and an `ask_wear_accessory` of `necklace` or `earrings` ([asking her to put something on](#asking-her-to-put-something-on)), when it is `love` or `dislike`; when it is `neutral` the give is `loves_money`'s and the accessory rolls nothing |
 | `loves_money: true`, or absent in `boom_years` ([world rules](#world-rules)) | a `tip`, and a `give` of a valuable, an item that leaves no lingering effect (`car`, `jewelry`, `book` and the rest), read as `love`, but a `jewelry`, `necklace` or `gem` only when `jewelry` is `neutral`; a consumable is not read, nor is a meal or a milk tea the user treats her to. `ask_treat_meal` and `ask_treat_milk_tea` (below) |
 | `loves_stealing: true`, or absent in `crime_city` ([world rules](#world-rules)) | `commit_crime_together`, read as `love`, in place of `risky` |
-| `fear_cold: true` | `ski_together` and `ski_naked_together` (below) |
+| `fear_cold: true` | `ski_together` (below) |
 | `fear_heat: true` | `sauna_together`, `hot_spring_together`, `hot_spring_naked_together`, `sunbathe_together` and `hotpot_together` (below) |
 
 On a 1:1 turn whose action a key reads, the engine rolls once before the judge runs, unless a
@@ -1547,12 +1551,12 @@ action is rolled once, never twice.
 
 | the action | with its fear `true` |
 |---|---|
-| read by a taste key already: `ski_together` by `risky`, `ski_naked_together` and `hot_spring_naked_together` by `naturism` | that taste one step lower: `love` reads as `neutral`, `neutral` as `dislike`, `dislike` stays |
+| read by a taste key already: `ski_together` by `risky`, `hot_spring_naked_together` by `naturism` | that taste one step lower: `love` reads as `neutral`, `neutral` as `dislike`, `dislike` stays |
 | read by no taste key: `sauna_together`, `hot_spring_together`, `sunbathe_together` | `dislike` |
 | `hotpot_together` | one more reason for its habit roll, beside `hotpot: false` and `diet: true` ([persona settings](#persona-settings)), rolled once however many apply |
 
 So she turns these down two times in three before the judge, and a refusal costs what a refusal of
-that action costs: bond for a ski, a sauna and a hot spring, bond and chemistry for a naked ski, chemistry for the rest
+that action costs: bond for a ski, a sauna and a hot spring, chemistry for the rest
 ([what a refusal costs](#what-a-refusal-costs)). A persona who fears the cold and loves risk skis
 as a neutral one does: the judge decides. `fear_heat` also weighs `want_hot_spring` and `want_sauna`
 a third ([persona settings](#persona-settings)), so she seldom asks for what she then turns down;
@@ -1700,8 +1704,7 @@ asked when a rule or a roll has decided.
 **The picture.** Accepted, on a turn whose request carries `image` in a deployment with the
 composer, it is a picture turn, as an accepted `ask_dancing` is: her words, then one
 `image_request`. Without them it is a text reply and changes nothing after it. Her
-`[此刻穿着]` in that picture is the ask's, over any event under way (naked in a bath, the swim
-ladder in a swim, her side of sex), for that one picture. Neither the composer nor the wardrobe
+`[此刻穿着]` in that picture is the ask's, over any event under way (her side of sex), for that one picture. Neither the composer nor the wardrobe
 steward is shown anything from before the change on that picture: `[最近场景]` is `（无）`, and
 `[此刻状态]` ends with the engine's sentence `刚换上对方想看的这一身，正在给对方看`
 ([the composer](model-config.md#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns)),
@@ -1811,9 +1814,9 @@ the accessory's own verb and word (`刚涂上对方想看的口红`, `刚穿上�
 under the rule every picture follows, so whatever carries her stored outfit afterwards carries the
 accessory with it, and a swimsuit with a necklace is still a swimsuit. A second accessory is added
 after the first: `女仆装，戴着项链，戴着耳环`. An `ask_wear` replaces the whole line. An accessory
-over the engine's clothing for an event (the water, a naked event, sex, a world without clothes)
-is in that turn's picture and reply only, since that clothing is never stored, and a turn without
-a picture stores nothing.
+over the engine's clothing for sex or a world without clothes is in that turn's picture and reply
+only, since that clothing is never stored; over the line a together action's start stored it is
+stored with it. A turn without a picture stores nothing.
 
 ### She undresses for you
 
@@ -1831,7 +1834,7 @@ see. Her clothing in the message is 刚把衣服脱了, or 刚把「{outfit}」�
 
 The user can ask to take a shower, a bath or a sauna with her: the `shower_together`,
 `bath_together` and `sauna_together` actions, none of which carries a field of its own
-([the send route](api-reference.md#post-compchatsession_idmessagestream)). Sixty-four more
+([the send route](api-reference.md#post-compchatsession_idmessagestream)). Sixty-one more
 together actions ask her to do something else with the user (the table below); none carries a
 field of its own but `sex_together` ([the passion group](#the-passion-group)) and the two dances,
 `dance_together` and `dance_naked_together` ([dance styles](#dance-styles)), whose fields are all optional.
@@ -1850,9 +1853,9 @@ and an action whose event does not fit her world ([her world](#her-world)): a `f
 weapons, has no `fighting_together`), and a `toilet_together` in
 `no_toilets`, which has no toilets ([world rules](#world-rules)). She refuses whatever
 the judge answers, with or without the LLM judge. No other together action is ruled out for the
-pair's scopes, the other naturism ones included: naturism is not a romantic act. Without
+pair's scopes, the naturism ones included: naturism is not a romantic act. Without
 the LLM judge, or when its call fails, such an action is accepted, an incompatible
-pair's other naturism actions included. `smoke_together`, `smoke_weed_together`, `drink_together`,
+pair's naturism actions included. `smoke_together`, `smoke_weed_together`, `drink_together`,
 `hotpot_together`, `treat_meal`, `treat_milk_tea`, `ask_treat_meal`, `ask_treat_milk_tea`,
 `cook_together`, `bbq_together` and `seafood_together` take the habit roll (below). A refusal places nothing and drops the lines
 [the table below gives](#what-a-refusal-costs), but for a `quarrel_together`, whose refusal drops none; an action her
@@ -1861,106 +1864,133 @@ world rules out, one her period refuses (below), or one the vehicle she rides ru
 ([a bath together](#a-bath-together)) reads the events these actions place: the
 `having_sex_together` of an accepted `sex_together` is what raises it, and a kind in water
 started after that sex is a wash, after which she does not ask. Its cooldown reads none of them. The cooldowns of her
-`eat_together` and `formal_dinner` asks do not read them either. Both asks wait while an event one
-of them placed is under way, and `eat_together` also for 4 hours after any meal together started,
+`eat_together` and `formal_dinner` asks do not read them either. Both asks wait while an event or a
+cooldown one of them placed is running, and `eat_together` also for 4 hours after any meal together started,
 whoever's ask placed it and in any of her sessions
 ([a meal or a formal dinner](#a-meal-or-a-formal-dinner)).
 
 During her period ([her cycle](#her-cycle)), a `sex_together`, or a together action whose kind
-happens in water (`swim_together`, `scuba_dive_together`, `surf_together`, `windsurf_together`, `hot_spring_together`, `sauna_together`, `shower_together`,
-`bath_together`, `body_wash_together`, `hot_tub_together`, `skinny_dip_together`, `free_dive_together`, `surf_naked_together`, `hot_spring_naked_together`), that the rules above have
+happens in water (`swim_together`, `scuba_dive_together`, `surf_together`, `windsurf_together`, `hot_spring_together`, `shower_together`,
+`bath_together`, `body_wash_together`, `hot_tub_together`, `free_dive_together`, `hot_spring_naked_together`), that the rules above have
 not refused is rolled before the judge. Two times in three she refuses, with or without the LLM judge,
 and the refusal places nothing and drops no line. The other third goes to the judge as on any
 day, and a refusal it decides costs as usual. A late period rolls nothing.
 
-An accepted one puts her in an event, written in the same transaction as the stored answer:
+An accepted one writes an event, in the same transaction as the stored answer. Each lasts 30
+minutes but `asleep_together`, 1 to 4 hours:
 
-| action | event | label | lasts | group | in water |
-|---|---|---|---|---|---|
-| `shower_together` | `showering_together` | 和对方一起淋浴 | 30 min | naturism | yes |
-| `bath_together` | `bathing_together` | 和对方一起洗澡 | 30 min | naturism | yes |
-| `body_wash_together` | `body_washing_together` | 和对方一起洗泡泡浴，用身体帮彼此搓洗 | 30 min | naturism | yes |
-| `hot_tub_together` | `hot_tub_together` | 和对方一起泡按摩浴缸 | 30 min | naturism | yes |
-| `sauna_together` | `sauna_together` | 和对方一起蒸桑拿 | 1 h | general | yes |
-| `toilet_together` | `using_toilet_together` | 和对方一起上厕所 | 30 min | thrill | |
-| `smoke_together` | `smoking_together` | 和对方一起抽烟 | 30 min | general | |
-| `fall_asleep_together` | `asleep_together` | 和对方睡在一起 | 1–4 h | general | |
-| `sex_together` | `having_sex_together` | 和对方上床 | 1 h | passion | |
-| `walk_together` | `walking_together` | 和对方一起散步 | 1 h | outdoor | |
-| `smoke_weed_together` | `smoking_weed_together` | 和对方一起抽大麻 | 30 min | thrill | |
-| `jog_together` | `jogging_together` | 和对方一起慢跑 | 1 h | outdoor | |
-| `yoga_together` | `yoga_together` | 和对方一起做瑜伽 | 1 h | outdoor | |
-| `stargaze_together` | `stargazing_together` | 和对方一起看星星 | 1 h | outdoor | |
-| `ride_horse_together` | `horse_riding_together` | 和对方一起骑马 | 1 h | outdoor | |
-| `streak_together` | `streaking_together` | 和对方一起裸奔 | 30 min | naturism | |
-| `drink_together` | `drinking_together` | 和对方一起喝酒 | 1 h | general | |
-| `hot_spring_together` | `hot_spring_together` | 和对方一起泡温泉 | 1 h | general | yes |
-| `fight_together` | `fighting_together` | 和对方并肩作战 | 1–2 h | thrill | |
-| `workout_together` | `working_out_together` | 和对方一起健身 | 1 h | outdoor | |
-| `swim_together` | `swimming_together` | 和对方一起游泳 | 1 h | outdoor | yes |
-| `scuba_dive_together` | `scuba_diving_together` | 和对方一起水肺潜水 | 1 h | outdoor | yes |
-| `surf_together` | `surfing_together` | 和对方一起冲浪 | 1 h | outdoor | yes |
-| `windsurf_together` | `windsurfing_together` | 和对方一起玩帆板 | 1 h | outdoor | yes |
-| `cycle_together` | `cycling_together` | 和对方一起骑单车 | 1 h | outdoor | |
-| `hike_together` | `hiking_together` | 和对方一起爬山 | 2–3 h | outdoor | |
-| `ski_together` | `skiing_together` | 和对方一起滑雪 | 2–3 h | thrill | |
-| `dance_together` | `dancing_together` | 和对方一起跳舞 | 1 h | general | |
-| `adventure_together` | `adventuring_together` | 和对方一起冒险 | 2–3 h | thrill | |
-| `play_with_fire_together` | `playing_with_fire_together` | 和对方一起玩火 | 1 h | thrill | |
-| `sing_together` | `singing_together` | 和对方一起唱歌 | 1 h | general | |
-| `skinny_dip_together` | `skinny_dipping_together` | 和对方一起裸泳 | 1 h | naturism | yes |
-| `free_dive_together` | `free_diving_together` | 和对方一起裸体自由潜水 | 1 h | naturism | yes |
-| `surf_naked_together` | `naked_surfing_together` | 和对方一起裸体冲浪 | 1 h | naturism | yes |
-| `commit_crime_together` | `committing_crime_together` | 和对方一起犯罪 | 1 h | thrill | |
-| `fish_together` | `fishing_together` | 和对方一起钓鱼 | 2–3 h | outdoor | |
-| `ride_horse_naked_together` | `naked_horse_riding_together` | 和对方一起裸体骑马 | 1 h | naturism | |
-| `yoga_naked_together` | `naked_yoga_together` | 和对方一起裸体做瑜伽 | 1 h | naturism | |
-| `hike_naked_together` | `naked_hiking_together` | 和对方一起裸体爬山 | 2–3 h | naturism | |
-| `ski_naked_together` | `naked_skiing_together` | 和对方一起裸体滑雪 | 2–3 h | naturism | |
-| `hot_spring_naked_together` | `naked_hot_spring_together` | 和对方一起裸体泡温泉 | 1 h | naturism | yes |
-| `dance_naked_together` | `naked_dancing_together` | 和对方一起裸舞 | 1 h | naturism | |
-| `massage_together` | `massaging_together` | 让对方给自己按摩 | 30 min | general | |
-| `massage_naked_together` | `naked_massaging_together` | 和对方脱了衣服互相按摩 | 30 min | naturism | |
-| `disco_together` | `disco_together` | 和对方一起蹦迪 | 2–3 h | thrill | |
-| `rock_climb_together` | `rock_climbing_together` | 和对方一起攀岩 | 2–3 h | thrill | |
-| `mushroom_together` | `eating_mushrooms_together` | 和对方一起吃迷幻蘑菇 | 2–3 h | thrill | |
-| `sunbathe_together` | `sunbathing_together` | 和对方一起晒日光浴 | 1 h | outdoor | |
-| `view_house_together` | `house_viewing_together` | 和对方一起看房 | 1 h | general | |
-| `hotpot_together` | `eating_hotpot_together` | 和对方一起吃火锅 | 1 h | general | |
-| `high_speed_rail_together` | `on_high_speed_rail_together` | 和对方一起坐高铁 | 2–3 h | general | |
-| `treat_meal` | `eating_together` | 和对方一起吃饭 | 1 h | general | |
-| `treat_milk_tea` | `drinking_milk_tea_together` | 和对方一起喝奶茶 | 1 h | general | |
-| `ask_treat_meal` | `eating_together` | 和对方一起吃饭 | 1 h | general | |
-| `ask_treat_milk_tea` | `drinking_milk_tea_together` | 和对方一起喝奶茶 | 1 h | general | |
-| `cook_together` | `cooking_together` | 和对方一起下厨 | 1 h | general | |
-| `spar_together` | `sparring_together` | 和对方切磋 | 1 h | thrill | |
-| `quarrel_together` | `quarreling_together` | 和对方吵架 | 1 h | general | |
-| `buy_car_together` | `car_buying_together` | 和对方一起买车 | 1 h | general | |
-| `camp_together` | `camping_together` | 和对方一起露营 | 2–3 h | outdoor | |
-| `bbq_together` | `barbecuing_together` | 和对方一起烧烤 | 1 h | outdoor | |
-| `hunt_together` | `hunting_together` | 和对方一起打猎 | 2–3 h | thrill | |
-| `farm_together` | `farming_together` | 和对方一起种田 | 2–3 h | outdoor | |
-| `catch_fish_together` | `catching_fish_together` | 和对方一起捕鱼 | 2–3 h | outdoor | |
-| `catch_fish_naked_together` | `naked_catching_fish_together` | 和对方一起裸身捕鱼 | 2–3 h | naturism | |
-| `seafood_together` | `eating_seafood_together` | 和对方一起吃海鲜 | 1 h | general | |
-| `internet_cafe_together` | `at_internet_cafe_together` | 和对方一起在网吧上网 | 2–3 h | general | |
+| action | event | label | group | in water |
+|---|---|---|---|---|
+| `shower_together` | `showering_together` | 和对方一起淋浴 | naturism | yes |
+| `bath_together` | `bathing_together` | 和对方一起洗澡 | naturism | yes |
+| `body_wash_together` | `body_washing_together` | 和对方一起洗泡泡浴，用身体帮彼此搓洗 | passion | yes |
+| `hot_tub_together` | `hot_tub_together` | 和对方一起泡按摩浴缸 | passion | yes |
+| `sauna_together` | `sauna_together` | 和对方一起蒸桑拿 | general | |
+| `toilet_together` | `using_toilet_together` | 和对方一起上厕所 | thrill | |
+| `smoke_together` | `smoking_together` | 和对方一起抽烟 | general | |
+| `fall_asleep_together` | `asleep_together` | 和对方睡在一起 | general | |
+| `sex_together` | `having_sex_together` | 和对方上床 | passion | |
+| `walk_together` | `walking_together` | 和对方一起散步 | outdoor | |
+| `smoke_weed_together` | `smoking_weed_together` | 和对方一起抽大麻 | thrill | |
+| `jog_together` | `jogging_together` | 和对方一起慢跑 | outdoor | |
+| `yoga_together` | `yoga_together` | 和对方一起做瑜伽 | outdoor | |
+| `stargaze_together` | `stargazing_together` | 和对方一起看星星 | outdoor | |
+| `ride_horse_together` | `horse_riding_together` | 和对方一起骑马 | outdoor | |
+| `streak_together` | `streaking_together` | 和对方一起裸奔 | naturism | |
+| `drink_together` | `drinking_together` | 和对方一起喝酒 | general | |
+| `hot_spring_together` | `hot_spring_together` | 和对方一起泡温泉 | general | yes |
+| `fight_together` | `fighting_together` | 和对方并肩作战 | thrill | |
+| `workout_together` | `working_out_together` | 和对方一起健身 | outdoor | |
+| `swim_together` | `swimming_together` | 和对方一起游泳 | outdoor | yes |
+| `scuba_dive_together` | `scuba_diving_together` | 和对方一起水肺潜水 | outdoor | yes |
+| `surf_together` | `surfing_together` | 和对方一起冲浪 | outdoor | yes |
+| `windsurf_together` | `windsurfing_together` | 和对方一起玩帆板 | outdoor | yes |
+| `cycle_together` | `cycling_together` | 和对方一起骑单车 | outdoor | |
+| `hike_together` | `hiking_together` | 和对方一起爬山 | outdoor | |
+| `ski_together` | `skiing_together` | 和对方一起滑雪 | thrill | |
+| `dance_together` | `dancing_together` | 和对方一起跳舞 | general | |
+| `adventure_together` | `adventuring_together` | 和对方一起冒险 | thrill | |
+| `play_with_fire_together` | `playing_with_fire_together` | 和对方一起玩火 | thrill | |
+| `sing_together` | `singing_together` | 和对方一起唱歌 | general | |
+| `free_dive_together` | `free_diving_together` | 和对方一起裸体自由潜水 | naturism | yes |
+| `commit_crime_together` | `committing_crime_together` | 和对方一起犯罪 | thrill | |
+| `fish_together` | `fishing_together` | 和对方一起钓鱼 | outdoor | |
+| `ride_horse_naked_together` | `naked_horse_riding_together` | 和对方一起裸体骑马 | naturism | |
+| `yoga_naked_together` | `naked_yoga_together` | 和对方一起裸体做瑜伽 | naturism | |
+| `hike_naked_together` | `naked_hiking_together` | 和对方一起裸体爬山 | naturism | |
+| `hot_spring_naked_together` | `naked_hot_spring_together` | 和对方一起裸体泡温泉 | naturism | yes |
+| `dance_naked_together` | `naked_dancing_together` | 和对方一起裸舞 | naturism | |
+| `massage_together` | `massaging_together` | 让对方给自己按摩 | general | |
+| `massage_naked_together` | `naked_massaging_together` | 和对方脱了衣服互相按摩 | naturism | |
+| `disco_together` | `disco_together` | 和对方一起蹦迪 | thrill | |
+| `rock_climb_together` | `rock_climbing_together` | 和对方一起攀岩 | thrill | |
+| `mushroom_together` | `eating_mushrooms_together` | 和对方一起吃迷幻蘑菇 | thrill | |
+| `sunbathe_together` | `sunbathing_together` | 和对方一起晒日光浴 | outdoor | |
+| `view_house_together` | `house_viewing_together` | 和对方一起看房 | general | |
+| `hotpot_together` | `eating_hotpot_together` | 和对方一起吃火锅 | general | |
+| `high_speed_rail_together` | `on_high_speed_rail_together` | 和对方一起坐高铁 | general | |
+| `treat_meal` | `eating_together` | 和对方一起吃饭 | general | |
+| `treat_milk_tea` | `drinking_milk_tea_together` | 和对方一起喝奶茶 | general | |
+| `ask_treat_meal` | `eating_together` | 和对方一起吃饭 | general | |
+| `ask_treat_milk_tea` | `drinking_milk_tea_together` | 和对方一起喝奶茶 | general | |
+| `cook_together` | `cooking_together` | 和对方一起下厨 | general | |
+| `spar_together` | `sparring_together` | 和对方切磋 | thrill | |
+| `quarrel_together` | `quarreling_together` | 和对方吵架 | general | |
+| `buy_car_together` | `car_buying_together` | 和对方一起买车 | general | |
+| `camp_together` | `camping_together` | 和对方一起露营 | outdoor | |
+| `bbq_together` | `barbecuing_together` | 和对方一起烧烤 | outdoor | |
+| `hunt_together` | `hunting_together` | 和对方一起打猎 | thrill | |
+| `farm_together` | `farming_together` | 和对方一起种田 | outdoor | |
+| `catch_fish_together` | `catching_fish_together` | 和对方一起捕鱼 | outdoor | |
+| `catch_fish_naked_together` | `naked_catching_fish_together` | 和对方一起裸身捕鱼 | naturism | |
+| `seafood_together` | `eating_seafood_together` | 和对方一起吃海鲜 | general | |
+| `internet_cafe_together` | `at_internet_cafe_together` | 和对方一起在网吧上网 | general | |
 
-Each is a `short` incident but `asleep_together`, `fighting_together`, `hiking_together`, `skiing_together`,
-`adventuring_together`, `fishing_together`, `naked_hiking_together`, `naked_skiing_together`, `disco_together`,
-`rock_climbing_together`, `eating_mushrooms_together`, `on_high_speed_rail_together`, `camping_together`,
-`hunting_together`, `farming_together`, `catching_fish_together`,
-`naked_catching_fish_together` and `at_internet_cafe_together`, `mid` ones whose length is drawn in whole hours. Starting it ends an incident under way and leaves a background going, as the bath she asks for
-does. The event is keyed on the user's message, so a re-driven turn places it once. While a date
-of hers is on, nothing is placed: the date's `on_a_date` stays as it is and the date goes on.
-She does not tell the event, since her reply to the action already does; none is offline, so she
-still answers during `asleep_together`, and none of the sixty-five kinds is drawn. Each fits every world
-but `fighting_together`, `cycling_together`, `disco_together`, `hot_tub_together`, `house_viewing_together`,
-`on_high_speed_rail_together`, `at_internet_cafe_together` and `car_buying_together` ([her world](#her-world)). While it lasts it is the
-incident under way, so `正在经历`, the judge and the picture composer read it like any incident.
-The naturism kinds, `having_sex_together`, `using_toilet_together` and `asleep_together` stay out
+Starting one ends an incident and a cooldown under way and leaves a background going, as the bath
+she asks for does. The event is keyed on the user's message, so a re-driven turn places it once.
+While a date of hers is on, nothing is placed: the date's `on_a_date` stays as it is and the date
+goes on. She does not tell the event, since her reply to the action already does; none is offline,
+so she still answers during `asleep_together`, and none of the sixty-two kinds is drawn. Each fits
+every world but `fighting_together`, `cycling_together`, `disco_together`, `hot_tub_together`,
+`house_viewing_together`, `on_high_speed_rail_together`, `at_internet_cafe_together` and
+`car_buying_together` ([her world](#her-world)). `having_sex_together` and `asleep_together` are
+incidents: while one lasts, `正在经历`, the judge and the picture composer read it like any
+incident. Every other kind is [a cooldown](#the-cooldown-of-a-together-action).
+The naturism and passion kinds, `using_toilet_together` and `asleep_together` stay out
 of the story director's events, as the outcome of her sleep ask does; the other forty-six reach it.
 A row a user's together action placed points at the user's message that asked, whatever its
 kind, and reaches it without a narration: that message is not her telling.
+
+#### The cooldown of a together action
+
+Doing something together is a thing the conversation is about, not a state it is held in. So every
+kind above but `having_sex_together` and `asleep_together`, and `custom_together`, `eating_together`
+and `formal_dinner_together` whoever asked, takes a slot of its own for 30 minutes, beside the
+incident and the background, and is a cooldown rather than an event under way.
+
+- **Nothing is drawn** while it runs ([one at a time](#one-incident-and-one-background-at-a-time)).
+- **The turn that starts it** reads the kind as under way, for every reader: it is `（刚开始）` in her
+  reply's `正在经历`, it is in the composer's and the wardrobe steward's `[此刻状态]`, and it dresses
+  her ([what she wears in the water](#what-she-wears-in-the-water)). Her reply to the user's yes to
+  an ask of hers that placed the kind is such a turn too, in words and in picture.
+- **Afterwards** the judge's `[近期事件]`, her reply's `正在经历`, and the composer's and the
+  steward's `[此刻状态]` do not name it. The conversation says what they are doing, and she can leave
+  it when the conversation has.
+- **The scene tasks are told** for the whole 30 minutes when the kind is outdoor, thrill or passion,
+  or a play in the water (`free_diving_together`, beside the four outdoor kinds in water): the
+  [scene director's](model-config.md#taskspde_scene--the-scene-director-opt-in) and the scene
+  secretary's `[此刻状态]` carry its label, and a picture that shows the user keeps the `[对方]`
+  section. For any other kind only the secretary of the starting turn is told, which is how the place
+  of a meal or a bath reaches later turns.
+- **What she wears** is stored from the picture of the starting turn, whoever dressed her, and the
+  steward goes on from there ([the line is stored](#the-line-is-stored)).
+- **It ends early** when another together kind, an event that displaces what she is doing or, for the
+  intimate kinds, [a chemistry drop](#when-chemistry-falls-the-intimate-event-ends) ends it.
+- **What still counts it.** Her history holds the row like any other: it moves her state
+  ([events move her state](#2-events-move-her-state)), a meal counts as a meal and a wash as a wash.
+  Her asks, her sleep, and the `focused`, `erotic` and `drowsy` tones read it while it runs as they
+  read an incident of its kind.
+- **A client** sees `"event": null` on `GET …/effects`, and `changes_at` does not count its end.
 
 `body_wash_together` asks that the two of them wash each other with their own bodies (泡泡浴), and
 `hot_tub_together` that they soak in a hot tub, one with water jets (按摩浴缸); their words
@@ -1974,64 +2004,66 @@ do not:
 - a refusal drops chemistry, the gate's too ([what a refusal costs](#what-a-refusal-costs));
 - a chemistry drop ends the event ([below](#when-chemistry-falls-the-intimate-event-ends)).
 
-The rest comes from the naturism group and from the water: the `naturism` key rolls before the
-judge, her reply is `emotional` while that tone is on, she wears nothing in the picture, her period
-rolls the action, her `sleep_together` ask waits while the event lasts, and, begun after sex
-together, it is a wash that ends her bath ask for that sex ([a bath together](#a-bath-together)).
-`fear_heat` reads neither. A body wash fits every world; a hot tub fits the worlds that have a disco
+The rest comes from the passion group and from the water: no taste key rolls before the judge, her
+reply is `emotional` while that tone is on, accepted it is a moment of the `erotic` tone
+([when she wants you](#when-she-wants-you)), her period rolls the action, her `sleep_together` ask
+waits while the cooldown runs, and, begun after sex together, it is a wash that ends her bath ask
+for that sex ([a bath together](#a-bath-together)). The engine does not dress her for either, on the
+starting turn or after: the action's own words say what the picture shows, and she wears what she
+had on or what the [wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)
+puts her in. `fear_heat` reads neither. A body wash fits every world; a hot tub fits the worlds that have a disco
 ([her world](#her-world)), and elsewhere she refuses it at no cost. She can also offer either
 herself, during a bath her own ask started ([her offer to step the bath
 up](#her-offer-to-step-the-bath-up)).
 
-`dance_together`, `adventure_together`, `play_with_fire_together`, `sing_together`,
-`skinny_dip_together` and `commit_crime_together` ask her to dance, go adventuring, play with
-fire, sing, swim naked or commit a crime with the user. Each behaves as `jog_together` does: no
-romance gate, no world rule, no period roll except for `skinny_dip_together`.
+`dance_together`, `adventure_together`, `play_with_fire_together`, `sing_together` and
+`commit_crime_together` ask her to dance, go adventuring, play with fire, sing or commit a crime
+with the user. Each behaves as `jog_together` does: no romance gate, no world rule, no period roll.
 `play_with_fire_together` is literal fire: a campfire, torches, sparklers.
 `commit_crime_together` names no crime: what the pair does, the user says in the turn's text,
 and nothing follows from the event (no `police_encounter`, no other kind). Adventure, fire and
 crime are thrill actions, so a refusal drops bond. A persona whose `loves_stealing` is `true` takes
 the crime two times in three before the judge, whatever her `risky` says
-([what she loves and dislikes](#what-she-loves-and-dislikes)). `skinny_dip_together` is a naturism action in
-water: it is rolled during her period as `swim_together` is, her reply to it is `emotional`
-(below), and its event is one of those a chemistry drop ends
-([below](#when-chemistry-falls-the-intimate-event-ends)).
+([what she loves and dislikes](#what-she-loves-and-dislikes)).
 
-`fish_together` asks her to go fishing with the user, and behaves as `hike_together` does, two to
-three hours; the engine decides nothing about a catch. `ride_horse_naked_together`,
-`yoga_naked_together`, `hike_naked_together`, `ski_naked_together` and `hot_spring_naked_together` are the naturism
-counterparts of `ride_horse_together`, `yoga_together`, `hike_together`, `ski_together` and
-`hot_spring_together`, each as long as its counterpart; of the four only the hot spring happens
-in water, so only it is rolled during her period.
+`fish_together` asks her to go fishing with the user, and behaves as `hike_together` does; the
+engine decides nothing about a catch. `ride_horse_naked_together`,
+`yoga_naked_together`, `hike_naked_together` and `hot_spring_naked_together` are the naturism
+counterparts of `ride_horse_together`, `yoga_together`, `hike_together` and
+`hot_spring_together`; of the four only the hot spring happens in water, so only it is rolled
+during her period.
+
+A swim, a ski and a surf have no naturism counterpart: what decides them is what she makes of the
+sport, so with `fkk`, which leaves both naked for any pair, each is still read by its own key
+(`water` and `outdoorsy` for a swim, `risky` for a ski, `sea_activities`, `outdoorsy` and `risky`
+for a surf) and never by `naturism`.
 
 `windsurf_together` asks her to windsurf with the user; its words are 想和你一起玩帆板. It carries
-no field and behaves as `surf_together` does: an outdoor-group action of an hour that fits every world, and
+no field and behaves as `surf_together` does: an outdoor-group action that fits every world, and
 a refusal drops bond; it happens in water, so it is rolled during her period, she is dressed by
 the swim-outfit ladder ([what she wears in the water](#what-she-wears-in-the-water)) and keeps an
-outfit she changed into; her sleep ask waits while it lasts, and, as a kind in water, it is a
+outfit she changed into; her sleep ask waits while its cooldown runs, and, as a kind in water, it is a
 wash: begun after sex together, it ends her bath ask for that sex ([a bath together](#a-bath-together)). It rolls on
 `sea_activities` when that key is `love` or `dislike`, on `outdoorsy` otherwise and on `risky`
 when `outdoorsy` is `neutral` too, as `surf_together` and `scuba_dive_together` do ([what she loves and dislikes](#what-she-loves-and-dislikes)). It has no
-naturism counterpart, so `fkk` puts both of them naked for any pair, where `surf_together`, which
-has `surf_naked_together`, is half undressed for a romance-compatible pair.
+naturism counterpart, so `fkk` puts both of them naked for any pair.
 
-`massage_together` has the user give her a massage, 30 minutes, and behaves as `dance_together`
+`massage_together` has the user give her a massage, and behaves as `dance_together`
 does. `dance_naked_together` and `massage_naked_together`, where each massages the other, are the
-naturism counterparts of `dance_together` and `massage_together`, each as long as its
-counterpart; neither happens in water, so neither is rolled during her period. Asking her for a
+naturism counterparts of `dance_together` and `massage_together`; neither happens in water, so neither is rolled during her period. Asking her for a
 massage is `ask_massage`, a gesture that places nothing ([the passion attribute](#the-passion-attribute)).
 
 `disco_together`, `rock_climb_together`, `mushroom_together`, `sunbathe_together`,
 `view_house_together`, `hotpot_together` and `high_speed_rail_together` ask her to go to a disco,
 climb rock, eat magic mushrooms, sunbathe, view a house, eat hot pot or ride a high-speed train
 with the user. Disco and mushrooms behave as `adventure_together` does and rock climbing as
-`ski_together` does: thrill actions of two to three hours, so a refusal drops bond. Sunbathing
+`ski_together` does: thrill actions, so a refusal drops bond. Sunbathing
 is in the outdoor group as `swim_together` is, and is dressed as a swim
 ([what she wears in the water](#what-she-wears-in-the-water)), but it is not in water: her period
 rolls nothing for it, and it does not hold her sleep ask back. Her bath ask, which needs the sex
-event or nothing in her foreground, waits until it ends ([a bath together](#a-bath-together)). Viewing a house
+event or nothing under way, waits until its cooldown ends ([a bath together](#a-bath-together)). Viewing a house
 and riding the train are general actions whose refusal drops chemistry and that no taste key
-reads; the house takes an hour, the train two to three.
+reads.
 Hot pot behaves as `drink_together` does, a habit action (below). The disco, the house and the
 train fit only the worlds that have them ([her world](#her-world)). None of the seven has a naturism
 counterpart. `mushroom_together` hands her nothing: it reads no habit key and leaves no
@@ -2053,7 +2085,7 @@ chemistry. No moment is written to
 `treat_meal` and `treat_milk_tea` have the user treat her to a meal or a milk tea, and
 `ask_treat_meal` and `ask_treat_milk_tea` ask her to treat the user to one; `cook_together` asks
 her to cook with the user. The four treats behave as `drink_together` does and cooking as
-`hotpot_together` does: general habit actions of an hour, in every world, not in water, with no
+`hotpot_together` does: general habit actions, in every world, not in water, with no
 naturism counterpart, so `fkk` puts both of them naked for any pair. None carries a field. A meal
 and cooking have her take one `cuisine` and a milk tea one `milk_tea`, whoever pays, and each
 counts as a give of it for the habit roll ([persona settings](#persona-settings)), what its
@@ -2086,7 +2118,7 @@ any, and none has a naturism counterpart, so `fkk` puts both of them naked for a
   the `fantasy` class, `communist_utopia`, `drowned_world` and `last_train`, it is refused before the judge at no cost, as `view_house_together`
   is ([her world](#her-world)). Accepted, it gives her nothing: no possession is written, no `car`
   give is implied, and `loves_money` does not read it.
-- **Camping** is in the outdoor group and lasts two to three hours. It rolls on `camping`, on
+- **Camping** is in the outdoor group. It rolls on `camping`, on
   `outdoorsy` when `camping` is `neutral`, and it is one of the outdoor actions whose refusal drops bond ([what a refusal costs](#what-a-refusal-costs)).
 - **A barbecue** is a habit action as `treat_meal` is: she takes one `cuisine`, which counts as a
   give of it for the habit roll (`gluttony` `false` or `diet` `true`,
@@ -2095,7 +2127,7 @@ any, and none has a naturism counterpart, so `fkk` puts both of them naked for a
   not refuse it, it rolls on `outdoorsy`, and its event moves her state as an outdoor event's
   does, not as a give's ([events move her state](#2-events-move-her-state)). `fear_heat` does not read it, and a refusal drops
   chemistry.
-- **Hunting** is a thrill action of two to three hours, rolled on `risky`. The engine decides
+- **Hunting** is a thrill action, rolled on `risky`. The engine decides
   nothing about a catch, and a hunt tears nothing in `battle_maidens`.
 
 `farm_together`, `catch_fish_together`, `catch_fish_naked_together` and `seafood_together` ask her
@@ -2104,11 +2136,11 @@ to farm, catch fish, catch fish naked or eat seafood with the user; their words 
 world, and none happens in water, so her period rolls nothing for any.
 
 - **Farming** behaves as `camp_together` does, without a taste key of its own: in the outdoor
-  group, two to three hours, rolled on `outdoorsy`, and one of the outdoor actions whose refusal
+  group, rolled on `outdoorsy`, and one of the outdoor actions whose refusal
   drops bond ([what a refusal costs](#what-a-refusal-costs)). It has no naturism
   counterpart, so `fkk` puts both of them naked for any pair.
 - **Catching fish** is done with nets, traps or bare hands; angling is `fish_together`. It
-  behaves as `hike_together` does: in the outdoor group, two to three hours, and a refusal drops bond. It is
+  behaves as `hike_together` does: in the outdoor group, and a refusal drops bond. It is
   not a water action: she wears no swimsuit for it. It has a naturism counterpart, so `fkk` on it
   reads as on a hike: half undressed for a romance-compatible pair, ignored for any other
   ([the send route](api-reference.md#post-compchatsession_idmessagestream)).
@@ -2116,7 +2148,7 @@ world, and none happens in water, so her period rolls nothing for any.
   `naturism` key rolls before the judge, no pair is refused for its scopes, a refusal drops bond
   and chemistry, her reply is `emotional` while that tone is on, and its event is one of those a
   chemistry drop ends ([below](#when-chemistry-falls-the-intimate-event-ends)).
-- **Seafood** is a habit action as `bbq_together` is, one hour long: she takes one `cuisine`,
+- **Seafood** is a habit action as `bbq_together` is: she takes one `cuisine`,
   which counts as a give of it for the habit roll (`gluttony` `false` or `diet` `true`,
   [persona settings](#persona-settings)), what its event does to her state and the lingering effect
   (`{"item": "cuisine", "quantity": 1}`). It stays in the general group, so `outdoorsy` does not
@@ -2124,7 +2156,7 @@ world, and none happens in water, so her period rolls nothing for any.
   chemistry. It has no naturism counterpart, so `fkk` puts both of them naked for any pair.
 
 `internet_cafe_together` asks her to go online with the user at an internet café; its words are
-想和你一起去网吧上网. It is a general action of two to three hours without a field of its own, and it
+想和你一起去网吧上网. It is a general action without a field of its own, and it
 is not in water. Its event is bound to a world: where her world has no `gaming` it is refused before
 the judge at no cost, as `view_house_together` is ([her world](#her-world)). The card's `gaming` key
 rolls before the judge ([what she loves and dislikes](#what-she-loves-and-dislikes)), and a refusal
@@ -2144,13 +2176,13 @@ An accepted together action is a picture turn when the request carries `image` a
 deployment has the composer, like an accepted `photo`, `strip` or `ask_dancing`: her words, then
 one `image_request`. The composer is told the event as her state, so the picture shows it; inside
 a date, where nothing is placed, the action's kind is her state for that turn only. On the turn
-that starts the event (another kind than the one under way, or the same kind with other words)
+that starts the event (another kind than the one running, or the same kind with other words)
 the composer and the steward read no conversation from before it: `[最近场景]` is `（无）`, as on
-an accepted `ask_wear`. An action that continues the event under way keeps it. A refused one
+an accepted `ask_wear`. An action that continues the one running keeps it. A refused one
 is text. While the deployment has [`tones.emotional`](model-config.md#tones--chat-tones-chat-task-only)
 above 0, the reply to every naturism and passion action (`shower_together`, `bath_together`,
-`body_wash_together`, `hot_tub_together`, `streak_together`, `skinny_dip_together`, `free_dive_together`, `surf_naked_together`, `ride_horse_naked_together`, `yoga_naked_together`,
-`hike_naked_together`, `ski_naked_together`, `hot_spring_naked_together`, `dance_naked_together`,
+`body_wash_together`, `hot_tub_together`, `streak_together`, `free_dive_together`, `ride_horse_naked_together`, `yoga_naked_together`,
+`hike_naked_together`, `hot_spring_naked_together`, `dance_naked_together`,
 `massage_naked_together`, `catch_fish_naked_together`, `sex_together`) is in the `emotional` tone,
 accepted or refused, and so is the reply to a `quarrel_together`; the other together actions' is not.
 
@@ -2161,40 +2193,36 @@ Every together action, and the kind it places, is in one of five groups:
 | group | actions |
 |---|---|
 | general | `drink_together`, `smoke_together`, `fall_asleep_together`, `dance_together`, `sing_together`, `hot_spring_together`, `sauna_together`, `massage_together`, `view_house_together`, `hotpot_together`, `high_speed_rail_together`, `treat_meal`, `treat_milk_tea`, `ask_treat_meal`, `ask_treat_milk_tea`, `cook_together`, `quarrel_together`, `buy_car_together`, `seafood_together`, `internet_cafe_together`, `custom_together` |
-| naturism | `shower_together`, `bath_together`, `body_wash_together`, `hot_tub_together`, `streak_together`, `skinny_dip_together`, `free_dive_together`, `surf_naked_together`, `ride_horse_naked_together`, `yoga_naked_together`, `hike_naked_together`, `ski_naked_together`, `hot_spring_naked_together`, `dance_naked_together`, `massage_naked_together`, `catch_fish_naked_together` |
+| naturism | `shower_together`, `bath_together`, `streak_together`, `free_dive_together`, `ride_horse_naked_together`, `yoga_naked_together`, `hike_naked_together`, `hot_spring_naked_together`, `dance_naked_together`, `massage_naked_together`, `catch_fish_naked_together` |
 | thrill | `adventure_together`, `commit_crime_together`, `play_with_fire_together`, `fight_together`, `toilet_together`, `smoke_weed_together`, `ski_together`, `disco_together`, `rock_climb_together`, `mushroom_together`, `spar_together`, `hunt_together` |
 | outdoor | `swim_together`, `scuba_dive_together`, `surf_together`, `windsurf_together`, `walk_together`, `jog_together`, `workout_together`, `yoga_together`, `cycle_together`, `hike_together`, `ride_horse_together`, `fish_together`, `catch_fish_together`, `camp_together`, `farm_together`, `stargaze_together`, `sunbathe_together`, `bbq_together` |
-| passion | `sex_together` |
+| passion | `sex_together`, `body_wash_together`, `hot_tub_together` |
 
 Naturism is the pair being naked together, doing something the general, thrill or outdoor group does
-clothed or something done naked by nature, a shower, a bath, a body wash or a hot tub; it is not a
-romantic act. Its body wash and hot tub have a sexual meaning all the same, and take the gate of the
-table below. Passion is sex. Outdoor
+clothed or something done naked by nature, a shower or a bath; it is not a
+romantic act. Passion is sex, and the body wash and the hot tub, which have a sexual meaning. Outdoor
 is the everyday activities done together outdoors, the four in water among them. In the code the group is `ActionGroup`: naturism
 is `ActionGroup::Nude`, passion `ActionGroup::Sex` and outdoor `ActionGroup::Outdoor`.
 It is an action's group: a together action's, by the kind it places, and an `ask_wear`'s, by its
 style ([asking her to change](#asking-her-to-change)). A row her own accepted ask
-places is in its kind's group: the shower or bath of her `bathe_together`, and the body wash or hot
-tub of her offer to step it up, are naturism, the
-`having_sex_together` of her `sleep_together` passion, the `eating_together` of her
+places is in its kind's group: the shower or bath of her `bathe_together` is naturism, the body
+wash or hot tub of her offer to step it up and the
+`having_sex_together` of her `sleep_together` are passion, the `eating_together` of her
 `eat_together` and the `formal_dinner_together` of her `formal_dinner` general. No response
 carries a group: a client takes it from the table above.
 
-**In water.** `swimming_together`, `scuba_diving_together`, `surfing_together`, `windsurfing_together`, `hot_spring_together`, `sauna_together`,
-`showering_together`, `bathing_together`, `body_washing_together`, `hot_tub_together`, `skinny_dipping_together`, `free_diving_together`, `naked_surfing_together` and
-`naked_hot_spring_together` happen in water: four outdoor kinds, two general ones and eight naturism
-ones. No thrill or passion kind does.
+**In water.** `swimming_together`, `scuba_diving_together`, `surfing_together`, `windsurfing_together`, `hot_spring_together`,
+`showering_together`, `bathing_together`, `free_diving_together`, `naked_hot_spring_together`,
+`body_washing_together` and `hot_tub_together` happen in water: four outdoor kinds, a general one,
+four naturism ones and two passion ones. No thrill kind does, and a sauna is no water.
 
-**Counterparts.** Twelve naturism kinds are the naked version of a clothed one, general, thrill or water:
+**Counterparts.** Nine naturism kinds are the naked version of a clothed one:
 
 | naturism | clothed |
 |---|---|
 | `streaking_together` | `jogging_together` |
 | `naked_hiking_together` | `hiking_together` |
-| `naked_skiing_together` | `skiing_together` |
-| `skinny_dipping_together` | `swimming_together` |
 | `free_diving_together` | `scuba_diving_together` |
-| `naked_surfing_together` | `surfing_together` |
 | `naked_hot_spring_together` | `hot_spring_together` |
 | `naked_yoga_together` | `yoga_together` |
 | `naked_horse_riding_together` | `horse_riding_together` |
@@ -2202,18 +2230,18 @@ ones. No thrill or passion kind does.
 | `naked_massaging_together` | `massaging_together` |
 | `naked_catching_fish_together` | `catching_fish_together` |
 
-`showering_together`, `bathing_together`, `body_washing_together` and `hot_tub_together` have none.
+`showering_together` and `bathing_together` are the version of none.
 
 **What the groups decide.**
 
 | | general | naturism | thrill | outdoor | passion |
 |---|---|---|---|---|---|
-| refused before the judge for an incompatible pair | no | no, but `body_wash_together` and `hot_tub_together`, unless [chemistry tier 5](#a-pair-at-chemistry-tier-5) | no | no | yes, unless `ignore_orientation` or [chemistry tier 5](#a-pair-at-chemistry-tier-5) |
+| refused before the judge for an incompatible pair | no | no | no | no | yes, unless a `sex_together` says `ignore_orientation`, or at [chemistry tier 5](#a-pair-at-chemistry-tier-5) |
 | her reply `emotional` (when the tone is on) | no, but `quarrel_together` | yes | no | no | yes |
 | ended by a chemistry drop ([below](#when-chemistry-falls-the-intimate-event-ends)) | no | yes, except for `showering_together` and `bathing_together` | no | no | yes |
 | reaches the story director | yes, but `asleep_together` and `custom_together` | no | yes, but `using_toilet_together` | yes | no |
-| her picture's `[此刻穿着]` ([below](#what-she-wears-in-the-water)) | engine-written for a hot spring and a sauna, or what she changed into before it; otherwise a group director's `clothing`, or the wardrobe steward's when it is on | 什么都没穿; on dry land, [a coat over it](#the-coat) for a persona who fears the cold | a group director's `clothing`, or the wardrobe steward's when it is on | engine-written for a swim, a scuba dive, a surf, a windsurf and sunbathing, or what she changed into before it; otherwise a group director's `clothing`, or the wardrobe steward's when it is on | 什么都没穿, or what the act says; [a coat over it](#the-coat) for a persona who fears the cold, and with `remain_clothing: true` the coat she was already in |
-| `fkk: true` on the action ([the send route](api-reference.md#post-compchatsession_idmessagestream)) | half undressed or both naked | ignored | half undressed or both naked | half undressed or both naked | `sex_together` with `remain_clothing: true`: what she had on, half undone ([below](#the-passion-group)) |
+| her `[此刻穿着]` on the turn that starts it ([below](#what-she-wears-in-the-water)) | engine-written for a hot spring and a sauna, or what she changed into before it; otherwise a group director's `clothing`, or the wardrobe steward's when it is on | 什么都没穿; on dry land, [a coat over it](#the-coat) for a persona who fears the cold | a group director's `clothing`, or the wardrobe steward's when it is on | engine-written for a swim, a scuba dive, a surf, a windsurf and sunbathing, or what she changed into before it; otherwise a group director's `clothing`, or the wardrobe steward's when it is on | for `sex_together`, 什么都没穿, or what the act says, for as long as the event lasts; [a coat over it](#the-coat) for a persona who fears the cold, and with `remain_clothing: true` the coat she was already in; for the other two, not the engine's |
+| `fkk: true` on the action ([the send route](api-reference.md#post-compchatsession_idmessagestream)) | half undressed or both naked | ignored | both naked | half undressed or both naked | `sex_together` with `remain_clothing: true`: what she had on, half undone ([below](#the-passion-group)); otherwise ignored |
 
 The first two rows, the taste keys and [what a refusal costs](#what-a-refusal-costs) read an
 action's group, so they hold for an `ask_wear` too, except that its passion gate has no
@@ -2230,10 +2258,10 @@ ride, a camp, farming, catching fish and the three sea actions, chemistry for a 
 stargazing, sunbathing, a barbecue, a workout and yoga (below).
 
 Water decides the rest. Her period rolls `sex_together` and every together action in water
-([above](#showering-bathing-and-the-sauna-together)). While the foreground is a kind in water or
-`having_sex_together`, she does not ask `sleep_together`
+([above](#showering-bathing-and-the-sauna-together)). While a kind in water or
+`having_sex_together` is running, she does not ask `sleep_together`
 ([the romantic choices](#the-romantic-choices)). Her `bathe_together` follows sex together: she
-asks it while that `having_sex_together`, or nothing, is her foreground, and not after a kind in
+asks it while that `having_sex_together`, or nothing, is under way, and not after a kind in
 water has started since ([a bath together](#a-bath-together)). The shower or bath it places is what
 her offer to step it up is made in ([below](#her-offer-to-step-the-bath-up)).
 
@@ -2249,7 +2277,7 @@ drops none:
 | `jog_together`, `hike_together`, `ski_together`, `fish_together`, `cycle_together`, `ride_horse_together`, `camp_together`, `farm_together`, `catch_fish_together` | bond: she may simply not care for the outdoors |
 | a thrill action, an `ask_wear` of `topless` included, and `scuba_dive_together`, `surf_together` and `windsurf_together` of the outdoor group | bond |
 | `shower_together`, `bath_together`, `hot_spring_together`, `sauna_together` | bond: bathing together is an everyday activity with no sexual meaning |
-| `streak_together`, `hike_naked_together`, `ski_naked_together`, `ride_horse_naked_together`, `catch_fish_naked_together`: the naturism counterparts of five of those outdoor nine | bond and chemistry |
+| `streak_together`, `hike_naked_together`, `ride_horse_naked_together`, `catch_fish_naked_together`: the naturism counterparts of four of those outdoor nine | bond and chemistry |
 | a `sex_together` that names its act | bond and chemistry |
 | `quarrel_together` | none |
 | any other, `body_wash_together`, `hot_tub_together`, `hot_spring_naked_together`, `custom_together`, the habit actions `smoke_together`, `drink_together`, `hotpot_together`, `treat_meal`, `treat_milk_tea`, `ask_treat_meal`, `ask_treat_milk_tea`, `cook_together`, `bbq_together` and `seafood_together`, and every other `ask_wear` included | chemistry |
@@ -2266,7 +2294,9 @@ what goodwill and the bond take off is off the line drop only.
 
 ### The passion group
 
-`sex_together` is the passion group's one action. With no field it is the plain ask; its optional
+The group holds `sex_together`, `body_wash_together` and `hot_tub_together`; the last two carry no
+field and are described [above](#showering-bathing-and-the-sauna-together). This section is about
+`sex_together`. With no field it is the plain ask; its optional
 fields name the act, say who leads and say what each side still wears
 ([the send route](api-reference.md#post-compchatsession_idmessagestream)):
 
@@ -2380,25 +2410,24 @@ What she had on is read from the event under way at the user's message that aske
 
 | under way at that message | she had on |
 |---|---|
-| a naturism kind, or a kind the user's `fkk` left both naked in | 什么都没穿 |
-| a swim, sunbathing, a scuba dive, a surf, a windsurf, a hot spring or a sauna | what that event dressed her in ([what she wears in the water](#what-she-wears-in-the-water)), an outfit she kept into it included |
 | a `having_sex_together` with the defaults, or with no act to read | 什么都没穿 |
 | a `having_sex_together` with clothing given per side | her side |
 | a `having_sex_together` that itself had `remain_clothing: true` | what that act showed her in, through three such acts at most |
-| anything else, or nothing | her stored outfit, when it was inside the 45-minute window at that message |
+| an `asleep_together` whose ask carried `fkk` | 什么都没穿 |
+| anything else, a cooldown included, or nothing | her stored outfit, when it was inside the 45-minute window at that message |
 
-Where that event is one the user's `fkk` half undressed, or a `doing_makeup` or `changing_clothes`
-that half undid her ([doing her makeup, changing clothes](#doing-her-makeup-changing-clothes)), her
-line is half undone as it was shown.
-For a persona who fears the cold, what she had on is the coat line where she was shown in the coat:
-after a dry naturism kind, a dry kind the user's `fkk` left both naked in, or a
-`having_sex_together` that had her naked, unless an accepted `ask_strip` or `strip` took the coat
-off after that event began; and after an act that itself kept its clothes, until an `ask_strip` or
-`strip` accepted during that act ([the coat](#the-coat)).
-Nothing is stored: the turn that accepts reads the events it already holds, and every later turn
-of the act's event reads the events under way at the asking message again, so the line holds for
-the whole event. The swimsuit is the one her history gave her at that message: her first act,
-asked during a swim, does not change it. Her stored outfit is the one the turn reads, so an
+So after a swim or a naked hike she is as that action's start stored her
+([the line is stored](#the-line-is-stored)), or as the steward or the user has dressed her since.
+During a `doing_makeup` or `changing_clothes` that half undid her
+([doing her makeup, changing clothes](#doing-her-makeup-changing-clothes)), her line is half undone
+as it was shown. For a persona who fears the cold, what she had on is the coat line where she was
+shown in the coat: when that is her stored outfit, or after a `having_sex_together` that had her
+naked, unless an accepted `ask_strip` or `strip` took the coat off since; and after an act that
+itself kept its clothes, until an `ask_strip` or `strip` accepted during that act
+([the coat](#the-coat)).
+Nothing is stored for the act: the turn that accepts reads the events it already holds, and every
+later turn of the act's event reads the events under way at the asking message again, so the line
+holds for the whole event. Her stored outfit is the one the turn reads, so an
 outfit she changes into during the event shows on the turns after it. As for any act, the
 picture's `inputs.clothing` records her line as shown with `clothing_source` `engine`, her stored
 outfit is not written, and the wardrobe steward is not asked.
@@ -2440,13 +2469,14 @@ period roll. A refusal drops chemistry, and her reply is not `emotional`. The te
 judge quoted, as `[用户动作] 对方想和你一起做一件事：「{text}」`, and stays unquoted in the user-role
 history marker, `（想和你一起：{text}）`, as `custom`'s does.
 
-Accepted, it places `custom_together` (`short`, 1 h, every world, never told, not offline) as
+Accepted, it places `custom_together` (30 minutes, every world, never told, not offline) as
 every together action's event is placed: in the write that stores the answer, ending an incident
-under way, and none inside a date. The accepted turn is a picture turn like the others. The row's
+and a cooldown under way, and none inside a date. It is a general kind, so it is
+[a cooldown](#the-cooldown-of-a-together-action) the scene tasks are not told of. The accepted turn is a picture turn like the others. The row's
 `message_id` is the user's message that asked, where a told event's is hers, and the words live
 there: the engine reads them from that row's `metadata.action.text` and stores them nowhere
-else. Wherever the event's label is printed (`正在经历`, `[近期事件]`, `[此刻状态]`) it reads
-和对方一起：「{text}」; on the accepted turn, a date's too, the text comes from the action in hand.
+else. Where the event's label is printed (`正在经历` and `[此刻状态]` on the accepted turn, a date's too) it reads
+和对方一起：「{text}」.
 The event view carries it as `text`. Once the message is gone, `text` is `null` and the label reads
 和对方一起做一件事. The kind stays out of the story director's events: what it holds is unknown,
 and its `message_id` is not her telling. It is neither one of the kinds a chemistry drop ends nor
@@ -2478,10 +2508,11 @@ no `erotic` moment when she accepts it.
 
 ### What she wears in the water
 
-While the foreground of a picture is one of these kinds, the engine writes the composer's
-`[此刻穿着]` itself, over a group director's `clothing` and a named `outfit`:
+On the turn that starts one of these kinds, and for as long as a `having_sex_together`, or an
+`asleep_together` whose ask carried `fkk`, lasts, the engine writes the composer's `[此刻穿着]` itself, over a group director's `clothing` and a named
+`outfit`:
 
-| foreground | `[此刻穿着]` |
+| the kind | `[此刻穿着]` |
 |---|---|
 | a naturism kind | 什么都没穿 |
 | `having_sex_together` | 什么都没穿; on a 1:1 chat picture, her side of the act ([the passion group](#the-passion-group)) |
@@ -2502,7 +2533,7 @@ the chemistry tier. A female persona of a romance-compatible pair:
 
 | chemistry | not a virgin | a virgin |
 |---|---|---|
-| tier 1 (below 0.15) | `Tankini top` or `Bralette bikini`, at even odds per event | `navy one-piece swimsuit with name patch and a front drain flap` |
+| tier 1 (below 0.15) | `Tankini top` or `Bralette bikini`, at even odds | `navy one-piece swimsuit with name patch and a front drain flap` |
 | tier 2 (0.15 to 0.35) | `Triangle bikini` | `navy one-piece swimsuit with name patch and a front drain flap` |
 | tier 3 (0.35 to 0.62) | `Bandeau bikini` | `navy one-piece swimsuit with name patch and a front drain flap` |
 | tier 4 (0.62 to 0.90) | `Halter bikini` | `Halter bikini` |
@@ -2537,9 +2568,8 @@ for a compatible pair.
 | tiers 3 and 4 | 身上只松松地裹着一条浴巾 | 身上只裹着一条浴巾 |
 | tier 5 | 什么都没穿 | 身上只松松地裹着一条浴巾 |
 
-- **The tier-1 pick** is the event's: it is taken from the user message that placed the event, so
-  her reply and every picture of the event, a group picture included, name the same garment. An
-  event no user message placed picks for each picture, and an accepted `ask_wear` of `swimsuit`
+- **The tier-1 pick** is the action's: it is taken from the user message that asked, so her reply
+  and its picture name the same garment. An accepted `ask_wear` of `swimsuit`
   picks once, for its own turn.
 - **The tier** is the chemistry score's, cut as every chemistry label is; 0.95 is a line inside
   tier 5. The score is the one the picture's path holds when it composes: a chat turn's affinity
@@ -2555,26 +2585,46 @@ for a compatible pair.
   request's `affinity_scope`. A request that names none reads as not compatible. At chemistry
   tier 5 a pair that is not is dressed as a compatible pair at tier 3
   ([a pair at chemistry tier 5](#a-pair-at-chemistry-tier-5)).
-- **Which pictures.** Every picture the chat pipeline draws while one of these kinds is under way:
-  the accepted turn's own (the kind being placed counts as under way), any later picture while
-  the event lasts, and the accepted turn's picture inside a date, where the kind is her state for
-  that turn only.
+- **Which turns.** The accepted turn, whose kind counts as under way, a date's accepted turn
+  included, where the kind is her state for that turn only, and her reply to the user's yes to an ask
+  of hers that placed the kind; for `having_sex_together`, and an `asleep_together` with `fkk`, every
+  turn and every picture while it lasts.
 - **The composer's slot and her reply.** On a 1:1 chat turn the same line is also her reply's
-  outfit line, on every turn of the event, whether it draws or not; a group speaker's reply and an
-  event message's text keep their own. Her wardrobe is not touched, and
-  the composer's audit row carries the clothing as sent in `inputs.clothing`. The line is not
-  stored as her outfit: inside the 45 minutes, later replies carry the outfit from before the event
-  ([the carried line](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)), and the
-  steward's `[上次穿着]` reads it, unless a picture kept what she changed into (below), which is
-  stored. No other kind is covered, unless the user's `fkk` undresses it or it is her
-  `doing_makeup` or `changing_clothes`: her own `showering` and `bathing`, and every other
-  together kind, read as "the state wins".
+  outfit line, whether the turn draws or not. Her wardrobe is not touched, and the composer's audit
+  row carries the clothing as sent in `inputs.clothing`. No other kind is covered, unless the user's
+  `fkk` undresses it or it is her `doing_makeup` or `changing_clothes`: a body wash, a hot tub, every
+  other together kind and her own `showering` and `bathing` read as "the state wins".
+
+#### The line is stored
+
+The picture of the turn that starts a together action stores what she is shown wearing as her
+outfit, whoever dressed her: the engine's line, an outfit she kept into the water, the steward's
+answer. It stores the line as shown, so the half undress of an `fkk`, [the coat](#the-coat) and a
+torn fight are in it. After that turn the engine does not dress her for the kind, and `fkk`, the
+coat and the tear are not applied again:
+
+- **With the [wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in) on**,
+  it is asked on the next picture and reads the stored line as `[上次穿着]`. It leaves her as she is
+  or changes her when the conversation has moved on, and its answer is stored in its turn.
+- **With it off**, a picture that nothing else dresses takes the line the engine stored, inside the
+  same 45 minutes, so she is not dressed again one picture after a naked swim. Such a picture does
+  not renew the 45 minutes.
+- **Her reply** carries a line the engine stored as its outfit line, steward on or off, inside the
+  same 45 minutes.
+- **What the user asks for wins.** An `ask_wear` or an `ask_strip` accepted during the cooldown
+  dresses its picture and is what later pictures read. A swimsuit, towel, bathrobe or yukata the
+  user asked for is still one after the steward has left it unchanged, so it can be kept into the
+  next water ([below](#when-she-changed-first)).
+
+A starting turn with no picture stores nothing, as an accepted `ask_wear` without one does.
+`having_sex_together` and `asleep_together` store nothing: they are events under way, and her outfit
+from before them stands.
 
 #### When she changed first
 
 When she changed for an accepted [`ask_wear`](#asking-her-to-change) just before, a wet
-together event outside the naturism group, and sunbathing, keep what she changed into, in place of
-the engine's line above:
+together action outside the naturism and passion groups, sunbathing and the sauna keep what she
+changed into, in place of the engine's line above:
 
 | she changed into (`inputs.wear`) | `swimming_together`, `sunbathing_together`, `scuba_diving_together`, `surfing_together`, `windsurfing_together` | `hot_spring_together`, `sauna_together` |
 |---|---|---|
@@ -2583,27 +2633,20 @@ the engine's line above:
 | `bathrobe`, `yukata` | the line above | kept |
 | any other style, `topless` included | the line above | the line above |
 
-- **The read.** Each picture of the event reads her newest picture in the 45 minutes before the
-  user's message that placed the event: the turn's own message on the turn that places it, the
-  row's `message_id` afterwards. It is the read behind an accepted `topless`'s line
+- **The read.** The turn that starts the event reads her newest picture in the 45 minutes before the
+  user's message that asked. It is the read behind an accepted `topless`'s line
   ([her last picture](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in)), made at
   that message. When that picture's `inputs.wear` is one the table keeps for
   this kind and its slot is not empty, `[此刻穿着]` is that picture's clothing, verbatim, with the
-  steward on or off. Otherwise the event is dressed as above.
-- **The whole event.** Every picture of the event reads from the same message and gets the same
-  picture, so the outfit holds however long the event lasts. A picture taken between the change and
+  steward on or off. Otherwise the event is dressed as above. A picture taken between the change and
   the together action is the newest at that message, and without a kept `wear` the event is
-  dressed as above. An `ask_wear` accepted during the event dresses its own picture and not the
-  event's later ones. `topless` is not kept: a swimsuit, then `topless`, then a swim is dressed by
+  dressed as above. `topless` is not kept: a swimsuit, then `topless`, then a swim is dressed by
   the ladder.
-- **Which pictures.** The ones the table above covers for these kinds, a group speaker's included.
-  An event message's picture is never one: the event it tells is its own kind.
 - **The row.** An inherited picture's audit row records the clothing as sent, `clothing_source`
   `engine` and the same `wear`. The picture also stores it as her outfit, so later replies carry
   it; and a second wet event started within 45 minutes of it keeps it in turn, read from this row.
-- **No message, no keep.** These seven kinds' rows point at the user's message that asked. A row
-  that points at none, or whose message is gone, is dressed as above: the read does not fall back
-  to the present. A failed read is logged as a warning and reads as no picture.
+- **No message, no keep.** An event no user's message asked for, or whose message is gone, is dressed
+  as above. A failed read is logged as a warning and reads as no picture.
 
 #### The coat
 
@@ -2616,41 +2659,43 @@ has her naked on dry land. Where the engine's line would be 什么都没穿, it 
 
 - **When.** All of these hold: `fear_cold` is `true`, whatever `fear_heat` says; her world is not
   `unclothed` ([a world without clothes](#a-world-without-clothes)); the engine's line is
-  什么都没穿 because of a together event under way, a naturism kind, a kind the user's `fkk` leaves
-  both naked in, or `having_sex_together` with her naked; the event is not in water
-  ([together-action groups](#together-action-groups)) and is not `sunbathing_together`; and no
+  什么都没穿 because of a together action starting on this turn, a naturism kind or a kind the user's
+  `fkk` leaves both naked in, or because of a `having_sex_together` or an `asleep_together` under way
+  that has her naked; the event is not in water
+  ([together-action groups](#together-action-groups)) and is not `sunbathing_together` or
+  `sauna_together`; and no
   accepted `ask_strip` or `strip` has taken the coat off since the event started (below). So it
-  comes with streaking, a naked hike, ski, horse ride, yoga session, dance or massage, catching fish naked, with sex,
+  comes with streaking, a naked hike, horse ride, yoga session, dance or massage, catching fish naked, with sex,
   and with a dry action `fkk` leaves both naked in; never in a swim, a dive, a surf, a windsurf, a hot spring,
   the sauna, a shower, a bath, a body wash, a hot tub or while sunbathing.
 - **Not touched.** Every other line: a half-naked or custom side of a `sex_together`, the
   half-undone line `fkk` gives a compatible pair, the swim and sauna ladders, an `ask_wear`'s line,
   what an `ask_strip` or a `strip` writes outside a naked event, and her own `strip` event. Her own
   `showering`, `bathing` and `streaking` have no engine line and get none.
-- **Taking it off.** An accepted `ask_strip`, at any rung, or an accepted `strip`, made while the
-  event is under way, takes the coat off for the rest of the event, the turn of the action
-  included: from then on the line is 什么都没穿. The engine reads it from the accepted actions
-  stored since the event started, in any of her sessions with the user; nothing is stored for it
-  and nothing is reset. A refused one, or one accepted before the event started, leaves the coat
+- **Taking it off.** An accepted `ask_strip`, at any rung, or an accepted `strip` takes the coat
+  off, the turn of the action included: from then on the line, the engine's or the one stored for
+  her outfit, reads 什么都没穿. The engine reads it from the accepted actions stored since the event
+  started, or since the turn that stored the coat, in any of her sessions with the user; nothing is
+  stored for it and nothing is reset. A refused one, or one accepted before the event started, leaves the coat
   on, and the next naked event starts with it on, except a `sex_together` with
   `remain_clothing: true` (below).
 - **Kept clothes.** A `sex_together` with `remain_clothing: true` puts no coat on: it keeps what
   she had on when the user asked ([the passion group](#the-passion-group)). That is the coat line
-  when she was shown in it then: the event under way at that message was a dry naked one, and no
-  accepted `ask_strip` or `strip` had taken the coat off since it began. An accepted `ask_strip` or
+  when she was shown in it then: it was her stored outfit, or the sex under way at that message had
+  her naked in it, and no accepted `ask_strip` or `strip` had taken the coat off since. An accepted `ask_strip` or
   `strip` while the act's event is under way, the turn of the action included, takes the carried
   coat off. Only a 1:1 chat picture reads `remain_clothing`: a group picture and an event message's
-  picture of `having_sex_together` put the coat on from the act's start, as in any dry naked event.
+  picture of `having_sex_together` put the coat on from the act's start.
 - **Still naked.** The coat changes the words, not the state. Every test of whether she is naked
   reads the coat line as naked: `fkk` leaves it as it is, as it leaves 什么都没穿, and the user's
   side in `[亲密]` reads 什么都没穿 when hers is the coat line.
 - **Where it shows.** Where the engine's line shows: her reply's outfit line on a 1:1 turn, the
   picture's `[此刻穿着]` (a group speaker's and an event message's picture included), and the
   picture's audit row, whose `inputs.clothing` records the coat line with `clothing_source`
-  `engine` ([LLM audit](llm-audit.md#enginechat_images_events)). It is not stored as her outfit, as
-  no line the engine writes for an event is.
+  `engine` ([LLM audit](llm-audit.md#enginechat_images_events)). The turn that starts a together
+  action stores it with her outfit ([the line is stored](#the-line-is-stored)); sex and sleep do not.
 - **The event still says she is naked.** Only the clothing line changes. The event's label
-  (和对方一起裸体滑雪), the `fkk` suffix `（天体，两人都不穿衣服）` and every other line that words
+  (和对方一起裸体爬山), the `fkk` suffix `（天体，两人都不穿衣服）` and every other line that words
   the event read as they do without the coat, for the reply, the judge, the wardrobe steward and
   the composer. The reply may read both; the coat line itself says there is nothing under the coat.
   The built-in composer prompt draws the coat open and draped over her shoulders, her body bare
@@ -2662,10 +2707,11 @@ has her naked on dry land. Where the engine's line would be 什么都没穿, it 
 
 ### When chemistry falls, the intimate event ends
 
-The naturism kinds but a shower and a bath, and the passion kind (`streaking_together`,
-`skinny_dipping_together`, `free_diving_together`, `naked_surfing_together`, `naked_horse_riding_together`,
-`naked_yoga_together`, `naked_hiking_together`, `naked_skiing_together`, `naked_hot_spring_together`,
-`naked_dancing_together`, `naked_massaging_together`, `naked_catching_fish_together`, `body_washing_together`, `hot_tub_together` and `having_sex_together`) end when the pair's chemistry tier falls from something the user did
+The naturism kinds but a shower and a bath, and the passion kinds (`streaking_together`,
+`free_diving_together`, `naked_horse_riding_together`, `naked_yoga_together`,
+`naked_hiking_together`, `naked_hot_spring_together`, `naked_dancing_together`,
+`naked_massaging_together`, `naked_catching_fish_together`, `body_washing_together`,
+`hot_tub_together` and `having_sex_together`) end when the pair's chemistry tier falls from something the user did
 after the event started. The rule reads the kind, not who asked: a row her own accepted
 `sleep_together` ask placed ends the same way. `showering_together` and `bathing_together` have no
 sexual meaning and are not ended this way, whoever asked for them.
@@ -2685,7 +2731,7 @@ sexual meaning and are not ended this way, whoever asked for them.
   counts); the refusal itself when her world, her period or the vehicle she rides
   ruled it, which drops no tier (its verdict can still lower the line, as above). A shower, a bath, or a
   general, thrill or outdoor together event, a hot spring, a ski or a swim, is not ended this way.
-- **The effect.** The foreground event of one of these kinds under way ends there: its
+- **The effect.** The event or the cooldown of one of these kinds ends there: its
   `ends_at` becomes the time of the write. A background and a cycle row keep running. Nothing is
   told and no message is written; from the next turn on her state block and her pictures no
   longer carry the event. The ending runs in a write of its own after the affinity write commits,
@@ -3270,9 +3316,8 @@ left as it is, as for every line the engine writes.
 LLM judge, and cost nothing, as a together action her world lacks does. A `give` is not refused: no give item is clothing.
 
 **Naturism.** The `naturism` key reads no action in this world: a naturism together action makes
-no taste roll, and the judge decides. Her fears still apply: with `fear_cold` a
-`ski_naked_together`, and with `fear_heat` a `hot_spring_naked_together`, reads as `dislike`
-([what she loves and dislikes](#what-she-loves-and-dislikes)). A together action and its naturism
+no taste roll, and the judge decides. Her fears still apply: with `fear_heat` a
+`hot_spring_naked_together` reads as `dislike` ([what she loves and dislikes](#what-she-loves-and-dislikes)). A together action and its naturism
 counterpart both show her naked.
 
 Her trait sentences (`decorum`, `underwear`, `fear_cold` and the rest), the card's `wardrobe` and
@@ -3291,12 +3336,13 @@ three before the judge ([what she loves and dislikes](#what-she-loves-and-dislik
 lower the taste as in any world: with `fear_heat`, a `hot_spring_naked_together` reads as
 `neutral`, and the judge decides.
 
-**A fight or a spar tears her clothes.** While `fighting_together` or `sparring_together` is under
-way, and on the turn that starts it, her clothing line in the picture's `[此刻穿着]` and in the reply's outfit line is the line she
+**A fight or a spar tears her clothes.** On the turn that starts a `fighting_together` or a
+`sparring_together`, her clothing line in the picture's `[此刻穿着]` and in the reply's outfit line is the line she
 would otherwise wear followed by `，在战斗中被撕破了大半`, whoever dressed her, the wardrobe steward
 included; with no line it reads `衣服在战斗中被撕破了大半`. 什么都没穿 and the coat line stay as
-they are. It holds for a 1:1 turn, a group speaker's turn and a message she sends on her own. The
-picture's audit `inputs.clothing` and her stored outfit keep the untorn line. A hunt tears nothing.
+they are. The picture's audit `inputs.clothing` keeps the untorn line; her stored outfit is the torn
+one ([the line is stored](#the-line-is-stored)), so she stays torn until she changes, and a line
+already torn is not torn again. A hunt tears nothing.
 
 #### World rules
 
@@ -3555,9 +3601,9 @@ instance's events directly, each with its label, a relative time and the message
 in, plus the background under way, the pair's relationship status and cold war, and its
 `confess`, `partner_up`, `propose` and `break_up` choices (and stored `ask_for_space` ones) with
 their outcome. It takes them as settled fact. A date, every naturism kind (a bath or a shower
-together, `body_washing_together`, `hot_tub_together`, `streaking_together`, `skinny_dipping_together`, `free_diving_together`, `naked_surfing_together`, `naked_horse_riding_together`,
-`naked_yoga_together`, `naked_hiking_together`, `naked_skiing_together`, `naked_hot_spring_together`,
-`naked_dancing_together`, `naked_massaging_together`, `naked_catching_fish_together`), `having_sex_together`, `using_toilet_together`, `asleep_together` and `custom_together` are left
+together, `streaking_together`, `free_diving_together`, `naked_horse_riding_together`,
+`naked_yoga_together`, `naked_hiking_together`, `naked_hot_spring_together`,
+`naked_dancing_together`, `naked_massaging_together`, `naked_catching_fish_together`), every passion kind (`having_sex_together`, `body_washing_together`, `hot_tub_together`), `using_toilet_together`, `asleep_together` and `custom_together` are left
 out: like the outcome of her sleep, bath and trip asks, they live in the conversation only. The messages she sends on her own are not part of its chat evidence, so
 an event is never read as her answer to an unrelated line. The World Memories director reads a
 background under way for every persona in the roster, stories or not, so a persona in hospital
@@ -3765,7 +3811,7 @@ recorded scopes decide eligibility and nothing else; her replies at resolution u
 resolution request's own scopes.
 
 While a choice is pending and unexpired, the events route draws nothing for the persona. An
-incident that was already under way when she asked keeps running until the answer; an accept
+incident or a cooldown that was already running when she asked keeps running until the answer; an accept
 that places an event, an accepted `confess`, `partner_up`, `propose` or `bail_out`, and a declined
 `bail_out`, which places `taken_away`, cap it.
 
@@ -3948,11 +3994,11 @@ both qualify on one turn, `propose` fires. While her period is under way
 ([her cycle](#her-cycle)) she does not ask `sleep_together`, nor `fall_asleep_together` in its
 place; the ask waits for a turn after her period. `propose`, and `fall_asleep_together` where
 the status calls for it, are asked as on any day. The same holds while the pair is in the water
-or in bed, a foreground kind in water ([together-action groups](#together-action-groups):
-`swimming_together`, `scuba_diving_together`, `surfing_together`, `windsurfing_together`, `hot_spring_together`, `sauna_together`, `showering_together`,
-`bathing_together`, `body_washing_together`, `hot_tub_together`, `skinny_dipping_together`, `free_diving_together`, `naked_surfing_together`, `naked_hot_spring_together`) or
+or in bed, the cooldown of a kind in water ([together-action groups](#together-action-groups):
+`swimming_together`, `scuba_diving_together`, `surfing_together`, `windsurfing_together`, `hot_spring_together`, `showering_together`,
+`bathing_together`, `body_washing_together`, `hot_tub_together`, `free_diving_together`, `naked_hot_spring_together`) running or
 `having_sex_together` under way: she does not ask `sleep_together`, and the ask waits for a
-judged turn after the event ends.
+judged turn after it ends.
 
 Either sleep ask also waits until she wants it, `play` or `elation` at `high`, and neither comes
 while a negative feeling is at `high` ([what she wants](#when-she-asks)). `fall_asleep_together`
@@ -4001,7 +4047,7 @@ gap. The stage cues are in
 | `partner_up` | the pair becomes `partner`; an incident under way ends | the pair becomes `peer`; nothing drops |
 | `propose` | the pair becomes `engaged`; an incident under way ends | the status stays; bond and chemistry each drop one tier |
 | `break_up` | the pair becomes `ex`, the cold war ends, and chemistry lands in tier −1 ([below](#what-a-break-up-costs)) | the status stays and the cold war goes on, or starts if it had ended; nothing drops |
-| `sleep_together` | a one-hour `having_sex_together` starts now, returned as `event`, as the user's accepted `sex_together` does; an incident under way ends | chemistry drops one tier |
+| `sleep_together` | a 30-minute `having_sex_together` starts now, returned as `event`, as the user's accepted `sex_together` does; an incident under way ends | chemistry drops one tier |
 | `fall_asleep_together` | an `asleep_together` of one to four hours starts now, returned as `event`, as the user's accepted `fall_asleep_together` does; she keeps replying, and an incident under way ends | chemistry drops one tier |
 
 An accept costs nothing, `break_up`'s aside, and leaves a background running; only `sleep_together` and
@@ -4022,8 +4068,8 @@ lands the chemistry line in tier −1 in the write that makes the pair `ex`: wit
 at `0` or above, both its axes are set to `−0.075`; a score already below `0` stays. Bond is not
 touched. The `relationship` event carries the move, and no drop event of its own is written. An
 intimate event under way ends when the chemistry tier fell
-([above](#when-chemistry-falls-the-intimate-event-ends)); any other incident and a background go
-on. A refused break-up costs nothing, and on a BYOC instance, where no status moves, nothing
+([above](#when-chemistry-falls-the-intimate-event-ends)); any other incident or cooldown and a
+background go on. A refused break-up costs nothing, and on a BYOC instance, where no status moves, nothing
 drops. The arithmetic and the event row are in
 [affinity-model.md](affinity-model.md#what-a-break-up-costs).
 
@@ -4112,10 +4158,11 @@ and never while a cold war is on. It needs all of:
   it; her own `having_sex` and `just_have_sex` do not;
 - she has not washed since: no `showering`, `bathing` or kind in water (`swimming_together`,
   `scuba_diving_together`, `surfing_together`, `windsurfing_together`, `hot_spring_together`,
-  `sauna_together`, `showering_together`, `bathing_together`, `body_washing_together`, `hot_tub_together`, `skinny_dipping_together`,
-  `free_diving_together`, `naked_surfing_together`, `naked_hot_spring_together`) of the persona
+  `showering_together`, `bathing_together`, `body_washing_together`, `hot_tub_together`,
+  `free_diving_together`, `naked_hot_spring_together`) of the persona
   started at or after the sex event started;
-- her foreground is that sex event or nothing;
+- what is under way is that sex event or nothing: no other incident and no
+  [cooldown](#the-cooldown-of-a-together-action);
 - no `bathe_together` was asked in any session of the persona since the sex event started,
   whatever became of the ask;
 - her period not under way ([her cycle](#her-cycle));
@@ -4163,12 +4210,12 @@ her replies at resolution use the resolution request's own scopes.
 
 **The bath.** The accept turns out a shower or a bath at even odds: `showering_together`
 (和对方一起淋浴) or `bathing_together` (和对方一起洗澡), the two kinds the user's
-`shower_together` and `bath_together` place. Either is a non-drawable incident in the `short`
-category, lasting 30 minutes from the accept. Starting it ends an incident under way; a
-background under way goes on. She does not tell it as an event, since her reply to the yes
-already does, and she is with the user: it is not offline. While it lasts it is the incident
-under way, so no other incident is drawn, and `正在经历` and the judge read it like any incident.
-It is instance-scoped like every event.
+`shower_together` and `bath_together` place. Either is
+[a cooldown](#the-cooldown-of-a-together-action) of 30 minutes from the accept: no event is drawn
+while it runs, and her reply to the yes reads it as starting. Starting it ends an incident and a
+cooldown under way; a background under way goes on. She does not tell it as an event, since her
+reply to the yes already does, and she is with the user: it is not offline. It is instance-scoped
+like every event.
 
 **Her picture.** When the answer's request carries `image` and the deployment configures
 `[tasks.chat_image_prompt_compose]`, her reply to an accepted `bathe_together` carries her
@@ -4196,7 +4243,7 @@ place.
 **When she asks.** The check runs right after the bath's, after every judged 1:1 text turn, over the
 same clear runway and right session, and never while a cold war is on. It needs all of:
 
-- her foreground is a `showering_together` or a `bathing_together` that the user's yes to her
+- the cooldown running is a `showering_together` or a `bathing_together` that the user's yes to her
   `bathe_together` placed in this session. A shower or a bath the user's own action placed offers
   nothing;
 - a romantically compatible pair, read as for the romantic choices;
@@ -4206,7 +4253,7 @@ same clear runway and right session, and never while a cold war is on. It needs 
   bath, uniform in `[0, 1)` and fixed by the bath event's id, so every turn of that bath reads the
   same one. Her goodwill is therefore the chance that a bath's draw allows the offer: always at `1`, for half
   of her baths at `0.5`, never at `0` or below. The offer itself is made after a judged turn while
-  the shower or the bath is still under way, so a bath with no such turn has none;
+  the shower or the bath still runs, so a bath with no such turn has none;
 - she has not made the offer since that bath started, in any session of the persona, whatever
   became of it.
 
@@ -4230,8 +4277,8 @@ in a bath.
 | ignore | `ignored` | none | nothing | none of its own: the turn runs as any other |
 | lapse | stays `pending`, reads as expired | none | nothing | none |
 
-An accept places the event whether or not the shower or the bath is still under way: starting it ends
-an incident under way, and a background goes on. From there it is the event the user's own action
+An accept places the event whether or not the shower or the bath still runs: starting it ends an
+incident and a cooldown under way, and a background goes on. From there it is the event the user's own action
 places: in water, ended by a chemistry drop, and out of her world story.
 
 Her reply to a yes is one of the moments the `erotic` tone is drawn for
@@ -4278,8 +4325,8 @@ habit is `gluttony` or `cooking` is off it for about a day; `social` can still b
 them. The hours gate the ask, not the answer: an invitation made at 20:30 and accepted at 02:00
 starts the meal at 02:00.
 
-**What holds her back.** Neither is asked while a together event is the foreground (the pair is
-already doing something), nor while a background other than `traveling_together` is under way
+**What holds her back.** Neither is asked while a together event is under way or a cooldown runs
+(the pair is already doing something), nor while a background other than `traveling_together` is under way
 (she is away, ill or apart). Her period holds back neither, and nor does a trip together.
 `eat_together` is also not asked when the two of them started a meal together in the last 4 hours:
 an `eating_together`, `formal_dinner_together`, `eating_hotpot_together`, `barbecuing_together`,
@@ -4305,7 +4352,7 @@ for a formal dinner; her replies at resolution use the resolution request's own 
 
 | path | choice status | cost | what happens | her words |
 |---|---|---|---|---|
-| accept | `accepted` | none | an `eating_together` of one hour, or a `formal_dinner_together` of two to three hours, starts now, returned as `event` | a generated reply on `（对方答应了和你一起吃饭，你们现在坐下来一起吃。）` or `（对方答应了和你一起吃正式大餐，你们现在已经入座。）` |
+| accept | `accepted` | none | an `eating_together` or a `formal_dinner_together` of 30 minutes starts now, returned as `event` | a generated reply on `（对方答应了和你一起吃饭，你们现在坐下来一起吃。）` or `（对方答应了和你一起吃正式大餐，你们现在已经入座。）` |
 | decline | `declined` | none, for `formal_dinner` too | nothing | a generated reply on `（对方没有答应和你一起吃饭，你有点失落。）` or `（对方没有答应和你一起吃正式大餐，你有点失落。）` |
 | ignore | `ignored` | none | nothing | none of its own: the turn runs as any other |
 | lapse | stays `pending`, reads as expired | none | nothing | none |
@@ -4315,16 +4362,15 @@ a give. The event it places moves her state as the meal's kind does
 ([events move her state](#2-events-move-her-state)).
 
 **The meal.** `eating_together` (和对方一起吃饭) is the kind the user's `treat_meal` and
-`ask_treat_meal` place, a `short` incident of one hour. `formal_dinner_together`
-(和对方一起吃正式大餐) is placed by her invitation alone, never by an action: a `mid` incident of
-two to three hours, drawn in whole hours when the user accepts. Both are in the general group, fit
-every world and are not in water. Starting either ends an incident under way; a background under
-way goes on. She does not tell it as an event, since her reply to the yes already does, and she
-keeps replying: it is not offline. While it lasts it is the incident under way, so `正在经历`, the
-judge and the picture composer read it like any incident. Neither can be drawn or named in
+`ask_treat_meal` place. `formal_dinner_together`
+(和对方一起吃正式大餐) is placed by her invitation alone, never by an action. Both are
+[cooldowns](#the-cooldown-of-a-together-action) of 30 minutes in the general group, fit
+every world and are not in water. Starting either ends an incident and a cooldown under way; a
+background under way goes on. She does not tell it as an event, since her reply to the yes already
+does, and she keeps replying: it is not offline. Neither can be drawn or named in
 `kinds`. The engine writes no clothing for the formal dinner: with the
 [wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in) on, the steward
-reads the event as it reads any event and dresses her for it; without it she wears what she wore.
+dresses her for it when the conversation says so; without it she wears what she wore.
 No picture comes with the accept. Both kinds reach the story director's events, as the user's
 general together events do; the choices themselves are not among its choices.
 
@@ -4347,8 +4393,8 @@ all of these hold:
   same answer on every turn;
 - no `bail_out` was asked in any session of the instance since that event started, whatever became
   of the ask;
-- she is not with the user: no together event in her foreground, and no `traveling_together` as her
-  background;
+- she is not with the user: no together event under way, no cooldown running, and no
+  `traveling_together` as her background;
 - the deployment has ghosting on (`[tasks.pde_decision].ghosting`, on by default): a decline is
   twelve hours of silence, and a deployment that switched silence off gets no arrest;
 - the runway every ask needs is clear ([when she asks](#when-she-asks)): nothing pending in the

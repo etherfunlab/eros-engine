@@ -408,14 +408,13 @@ appearance and personality, and the line
 `这张图里有两个人：{speaker} 和 {companion}。`; the built-in composer prompt
 knows the section. A picture also carries `[此刻状态]` after `[身体状态]` while the
 speaker has an event live: the speaker's own state, never the companion's
-([life-events-needs.md](life-events-needs.md#while-it-lasts)). When that state is a
-naturism kind, sex, a swim, sunbathing, a hot spring or a sauna together, the engine writes the speaker's
-`[此刻穿着]` by the speaker's own gender, her `member_scopes` from the send and her seat's chemistry
-([life-events-needs.md](life-events-needs.md#what-she-wears-in-the-water)); sex there reads
-什么都没穿, with no `[亲密]` section. A speaker whose `fear_cold` is `true` keeps a coat over it
-on dry land, sunbathing aside, as on 1:1 ([the coat](life-events-needs.md#the-coat)). A speaker whose world is `unclothed` wears 什么都没穿 in her picture and her reply, over every other line, with no coat and no steward ([a world without clothes](life-events-needs.md#a-world-without-clothes)); in `battle_maidens`, while `fighting_together` or `sparring_together` is under way, her line in both is torn ([the battle maidens' world](life-events-needs.md#the-battle-maidens-world)). While her own `doing_makeup` or `changing_clothes` is the foreground, her line in both is half undone, as on 1:1, though a speaker whose `decorum` is `love` stays dressed for her makeup ([doing her makeup, changing clothes](life-events-needs.md#doing-her-makeup-changing-clothes)). A swim, scuba dive, surf, hot spring, sauna or sunbathing together the
-user placed on 1:1 right after she changed keeps what she changed into, as on 1:1
-([when she changed first](life-events-needs.md#when-she-changed-first)). Otherwise, with the wardrobe steward on, the
+([life-events-needs.md](life-events-needs.md#while-it-lasts)). It does not name [the cooldown of
+a together action](life-events-needs.md#the-cooldown-of-a-together-action) the user started on 1:1,
+so her picture here says nothing of that activity. When that state is sex together, or an
+`asleep_together` whose ask carried `fkk`, the engine writes the speaker's `[此刻穿着]`,
+什么都没穿, with no `[亲密]` section; a speaker whose `fear_cold` is `true` keeps a coat over it
+as on 1:1 ([the coat](life-events-needs.md#the-coat)). A speaker whose world is `unclothed` wears 什么都没穿 in her picture and her reply, over every other line, with no coat and no steward ([a world without clothes](life-events-needs.md#a-world-without-clothes)). While her own `doing_makeup` or `changing_clothes` is the foreground, her line in both is half undone, as on 1:1, though a speaker whose `decorum` is `love` stays dressed for her makeup ([doing her makeup, changing clothes](life-events-needs.md#doing-her-makeup-changing-clothes)). What a together action put on her on 1:1, a swimsuit or a torn line included, reaches
+the group as her [stored outfit](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in), inside its 45 minutes. Otherwise, with the wardrobe steward on, the
 steward dresses the speaker; the companion is not in its payload. The `image_request` frame and
 [`GET …/image-request`](api-reference.md#get-compchatsession_idmessagesmessage_idimage-request)
 then carry `companion: {member_session_id, instance_id}`, so the client

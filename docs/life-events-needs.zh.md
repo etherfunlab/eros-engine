@@ -378,24 +378,23 @@ engine 用到这份状态的地方有三处：事件抽取的权重（见[下文
 
 **插曲**是前台事件：她被叫去加班、前任发来消息、她在看书、在洗澡、没看手机。**背景**是持续数天的状态
 （出差、生病），期间插曲照样会发生。`period` 和 `period_scare` 仍属于各自的类别 `body` 和 `short`，
-但进行期间两者都不算：它们是[她的周期](#她的周期)，自成一个槽位。各种类、时长和含义见
+但进行期间两者都不算：它们是[她的周期](#她的周期)，自成一个槽位。两人开始一起做的事也自成一个槽位：[冷却期](#一起做的动作的冷却期)，期间什么都不抽。各种类、时长和含义见
 [events 路由](api-reference.zh.md#post-v2compsessionsession_idevents)。每个种类的权重、冷却和时长区间在
 `crates/eros-engine-core/src/events.rs` 的 `rule` 里，类别的数值在 `category_rule` 里。
 
 时长写成区间的，在事件开始时按整小时均匀抽定。
 
-另有七十二种永远不会被抽到：`taking_space`（说好暂时分开）、`fell_out`（为分开的事闹得不愉快）、`traveling_together`（和对方一起旅行）、`bathing_together`（和对方一起洗澡）、`on_a_date`（和对方约会）、`showering_together`（和对方一起淋浴）、`sauna_together`（和对方一起蒸桑拿），其余一起做的动作写入的六十二种，从 `using_toilet_together` 到 `hot_tub_together`（见[一起做的动作](#一起淋浴泡澡和蒸桑拿)），`formal_dinner_together`（和对方一起吃正式大餐，见[一起吃饭或吃正式大餐](#一起吃饭或吃正式大餐)），`custom_together`（和对方一起做一件事，见[用用户自己的话一起做](#用用户自己的话一起做)），以及 `taken_away`（被带走了，见[被捕](#被捕)）。
+另有六十九种永远不会被抽到：`taking_space`（说好暂时分开）、`fell_out`（为分开的事闹得不愉快）、`traveling_together`（和对方一起旅行）、`bathing_together`（和对方一起洗澡）、`on_a_date`（和对方约会）、`showering_together`（和对方一起淋浴）、`sauna_together`（和对方一起蒸桑拿），其余一起做的动作写入的五十九种，从 `using_toilet_together` 到 `hot_tub_together`（见[一起做的动作](#一起淋浴泡澡和蒸桑拿)），`formal_dinner_together`（和对方一起吃正式大餐，见[一起吃饭或吃正式大餐](#一起吃饭或吃正式大餐)），`custom_together`（和对方一起做一件事，见[用用户自己的话一起做](#用用户自己的话一起做)），以及 `taken_away`（被带走了，见[被捕](#被捕)）。
 前两种属于已经退役的提出分开：engine 不再写入它们，它们只留在存量数据里（见[选择存在哪](#选择存在哪)）。
 它们按形态是 `mid` 插曲，其中 `taking_space` 超出了这个类别的 4 小时：它持续 12 到 24 小时。
 `traveling_together` 是 `trip` 类的背景，用户接受她的提议时由 engine 写入（见[一起去旅行](#一起去旅行)）；
-`showering_together` 和 `bathing_together` 是 30 分钟的 `short` 插曲，用户答应和她一起洗澡时由 engine 写入其中之一，两者机会均等（见[一起洗澡](#一起洗澡)），她答应用户的 `shower_together` 或 `bath_together` 时也会写入；
-`sauna_together` 是 1 小时的 `short` 插曲，她答应用户的 `sauna_together` 时由 engine 写入（见[一起淋浴、泡澡和蒸桑拿](#一起淋浴泡澡和蒸桑拿)）；
-其余六十二种是她答应用户其余一起做的动作时由 engine 写入的插曲，除 `asleep_together`、`fighting_together`、`hiking_together`、`skiing_together`、`adventuring_together`、`fishing_together` 、`naked_hiking_together`、`naked_skiing_together`、`disco_together`、`rock_climbing_together`、`eating_mushrooms_together`、`on_high_speed_rail_together`、`camping_together`、`hunting_together`、`farming_together`、`catching_fish_together`、`naked_catching_fish_together` 和 `at_internet_cafe_together` 是 `mid` 外都是 `short`（`having_sex_together` 和 `asleep_together` 在用户答应她的 `sleep_together` 或 `fall_asleep_together` 时也会写入，见[浪漫选择](#浪漫选择)；`eating_together` 在用户答应她的 `eat_together` 时也会写入；`body_washing_together` 和 `hot_tub_together` 在用户答应她的 `body_wash_together` 或 `hot_tub_together` 时也会写入，见[她提议更进一步](#她提议更进一步)）；
-`formal_dinner_together` 是 2 到 3 小时的 `mid` 插曲，只在用户答应她的 `formal_dinner` 时由 engine 写入（见[一起吃饭或吃正式大餐](#一起吃饭或吃正式大餐)）；
-`custom_together` 是 1 小时的 `short` 插曲，她答应用户的 `custom_together` 时由 engine 写入；
+`showering_together` 和 `bathing_together`，用户答应和她一起洗澡时由 engine 写入其中之一，两者机会均等（见[一起洗澡](#一起洗澡)），她答应用户的 `shower_together` 或 `bath_together` 时也会写入；
+`sauna_together` 和其余五十九种，是她答应用户其余一起做的动作时由 engine 写入的（见[一起淋浴、泡澡和蒸桑拿](#一起淋浴泡澡和蒸桑拿)）。这些种类除 `asleep_together` 持续一到四小时外都是 30 分钟；除 `having_sex_together` 和 `asleep_together` 外都不是插曲，而是[冷却期](#一起做的动作的冷却期)。
+`having_sex_together` 和 `asleep_together` 在用户答应她的 `sleep_together` 或 `fall_asleep_together` 时也会写入（见[浪漫选择](#浪漫选择)）；`eating_together` 在用户答应她的 `eat_together` 时也会写入；`body_washing_together` 和 `hot_tub_together` 在用户答应她的 `body_wash_together` 或 `hot_tub_together` 时也会写入（见[她提议更进一步](#她提议更进一步)）；
+`formal_dinner_together` 只在用户答应她的 `formal_dinner` 时由 engine 写入（见[一起吃饭或吃正式大餐](#一起吃饭或吃正式大餐)），`custom_together` 在她答应用户的 `custom_together` 时由 engine 写入，两者也都是 30 分钟的冷却期；
 `on_a_date` 是 1 或 4 小时的 `short` 插曲，她答应用户的约会邀约时由 engine 写入（见 [activities.zh.md](activities.zh.md#事件)）；
 `taken_away` 是 12 小时的 `mid` 插曲，用户拒绝她的 `bail_out` 时由 engine 写入（见[被捕](#被捕)）。
-这七十二种都没有抽取规则，调用方的 `kinds` 也拒绝它们。
+这六十九种都没有抽取规则，调用方的 `kinds` 也拒绝它们。
 
 ### 抽取
 
@@ -427,6 +426,7 @@ engine 用到这份状态的地方有三处：事件抽取的权重（见[下文
 ### 同一时间一件插曲、一个背景
 
 - 有插曲在进行时，完全不抽，连背景也不抽。进行中的 `period_scare` 不是插曲，什么都不挡（见[她的周期](#她的周期)）。
+- [一起做的动作的冷却期](#一起做的动作的冷却期)里，同样完全不抽。
 - 有背景在进行时，不会抽第二个背景，插曲照抽；只是住院（`hospitalized`）和术后（`post_surgery`）期间，
   需要她出门活动的那几种不抽：`temp_work`、`police_encounter`、`animal_encounter`、`want_quarrel_stranger`、
   `scolded_by_stranger`、`hit_stranger`、`hit_superior`、`hit_client`、`got_hit_by_stranger`、`got_hit_by_superior`、
@@ -447,7 +447,7 @@ engine 用到这份状态的地方有三处：事件抽取的权重（见[下文
 - 这以角色实例为单位，跨它所有的 session：她只有一段人生。抽取会读该实例最近 90 天的事件，也就是最长的那个冷却；
   为了她的周期，还会读最新的一条 `period` 和一条 `period_scare`，不论多久以前。
 
-写入时用同一条规则做原子检查：有插曲在进行时不写入另一件插曲；有任何事件在进行时不写入背景。进行中的
+写入时用同一条规则做原子检查：有插曲或冷却期在进行时不写入插曲；有任何事件在进行时不写入背景。进行中的
 `period_scare` 两样都不算。
 
 ### 冷却与上限
@@ -644,12 +644,12 @@ prompt；她是什么样的人由写角色的人写进人设，和其他人设�
 对象里，`allow` 不带或为 `null` 表示全部允许，`[]` 表示一种都不允许；`disallow` 不带、为 `null` 或 `[]` 都不去掉任何种类；
 两边都列了的种类不抽。只写 `{"disallow": […]}` 就能排除种类而不冻结其余种类，engine 以后新增的种类也会照常抽取。
 对象里出现未知的键，或任何地方出现未知种类，请求都会被拒绝，所以拼错的 `disallow` 不会悄悄放出本想排除的种类；
-代价是调用方要等 engine 认识某个新种类之后才能列它。写了 `snowing` 也不解除它的季节：十二月、一月、二月以外不抽（见[下雨和下雪](#下雨和下雪)）。`taking_space`、`fell_out`、`traveling_together`、`bathing_together`、`on_a_date`、`showering_together`、`sauna_together`、其余一起做的动作写入的六十二种、`formal_dinner_together`、`custom_together` 和 `taken_away` 永远不会被抽到，
+代价是调用方要等 engine 认识某个新种类之后才能列它。写了 `snowing` 也不解除它的季节：十二月、一月、二月以外不抽（见[下雨和下雪](#下雨和下雪)）。`taking_space`、`fell_out`、`traveling_together`、`bathing_together`、`on_a_date`、`showering_together`、`sauna_together`、其余一起做的动作写入的五十九种、`formal_dinner_together`、`custom_together` 和 `taken_away` 永远不会被抽到，
 所以在 `kinds` 的任何位置写它们，都按同样的方式被拒绝。
 
 有七种带成人题材：`sudden_desire`、`strip`、`streaking`、`having_sex`、`just_have_sex`、`masturbating`，以及隐含性行为的 `pregnancy_scare`。engine 不内建这类分组；只对部分用户提供这类内容的调用方，
-把它们列进 `disallow`。`having_sex_together`、`streaking_together`、`skinny_dipping_together`、`free_diving_together`、`naked_surfing_together`、`naked_horse_riding_together`、
-`naked_yoga_together`、`naked_hiking_together`、`naked_skiing_together`、`naked_hot_spring_together`、`naked_dancing_together`、`naked_massaging_together`、`naked_catching_fish_together`、`body_washing_together` 和 `hot_tub_together` 也带成人题材，但不会被抽到：只有写入它们的那个动作被接受时才会写入，`having_sex_together`、`body_washing_together` 和 `hot_tub_together` 在用户答应她的请求时也会写入，所以这样的调用方既不发这些动作，也不发用户对这些请求的接受。`want_quarrel_superior`、`scolded_by_superior`、`hit_superior` 与 `got_hit_by_superior` 假定她有上级，在她的世界里读作老板、上司、领导、主人或君主；
+把它们列进 `disallow`。`having_sex_together`、`streaking_together`、`free_diving_together`、`naked_horse_riding_together`、
+`naked_yoga_together`、`naked_hiking_together`、`naked_hot_spring_together`、`naked_dancing_together`、`naked_massaging_together`、`naked_catching_fish_together`、`body_washing_together` 和 `hot_tub_together` 也带成人题材，但不会被抽到：只有写入它们的那个动作被接受时才会写入，`having_sex_together`、`body_washing_together` 和 `hot_tub_together` 在用户答应她的请求时也会写入，所以这样的调用方既不发这些动作，也不发用户对这些请求的接受。`want_quarrel_superior`、`scolded_by_superior`、`hit_superior` 与 `got_hit_by_superior` 假定她有上级，在她的世界里读作老板、上司、领导、主人或君主；
 没有上级的角色同样交给 `disallow` 排除。`want_quarrel_client`、`scolded_by_client`、`hit_client` 与 `got_hit_by_client` 假定她有客户，没有客户的角色也一样。
 
 ### 发起一次抽取
@@ -711,6 +711,7 @@ prompt；她是什么样的人由写角色的人写进人设，和其他人设�
 
 某一时刻正在进行的事件，是满足 `started_at <= 该时刻 < ends_at` 的那个背景和那件插曲，再加上她的经期或月经推迟（见[她的周期](#她的周期)）。在聊天里它们到达四个读取方，还有语气的抽取（见[下文](#上班时)）；
 开启世界系统时，故事导演和世界导演也会读到（见[聊天之外](#聊天之外)）。
+[冷却期](#一起做的动作的冷却期)只在开始它的那一回合到达下面这些读取方，之后都不提它。
 
 - **判官**得到一行 `[近期事件]`，排在 `[需求]` 之后、`[身体状态]` 之前。先列背景，再列她的周期，最后列插曲，用 `；` 连接，
   每项形如 `{label}（{span}前开始，约 {span}后结束）`：
@@ -731,8 +732,8 @@ prompt；她是什么样的人由写角色的人写进人设，和其他人设�
   ```
 
   1:1 聊天回合里，这一轮开始的事件列在它的位置上，写作「{label}（刚开始）」。
-  `singing_together` 或 `disco_together` 那一项在括号里、时间之后带上角色的 `music_taste`：
-  「和对方一起唱歌（约 1 小时后结束；你的音乐品味：{music_taste}）」、「和对方一起蹦迪（刚开始；你的音乐品味：{music_taste}）」。
+  开始 `singing_together` 或 `disco_together` 的那一回合，那一项在括号里带上角色的 `music_taste`：
+  「和对方一起蹦迪（刚开始；你的音乐品味：{music_taste}）」。
   别的项和别的读者都不带它：判官的 `[近期事件]`、合成器的 `[此刻状态]` 和场景两个任务只读标签。
   有没有 LLM 判官都一样。`/open` 开场白和事件消息带同一行。语音通话和改图的回复 prompt 不读事件；群聊发言人的回复 prompt 只为穿着那一行读它（见[群聊](group-chat.zh.md#v1-不包含)）。
   开着[场景主管](model-config.zh.md#taskspde_scene--场景主管opt-in)时，纪念日几行与 `正在经历` 之间还有一行
@@ -749,19 +750,19 @@ prompt；她是什么样的人由写角色的人写进人设，和其他人设�
   [一起做的动作](#一起淋浴泡澡和蒸桑拿)所出的图画的是它写入的事件。独立的 compose 端点和改图不发这一段。见
   [合成器](model-config.zh.md#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)。
   聊天请求带的 `user_gender` 是 `male` 或 `female`，且这一段写到的种类里有一种是她和用户一起做的（`traveling_together`、`on_a_date`
-  或任何 `…_together` 种类，这一轮被接受的一起做的动作写入的那种也算）时，它后面再跟一段 `[对方]`，写用户的性别，图里画到用户时就按这个性别画。
-  前景是天然组或激情组的种类、`swimming_together`、`sunbathing_together`、`scuba_diving_together`、`surfing_together`、`windsurfing_together`、`hot_spring_together` 或 `sauna_together` 时，engine 还自己写合成器的 `[此刻穿着]`（见[她在水里穿什么](#她在水里穿什么)）；
-  激情组的事件进行期间，1:1 聊天的图在 `[对方]` 之后还多一段 `[亲密]`（见[激情组](#激情组)）。
+  或任何 `…_together` 种类，这一轮被接受的一起做的动作写入的那种也算），或者[告诉场景任务](#一起做的动作的冷却期)的某个种类的冷却期正在进行时，它后面再跟一段 `[对方]`，写用户的性别，图里画到用户时就按这个性别画。
+  开始天然组种类、`swimming_together`、`sunbathing_together`、`scuba_diving_together`、`surfing_together`、`windsurfing_together`、`hot_spring_together` 或 `sauna_together` 的那一回合，以及 `having_sex_together` 进行期间，engine 还自己写合成器的 `[此刻穿着]`（见[她在水里穿什么](#她在水里穿什么)）；
+  `having_sex_together` 进行期间，1:1 聊天的图在 `[对方]` 之后还多一段 `[亲密]`（见[激情组](#激情组)）。
   前景是 `doing_makeup` 或 `changing_clothes` 时，不论哪一对，她的 `[此刻穿着]` 都解开一半；只是 `decorum` 为 `love` 的角色化妆时照常穿着（见[化妆与换衣服](#化妆与换衣服)）。
 - **调用方**从 `GET …/effects` 拿到：`event` 是进行中的插曲，`background_event` 是进行中的背景，`cycle_event` 是她的经期或月经推迟。
-  进行中的离线类事件和其他插曲一样作为 `event` 返回，带 `"offline": true`；客户端怎么展示由它自己决定。
+  进行中的离线类事件和其他插曲一样作为 `event` 返回，带 `"offline": true`；客户端怎么展示由它自己决定。[冷却期](#一起做的动作的冷却期)期间 `event` 是 `null`。
 
 文字回合按自己那行用户消息的发送时间来读事件，所以被重新驱动的回合看到的是同样的事件。
 
 ### 上班时
 
 部署的 [`tones.focused`](model-config.zh.md#tones--聊天语气仅限-chat-任务) 大于 0 时，有些回合用 `focused` 语气回答：
-像手上有工作的人那样回。进行中的插曲是 `temp_work`，或者背景是 `business_trip` 而没有插曲在进行时，她就是在上班。
+像手上有工作的人那样回。在这里和下面两种语气里，冷却期都算作一件同种类的、正在进行的插曲。进行中的插曲是 `temp_work`，或者背景是 `business_trip` 而没有插曲在进行时，她就是在上班。
 这两种都绑定世界（见[她的世界](#她的世界)），也都不离线，所以只有世界里有其中一种的角色才会在上班。
 
 | 这一轮 | 落在 `focused` 的机会 |
@@ -789,7 +790,7 @@ prompt；她是什么样的人由写角色的人写进人设，和其他人设�
 
 | 哪条消息 | 用 `erotic` 的机会 |
 |---|---|
-| 她接受 [`sex_together`](#激情组) 时的那条回复 | `tones.erotic` 的值 |
+| 她接受[激情组](#激情组)动作（`sex_together`、`body_wash_together`、`hot_tub_together`）时的那条回复 | `tones.erotic` 的值 |
 | 她接受带[激情属性](#激情属性)的动作时的那条回复 | `tones.erotic` 的值 |
 | 用户接受她提的 `sleep_together`、`bathe_together`、`body_wash_together` 或 `hot_tub_together` 时，她的那条回复 | `tones.erotic` 的值 |
 | `sudden_desire` 开始时发的那条消息 | `tones.erotic` 的值 |
@@ -999,8 +1000,8 @@ ghosting 开关关闭时，已经在进行的一段不会让任何轮次沉默�
 - 不抽 `trip` 或 `body` 种类，也不抽 `period_scare` 与 `pregnancy_scare`（见[上文](#同一时间一件插曲一个背景)）；
 - `irritable` 和 `unwell` 在经期里及结束后 48 小时内权重乘 3（见[关联系数](#关联系数)）；
 - 经期里抽到的插曲从经期里讲出来（见[她怎么讲出来](#她怎么讲出来)）；
-- 用户的 `sex_together`，以及每个在水里做的一起做的动作（`swim_together`、`scuba_dive_together`、`surf_together`、`windsurf_together`、`hot_spring_together`、`sauna_together`、`shower_together`、
-  `bath_together`、`body_wash_together`、`hot_tub_together`、`skinny_dip_together`、`free_dive_together`、`surf_naked_together`、`hot_spring_naked_together`），三次里有两次在判官之前就被拒，不付代价（见[一起做的动作](#一起淋浴泡澡和蒸桑拿)）；
+- 用户的 `sex_together`，以及每个在水里做的一起做的动作（`swim_together`、`scuba_dive_together`、`surf_together`、`windsurf_together`、`hot_spring_together`、`shower_together`、
+  `bath_together`、`body_wash_together`、`hot_tub_together`、`free_dive_together`、`hot_spring_naked_together`），三次里有两次在判官之前就被拒，不付代价（见[一起做的动作](#一起淋浴泡澡和蒸桑拿)）；
 - 她不提 `sleep_together` 和 `bathe_together`（见[浪漫选择](#浪漫选择)、[一起洗澡](#一起洗澡)）。
 
 经期不涉及别的：她的需求、语气、好感度，以及她别的请求（`fall_asleep_together`、`propose`、`travel_together`、`formal_dinner`、`eat_together`）
@@ -1117,20 +1118,20 @@ composer 照着她的话画（见 [api-reference](api-reference.zh.md#post-v2com
 | 键 | 它管的动作 |
 |---|---|
 | `dance` | `ask_dancing`、`dance_together`，带不带舞风都算 |
-| `naturism` | 天然组的每个一起做的动作（见[分组](#一起做的动作的分组)），包括 `dance_naked_together`，以及 `underwear`（`underwear` 键为 `neutral` 时）、`towel`、`leaves`、`leaf` 或 `naked_apron` 的 `ask_wear`（见[请她换衣服](#请她换衣服)）。`battle_maidens` 和 `body_cult` 里为 `neutral` 或不写的键读作 `love`（见[美斗士的世界](#美斗士的世界)、[世界规则](#世界规则)）；`unclothed` 里这个键不管任何动作（见[没有衣服的世界](#没有衣服的世界)） |
+| `naturism` | 天然组的每个一起做的动作（见[分组](#一起做的动作的分组)），包括 `dance_naked_together`，但不包括带 `fkk` 做的别组动作，以及 `underwear`（`underwear` 键为 `neutral` 时）、`towel`、`leaves`、`leaf` 或 `naked_apron` 的 `ask_wear`（见[请她换衣服](#请她换衣服)）。`battle_maidens` 和 `body_cult` 里为 `neutral` 或不写的键读作 `love`（见[美斗士的世界](#美斗士的世界)、[世界规则](#世界规则)）；`unclothed` 里这个键不管任何动作（见[没有衣服的世界](#没有衣服的世界)） |
 | `risky` | 刺激组的每个一起做的动作（`fight_together` 和 `spar_together` 只在 `fighting` 为 `neutral` 时，`commit_crime_together` 只在 `loves_stealing` 没读作 `true` 时），`sea_activities` 和 `outdoorsy` 都为 `neutral` 时的 `surf_together`、`windsurf_together` 和 `scuba_dive_together`，`topless` 的 `ask_wear`，以及 `bet` 为 `neutral` 时的 `bet`。在 `crime_city` 里，`neutral` 或不写时读作 `love`（见[世界规则](#世界规则)） |
 | `bet` | `bet`、`play_mahjong` 和 `play_poker`，在它为 `love` 或 `dislike` 时。它为 `neutral` 时，`bet` 归 `risky` 管，两种牌局什么都不掷：`risky` 不读它们 |
 | `underwear` | `underwear` 或 `lingerie` 的 `ask_wear`，在它为 `love` 或 `dislike` 时（见[请她换衣服](#请她换衣服)） |
 | `fighting` | `fight_together` 和 `spar_together`，在它为 `love` 或 `dislike` 时 |
 | `camping` | `camp_together`，在它为 `love` 或 `dislike` 时；它为 `neutral` 时露营归 `outdoorsy` 管 |
-| `sea_activities` | `surf_together`、`windsurf_together` 和 `scuba_dive_together`，在它为 `love` 或 `dislike` 时；它为 `neutral` 时这三个归 `outdoorsy` 管，`outdoorsy` 也为 `neutral` 才归 `risky` 管。裸体的海上动作（`surf_naked_together`、`free_dive_together`）仍归 `naturism` 管 |
-| `water` | `swim_together`，在它为 `love` 或 `dislike` 时；它为 `neutral` 时游泳归 `outdoorsy` 管。`skinny_dip_together` 仍归 `naturism` 管 |
+| `sea_activities` | `surf_together`、`windsurf_together` 和 `scuba_dive_together`，在它为 `love` 或 `dislike` 时；它为 `neutral` 时这三个归 `outdoorsy` 管，`outdoorsy` 也为 `neutral` 才归 `risky` 管。裸体的 `free_dive_together` 归 `naturism` 管 |
+| `water` | `swim_together`，在它为 `love` 或 `dislike` 时；它为 `neutral` 时游泳归 `outdoorsy` 管 |
 | `outdoorsy: "outdoor"`（读作 `love`）或 `"indoor"`（读作 `dislike`） | 户外组的每个一起做的动作（见[分组](#一起做的动作的分组)），排在动作自己的键后面：`swim_together` 先读 `water`，`surf_together`、`windsurf_together` 和 `scuba_dive_together` 先读 `sea_activities`，`camp_together` 先读 `camping`，那个键为 `neutral` 才轮到它。刺激组和天然组里在户外做的动作（滑雪、攀岩、裸奔等）不读它 |
 | `gaming`：五个平台之一（读作 `love`）或 `"none"`（读作 `dislike`） | `internet_cafe_together`；不写时什么都不掷 |
 | `jewelry` | 递来的 `jewelry`、`necklace` 或 `gem`，排在 `loves_money` 前面，以及 `necklace` 或 `earrings` 的 `ask_wear_accessory`（见[请她戴上配饰](#请她戴上配饰)），在它为 `love` 或 `dislike` 时；它为 `neutral` 时，递来的东西归 `loves_money` 管，配饰什么都不掷 |
 | `loves_money: true`，或在 `boom_years` 里不写（见[世界规则](#世界规则)） | `tip`，以及递来的贵重物品，也就是不留余效的物品（`car`、`jewelry`、`book` 等），读作 `love`，其中 `jewelry`、`necklace` 和 `gem` 只在 `jewelry` 为 `neutral` 时；会用掉的东西不读，用户请她吃饭、喝奶茶也不读。`ask_treat_meal` 和 `ask_treat_milk_tea`（见下） |
 | `loves_stealing: true`，或在 `crime_city` 里不写（见[世界规则](#世界规则)） | `commit_crime_together`，读作 `love`，代替 `risky` |
-| `fear_cold: true` | `ski_together` 和 `ski_naked_together`（见下） |
+| `fear_cold: true` | `ski_together`（见下） |
 | `fear_heat: true` | `sauna_together`、`hot_spring_together`、`hot_spring_naked_together`、`sunbathe_together` 和 `hotpot_together`（见下） |
 
 在动作归某个键管的 1:1 回合上，engine 在判官运行之前掷一次；判官之前就拒绝的规则（她的世界、她的经期、这一对的 scope、她的关系状态）
@@ -1159,11 +1160,11 @@ composer 照着她的话画（见 [api-reference](api-reference.zh.md#post-v2com
 
 | 动作 | 对应的怕为 `true` 时 |
 |---|---|
-| 本来就有键管的：`ski_together` 归 `risky`，`ski_naked_together` 和 `hot_spring_naked_together` 归 `naturism` | 那个取值降一级：`love` 读作 `neutral`，`neutral` 读作 `dislike`，`dislike` 不变 |
+| 本来就有键管的：`ski_together` 归 `risky`，`hot_spring_naked_together` 归 `naturism` | 那个取值降一级：`love` 读作 `neutral`，`neutral` 读作 `dislike`，`dislike` 不变 |
 | 本来没有键管的：`sauna_together`、`hot_spring_together`、`sunbathe_together` | `dislike` |
 | `hotpot_together` | 它的习惯那一掷多一条理由，和 `hotpot: false`、`diet: true` 并列（见[角色设置](#角色设置)），几条理由成立都只掷一次 |
 
-所以这些她三次里两次在判官之前就拒绝，被拒的代价就是那个动作被拒的代价：滑雪、桑拿和温泉降 bond，裸体滑雪降 bond 和 chemistry，其余降 chemistry（见[被拒的代价](#被拒的代价)）。又怕冷又爱冒险的角色，滑雪时和中性的角色一样，由判官决定。`fear_heat` 还让 `want_hot_spring` 和 `want_sauna` 的权重变成三分之一（见[角色设置](#角色设置)），她就很少主动想要自己随后会推掉的东西；两者仍然抽得到。
+所以这些她三次里两次在判官之前就拒绝，被拒的代价就是那个动作被拒的代价：滑雪、桑拿和温泉降 bond，其余降 chemistry（见[被拒的代价](#被拒的代价)）。又怕冷又爱冒险的角色，滑雪时和中性的角色一样，由判官决定。`fear_heat` 还让 `want_hot_spring` 和 `want_sauna` 的权重变成三分之一（见[角色设置](#角色设置)），她就很少主动想要自己随后会推掉的东西；两者仍然抽得到。
 
 **请客。** `loves_money: true` 让她不情愿掏钱。用户的 `ask_treat_meal` 和 `ask_treat_milk_tea` 是请她请客；爱钱是这两个动作习惯那一掷多出来的一条理由，和饭的 `gluttony: false`、`diet: true`、奶茶的 `milk_tea: false` 并列（见[角色设置](#角色设置)），几条理由成立都只掷一次。所以她三次里两次在判官之前就拒绝，被拒降 chemistry，和这两个动作任何一次被拒一样。这个键不读用户自己请客的 `treat_meal` 和 `treat_milk_tea`：请客的东西是会用掉的东西。
 
@@ -1347,8 +1348,8 @@ composer 自己定。她穿什么：
 
 **之后。** 这张图的审计行在 `inputs.clothing` 里记下这一行，在 `inputs.accessory` 里记下配饰；底子是存下的穿着时，沿用那身穿着的 `clothing_source` 和 `wear`
 （见 [LLM audit](llm-audit.zh.md#enginechat_images_events)）。这张图照每张图都遵守的规则把这一行存为她的穿着，之后带着她存下穿着的地方也就带着配饰，戴着项链的泳衣仍是泳衣。
-再要一样配饰就接在后面：`女仆装，戴着项链，戴着耳环`。`ask_wear` 会换掉整行。底子是引擎为事件定的穿着（水里、裸体事件、性、没有衣服的世界）时，
-配饰只在这一轮的图和回复里，因为那种穿着从不存下；不出图的一轮什么都不存。
+再要一样配饰就接在后面：`女仆装，戴着项链，戴着耳环`。`ask_wear` 会换掉整行。底子是引擎为性或没有衣服的世界定的穿着时，
+配饰只在这一轮的图和回复里，因为那种穿着从不存下；底子是一起做的动作开始时存下的那一行时，配饰和它一起存下。不出图的一轮什么都不存。
 
 ### 脱给你看
 
@@ -1361,7 +1362,7 @@ composer 自己定。她穿什么：
 ### 一起淋浴、泡澡和蒸桑拿
 
 用户可以请她一起淋浴、泡澡或蒸桑拿：`shower_together`、`bath_together`、`sauna_together` 三种动作，都不带自己的字段
-（见[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)）。另有六十四种一起做的动作，请她和用户一起做别的事（见下表）；除了 `sex_together`（见[激情组](#激情组)）和两种跳舞 `dance_together`、`dance_naked_together`（见[舞风](#舞风)），都不带自己的字段；这三种的字段全部可选。
+（见[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)）。另有六十一种一起做的动作，请她和用户一起做别的事（见下表）；除了 `sex_together`（见[激情组](#激情组)）和两种跳舞 `dance_together`、`dance_naked_together`（见[舞风](#舞风)），都不带自己的字段；这三种的字段全部可选。
 `custom_together` 请她做用户用话说出来的事（见[用用户自己的话一起做](#用用户自己的话一起做)）。每个一起做的动作都属于一个组，engine 怎么处理它，由它所在的组和它是不是在水里做来决定（见[一起做的动作的分组](#一起做的动作的分组)）。
 和任何动作一样，由判官决定。在判官之前，
 性向不相容的一对发来的 `sex_together` 和 `strip` 一样被判为拒绝，除非它带 `ignore_orientation`，或这一对的 [chemistry 到了第 5 档](#chemistry-到第-5-档的一对)：不问判官，有没有 LLM 判官，她都拒绝。
@@ -1370,128 +1371,146 @@ composer 自己定。她穿什么：
 写入的事件不属于她那个世界（见[她的世界](#她的世界)）的动作也一样：她的世界没有对应事件时收到的 `fight_together`、`cycle_together`、`disco_together`、`hot_tub_together`、`view_house_together`、`high_speed_rail_together`、`internet_cafe_together` 或 `buy_car_together`，以及没有厕所的 `no_toilets` 里的 `toilet_together`（见[世界规则](#世界规则)）；没有武器的 `atlantis` 没有 `fighting_together`。
 其余一起做的动作都不因这一对的 scope 被判掉，天然组的其他动作也一样：天然组不是浪漫行为。没有 LLM 判官、或判官调用失败时，这样的动作按接受处理，性向不相容的一对发来的天然组其他动作也接受。
 `smoke_together`、`smoke_weed_together`、`drink_together`、`hotpot_together`、`treat_meal`、`treat_milk_tea`、`ask_treat_meal`、`ask_treat_milk_tea`、`cook_together`、`bbq_together` 和 `seafood_together` 要过习惯掷骰（见下）。
-被拒时什么都不写，按[被拒的代价](#被拒的代价)那张表降线，只是 `quarrel_together` 被拒时哪条线都不降；她的世界排除掉的动作、经期掷骰拒掉的动作（见下）、因她所乘的交通工具而被拒的动作（见[交通工具](#交通工具)）被拒时哪条线都不降；她自己提出的 `bathe_together`（[一起洗澡](#一起洗澡)）读这些动作写下的事件：被接受的 `sex_together` 写下的 `having_sex_together` 正是让她提出的东西，那次上床之后开始的在水里的种类算洗过了，之后她就不提。它的冷却一样都不读。她的 `eat_together` 和 `formal_dinner` 的冷却同样不读这些动作；两种请求都在这些动作写下的事件进行期间等着，`eat_together` 还要等任何一顿一起吃的饭开始满 4 小时，不论是谁提的、在角色的哪个 session 里（见[一起吃饭或吃正式大餐](#一起吃饭或吃正式大餐)）。
+被拒时什么都不写，按[被拒的代价](#被拒的代价)那张表降线，只是 `quarrel_together` 被拒时哪条线都不降；她的世界排除掉的动作、经期掷骰拒掉的动作（见下）、因她所乘的交通工具而被拒的动作（见[交通工具](#交通工具)）被拒时哪条线都不降；她自己提出的 `bathe_together`（[一起洗澡](#一起洗澡)）读这些动作写下的事件：被接受的 `sex_together` 写下的 `having_sex_together` 正是让她提出的东西，那次上床之后开始的在水里的种类算洗过了，之后她就不提。它的冷却一样都不读。她的 `eat_together` 和 `formal_dinner` 的冷却同样不读这些动作；两种请求都在这些动作写下的事件或冷却期进行期间等着，`eat_together` 还要等任何一顿一起吃的饭开始满 4 小时，不论是谁提的、在角色的哪个 session 里（见[一起吃饭或吃正式大餐](#一起吃饭或吃正式大餐)）。
 
 她的经期里（见[她的周期](#她的周期)），上面的规则没有拒掉的 `sex_together`，以及事件在水里的一起做的动作（`swim_together`、`scuba_dive_together`、`surf_together`、`windsurf_together`、`hot_spring_together`、
-`sauna_together`、`shower_together`、`bath_together`、`body_wash_together`、`hot_tub_together`、`skinny_dip_together`、`free_dive_together`、`surf_naked_together`、`hot_spring_naked_together`），要在判官之前掷一次。三次里有两次她拒绝，不问判官，有没有 LLM 判官都一样：
+`shower_together`、`bath_together`、`body_wash_together`、`hot_tub_together`、`free_dive_together`、`hot_spring_naked_together`），要在判官之前掷一次。三次里有两次她拒绝，不问判官，有没有 LLM 判官都一样：
 这次拒绝什么都不写，哪条线都不降。其余那一次照平常交给判官，
 判官判的拒绝照常付代价。月经推迟时不掷。
 
-被接受的动作让她进入一个事件，与存下的回答在同一个事务里写入：
+被接受的动作写入一个事件，与存下的回答在同一个事务里。除 `asleep_together` 是 1 到 4 小时外，每种都持续 30 分钟：
 
-| 动作 | 事件 | 标签 | 持续 | 组 | 在水里 |
-|---|---|---|---|---|---|
-| `shower_together` | `showering_together` | 和对方一起淋浴 | 30 分钟 | 天然组 | 是 |
-| `bath_together` | `bathing_together` | 和对方一起洗澡 | 30 分钟 | 天然组 | 是 |
-| `body_wash_together` | `body_washing_together` | 和对方一起洗泡泡浴，用身体帮彼此搓洗 | 30 分钟 | 天然组 | 是 |
-| `hot_tub_together` | `hot_tub_together` | 和对方一起泡按摩浴缸 | 30 分钟 | 天然组 | 是 |
-| `sauna_together` | `sauna_together` | 和对方一起蒸桑拿 | 1 小时 | 一般组 | 是 |
-| `toilet_together` | `using_toilet_together` | 和对方一起上厕所 | 30 分钟 | 刺激组 | |
-| `smoke_together` | `smoking_together` | 和对方一起抽烟 | 30 分钟 | 一般组 | |
-| `fall_asleep_together` | `asleep_together` | 和对方睡在一起 | 1–4 小时 | 一般组 | |
-| `sex_together` | `having_sex_together` | 和对方上床 | 1 小时 | 激情组 | |
-| `walk_together` | `walking_together` | 和对方一起散步 | 1 小时 | 户外组 | |
-| `smoke_weed_together` | `smoking_weed_together` | 和对方一起抽大麻 | 30 分钟 | 刺激组 | |
-| `jog_together` | `jogging_together` | 和对方一起慢跑 | 1 小时 | 户外组 | |
-| `yoga_together` | `yoga_together` | 和对方一起做瑜伽 | 1 小时 | 户外组 | |
-| `stargaze_together` | `stargazing_together` | 和对方一起看星星 | 1 小时 | 户外组 | |
-| `ride_horse_together` | `horse_riding_together` | 和对方一起骑马 | 1 小时 | 户外组 | |
-| `streak_together` | `streaking_together` | 和对方一起裸奔 | 30 分钟 | 天然组 | |
-| `drink_together` | `drinking_together` | 和对方一起喝酒 | 1 小时 | 一般组 | |
-| `hot_spring_together` | `hot_spring_together` | 和对方一起泡温泉 | 1 小时 | 一般组 | 是 |
-| `fight_together` | `fighting_together` | 和对方并肩作战 | 1–2 小时 | 刺激组 | |
-| `workout_together` | `working_out_together` | 和对方一起健身 | 1 小时 | 户外组 | |
-| `swim_together` | `swimming_together` | 和对方一起游泳 | 1 小时 | 户外组 | 是 |
-| `scuba_dive_together` | `scuba_diving_together` | 和对方一起水肺潜水 | 1 小时 | 户外组 | 是 |
-| `surf_together` | `surfing_together` | 和对方一起冲浪 | 1 小时 | 户外组 | 是 |
-| `windsurf_together` | `windsurfing_together` | 和对方一起玩帆板 | 1 小时 | 户外组 | 是 |
-| `cycle_together` | `cycling_together` | 和对方一起骑单车 | 1 小时 | 户外组 | |
-| `hike_together` | `hiking_together` | 和对方一起爬山 | 2–3 小时 | 户外组 | |
-| `ski_together` | `skiing_together` | 和对方一起滑雪 | 2–3 小时 | 刺激组 | |
-| `dance_together` | `dancing_together` | 和对方一起跳舞 | 1 小时 | 一般组 | |
-| `adventure_together` | `adventuring_together` | 和对方一起冒险 | 2–3 小时 | 刺激组 | |
-| `play_with_fire_together` | `playing_with_fire_together` | 和对方一起玩火 | 1 小时 | 刺激组 | |
-| `sing_together` | `singing_together` | 和对方一起唱歌 | 1 小时 | 一般组 | |
-| `skinny_dip_together` | `skinny_dipping_together` | 和对方一起裸泳 | 1 小时 | 天然组 | 是 |
-| `free_dive_together` | `free_diving_together` | 和对方一起裸体自由潜水 | 1 小时 | 天然组 | 是 |
-| `surf_naked_together` | `naked_surfing_together` | 和对方一起裸体冲浪 | 1 小时 | 天然组 | 是 |
-| `commit_crime_together` | `committing_crime_together` | 和对方一起犯罪 | 1 小时 | 刺激组 | |
-| `fish_together` | `fishing_together` | 和对方一起钓鱼 | 2–3 小时 | 户外组 | |
-| `ride_horse_naked_together` | `naked_horse_riding_together` | 和对方一起裸体骑马 | 1 小时 | 天然组 | |
-| `yoga_naked_together` | `naked_yoga_together` | 和对方一起裸体做瑜伽 | 1 小时 | 天然组 | |
-| `hike_naked_together` | `naked_hiking_together` | 和对方一起裸体爬山 | 2–3 小时 | 天然组 | |
-| `ski_naked_together` | `naked_skiing_together` | 和对方一起裸体滑雪 | 2–3 小时 | 天然组 | |
-| `hot_spring_naked_together` | `naked_hot_spring_together` | 和对方一起裸体泡温泉 | 1 小时 | 天然组 | 是 |
-| `dance_naked_together` | `naked_dancing_together` | 和对方一起裸舞 | 1 小时 | 天然组 | |
-| `massage_together` | `massaging_together` | 让对方给自己按摩 | 30 分钟 | 一般组 | |
-| `massage_naked_together` | `naked_massaging_together` | 和对方脱了衣服互相按摩 | 30 分钟 | 天然组 | |
-| `disco_together` | `disco_together` | 和对方一起蹦迪 | 2–3 小时 | 刺激组 | |
-| `rock_climb_together` | `rock_climbing_together` | 和对方一起攀岩 | 2–3 小时 | 刺激组 | |
-| `mushroom_together` | `eating_mushrooms_together` | 和对方一起吃迷幻蘑菇 | 2–3 小时 | 刺激组 | |
-| `sunbathe_together` | `sunbathing_together` | 和对方一起晒日光浴 | 1 小时 | 户外组 | |
-| `view_house_together` | `house_viewing_together` | 和对方一起看房 | 1 小时 | 一般组 | |
-| `hotpot_together` | `eating_hotpot_together` | 和对方一起吃火锅 | 1 小时 | 一般组 | |
-| `high_speed_rail_together` | `on_high_speed_rail_together` | 和对方一起坐高铁 | 2–3 小时 | 一般组 | |
-| `treat_meal` | `eating_together` | 和对方一起吃饭 | 1 小时 | 一般组 | |
-| `treat_milk_tea` | `drinking_milk_tea_together` | 和对方一起喝奶茶 | 1 小时 | 一般组 | |
-| `ask_treat_meal` | `eating_together` | 和对方一起吃饭 | 1 小时 | 一般组 | |
-| `ask_treat_milk_tea` | `drinking_milk_tea_together` | 和对方一起喝奶茶 | 1 小时 | 一般组 | |
-| `cook_together` | `cooking_together` | 和对方一起下厨 | 1 小时 | 一般组 | |
-| `spar_together` | `sparring_together` | 和对方切磋 | 1 小时 | 刺激组 | |
-| `quarrel_together` | `quarreling_together` | 和对方吵架 | 1 小时 | 一般组 | |
-| `buy_car_together` | `car_buying_together` | 和对方一起买车 | 1 小时 | 一般组 | |
-| `camp_together` | `camping_together` | 和对方一起露营 | 2–3 小时 | 户外组 | |
-| `bbq_together` | `barbecuing_together` | 和对方一起烧烤 | 1 小时 | 户外组 | |
-| `hunt_together` | `hunting_together` | 和对方一起打猎 | 2–3 小时 | 刺激组 | |
-| `farm_together` | `farming_together` | 和对方一起种田 | 2–3 小时 | 户外组 | |
-| `catch_fish_together` | `catching_fish_together` | 和对方一起捕鱼 | 2–3 小时 | 户外组 | |
-| `catch_fish_naked_together` | `naked_catching_fish_together` | 和对方一起裸身捕鱼 | 2–3 小时 | 天然组 | |
-| `seafood_together` | `eating_seafood_together` | 和对方一起吃海鲜 | 1 小时 | 一般组 | |
-| `internet_cafe_together` | `at_internet_cafe_together` | 和对方一起在网吧上网 | 2–3 小时 | 一般组 | |
+| 动作 | 事件 | 标签 | 组 | 在水里 |
+|---|---|---|---|---|
+| `shower_together` | `showering_together` | 和对方一起淋浴 | 天然组 | 是 |
+| `bath_together` | `bathing_together` | 和对方一起洗澡 | 天然组 | 是 |
+| `body_wash_together` | `body_washing_together` | 和对方一起洗泡泡浴，用身体帮彼此搓洗 | 激情组 | 是 |
+| `hot_tub_together` | `hot_tub_together` | 和对方一起泡按摩浴缸 | 激情组 | 是 |
+| `sauna_together` | `sauna_together` | 和对方一起蒸桑拿 | 一般组 | |
+| `toilet_together` | `using_toilet_together` | 和对方一起上厕所 | 刺激组 | |
+| `smoke_together` | `smoking_together` | 和对方一起抽烟 | 一般组 | |
+| `fall_asleep_together` | `asleep_together` | 和对方睡在一起 | 一般组 | |
+| `sex_together` | `having_sex_together` | 和对方上床 | 激情组 | |
+| `walk_together` | `walking_together` | 和对方一起散步 | 户外组 | |
+| `smoke_weed_together` | `smoking_weed_together` | 和对方一起抽大麻 | 刺激组 | |
+| `jog_together` | `jogging_together` | 和对方一起慢跑 | 户外组 | |
+| `yoga_together` | `yoga_together` | 和对方一起做瑜伽 | 户外组 | |
+| `stargaze_together` | `stargazing_together` | 和对方一起看星星 | 户外组 | |
+| `ride_horse_together` | `horse_riding_together` | 和对方一起骑马 | 户外组 | |
+| `streak_together` | `streaking_together` | 和对方一起裸奔 | 天然组 | |
+| `drink_together` | `drinking_together` | 和对方一起喝酒 | 一般组 | |
+| `hot_spring_together` | `hot_spring_together` | 和对方一起泡温泉 | 一般组 | 是 |
+| `fight_together` | `fighting_together` | 和对方并肩作战 | 刺激组 | |
+| `workout_together` | `working_out_together` | 和对方一起健身 | 户外组 | |
+| `swim_together` | `swimming_together` | 和对方一起游泳 | 户外组 | 是 |
+| `scuba_dive_together` | `scuba_diving_together` | 和对方一起水肺潜水 | 户外组 | 是 |
+| `surf_together` | `surfing_together` | 和对方一起冲浪 | 户外组 | 是 |
+| `windsurf_together` | `windsurfing_together` | 和对方一起玩帆板 | 户外组 | 是 |
+| `cycle_together` | `cycling_together` | 和对方一起骑单车 | 户外组 | |
+| `hike_together` | `hiking_together` | 和对方一起爬山 | 户外组 | |
+| `ski_together` | `skiing_together` | 和对方一起滑雪 | 刺激组 | |
+| `dance_together` | `dancing_together` | 和对方一起跳舞 | 一般组 | |
+| `adventure_together` | `adventuring_together` | 和对方一起冒险 | 刺激组 | |
+| `play_with_fire_together` | `playing_with_fire_together` | 和对方一起玩火 | 刺激组 | |
+| `sing_together` | `singing_together` | 和对方一起唱歌 | 一般组 | |
+| `free_dive_together` | `free_diving_together` | 和对方一起裸体自由潜水 | 天然组 | 是 |
+| `commit_crime_together` | `committing_crime_together` | 和对方一起犯罪 | 刺激组 | |
+| `fish_together` | `fishing_together` | 和对方一起钓鱼 | 户外组 | |
+| `ride_horse_naked_together` | `naked_horse_riding_together` | 和对方一起裸体骑马 | 天然组 | |
+| `yoga_naked_together` | `naked_yoga_together` | 和对方一起裸体做瑜伽 | 天然组 | |
+| `hike_naked_together` | `naked_hiking_together` | 和对方一起裸体爬山 | 天然组 | |
+| `hot_spring_naked_together` | `naked_hot_spring_together` | 和对方一起裸体泡温泉 | 天然组 | 是 |
+| `dance_naked_together` | `naked_dancing_together` | 和对方一起裸舞 | 天然组 | |
+| `massage_together` | `massaging_together` | 让对方给自己按摩 | 一般组 | |
+| `massage_naked_together` | `naked_massaging_together` | 和对方脱了衣服互相按摩 | 天然组 | |
+| `disco_together` | `disco_together` | 和对方一起蹦迪 | 刺激组 | |
+| `rock_climb_together` | `rock_climbing_together` | 和对方一起攀岩 | 刺激组 | |
+| `mushroom_together` | `eating_mushrooms_together` | 和对方一起吃迷幻蘑菇 | 刺激组 | |
+| `sunbathe_together` | `sunbathing_together` | 和对方一起晒日光浴 | 户外组 | |
+| `view_house_together` | `house_viewing_together` | 和对方一起看房 | 一般组 | |
+| `hotpot_together` | `eating_hotpot_together` | 和对方一起吃火锅 | 一般组 | |
+| `high_speed_rail_together` | `on_high_speed_rail_together` | 和对方一起坐高铁 | 一般组 | |
+| `treat_meal` | `eating_together` | 和对方一起吃饭 | 一般组 | |
+| `treat_milk_tea` | `drinking_milk_tea_together` | 和对方一起喝奶茶 | 一般组 | |
+| `ask_treat_meal` | `eating_together` | 和对方一起吃饭 | 一般组 | |
+| `ask_treat_milk_tea` | `drinking_milk_tea_together` | 和对方一起喝奶茶 | 一般组 | |
+| `cook_together` | `cooking_together` | 和对方一起下厨 | 一般组 | |
+| `spar_together` | `sparring_together` | 和对方切磋 | 刺激组 | |
+| `quarrel_together` | `quarreling_together` | 和对方吵架 | 一般组 | |
+| `buy_car_together` | `car_buying_together` | 和对方一起买车 | 一般组 | |
+| `camp_together` | `camping_together` | 和对方一起露营 | 户外组 | |
+| `bbq_together` | `barbecuing_together` | 和对方一起烧烤 | 户外组 | |
+| `hunt_together` | `hunting_together` | 和对方一起打猎 | 刺激组 | |
+| `farm_together` | `farming_together` | 和对方一起种田 | 户外组 | |
+| `catch_fish_together` | `catching_fish_together` | 和对方一起捕鱼 | 户外组 | |
+| `catch_fish_naked_together` | `naked_catching_fish_together` | 和对方一起裸身捕鱼 | 天然组 | |
+| `seafood_together` | `eating_seafood_together` | 和对方一起吃海鲜 | 一般组 | |
+| `internet_cafe_together` | `at_internet_cafe_together` | 和对方一起在网吧上网 | 一般组 | |
 
-除 `asleep_together`、`fighting_together`、`hiking_together`、`skiing_together`、`adventuring_together`、`fishing_together` 、`naked_hiking_together`、`naked_skiing_together`、`disco_together`、`rock_climbing_together`、`eating_mushrooms_together`、`on_high_speed_rail_together`、`camping_together`、`hunting_together`、`farming_together`、`catching_fish_together`、`naked_catching_fish_together` 和 `at_internet_cafe_together` 是 `mid` 插曲、时长按整小时抽定外，都是 `short` 插曲。
-开始时结束正在进行的插曲，在途的背景照常继续，和她提出的洗澡一样。事件以用户那条消息为键，所以被重新驱动的回合只写一次。
+开始时结束正在进行的插曲和冷却期，在途的背景照常继续，和她提出的洗澡一样。事件以用户那条消息为键，所以被重新驱动的回合只写一次。
 她的约会进行期间什么都不写：约会的 `on_a_date` 保持原样，约会继续。她不把这个事件当作事件来讲，因为她对这个动作的回复已经说了；
-它不离线，`asleep_together` 期间她也照常回复；这六十五种都不会被抽到。除 `fighting_together`、`cycling_together`、`disco_together`、`hot_tub_together`、`house_viewing_together`、`on_high_speed_rail_together`、`at_internet_cafe_together` 和 `car_buying_together` 外，每个世界都适用（见[她的世界](#她的世界)）。期间它就是正在进行的插曲，所以 `正在经历`、判官和画图合成器像读其他插曲一样读它。
-天然组的种类、`having_sex_together`、`using_toilet_together` 和 `asleep_together`
+它不离线，`asleep_together` 期间她也照常回复；这六十二种都不会被抽到。除 `fighting_together`、`cycling_together`、`disco_together`、`hot_tub_together`、`house_viewing_together`、`on_high_speed_rail_together`、`at_internet_cafe_together` 和 `car_buying_together` 外，每个世界都适用（见[她的世界](#她的世界)）。
+`having_sex_together` 和 `asleep_together` 是插曲：进行期间，`正在经历`、判官和画图合成器像读其他插曲一样读它。其余种类都是[冷却期](#一起做的动作的冷却期)。
+天然组和激情组的种类、`using_toilet_together` 和 `asleep_together`
 不进故事导演读的事件，和她同睡请求的结果一样；其余四十六种会进。用户的一起做的动作写下的行，不论哪个种类，都指向发出请求的那条用户消息，
 进去时不带讲述原文：那条消息不是她的讲述。
 
+#### 一起做的动作的冷却期
+
+一起做一件事，是对话正在说的事，而不是把对话锁在里面的状态。所以上面除 `having_sex_together` 和 `asleep_together` 外的每个种类，
+以及 `custom_together`、`eating_together` 和 `formal_dinner_together`（不论是谁提的），都占自己的一个槽位 30 分钟，与插曲、背景并列；它是冷却期，不是正在进行的事件。
+
+- **什么都不抽**，在它进行期间（见[同一时间一件插曲、一个背景](#同一时间一件插曲一个背景)）。
+- **开始它的那一回合**，每个读取方都把这个种类读作正在进行：她回复的 `正在经历` 里它是 `（刚开始）`，合成器和服装管家的 `[此刻状态]` 里有它，
+  她的穿着也按它来（见[她在水里穿什么](#她在水里穿什么)）。用户答应她的某个请求、由此写入这个种类时，她的那条回复也算这样的一回合，文字和图都是。
+- **之后**，判官的 `[近期事件]`、她回复的 `正在经历`、合成器和服装管家的 `[此刻状态]` 都不再提它。两人在做什么由对话来说，对话已经走开时，她也就走开了。
+- **场景任务整段 30 分钟都会被告知**，条件是这个种类属于户外组、刺激组或激情组，或者是玩水（户外组四个水上种类之外还有 `free_diving_together`）：
+  [场景主管](model-config.zh.md#taskspde_scene--场景主管opt-in)和场景秘书的 `[此刻状态]` 带着它的标签，画到用户的图也保留 `[对方]` 一段。
+  其余种类只告诉开始那一回合的场景秘书，一顿饭或一次洗澡的地点就是这样传到之后的回合的。
+- **她穿什么**，从开始那一回合的图里存下，不论是谁给她定的穿着，之后由服装管家接手（见[这一行会存下](#这一行会存下)）。
+- **提前结束**：另一个一起做的种类、会顶掉她手上事情的事件，或者对亲密的种类来说 [chemistry 下降](#亲密事件提前结束)，都会结束它。
+- **照样算数的。** 她的历史里这一行和其他行一样：它改动她的状态（见[事件改动她的状态](#2-事件改动她的状态)），一顿饭算一顿饭，一次洗澡算洗过了。
+  冷却期进行期间，她的请求、她的睡眠，以及 `focused`、`erotic` 和 `drowsy` 语气读它，和读一件同种类的插曲一样。
+- **客户端**从 `GET …/effects` 看到 `"event": null`，`changes_at` 也不算它的结束。
+
 `body_wash_together` 请她和用户一起洗泡泡浴，用自己的身体帮彼此搓洗；`hot_tub_together` 请她和用户一起泡按摩浴缸，也就是带水流喷头的浴缸。
-两者的说法是 想和你一起洗泡泡浴，用身体帮彼此搓洗 和 想和你一起泡按摩浴缸，都不带字段。它们和 `shower_together` 一样处理，只是带有性的含义，而淋浴和泡澡没有：
+两者的说法是 想和你一起洗泡泡浴，用身体帮彼此搓洗 和 想和你一起泡按摩浴缸，都不带字段。它们属于激情组，带有性的含义，而淋浴和泡澡没有：
 
 - 性向不相容的一对和 `sex_together` 一样在判官之前被拒，除非 [chemistry 到了第 5 档](#chemistry-到第-5-档的一对)；没有字段能越过这道门槛；
 - 被拒时降 chemistry，在门槛上被拒也一样（见[被拒的代价](#被拒的代价)）；
 - chemistry 下降会结束它们的事件（见[亲密事件提前结束](#亲密事件提前结束)）。
 
-其余都来自天然组和水：判官之前掷 `naturism`，语气开启时她的回复用 `emotional`，图里她什么都没穿，经期里要掷骰，事件期间她的 `sleep_together` 请求等着；
-它们也算洗过了：在一起上床之后开始的话，为那次上床她就不提一起洗澡（见[一起洗澡](#一起洗澡)）。`fear_heat` 不读这两种。泡泡浴每个世界都适用；按摩浴缸只适用于能蹦迪的世界（见[她的世界](#她的世界)），
+其余来自激情组和水：判官之前不掷任何喜好键，语气开启时她的回复用 `emotional`，被接受时是 `erotic` 语气的一个固定时刻（见[她想要你的时候](#她想要你的时候)），经期里要掷骰，冷却期进行期间她的 `sleep_together` 请求等着；
+它们也算洗过了：在一起上床之后开始的话，为那次上床她就不提一起洗澡（见[一起洗澡](#一起洗澡)）。engine 不为这两种给她定穿着，开始那一回合和之后都一样：图里画什么由动作自己的字样说，她穿的是原来那一身，或者[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)给她穿的。
+`fear_heat` 不读这两种。泡泡浴每个世界都适用；按摩浴缸只适用于能蹦迪的世界（见[她的世界](#她的世界)），
 在别处她拒绝，不付代价。她自己也会提出这两种，在她的请求开始的那次洗澡期间（见[她提议更进一步](#她提议更进一步)）。
 
-`dance_together`、`adventure_together`、`play_with_fire_together`、`sing_together`、`skinny_dip_together` 和 `commit_crime_together`
-分别请她和用户一起跳舞、冒险、玩火、唱歌、裸泳、去犯罪。每种都和 `jog_together` 一样：没有性向门槛，
-没有世界规则，除 `skinny_dip_together` 外经期里不掷骰。`play_with_fire_together` 玩的是真的火：篝火、火把、仙女棒。
+`dance_together`、`adventure_together`、`play_with_fire_together`、`sing_together` 和 `commit_crime_together`
+分别请她和用户一起跳舞、冒险、玩火、唱歌、去犯罪。每种都和 `jog_together` 一样：没有性向门槛，
+没有世界规则，经期里不掷骰。`play_with_fire_together` 玩的是真的火：篝火、火把、仙女棒。
 `commit_crime_together` 不指明犯什么罪：这一对做什么，由用户在这一回合的文字里说，事件之后也不引出别的东西
-（没有 `police_encounter`，没有别的种类）。冒险、玩火和犯罪属于刺激组，被拒时降 bond。`loves_stealing` 为 `true` 的角色，三次里有两次在判官之前就答应去犯罪，不管她的 `risky` 怎么写（见[她爱什么、不爱什么](#她爱什么不爱什么)）。`skinny_dip_together` 是在水里的天然组动作：
-经期里它像 `swim_together` 一样要掷骰，她对它的回复用 `emotional` 语气（见下），它的事件会因 chemistry 下降而结束（见[亲密事件提前结束](#亲密事件提前结束)）。
+（没有 `police_encounter`，没有别的种类）。冒险、玩火和犯罪属于刺激组，被拒时降 bond。`loves_stealing` 为 `true` 的角色，三次里有两次在判官之前就答应去犯罪，不管她的 `risky` 怎么写（见[她爱什么、不爱什么](#她爱什么不爱什么)）。
 
-`fish_together` 请她和用户一起去钓鱼，和 `hike_together` 一样，持续两到三小时；钓没钓到鱼，engine 不做判断。`ride_horse_naked_together`、
-`yoga_naked_together`、`hike_naked_together`、`ski_naked_together` 和 `hot_spring_naked_together` 分别是 `ride_horse_together`、`yoga_together`、`hike_together`、`ski_together`
-和 `hot_spring_together` 在天然组的对应动作，时长和对应的动作相同；四种里只有温泉在水里，所以经期里只有它要掷骰。
+`fish_together` 请她和用户一起去钓鱼，和 `hike_together` 一样；钓没钓到鱼，engine 不做判断。`ride_horse_naked_together`、
+`yoga_naked_together`、`hike_naked_together` 和 `hot_spring_naked_together` 分别是 `ride_horse_together`、`yoga_together`、`hike_together`
+和 `hot_spring_together` 在天然组的对应动作；四种里只有温泉在水里，所以经期里只有它要掷骰。
 
-`windsurf_together` 请她和用户一起玩帆板，说法是 想和你一起玩帆板。它不带字段，和 `surf_together` 一样：户外组动作，持续一小时，每个世界都适用，被拒时降 bond；
-它在水里，所以经期里要掷骰，她照泳装阶梯穿（见[她在水里穿什么](#她在水里穿什么)），事先换上的那一身也会留着；期间她的同睡请求等着，而它是在水里的种类，算洗过了：在一起上床之后开始的话，为那次上床她就不提一起洗澡（见[一起洗澡](#一起洗澡)）。
+游泳、滑雪和冲浪在天然组没有对应动作：决定它们的是她对这项运动的喜好。所以带 `fkk` 时，不论哪一对两人都光着，
+但每一种仍由它自己的键来读（游泳是 `water` 和 `outdoorsy`，滑雪是 `risky`，冲浪是 `sea_activities`、`outdoorsy` 和 `risky`），从不读 `naturism`。
+
+`windsurf_together` 请她和用户一起玩帆板，说法是 想和你一起玩帆板。它不带字段，和 `surf_together` 一样：户外组动作，每个世界都适用，被拒时降 bond；
+它在水里，所以经期里要掷骰，她照泳装阶梯穿（见[她在水里穿什么](#她在水里穿什么)），事先换上的那一身也会留着；冷却期里她的同睡请求等着，而它是在水里的种类，算洗过了：在一起上床之后开始的话，为那次上床她就不提一起洗澡（见[一起洗澡](#一起洗澡)）。
 `sea_activities` 为 `love` 或 `dislike` 时它掷 `sea_activities`，否则掷 `outdoorsy`，`outdoorsy` 也为 `neutral` 时掷 `risky`，和 `surf_together`、`scuba_dive_together` 一样（见[她爱什么、不爱什么](#她爱什么不爱什么)）。
-它没有天然组的对应动作，所以 `fkk` 让两人都光着，不论哪一对；`surf_together` 有 `surf_naked_together`，性向相容的一对是解开一半。
+它没有天然组的对应动作，所以 `fkk` 让两人都光着，不论哪一对。
 
-`massage_together` 是用户给她按摩，30 分钟，和 `dance_together` 一样处理。`dance_naked_together` 和两人互相按摩的 `massage_naked_together`
-分别是 `dance_together` 和 `massage_together` 在天然组的对应动作，时长和对应的一般组动作相同；两种都不在水里，经期里都不掷骰。
+`massage_together` 是用户给她按摩，和 `dance_together` 一样处理。`dance_naked_together` 和两人互相按摩的 `massage_naked_together`
+分别是 `dance_together` 和 `massage_together` 在天然组的对应动作；两种都不在水里，经期里都不掷骰。
 请她给用户按摩是 `ask_massage`，一个不写事件的动作（见[激情属性](#激情属性)）。
 
 `disco_together`、`rock_climb_together`、`mushroom_together`、`sunbathe_together`、`view_house_together`、`hotpot_together` 和 `high_speed_rail_together`
 分别请她和用户一起去蹦迪、攀岩、吃迷幻蘑菇、晒日光浴、去看房、吃火锅、坐高铁。蹦迪和吃迷幻蘑菇和 `adventure_together` 一样，攀岩和 `ski_together` 一样：
-都是刺激组动作，持续两到三小时，被拒时降 bond。晒日光浴和 `swim_together` 一样属于户外组，穿着也照游泳来（见[她在水里穿什么](#她在水里穿什么)），
-但它不在水里：经期里不掷骰，也不压她的同睡请求。她的洗澡请求要前景是那次上床或什么都没有，所以要等它结束（见[一起洗澡](#一起洗澡)）。看房和坐高铁是一般组动作，被拒时降 chemistry，没有喜好键管它们；看房持续一小时，坐高铁两到三小时。
+都是刺激组动作，被拒时降 bond。晒日光浴和 `swim_together` 一样属于户外组，穿着也照游泳来（见[她在水里穿什么](#她在水里穿什么)），
+但它不在水里：经期里不掷骰，也不压她的同睡请求。她的洗澡请求要正在进行的是那次上床或什么都没有，所以要等它的冷却期结束（见[一起洗澡](#一起洗澡)）。看房和坐高铁是一般组动作，被拒时降 chemistry，没有喜好键管它们。
 吃火锅和 `drink_together` 一样，是习惯动作（见下）。蹦迪、看房和坐高铁只适用于有它们的世界（见[她的世界](#她的世界)）。七种都没有天然组的对应动作。
 `mushroom_together` 不给她任何东西：不读习惯键，也不留余效；它的事件和其他一起做的事件一样改动她的状态（见[事件改动她的状态](#2-事件改动她的状态)）。
 
@@ -1503,7 +1522,7 @@ composer 自己定。她穿什么：
 也不往[纪事](memory-layers.zh.md#纪事)里写任何时刻。
 
 `treat_meal` 和 `treat_milk_tea` 是用户请她吃饭、喝奶茶，`ask_treat_meal` 和 `ask_treat_milk_tea` 是用户请她请客；`cook_together` 请她和用户一起下厨。
-四种请客和 `drink_together` 一样，下厨和 `hotpot_together` 一样：都是一般组的习惯动作，持续一小时，每个世界都适用，不在水里，没有天然组的对应动作，所以 `fkk` 让两人都光着，不论哪一对。五种都不带字段。
+四种请客和 `drink_together` 一样，下厨和 `hotpot_together` 一样：都是一般组的习惯动作，每个世界都适用，不在水里，没有天然组的对应动作，所以 `fkk` 让两人都光着，不论哪一对。五种都不带字段。
 吃饭和下厨让她吃下 1 份 `cuisine`，奶茶让她喝下 1 份 `milk_tea`，不论谁付钱；在习惯掷骰（见[角色设置](#角色设置)）、它的事件对她状态的改动（奶茶在这里算一份普通的礼物）和余效上都算作给了它的 give，
 余效读作一道不带名字的菜或一杯奶茶（`{"item": "cuisine", "quantity": 1}`、`{"item": "milk_tea", "quantity": 1}`），不标明是请客。`cook_together` 的习惯掷骰看 `cooking` 和 `diet`，从不看 `gluttony`。
 请她请客的两个动作把 `loves_money` 当作习惯那一掷多出来的一条理由（见[她爱什么、不爱什么](#她爱什么不爱什么)）；`fear_heat` 五种都不读。被拒时降 chemistry。
@@ -1519,21 +1538,21 @@ composer 自己定。她穿什么：
   她对它的回复用 `emotional` 语气，接受、拒绝都一样，和天然组动作一样。它不读也不写冷战、关系状态和生活选择：这一回合判官打的分，就是它挪动的全部好感。
 - **买车**只属于有它的世界：她的世界没有 `car_buying_together` 时（每个奇幻类世界、`communist_utopia`、`drowned_world` 和 `last_train`），它和 `view_house_together` 一样在判官之前被拒，不付任何代价（见[她的世界](#她的世界)）。
   被接受时它什么都不给她：不写任何财物，不算作给了她 `car`，`loves_money` 也不读它。
-- **露营**属于户外组，持续两到三小时。它掷 `camping`，`camping` 为 `neutral` 时掷 `outdoorsy`，也是被拒时降 bond 的户外动作之一（见[被拒的代价](#被拒的代价)）。
+- **露营**属于户外组。它掷 `camping`，`camping` 为 `neutral` 时掷 `outdoorsy`，也是被拒时降 bond 的户外动作之一（见[被拒的代价](#被拒的代价)）。
 - **烧烤**和 `treat_meal` 一样是习惯动作：她吃下 1 份 `cuisine`，在习惯掷骰（`gluttony` 为 `false` 或 `diet` 为 `true`，见[角色设置](#角色设置)）和余效（`{"item": "cuisine", "quantity": 1}`）上算作给了它的 give。
   它属于户外组：习惯那一掷没有拒绝时，再掷 `outdoorsy`；它的事件按户外组事件改动她的状态，不按 give（见[事件改动她的状态](#2-事件改动她的状态)）。`fear_heat` 不读它，被拒时降 chemistry。
-- **打猎**是刺激组动作，持续两到三小时，掷 `risky`。打没打到猎物，engine 不做判断；在 `battle_maidens` 里打猎不撕破任何衣服。
+- **打猎**是刺激组动作，掷 `risky`。打没打到猎物，engine 不做判断；在 `battle_maidens` 里打猎不撕破任何衣服。
 
 `farm_together`、`catch_fish_together`、`catch_fish_naked_together` 和 `seafood_together`
 分别请她和用户一起种田、捕鱼、裸身捕鱼、吃海鲜；字样是想和你一起种田、想和你一起捕鱼、想和你一起裸身捕鱼、想和你一起吃海鲜。
 四种都不带字段，都不绑定世界，都不在水里，所以经期里都不掷骰。
 
-- **种田**和 `camp_together` 一样，只是没有自己的喜好键：户外组，持续两到三小时，掷 `outdoorsy`，是被拒时降 bond 的户外动作之一（见[被拒的代价](#被拒的代价)）。它没有天然组的对应动作，所以 `fkk` 让两人都光着，不论哪一对。
-- **捕鱼**是用网、用笼或徒手抓鱼；用钓竿钓是 `fish_together`。它和 `hike_together` 一样：户外组，持续两到三小时，被拒时降 bond。它不是水里的动作：她不为它换泳装。它有天然组的对应动作，所以它的 `fkk` 和爬山的一样读：性向相容的一对解开一半，其余的一对忽略（见[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)）。
+- **种田**和 `camp_together` 一样，只是没有自己的喜好键：户外组，掷 `outdoorsy`，是被拒时降 bond 的户外动作之一（见[被拒的代价](#被拒的代价)）。它没有天然组的对应动作，所以 `fkk` 让两人都光着，不论哪一对。
+- **捕鱼**是用网、用笼或徒手抓鱼；用钓竿钓是 `fish_together`。它和 `hike_together` 一样：户外组，被拒时降 bond。它不是水里的动作：她不为它换泳装。它有天然组的对应动作，所以它的 `fkk` 和爬山的一样读：性向相容的一对解开一半，其余的一对忽略（见[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)）。
 - **裸身捕鱼**就是那个对应动作，和 `hike_naked_together` 一样：判官之前掷 `naturism`，不因这一对的 scope 被拒，被拒时降 bond 和 chemistry，语气开启时她的回复用 `emotional`，它的事件在 chemistry 下降时结束（见[下文](#亲密事件提前结束)）。
-- **吃海鲜**和 `bbq_together` 一样是习惯动作，持续一小时：她吃下 1 份 `cuisine`，在习惯掷骰（`gluttony` 为 `false` 或 `diet` 为 `true`，见[角色设置](#角色设置)）、它的事件对她状态的改动和余效（`{"item": "cuisine", "quantity": 1}`）上都算作给了它的 give。它留在一般组，`outdoorsy` 不读它。`fear_heat` 不读它，被拒时降 chemistry。它没有天然组的对应动作，所以 `fkk` 让两人都光着，不论哪一对。
+- **吃海鲜**和 `bbq_together` 一样是习惯动作：她吃下 1 份 `cuisine`，在习惯掷骰（`gluttony` 为 `false` 或 `diet` 为 `true`，见[角色设置](#角色设置)）、它的事件对她状态的改动和余效（`{"item": "cuisine", "quantity": 1}`）上都算作给了它的 give。它留在一般组，`outdoorsy` 不读它。`fear_heat` 不读它，被拒时降 chemistry。它没有天然组的对应动作，所以 `fkk` 让两人都光着，不论哪一对。
 
-`internet_cafe_together` 请她和用户一起去网吧上网；字样是想和你一起去网吧上网。它是一般组动作，持续两到三小时，不带自己的字段，也不在水里。
+`internet_cafe_together` 请她和用户一起去网吧上网；字样是想和你一起去网吧上网。它是一般组动作，不带自己的字段，也不在水里。
 它的事件绑定世界：她的世界没有 `gaming` 时，它和 `view_house_together` 一样在判官之前被拒，不付任何代价（见[她的世界](#她的世界)）。
 判官之前掷的是角色卡的 `gaming` 键（见[她爱什么、不爱什么](#她爱什么不爱什么)），被拒时降 chemistry。它没有天然组的对应动作，所以 `fkk` 让两人都光着，不论哪一对。
 
@@ -1546,7 +1565,7 @@ composer 自己定。她穿什么：
 再是一条 `image_request`。合成器会被告知这个事件是她此刻的状态，所以图里画的就是它；在约会里什么都不写时，这个动作的种类只作为这一回合她的状态。
 起头这件事的那一回合（种类与正在进行的不同，或种类相同而词不同），合成器和服装管家不读在它之前的对话：`[最近场景]` 是 `（无）`，和被接受的 `ask_wear` 一样。接着做正在进行的那件事的动作则保留。
 被拒的只回文字。部署的 [`tones.emotional`](model-config.zh.md#tones--聊天语气仅限-chat-任务) 大于 0 时，对每个天然组和激情组动作（`shower_together`、`bath_together`、
-`body_wash_together`、`hot_tub_together`、`streak_together`、`skinny_dip_together`、`free_dive_together`、`surf_naked_together`、`ride_horse_naked_together`、`yoga_naked_together`、`hike_naked_together`、`ski_naked_together`、`hot_spring_naked_together`、`dance_naked_together`、`massage_naked_together`、`catch_fish_naked_together`、`sex_together`）的回复用 `emotional` 语气，接受、拒绝都一样，对 `quarrel_together` 的回复也是；
+`body_wash_together`、`hot_tub_together`、`streak_together`、`free_dive_together`、`ride_horse_naked_together`、`yoga_naked_together`、`hike_naked_together`、`hot_spring_naked_together`、`dance_naked_together`、`massage_naked_together`、`catch_fish_naked_together`、`sex_together`）的回复用 `emotional` 语气，接受、拒绝都一样，对 `quarrel_together` 的回复也是；
 其余一起做的动作不用。
 
 ### 一起做的动作的分组
@@ -1556,28 +1575,24 @@ composer 自己定。她穿什么：
 | 组 | 动作 |
 |---|---|
 | 一般组 | `drink_together`、`smoke_together`、`fall_asleep_together`、`dance_together`、`sing_together`、`hot_spring_together`、`sauna_together`、`massage_together`、`view_house_together`、`hotpot_together`、`high_speed_rail_together`、`treat_meal`、`treat_milk_tea`、`ask_treat_meal`、`ask_treat_milk_tea`、`cook_together`、`quarrel_together`、`buy_car_together`、`seafood_together`、`internet_cafe_together`、`custom_together` |
-| 天然组 | `shower_together`、`bath_together`、`body_wash_together`、`hot_tub_together`、`streak_together`、`skinny_dip_together`、`free_dive_together`、`surf_naked_together`、`ride_horse_naked_together`、`yoga_naked_together`、`hike_naked_together`、`ski_naked_together`、`hot_spring_naked_together`、`dance_naked_together`、`massage_naked_together`、`catch_fish_naked_together` |
+| 天然组 | `shower_together`、`bath_together`、`streak_together`、`free_dive_together`、`ride_horse_naked_together`、`yoga_naked_together`、`hike_naked_together`、`hot_spring_naked_together`、`dance_naked_together`、`massage_naked_together`、`catch_fish_naked_together` |
 | 刺激组 | `adventure_together`、`commit_crime_together`、`play_with_fire_together`、`fight_together`、`toilet_together`、`smoke_weed_together`、`ski_together`、`disco_together`、`rock_climb_together`、`mushroom_together`、`spar_together`、`hunt_together` |
 | 户外组 | `swim_together`、`scuba_dive_together`、`surf_together`、`windsurf_together`、`walk_together`、`jog_together`、`workout_together`、`yoga_together`、`cycle_together`、`hike_together`、`ride_horse_together`、`fish_together`、`catch_fish_together`、`camp_together`、`farm_together`、`stargaze_together`、`sunbathe_together`、`bbq_together` |
-| 激情组 | `sex_together` |
+| 激情组 | `sex_together`、`body_wash_together`、`hot_tub_together` |
 
-天然组是两人一起赤身做事：一般组、刺激组或户外组穿着衣服做的事光着身子做，或者本来就不穿衣服做的事，淋浴、泡澡、泡泡浴、泡按摩浴缸；它不是浪漫行为。其中泡泡浴和按摩浴缸仍带有性的含义，要过下表里的门槛。激情组是性。户外组是两人一起在户外做的日常活动，四种水上活动也在其中。
+天然组是两人一起赤身做事：一般组、刺激组或户外组穿着衣服做的事光着身子做，或者本来就不穿衣服做的事，淋浴、泡澡；它不是浪漫行为。激情组是性，以及带有性的含义的泡泡浴和按摩浴缸。户外组是两人一起在户外做的日常活动，四种水上活动也在其中。
 代码里分组叫 `ActionGroup`，天然组是 `ActionGroup::Nude`，激情组是 `ActionGroup::Sex`，户外组是 `ActionGroup::Outdoor`。它是动作的分组：一起做的动作按它写入的种类归组，
-`ask_wear` 按它的款式归组（见[请她换衣服](#请她换衣服)）。她自己被接受的请求写下的行，按它的种类归组：她的 `bathe_together` 写下的淋浴或泡澡、她提议更进一步写下的泡泡浴或按摩浴缸属于天然组，她的 `sleep_together` 写下的 `having_sex_together` 属于激情组，她的 `eat_together` 写下的 `eating_together` 和她的 `formal_dinner` 写下的 `formal_dinner_together` 属于一般组。任何响应都不带分组：客户端从上面的表里取。
+`ask_wear` 按它的款式归组（见[请她换衣服](#请她换衣服)）。她自己被接受的请求写下的行，按它的种类归组：她的 `bathe_together` 写下的淋浴或泡澡属于天然组，她提议更进一步写下的泡泡浴或按摩浴缸、她的 `sleep_together` 写下的 `having_sex_together` 属于激情组，她的 `eat_together` 写下的 `eating_together` 和她的 `formal_dinner` 写下的 `formal_dinner_together` 属于一般组。任何响应都不带分组：客户端从上面的表里取。
 
-**在水里。** `swimming_together`、`scuba_diving_together`、`surfing_together`、`windsurfing_together`、`hot_spring_together`、`sauna_together`、`showering_together`、`bathing_together`、`body_washing_together`、`hot_tub_together`、`skinny_dipping_together`、`free_diving_together`、`naked_surfing_together`
-和 `naked_hot_spring_together` 在水里：户外组的四个、一般组的两个和天然组的八个。刺激组和激情组都没有在水里的种类。
+**在水里。** `swimming_together`、`scuba_diving_together`、`surfing_together`、`windsurfing_together`、`hot_spring_together`、`showering_together`、`bathing_together`、`free_diving_together`、`naked_hot_spring_together`、`body_washing_together` 和 `hot_tub_together` 在水里：户外组的四个、一般组的一个、天然组的四个和激情组的两个。刺激组没有在水里的种类，桑拿也不算水。
 
-**对应关系。** 十二个天然组种类是穿着衣服的种类（一般组、刺激组或户外组）的赤身版本：
+**对应关系。** 九个天然组种类是穿着衣服的种类（一般组、刺激组或户外组）的赤身版本：
 
 | 天然组 | 穿着衣服的种类 |
 |---|---|
 | `streaking_together` | `jogging_together` |
 | `naked_hiking_together` | `hiking_together` |
-| `naked_skiing_together` | `skiing_together` |
-| `skinny_dipping_together` | `swimming_together` |
 | `free_diving_together` | `scuba_diving_together` |
-| `naked_surfing_together` | `surfing_together` |
 | `naked_hot_spring_together` | `hot_spring_together` |
 | `naked_yoga_together` | `yoga_together` |
 | `naked_horse_riding_together` | `horse_riding_together` |
@@ -1591,12 +1606,12 @@ composer 自己定。她穿什么：
 
 | | 一般组 | 天然组 | 刺激组 | 户外组 | 激情组 |
 |---|---|---|---|---|---|
-| 性向不相容的一对在判官之前被拒 | 否 | 否，`body_wash_together` 和 `hot_tub_together` 除外（[chemistry 到第 5 档](#chemistry-到第-5-档的一对)时不拒） | 否 | 否 | 是，除非带 `ignore_orientation` 或 [chemistry 到第 5 档](#chemistry-到第-5-档的一对) |
+| 性向不相容的一对在判官之前被拒 | 否 | 否 | 否 | 否 | 是，除非 `sex_together` 带 `ignore_orientation`，或 [chemistry 到第 5 档](#chemistry-到第-5-档的一对) |
 | 她的回复用 `emotional` 语气（语气开启时） | 否，`quarrel_together` 除外 | 是 | 否 | 否 | 是 |
 | chemistry 下降时结束（[见下](#亲密事件提前结束)） | 否 | 是，`showering_together` 和 `bathing_together` 除外 | 否 | 否 | 是 |
 | 进故事导演读的事件 | 是，`asleep_together` 和 `custom_together` 除外 | 否 | 是，`using_toilet_together` 除外 | 是 | 否 |
-| 图里的 `[此刻穿着]`（[见下](#她在水里穿什么)） | 温泉、桑拿由 engine 写，或用她事先换上的那一身；其余用服装管家的，没开服装管家时是 `（无）` | 什么都没穿；在陆地上，怕冷的角色[外面披一件外套](#那件外套) | 用服装管家的，没开服装管家时是 `（无）` | 游泳、潜水、冲浪、帆板和日光浴由 engine 写，或用她事先换上的那一身；其余用服装管家的，没开服装管家时是 `（无）` | 什么都没穿，或按动作写；怕冷的角色[外面披一件外套](#那件外套)，带 `remain_clothing: true` 时是她本来就披着的那件 |
-| 动作上的 `fkk: true`（[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)） | 解开一半或两人都不穿 | 忽略 | 解开一半或两人都不穿 | 解开一半或两人都不穿 | 带 `remain_clothing: true` 的 `sex_together`：她原来穿的那一身解开一半（[见下](#激情组)） |
+| 开始它的那一回合她的 `[此刻穿着]`（[见下](#她在水里穿什么)） | 温泉、桑拿由 engine 写，或用她事先换上的那一身；其余用服装管家的，没开服装管家时是 `（无）` | 什么都没穿；在陆地上，怕冷的角色[外面披一件外套](#那件外套) | 用服装管家的，没开服装管家时是 `（无）` | 游泳、潜水、冲浪、帆板和日光浴由 engine 写，或用她事先换上的那一身；其余用服装管家的，没开服装管家时是 `（无）` | `sex_together` 在事件进行期间一直是 什么都没穿，或按动作写；怕冷的角色[外面披一件外套](#那件外套)，带 `remain_clothing: true` 时是她本来就披着的那件；泡泡浴和按摩浴缸用服装管家的，没开服装管家时是她原来那一身 |
+| 动作上的 `fkk: true`（[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)） | 解开一半或两人都不穿 | 忽略 | 两人都不穿 | 解开一半或两人都不穿 | 带 `remain_clothing: true` 的 `sex_together`：她原来穿的那一身解开一半（[见下](#激情组)）；其余忽略 |
 
 前两行、三个喜好键和[被拒的代价](#被拒的代价)读的是动作的分组，所以对 `ask_wear` 同样成立，只是它的激情组门槛没有
 `ignore_orientation`。其余几行读的是事件的种类，而 `ask_wear` 不写任何种类。在 `unclothed` 里，
@@ -1604,8 +1619,8 @@ composer 自己定。她穿什么：
 
 户外组的每个动作都读 `outdoorsy`：`outdoor` 的角色容易答应，`indoor` 的角色容易拒绝。它排在动作自己的键后面：游泳先读 `water`，冲浪、帆板和潜水先读 `sea_activities`（两个都为 `neutral` 才读 `risky`），露营先读 `camping`（见[她爱什么、不爱什么](#她爱什么不爱什么)）。被拒的代价不由分组而来，各归各的：慢跑、爬山、钓鱼、骑单车、骑马、露营、种田、捕鱼和三个海上动作降 bond，游泳、散步、看星星、晒日光浴、烧烤、健身和瑜伽降 chemistry（见下）。
 
-其余由水决定。她的经期对 `sex_together` 和每个在水里做的一起做的动作掷骰（见[上文](#一起淋浴泡澡和蒸桑拿)）。前景是在水里的种类或 `having_sex_together` 时，
-她不提 `sleep_together`（见[浪漫选择](#浪漫选择)）。她的 `bathe_together` 跟在一起上床之后：前景是那个 `having_sex_together`
+其余由水决定。她的经期对 `sex_together` 和每个在水里做的一起做的动作掷骰（见[上文](#一起淋浴泡澡和蒸桑拿)）。在水里的种类的冷却期或 `having_sex_together` 进行期间，
+她不提 `sleep_together`（见[浪漫选择](#浪漫选择)）。她的 `bathe_together` 跟在一起上床之后：正在进行的是那个 `having_sex_together`
 或什么都没有时她才提，此后开始过在水里的种类就不提（见[一起洗澡](#一起洗澡)）。它写下的淋浴或泡澡期间，她可能提议更进一步（见[她提议更进一步](#她提议更进一步)）。
 
 #### 被拒的代价
@@ -1617,7 +1632,7 @@ composer 自己定。她穿什么：
 | `jog_together`、`hike_together`、`ski_together`、`fish_together`、`cycle_together`、`ride_horse_together`、`camp_together`、`farm_together`、`catch_fish_together` | bond：她也许只是不喜欢户外 |
 | 刺激组动作，包括 `topless` 的 `ask_wear`，以及户外组的 `scuba_dive_together`、`surf_together` 和 `windsurf_together` | bond |
 | `shower_together`、`bath_together`、`hot_spring_together`、`sauna_together` | bond：一起洗澡是日常的活动，没有性的含义 |
-| `streak_together`、`hike_naked_together`、`ski_naked_together`、`ride_horse_naked_together`、`catch_fish_naked_together`：上面九种户外动作里五种在天然组的对应动作 | bond 和 chemistry |
+| `streak_together`、`hike_naked_together`、`ride_horse_naked_together`、`catch_fish_naked_together`：上面九种户外动作里四种在天然组的对应动作 | bond 和 chemistry |
 | 带了 `name` 的 `sex_together` | bond 和 chemistry |
 | `quarrel_together` | 不降 |
 | 其余所有，包括 `body_wash_together`、`hot_tub_together`、`hot_spring_naked_together`、`custom_together`、习惯动作 `smoke_together`、`drink_together`、`hotpot_together`、`treat_meal`、`treat_milk_tea`、`ask_treat_meal`、`ask_treat_milk_tea`、`cook_together`、`bbq_together` 和 `seafood_together`，以及其余的 `ask_wear` | chemistry |
@@ -1628,7 +1643,7 @@ composer 自己定。她穿什么：
 
 ### 激情组
 
-`sex_together` 是激情组唯一的动作。不带字段时就是普通的请求；可选字段写明具体做什么、谁主动、双方各自还穿着什么
+激情组有 `sex_together`、`body_wash_together` 和 `hot_tub_together`；后两种不带字段，见[上文](#一起淋浴泡澡和蒸桑拿)。这一节讲 `sex_together`。不带字段时就是普通的请求；可选字段写明具体做什么、谁主动、双方各自还穿着什么
 （见[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)）：
 
 | 字段 | 值 |
@@ -1708,19 +1723,18 @@ engine 不自带任何名称：客户端每次请求时传它想要的那个，e
 
 | 那条消息发出时正在进行的 | 她原来穿的 |
 |---|---|
-| 天然组种类，或被用户的 `fkk` 脱到两人都不穿的种类 | 什么都没穿 |
-| 游泳、日光浴、水肺潜水、冲浪、玩帆板、泡温泉或蒸桑拿 | 那个事件给她穿的（见[她在水里穿什么](#她在水里穿什么)），她带进去的那一身也算 |
 | 按默认值的 `having_sex_together`，或读不到动作的 | 什么都没穿 |
 | 分别给了双方穿着的 `having_sex_together` | 她那一方 |
 | 本身就带 `remain_clothing: true` 的 `having_sex_together` | 那一次图里她的样子，最多往回读三次这样的动作 |
-| 其他事件，或没有事件 | 她存下的穿着，前提是那条消息发出时它还在 45 分钟的窗口内 |
+| 请求带了 `fkk` 的 `asleep_together` | 什么都没穿 |
+| 其他（冷却期也算），或什么都没有 | 她存下的穿着，前提是那条消息发出时它还在 45 分钟的窗口内 |
 
-那个事件若被用户的 `fkk` 解开了一半，或者是让她解开一半的 `doing_makeup` 或 `changing_clothes`（见[化妆与换衣服](#化妆与换衣服)），她的那一行也照图里的样子解开一半。
-怕冷的角色，图里披着外套的地方，她原来穿的就是外套那一行：陆地上的天然组种类、陆地上被用户的 `fkk` 脱到两人都不穿的种类、
-让她光着身子的 `having_sex_together` 之后，除非那件事开始以后有被接受的 `ask_strip` 或 `strip` 把外套脱掉；
+所以游泳或裸体徒步之后，她原来穿的就是那个动作开始时存下的那一行（见[这一行会存下](#这一行会存下)），或者之后服装管家、用户给她换上的那一身。
+那条消息发出时正在进行的是让她解开一半的 `doing_makeup` 或 `changing_clothes`（见[化妆与换衣服](#化妆与换衣服)）时，她的那一行也照图里的样子解开一半。
+怕冷的角色，图里披着外套的地方，她原来穿的就是外套那一行：她存下的穿着是它的时候，或者在让她光着身子的 `having_sex_together` 之后，
+除非那以后有被接受的 `ask_strip` 或 `strip` 把外套脱掉；
 本身就保持穿着的那次动作之后也一样，直到那次动作期间有被接受的 `ask_strip` 或 `strip`（见[那件外套](#那件外套)）。
 不另存任何东西：被接受的那一轮读它手上已有的事件，这件事的事件持续期间之后的每一轮，都重新读那条消息发出时正在进行的事件，所以这一行在整个事件里不变。
-泳装按那条消息发出时她的经历来定：在游泳时提出的第一次，不会让泳装变款。
 她存下的穿着用的是这一轮读到的那一份，所以她在事件中途换上的衣服，会出现在之后的回合里。
 和任何一次一样，图的 `inputs.clothing` 记的是图里她的那一行，`clothing_source` 为 `engine`，她存下的穿着不写，也不问服装管家。
 
@@ -1748,11 +1762,10 @@ engine 不自带任何名称：客户端每次请求时传它想要的那个，e
 没有性向门槛，没有世界规则，经期里也不掷骰。被拒时降 chemistry，她的回复不用 `emotional` 语气。用户的话进判官时带引号，
 写成 `[用户动作] 对方想和你一起做一件事：「{text}」`；在 user 角色的历史标记 `（想和你一起：{text}）` 里不带引号，和 `custom` 一样。
 
-被接受时写入 `custom_together`（`short`，1 小时，每个世界都适用，从不讲出来，不离线），写入方式和每个一起做的动作的事件一样：
-与存下回答的写入在同一个事务里，结束正在进行的插曲，约会里什么都不写。被接受的这一回合是出图回合，和其他一样。这一行的 `message_id`
+被接受时写入 `custom_together`（30 分钟，每个世界都适用，从不讲出来，不离线），写入方式和每个一起做的动作的事件一样：
+与存下回答的写入在同一个事务里，结束正在进行的插曲和冷却期，约会里什么都不写。它是一般组的种类，所以是[冷却期](#一起做的动作的冷却期)，不告诉场景任务。被接受的这一回合是出图回合，和其他一样。这一行的 `message_id`
 是发出请求的那条用户消息，而她讲出来的事件的 `message_id` 是她自己的消息；用户的话就在那条消息里：engine 从那一行的
-`metadata.action.text` 读出，别处不存。事件的标签印在哪里（`正在经历`、`[近期事件]`、`[此刻状态]`），哪里就读作 和对方一起：「{text}」；
-被接受的这一回合（约会里也一样）里，这段话取自手头的这个动作。事件视图以 `text` 带出它。那条消息没了，`text` 为 `null`，标签读作 和对方一起做一件事。
+`metadata.action.text` 读出，别处不存。事件的标签印在哪里（被接受的这一回合的 `正在经历` 和 `[此刻状态]`，约会里也一样），哪里就读作 和对方一起：「{text}」。事件视图以 `text` 带出它。那条消息没了，`text` 为 `null`，标签读作 和对方一起做一件事。
 这个种类不进故事导演读的事件：它装的是什么不得而知，它的 `message_id` 也不是她的讲述。它既不是 chemistry 下降会结束的种类，也不让她压住自己的请求。
 
 ### chemistry 到第 5 档的一对
@@ -1777,9 +1790,9 @@ chemistry 第 3 档的性向相容的一对来读：
 
 ### 她在水里穿什么
 
-图的前景是下面这些种类时，engine 自己写合成器的 `[此刻穿着]`，盖过指定的 `outfit`：
+开始下面这些种类的那一回合，以及 `having_sex_together` 或请求带了 `fkk` 的 `asleep_together` 进行期间，engine 自己写合成器的 `[此刻穿着]`，盖过群聊导演的 `clothing` 和指定的 `outfit`：
 
-| 前景 | `[此刻穿着]` |
+| 种类 | `[此刻穿着]` |
 |---|---|
 | 天然组的种类 | 什么都没穿 |
 | `having_sex_together` | 什么都没穿；1:1 聊天的图写她那一方的穿着（见[激情组](#激情组)） |
@@ -1797,7 +1810,7 @@ chemistry 第 3 档的性向相容的一对来读：
 
 | chemistry | 不是处女 | 处女 |
 |---|---|---|
-| 第 1 档（0.15 以下） | `Tankini top` 或 `Bralette bikini`，每个事件机会均等 | `navy one-piece swimsuit with name patch and a front drain flap` |
+| 第 1 档（0.15 以下） | `Tankini top` 或 `Bralette bikini`，机会均等 | `navy one-piece swimsuit with name patch and a front drain flap` |
 | 第 2 档（0.15 到 0.35） | `Triangle bikini` | `navy one-piece swimsuit with name patch and a front drain flap` |
 | 第 3 档（0.35 到 0.62） | `Bandeau bikini` | `navy one-piece swimsuit with name patch and a front drain flap` |
 | 第 4 档（0.62 到 0.90） | `Halter bikini` | `Halter bikini` |
@@ -1827,8 +1840,8 @@ chemistry 第 3 档的性向相容的一对来读：
 | 第 3、4 档 | 身上只松松地裹着一条浴巾 | 身上只裹着一条浴巾 |
 | 第 5 档 | 什么都没穿 | 身上只松松地裹着一条浴巾 |
 
-- **第 1 档挑哪一件**按事件定：从写入这个事件的那条用户消息取，所以她的回复和这个事件的每张图（群聊的图也算）写的是同一件。
-  没有用户消息写入的事件每张图各挑一次，被接受的 `swimsuit` 的 `ask_wear` 在它自己那一轮挑一次。
+- **第 1 档挑哪一件**按动作定：从发出请求的那条用户消息取，所以她的回复和这一轮的图写的是同一件。
+  被接受的 `swimsuit` 的 `ask_wear` 在它自己那一轮挑一次。
 - **档位**按 chemistry 分数算，切法和每个 chemistry 标签一样；0.95 是第 5 档里的一条线。分数取图的那条路径合成时手上的那个：聊天回合是衰减之后、
   本轮 delta 之前的 affinity，群聊是发言人那个座位的，事件消息是衰减之后的 affinity。
 - **处女**指卡上写了 `is_virgin`，而且从来没有过 `having_sex`、`just_have_sex` 或 `having_sex_together` 行（见[角色设置](#角色设置)）：和用户的第一次就结束了它。
@@ -1837,14 +1850,28 @@ chemistry 第 3 档的性向相容的一对来读：
 - **性向相容**的判法和 `strip` 一样：scope 里有暧昧感轴。图读它自己请求的 scope：这一轮的 `affinity_scope`、群聊发言人的 `member_scopes`、
   事件请求的 `affinity_scope`。请求没带 scope 时按不相容读。不相容的一对到 chemistry 第 5 档时，照第 3 档的相容一对来穿
   （见 [chemistry 到第 5 档的一对](#chemistry-到第-5-档的一对)）。
-- **哪些图。** 聊天流水线在这些事件进行期间画的每一张图：被接受这一轮自己的图（正在写入的种类算进行中），事件持续期间之后的每张图，
-  以及约会里被接受这一轮的图（那里这个种类只是这一回合她的状态）。
-- **合成器的这一格和她的回复。** 1:1 聊天回合里，这一行也是她回复的穿着一行，事件的每一轮都是，不论画不画图；群聊发言人的回复和事件消息的文字仍用它们自己的。她的衣柜不动，合成器的审计行在 `inputs.clothing` 里记下发出去的穿着。这一行不存为她的穿着：45 分钟内，之后的回复带的是事件之前的穿着（见[带入的那一行](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)），服装管家的 `[上次穿着]` 也读它，除非有一张图留着的是她换上的那一身（见下），那一身会存下。
-  别的种类不适用，被用户的 `fkk` 脱了的、和她的 `doing_makeup` 或 `changing_clothes` 除外：她自己的 `showering`、`bathing`，以及其余一起做的种类，仍然是「状态为准」。
+- **哪些回合。** 被接受的那一回合（它的种类算正在进行，约会里被接受的那一回合也算，那里这个种类只是这一回合她的状态），
+  以及用户答应她的某个请求、由此写入这个种类时她的那条回复；`having_sex_together` 和请求带了 `fkk` 的 `asleep_together` 是进行期间的每一回合、每一张图。
+- **合成器的这一格和她的回复。** 1:1 聊天回合里，这一行也是她回复的穿着一行，不论画不画图。她的衣柜不动，合成器的审计行在 `inputs.clothing` 里记下发出去的穿着。
+  别的种类不适用，被用户的 `fkk` 脱了的、和她的 `doing_makeup` 或 `changing_clothes` 除外：泡泡浴、按摩浴缸、其余一起做的种类，以及她自己的 `showering`、`bathing`，仍然是「状态为准」。
+
+#### 这一行会存下
+
+开始一起做的动作的那一回合，图里她穿着什么就存为她的穿着，不论是谁给她定的：engine 写的那一行、她带进水里的那一身、服装管家的回答。
+存的是图里的样子，所以 `fkk` 的解开一半、[那件外套](#那件外套)和被撕破的衣服都在里面。那一回合之后，engine 不再为这个种类给她定穿着，`fkk`、外套和撕破也不再套一遍：
+
+- **开启[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)时**，下一张图会问它，它在 `[上次穿着]` 里读到存下的这一行。它可以让她保持原样，也可以在对话已经走开时给她换上别的，它的回答照样存下。
+- **没开时**，没有别的来源给她定穿着的图，在同样的 45 分钟里沿用 engine 存下的那一行，所以裸体自由潜水之后的下一张图不会又给她穿上衣服。这样的图不延长那 45 分钟。
+- **她的回复**在同样的 45 分钟里把 engine 存下的那一行当作穿着一行带上，开不开服装管家都一样。
+- **用户要的优先。** 冷却期里被接受的 `ask_wear` 或 `ask_strip` 给它那张图定穿着，之后的图读的也是它。用户要她换上的泳衣、浴巾、浴袍或日式浴衣，
+  服装管家让它保持原样之后仍然算数，所以可以带进下一次水里（见[下文](#她先换了衣服)）。
+
+开始那一回合没有图就什么都不存，和没有图的被接受的 `ask_wear` 一样。
+`having_sex_together` 和 `asleep_together` 什么都不存：它们是正在进行的事件，她在那之前的穿着保持不变。
 
 #### 她先换了衣服
 
-她刚为被接受的 [`ask_wear`](#请她换衣服) 换过衣服时，天然组之外在水里的一起做的事件，以及晒日光浴，会留着她换上的那一身，代替上面 engine 写的那一句：
+她刚为被接受的 [`ask_wear`](#请她换衣服) 换过衣服时，天然组和激情组之外在水里的一起做的动作，以及晒日光浴和蒸桑拿，会留着她换上的那一身，代替上面 engine 写的那一句：
 
 | 她换上的（`inputs.wear`） | `swimming_together`、`sunbathing_together`、`scuba_diving_together`、`surfing_together`、`windsurfing_together` | `hot_spring_together`、`sauna_together` |
 |---|---|---|
@@ -1853,18 +1880,13 @@ chemistry 第 3 档的性向相容的一对来读：
 | `bathrobe`、`yukata` | 照上面那一句 | 留着 |
 | 其余款式，包括 `topless` | 照上面那一句 | 照上面那一句 |
 
-- **读取。** 事件的每张图都读写入这个事件的那条用户消息之前 45 分钟内她最新的那张图：写入事件的那一回合读这一回合自己的消息，
-  之后读事件行的 `message_id`。这就是被接受的 `topless` 那一行背后的那次读取（见[她的上一张图](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)），只是在那条消息的时刻做。
+- **读取。** 开始这件事的那一回合，读发出请求的那条用户消息之前 45 分钟内她最新的那张图。这就是被接受的 `topless` 那一行背后的那次读取（见[她的上一张图](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)），只是在那条消息的时刻做。
   那张图的 `inputs.wear` 是表里这个种类会留着的款式、穿着那一格又不为空时，`[此刻穿着]` 就是那张图的穿着，原样照用，开不开服装管家都一样。
-  否则事件照上面的方式穿。
-- **整个事件。** 事件的每张图都从同一条消息读，读到的是同一张图，所以不管事件持续多久，这一身都留着。换衣服和一起做的动作之间
-  又拍了一张图时，那张图才是那条消息之前最新的一张，没有可留的 `wear` 时事件照上面的方式穿。事件进行中被接受的 `ask_wear` 只给它自己那张图定穿着，
-  不影响事件之后的图。`topless` 不会留着：先换泳衣、再 `topless`、再去游泳，游泳时照泳装阶梯穿。
-- **哪些图。** 上面这张表覆盖的那些图，群聊发言人的图也算。事件消息的图从来不算：它讲的事件是它自己的种类。
+  否则照上面的方式穿。换衣服和一起做的动作之间又拍了一张图时，那张图才是那条消息之前最新的一张，没有可留的 `wear` 时照上面的方式穿。
+  `topless` 不会留着：先换泳衣、再 `topless`、再去游泳，游泳时照泳装阶梯穿。
 - **审计行。** 留着那一身的图，审计行记下发出去的穿着、`clothing_source` 为 `engine`，以及同一个 `wear`。这张图也把它存为她的穿着，
   所以之后的回复会带上它；在它之后 45 分钟内开始的第二个在水里的事件也会接着留着它，从这一行读到。
-- **没有消息就不留。** 这七种的行指向发出请求的那条用户消息。没有指向消息的行，或那条消息已经没了的行，照上面的方式穿：
-  这次读取不会退回当前时间。读取失败时记一条警告，按没有图处理。
+- **没有消息就不留。** 没有用户消息提出的事件，或那条消息已经没了的，照上面的方式穿。读取失败时记一条警告，按没有图处理。
 
 #### 那件外套
 
@@ -1874,27 +1896,27 @@ chemistry 第 3 档的性向相容的一对来读：
 身上只披着一件外套，里面什么都没穿
 ```
 
-- **什么时候。** 以下几条都成立：`fear_cold` 为 `true`，不管 `fear_heat` 怎么写；她的世界不是 `unclothed`（见[没有衣服的世界](#没有衣服的世界)）；engine 写 什么都没穿 是因为正在进行一件一起做的事：
-  天然组的种类、被用户的 `fkk` 脱到两人都不穿的种类，或她光着身子的 `having_sex_together`；这件事不在水里（见[一起做的动作的分组](#一起做的动作的分组)），
-  也不是 `sunbathing_together`；这件事开始以来，还没有被接受的 `ask_strip` 或 `strip` 让她脱掉外套（见下）。所以裸奔、裸体徒步、滑雪、骑马、
+- **什么时候。** 以下几条都成立：`fear_cold` 为 `true`，不管 `fear_heat` 怎么写；她的世界不是 `unclothed`（见[没有衣服的世界](#没有衣服的世界)）；engine 写 什么都没穿 是因为这一回合开始了一件一起做的事（天然组的种类，或被用户的 `fkk` 脱到两人都不穿的种类），
+  或者因为正在进行的 `having_sex_together` 或 `asleep_together` 让她光着身子；这件事不在水里（见[一起做的动作的分组](#一起做的动作的分组)），
+  也不是 `sunbathing_together` 或 `sauna_together`；这件事开始以来，还没有被接受的 `ask_strip` 或 `strip` 让她脱掉外套（见下）。所以裸奔、裸体徒步、骑马、
   做瑜伽、跳舞或按摩，裸身捕鱼，性，以及被 `fkk` 脱到两人都不穿的陆地上的动作，都会带上它；游泳、潜水、冲浪、帆板、温泉、桑拿、淋浴、泡澡、泡泡浴、按摩浴缸和晒日光浴从来不带。
 - **不碰的。** 其余每一行：`sex_together` 里半裸或自定义的那一方、`fkk` 给性向相容的一对的那句解开一半、泳装和桑拿的阶梯、
   `ask_wear` 的那一行、天然事件之外 `ask_strip` 或 `strip` 写的那一行，以及她自己的 `strip` 事件。她自己的 `showering`、`bathing` 和 `streaking`
   没有 engine 写的那一行，也就不带外套。
-- **脱掉它。** 这件事进行期间被接受的 `ask_strip`（任何一档都算）或 `strip`，让她在这件事余下的时间里脱掉外套，做这个动作的那一轮就算：
-  从那一轮起，这一行又是 什么都没穿。engine 从这件事开始以来存下的被接受的动作里读出这一点，她与用户的任何一个会话里的都算；
+- **脱掉它。** 被接受的 `ask_strip`（任何一档都算）或 `strip`，让她脱掉外套，做这个动作的那一轮就算：
+  从那一轮起，这一行（engine 写的，或存为她穿着的那一行）又是 什么都没穿。engine 从这件事开始以来，或存下外套的那一回合以来，存下的被接受的动作里读出这一点，她与用户的任何一个会话里的都算；
   不为它另存任何东西，也不重置任何东西。被拒绝的，或在这件事开始之前被接受的，外套照样留着；下一件光着身子的事开始时，外套又在身上，
   带 `remain_clothing: true` 的 `sex_together` 除外（见下）。
 - **穿着衣服做。** 带 `remain_clothing: true` 的 `sex_together` 不另外给她披外套：它保持用户提出时她身上的样子（见[激情组](#激情组)）。
-  那时她披着外套，这一行就是外套那一行：那条消息发出时正在进行的是一件陆地上光着身子的事，而且从那件事开始以来，没有被接受的
+  那时她披着外套，这一行就是外套那一行：它是她存下的穿着，或者那条消息发出时正在进行的上床让她披着它光着身子，而且从那以后没有被接受的
   `ask_strip` 或 `strip` 把外套脱掉。这次动作的事件进行期间被接受的 `ask_strip` 或 `strip`，做这个动作的那一轮就算，会把带过来的外套脱掉。
   只有 1:1 聊天的图读 `remain_clothing`：群聊的图和事件消息的图里，`having_sex_together` 从这次动作开始就披上外套，和陆地上任何光着身子的事一样。
 - **仍然算光着。** 外套只改字，不改状态。凡是判断她是不是光着身子的地方，都把外套那一行当成光着：`fkk` 像对待 什么都没穿 一样不动它，
   她那一方是外套那一行时，`[亲密]` 里用户那一方读作 什么都没穿。
 - **出现在哪。** 就在 engine 那一行出现的地方：1:1 回合她回复里的穿着一行、图的 `[此刻穿着]`（群聊发言人的图和事件消息的图都算），
   以及图的审计行，它的 `inputs.clothing` 记下外套那一行，`clothing_source` 为 `engine`（见 [LLM 审计](llm-audit.zh.md#enginechat_images_events)）。
-  和 engine 为事件写的每一行一样，它不存为她的穿着。
-- **事件仍然说她光着。** 只改穿着这一行。事件的标签（和对方一起裸体滑雪）、`fkk` 的后缀 `（天体，两人都不穿衣服）` 和讲述这件事的其余每一行，
+  开始一起做的动作的那一回合把它连同她的穿着存下（见[这一行会存下](#这一行会存下)）；上床和同睡不存。
+- **事件仍然说她光着。** 只改穿着这一行。事件的标签（和对方一起裸体爬山）、`fkk` 的后缀 `（天体，两人都不穿衣服）` 和讲述这件事的其余每一行，
   对回复、判官、服装管家和合成器都照没有外套时那样写。回复可能两样都读到；外套那一行本身就说了外套里面什么都没穿。
   内置的合成器提示词把外套画成敞开、披在她肩上，下面的身体光着，盖过说她光着的 `[此刻状态]`
   （见[合成器](model-config.zh.md#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)）。
@@ -1903,8 +1925,8 @@ chemistry 第 3 档的性向相容的一对来读：
 
 ### 亲密事件提前结束
 
-除淋浴和泡澡外的天然组种类和激情组的种类（`streaking_together`、`skinny_dipping_together`、`free_diving_together`、`naked_surfing_together`、`naked_horse_riding_together`、
-`naked_yoga_together`、`naked_hiking_together`、`naked_skiing_together`、`naked_hot_spring_together`、`naked_dancing_together`、`naked_massaging_together`、`naked_catching_fish_together`、`body_washing_together`、`hot_tub_together` 和 `having_sex_together`），在用户于事件开始之后做的某件事
+除淋浴和泡澡外的天然组种类和激情组的种类（`streaking_together`、`free_diving_together`、`naked_horse_riding_together`、
+`naked_yoga_together`、`naked_hiking_together`、`naked_hot_spring_together`、`naked_dancing_together`、`naked_massaging_together`、`naked_catching_fish_together`、`body_washing_together`、`hot_tub_together` 和 `having_sex_together`），在用户于事件开始之后做的某件事
 让这一对的 chemistry 档位下降时结束。规则看种类，不看是谁提的：她自己被接受的 `sleep_together` 请求写下的行也这样结束。`showering_together` 和 `bathing_together` 没有性的含义，不论是谁提的都不这样结束。
 
 - **算数的。** 聊天回合的 affinity 写入，条件是这一回合的用户消息在事件开始之后发出：被拒的动作降档是最常见的情形；不降档的被拒动作（如被拒的 `tip`），它自己的结论让 chemistry 跨过档位边界时也算；chemistry 的[窗口](affinity-model.zh.md#窗口)收口、让这条线跨过档位边界的回合同样算：
@@ -1912,7 +1934,7 @@ chemistry 第 3 档的性向相容的一对来读：
   用户拒绝了她的请求时的降档，条件是回答在事件开始之后。被接受的分手，不论是她提的还是用户提的，条件是 chemistry 落进第 −1 档让档位下降了（见[分手的代价](affinity-model.zh.md#分手的代价)）。
 - **不算的。** 只由时间衰减造成的档位下降；让这个事件开出来的那一回合，以及写入来得晚的更早的回合；约会里的回合和约会的结算；只在 bond 线上的下降；
   chemistry 在第 1 档与第 −1 档之间的挪动，这两档同一个标签（继续掉进第 −2 档就算）；她的世界、经期或她所乘的交通工具判的拒绝本身，它不降档（但它的结论仍可能让这条线下降，见上）。淋浴、泡澡，以及一般组、刺激组和户外组的事件，如温泉、滑雪、游泳，不这样结束。
-- **效果。** 这几种里正在进行的前景事件就此结束：`ends_at` 变成这次写入的时刻。背景和周期行继续。不会讲出来，也不写消息；
+- **效果。** 这几种里正在进行的事件或冷却期就此结束：`ends_at` 变成这次写入的时刻。背景和周期行继续。不会讲出来，也不写消息；
   从下一个回合起，她的状态块和她的图不再带这个事件。结束的写入单独进行，在 affinity 写入提交之后，所以两者之间崩溃的话，事件会一直跑到存下的结束时间。
 
 按这样的事件的 `ends_at` 排过任何东西的客户端，每个回合之后重读事件（[`GET …/effects`](api-reference.zh.md#get-v2compsessionsession_ideffects)）。
@@ -2367,7 +2389,7 @@ chemistry 第 3 档的性向相容的一对来读：
 `give` 不会被拒：没有哪种 give 的物品是衣服。
 
 **天然组。** 在这个世界里 `naturism` 键不管任何动作：天然组的一起做的动作不掷喜好，由判官决定。她的怕照样起作用：
-`fear_cold` 时 `ski_naked_together`、`fear_heat` 时 `hot_spring_naked_together` 读作 `dislike`（见[她爱什么、不爱什么](#她爱什么不爱什么)）。
+`fear_heat` 时 `hot_spring_naked_together` 读作 `dislike`（见[她爱什么、不爱什么](#她爱什么不爱什么)）。
 一起做的动作和它在天然组的对应动作，图里她都光着身子。
 
 她的特质句（`decorum`、`underwear`、`fear_cold` 等）、卡上的 `wardrobe` 和 `[你的衣柜]` 都保持原样。
@@ -2381,9 +2403,9 @@ chemistry 第 3 档的性向相容的一对来读：
 （见[她爱什么、不爱什么](#她爱什么不爱什么)）。`love` 和 `dislike` 不变。判官之前就拒绝的规则照样先算，她的怕也照样把取值降一级：
 `fear_heat` 时 `hot_spring_naked_together` 读作 `neutral`，由判官决定。
 
-**并肩作战或切磋撕破她的衣服。** `fighting_together` 或 `sparring_together` 进行期间，以及开始它的那一回合，图里的 `[此刻穿着]` 和回复的穿着一行，是她本来会穿的那一行
+**并肩作战或切磋撕破她的衣服。** 开始 `fighting_together` 或 `sparring_together` 的那一回合，图里的 `[此刻穿着]` 和回复的穿着一行，是她本来会穿的那一行
 后面接 `，在战斗中被撕破了大半`，不管是谁给她定的穿着，服装管家也算；没有那一行时读作 `衣服在战斗中被撕破了大半`。
-什么都没穿 和外套那一行保持原样。1:1 回合、群聊发言人的回合和她主动发的消息都一样。图的审计 `inputs.clothing` 和她存下的穿着记的是没撕破的那一行。打猎什么都不撕破。
+什么都没穿 和外套那一行保持原样。图的审计 `inputs.clothing` 记的是没撕破的那一行；她存下的穿着是撕破的那一行（见[这一行会存下](#这一行会存下)），所以换衣服之前她一直是撕破的，已经撕破的那一行也不会再撕一遍。打猎什么都不撕破。
 
 #### 世界规则
 
@@ -2554,7 +2576,7 @@ chemistry 第 3 档的性向相容的一对来读：
 
 开启 [World Stories](world-system.zh.md#world-stories人生故事) 时，故事导演直接读该实例的事件，每件带标签、相对时间和她讲述时的那条
 消息，另外还读在途背景、这一对的关系状态和冷战，以及这对关系里的 `confess`、`partner_up`、`propose`、`break_up` 选择（还有存量的 `ask_for_space`）和结果，
-并把它们当作既成事实。约会、每个天然组种类（一起洗澡、一起淋浴、`body_washing_together`、`hot_tub_together`、`streaking_together`、`skinny_dipping_together`、`free_diving_together`、`naked_surfing_together`、`naked_horse_riding_together`、`naked_yoga_together`、`naked_hiking_together`、`naked_skiing_together`、`naked_hot_spring_together`、`naked_dancing_together`、`naked_massaging_together`、`naked_catching_fish_together`），以及 `having_sex_together`、`using_toilet_together`、`asleep_together` 和 `custom_together` 不在其中：
+并把它们当作既成事实。约会、每个天然组种类（一起洗澡、一起淋浴、`streaking_together`、`free_diving_together`、`naked_horse_riding_together`、`naked_yoga_together`、`naked_hiking_together`、`naked_hot_spring_together`、`naked_dancing_together`、`naked_massaging_together`、`naked_catching_fish_together`）、每个激情组种类（`having_sex_together`、`body_washing_together`、`hot_tub_together`），以及 `using_toilet_together`、`asleep_together` 和 `custom_together` 不在其中：
 和她同睡、洗澡、旅行请求的结果一样，它们只留在对话里。她主动发的消息不进它的聊天证据，所以一件事
 不会被读成她对一句不相干的话的回答。World Memories 导演对名单里的每个角色读在途背景，不论开没开 stories，住院中的角色
 就不会被写进聚会。两位导演都只读事件行：她的第一次月经和任何事件一样会被读到，[她的周期](#她的周期)推导出的经期不会，
@@ -2716,7 +2738,7 @@ engine 在每一轮 affinity 评估已经落库的 1:1 文字回合结束时检�
 post-process 的最后，在好感度落库和 feeling 摘要之后，所以它的生成不会拖慢这两件事，这一轮自己的好感度写入（状态加事件行，一个事务）
 也不受影响。这一对记录下来的 scope 只决定有没有资格，别的什么都不决定；她在结算时的回复，用结算请求自己带的 scope。
 
-选择待回答且未过期期间，events 路由对这个角色什么都不抽。她提出时已经在进行的插曲照样跑到回答出来为止；写入事件的接受，被接受的
+选择待回答且未过期期间，events 路由对这个角色什么都不抽。她提出时已经在进行的插曲或冷却期照样跑到回答出来为止；写入事件的接受，被接受的
 `confess`、`partner_up`、`propose` 或 `bail_out`，以及写入 `taken_away` 的、被拒绝的 `bail_out`，都会把它截断。
 
 **送达。** 通知搭在逐轮的好感度 delta 查询上，即
@@ -2840,9 +2862,9 @@ engine 不接收性别或性取向，也不判断谁会被谁吸引。
 明显一头热的一对就永远不会被问到。*状态变化*指状态真的挪动了的 `relationship` 事件；冷战开始或结束不算。任何形式的回答指接受、拒绝或不理会；过期不算。
 让冷战开始的那一轮会挪动连续起算点，所以 `break_up` 要在它之后再有三个最低档的回合。`propose` 与她的同睡请求同一轮都满足时，触发 `propose`。
 她的经期里（见[她的周期](#她的周期)）她不提 `sleep_together`，也不拿 `fall_asleep_together` 顶替；这个请求等到经期过后的回合再提。
-`propose`，以及状态对应的 `fall_asleep_together`，照常提出。这一对在水里或在床上时也一样，即前景是在水里的种类（见[一起做的动作的分组](#一起做的动作的分组)：
-`swimming_together`、`scuba_diving_together`、`surfing_together`、`windsurfing_together`、`hot_spring_together`、`sauna_together`、`showering_together`、`bathing_together`、`body_washing_together`、`hot_tub_together`、`skinny_dipping_together`、`free_diving_together`、`naked_surfing_together`、`naked_hot_spring_together`）
-或 `having_sex_together`：她不提 `sleep_together`，这个请求等到事件结束之后被判官评过的回合再提。
+`propose`，以及状态对应的 `fall_asleep_together`，照常提出。这一对在水里或在床上时也一样，即正在进行的是在水里的种类的冷却期（见[一起做的动作的分组](#一起做的动作的分组)：
+`swimming_together`、`scuba_diving_together`、`surfing_together`、`windsurfing_together`、`hot_spring_together`、`showering_together`、`bathing_together`、`body_washing_together`、`hot_tub_together`、`free_diving_together`、`naked_hot_spring_together`）
+或 `having_sex_together`：她不提 `sleep_together`，这个请求等到它结束之后被判官评过的回合再提。
 
 两种同睡请求还都要等她想要：`play` 或 `elation` 为 `high`，有负面情绪为 `high` 时都不提（见[她想要什么](#她什么时候提出)）。
 `fall_asleep_together` 只在她卡上时钟的就寝时间前后一小时内提出：从她[睡眠](#睡眠)时段开始前一小时（含）到开始后一小时（不含），
@@ -2872,7 +2894,7 @@ engine 不接收性别或性取向，也不判断谁会被谁吸引。
 | `partner_up` | 这一对变为 `partner`；正在进行的插曲结束 | 这一对变为 `peer`；什么都不降 |
 | `propose` | 这一对变为 `engaged`；正在进行的插曲结束 | 状态不变；bond 和 chemistry 各降一档 |
 | `break_up` | 这一对变为 `ex`，冷战结束，chemistry 落进第 −1 档（见[下文](#分手的代价)） | 状态不变，冷战继续（已经结束的话重新开始）；什么都不降 |
-| `sleep_together` | 从此刻开始一小时的 `having_sex_together`，作为 `event` 返回，和用户的 `sex_together` 被接受时一样；正在进行的插曲结束 | chemistry 降一档 |
+| `sleep_together` | 从此刻开始 30 分钟的 `having_sex_together`，作为 `event` 返回，和用户的 `sex_together` 被接受时一样；正在进行的插曲结束 | chemistry 降一档 |
 | `fall_asleep_together` | 从此刻开始一到四小时的 `asleep_together`，作为 `event` 返回，和用户的 `fall_asleep_together` 被接受时一样；她照常回复，正在进行的插曲结束 | chemistry 降一档 |
 
 除 `break_up` 外，接受没有代价，背景照旧；只有 `sleep_together` 和 `fall_asleep_together` 返回 `event`。不理会和过期不论哪种都没有代价。
@@ -2883,7 +2905,7 @@ engine 不接收性别或性取向，也不判断谁会被谁吸引。
 
 #### 分手的代价
 
-被接受的分手，不论是她提出、用户接受，还是用户的 `break_up` 被判官接受，都在把这一对写成 `ex` 的那一次写入里让 chemistry 线落进第 −1 档：chemistry 分数在 `0` 及以上时，它的两个轴都设为 `−0.075`；分数已经在 `0` 以下的保持原样。Bond 不动。这次挪动记在那一行 `relationship` 事件上，不另写降档事件。进行中的亲密事件在 chemistry 档位下降时结束（见[上文](#亲密事件提前结束)）；其他插曲和背景照旧。被拒绝的分手没有代价；BYOC 实例上状态不挪动，所以什么都不降。算法和事件行见 [affinity-model.zh.md](affinity-model.zh.md#分手的代价)。
+被接受的分手，不论是她提出、用户接受，还是用户的 `break_up` 被判官接受，都在把这一对写成 `ex` 的那一次写入里让 chemistry 线落进第 −1 档：chemistry 分数在 `0` 及以上时，它的两个轴都设为 `−0.075`；分数已经在 `0` 以下的保持原样。Bond 不动。这次挪动记在那一行 `relationship` 事件上，不另写降档事件。进行中的亲密事件在 chemistry 档位下降时结束（见[上文](#亲密事件提前结束)）；其他插曲、冷却期和背景照旧。被拒绝的分手没有代价；BYOC 实例上状态不挪动，所以什么都不降。算法和事件行见 [affinity-model.zh.md](affinity-model.zh.md#分手的代价)。
 
 第 −1 档读作第 1 档，所以分手之后 chemistry 的每道门槛读到的都是最低一级：她的 `confess` 要等 chemistry 重新领先并且到第 3 档，她的上床和一起睡请求也各等各的档位。这一对处在 `ex` 期间，她的回复 prompt 用[前任关系](affinity-model.zh.md#前任关系)称呼这段关系，并多带一行，写她怎么和前任相处（见 [`[relationship]`](affinity-model.zh.md#relationship)）。
 
@@ -2940,10 +2962,10 @@ engine 不接收性别或性取向，也不判断谁会被谁吸引。
   按存下的 `ends_at` 结束不超过 2 小时（所以因 chemistry 下降提前结束的，从那一刻算起）。用户被接受的 `sex_together`
   和用户答应她的 `sleep_together` 都会写下它；她自己的 `having_sex` 和 `just_have_sex` 不算；
 - 之后她还没洗过：这个上床事件开始时或之后，角色没有开始过 `showering`、`bathing` 或在水里的种类（`swimming_together`、
-  `scuba_diving_together`、`surfing_together`、`windsurfing_together`、`hot_spring_together`、`sauna_together`、
-  `showering_together`、`bathing_together`、`body_washing_together`、`hot_tub_together`、`skinny_dipping_together`、`free_diving_together`、`naked_surfing_together`、
+  `scuba_diving_together`、`surfing_together`、`windsurfing_together`、`hot_spring_together`、
+  `showering_together`、`bathing_together`、`body_washing_together`、`hot_tub_together`、`free_diving_together`、
   `naked_hot_spring_together`）；
-- 她的前景是这个上床事件，或者什么都没有；
+- 正在进行的是这个上床事件，或者什么都没有：没有别的插曲，也没有[冷却期](#一起做的动作的冷却期)；
 - 这个上床事件开始以来，角色的任何 session 里都没提过 `bathe_together`，不管那次的结果如何；
 - 她不在经期里（见[她的周期](#她的周期)）；
 - 她心情好：`elation` 为 `mid` 或 `high`，且 `anxiety`、`dejection`、`irritability`、`fear` 没有一项为 `mid` 或 `high`
@@ -2977,9 +2999,9 @@ engine 不接收性别或性取向，也不判断谁会被谁吸引。
 | 不理会 | `ignored` | 无 | 无 | 没有单独的话：这一轮照常运行 |
 | 过期 | 仍为 `pending`，读作已过期 | 无 | 无 | 无 |
 
-**这次洗澡。** 接受后是淋浴还是泡澡，机会均等：`showering_together`（和对方一起淋浴）或 `bathing_together`（和对方一起洗澡），也就是用户的 `shower_together` 和 `bath_together` 写入的那两种。两者都是 `short` 类、不可抽取的插曲，从用户接受时起持续 30 分钟。
-开始时结束正在进行的插曲，在途的背景照常继续。它不作为事件讲述，因为她对“好”的回应已经说了；她和用户在一起，不算离线。
-期间它就是正在进行的插曲，所以不抽别的插曲；`正在经历` 和判官像读其他插曲一样读它。和所有事件一样，它以角色实例为单位。
+**这次洗澡。** 接受后是淋浴还是泡澡，机会均等：`showering_together`（和对方一起淋浴）或 `bathing_together`（和对方一起洗澡），也就是用户的 `shower_together` 和 `bath_together` 写入的那两种。两者都是从用户接受时起 30 分钟的[冷却期](#一起做的动作的冷却期)：期间什么都不抽，她对“好”的回应把它读作刚开始。
+开始时结束正在进行的插曲和冷却期，在途的背景照常继续。它不作为事件讲述，因为她对“好”的回应已经说了；她和用户在一起，不算离线。
+和所有事件一样，它以角色实例为单位。
 
 **她的图。** 回答的请求带 `image`、部署又配置了 `[tasks.chat_image_prompt_compose]` 时，她对被接受的 `bathe_together` 的回应
 带一张她的图，和事件消息一样：按她刚说的话合成，以接受时开始的淋浴或泡澡为她的状态，排在她的话之后。响应带 `image_request`，
@@ -2995,7 +3017,7 @@ engine 不接收性别或性取向，也不判断谁会被谁吸引。
 
 **她什么时候提出。** 在每个被判官评过的 1:1 文字回合之后、紧接着一起洗澡的检查进行，跑道和 session 条件一样，冷战期间不提。下面几条都要满足：
 
-- 她的前景是 `showering_together` 或 `bathing_together`，而且是用户在这个 session 里答应她的 `bathe_together` 写下的。用户自己的动作写下的淋浴或泡澡不引出提议；
+- 正在进行的冷却期是 `showering_together` 或 `bathing_together`，而且是用户在这个 session 里答应她的 `bathe_together` 写下的。用户自己的动作写下的淋浴或泡澡不引出提议；
 - 这一对在浪漫上相容，判法与浪漫选择相同；
 - 她的世界有她要提的那一种：泡泡浴每个世界都有，按摩浴缸只在能蹦迪的世界里有（见[她的世界](#她的世界)）；
 - 那一掷低于她对用户的 [goodwill](affinity-model.zh.md#goodwill)。每次洗澡只有一掷，是 `[0, 1)` 的均匀数，由那次洗澡事件的 id 定下，所以那次洗澡期间的每个回合读到的都是同一个数。
@@ -3019,7 +3041,7 @@ engine 不接收性别或性取向，也不判断谁会被谁吸引。
 | 不理会 | `ignored` | 无 | 无 | 没有单独的话：这一轮照常运行 |
 | 过期 | 仍为 `pending`，读作已过期 | 无 | 无 | 无 |
 
-不论那次淋浴或泡澡是否还在进行，接受都会写下事件：开始时结束正在进行的插曲，在途的背景照常继续。此后它就是用户自己的动作写下的那种事件：在水里，chemistry 下降会结束它，不进她的世界故事。
+不论那次淋浴或泡澡是否还在进行，接受都会写下事件：开始时结束正在进行的插曲和冷却期，在途的背景照常继续。此后它就是用户自己的动作写下的那种事件：在水里，chemistry 下降会结束它，不进她的世界故事。
 
 她对“好”的回应是 `erotic` 语气的固定时刻之一（见[她想要你的时候](#她想要你的时候)），也按[一起洗澡](#一起洗澡)的条件带她的图：请求带 `image`、部署配置了合成器，以泡泡浴或按摩浴缸为她的状态来合成。拒绝两样都没有。
 
@@ -3050,7 +3072,7 @@ chemistry 放大后的值，chemistry 为 0 时，判官的最高档读出来约
 每个时段包含开头那个小时、不包含结尾那个小时：11:00 到 13:59、17:00 到 20:59。时段之外触发什么都不做，请求等到时段之内一个满足条件的回合。
 时段只管提出，不管回答：20:30 发出的邀请，凌晨 02:00 被接受，这顿饭就从 02:00 开始。
 
-**什么会压住她。** 前景有一起做的事件在进行时（两人已经在一起做着什么），或者有 `traveling_together` 以外的背景在进行时（她出门了、病了或两人分开着），
+**什么会压住她。** 有一起做的事件或冷却期在进行时（两人已经在一起做着什么），或者有 `traveling_together` 以外的背景在进行时（她出门了、病了或两人分开着），
 两种都不提。她的经期两种都不压，一起旅行也不压。
 两人在最近 4 小时内开始过一起吃的一顿饭时，`eat_together` 也不提：`eating_together`、`formal_dinner_together`、`eating_hotpot_together`、`barbecuing_together`、
 `eating_seafood_together` 或 `cooking_together`，角色的任何 session 都算，不论是谁提的。`formal_dinner` 不看这些饭。被压住时，请求只是等着：什么都不记为已定，冷却也不开始。
@@ -3069,18 +3091,18 @@ chemistry 放大后的值，chemistry 为 0 时，判官的最高档读出来约
 
 | 路径 | 选择状态 | 代价 | 发生什么 | 她说的话 |
 |---|---|---|---|---|
-| 接受 | `accepted` | 无 | 一小时的 `eating_together`，或两到三小时的 `formal_dinner_together`，从此刻开始，作为 `event` 返回 | 按 `（对方答应了和你一起吃饭，你们现在坐下来一起吃。）` 或 `（对方答应了和你一起吃正式大餐，你们现在已经入座。）` 生成的回应 |
+| 接受 | `accepted` | 无 | 30 分钟的 `eating_together` 或 `formal_dinner_together`，从此刻开始，作为 `event` 返回 | 按 `（对方答应了和你一起吃饭，你们现在坐下来一起吃。）` 或 `（对方答应了和你一起吃正式大餐，你们现在已经入座。）` 生成的回应 |
 | 拒绝 | `declined` | 无，`formal_dinner` 也一样 | 无 | 按 `（对方没有答应和你一起吃饭，你有点失落。）` 或 `（对方没有答应和你一起吃正式大餐，你有点失落。）` 生成的回应 |
 | 不理会 | `ignored` | 无 | 无 | 没有单独的话：这一轮照常运行 |
 | 过期 | 仍为 `pending`，读作已过期 | 无 | 无 | 无 |
 
 接受什么都不给她，也不留余效，因为这顿饭是她的邀请，不是 give。它写下的事件按这顿饭的种类改动她的状态（见[事件改动她的状态](#2-事件改动她的状态)）。
 
-**这顿饭。** `eating_together`（和对方一起吃饭）就是用户的 `treat_meal` 和 `ask_treat_meal` 写入的那一种，`short` 插曲，持续一小时。
-`formal_dinner_together`（和对方一起吃正式大餐）只由她的邀请写入，没有哪个动作写它：`mid` 插曲，持续两到三小时，在用户接受时按整小时抽定。
-两者都属于一般组，每个世界都适用，都不在水里。开始时结束正在进行的插曲，在途的背景照常继续。它不作为事件讲述，因为她对“好”的回应已经说了；
-她照常回复，不算离线。期间它就是正在进行的插曲，所以 `正在经历`、判官和画图合成器像读其他插曲一样读它。两者都不能被抽到，也不能写进 `kinds`。
-engine 不给正式大餐写穿着：开着[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)时，管家像读任何事件一样读它，并为它给她穿衣；不开时，她穿着原来的衣服。
+**这顿饭。** `eating_together`（和对方一起吃饭）就是用户的 `treat_meal` 和 `ask_treat_meal` 写入的那一种。
+`formal_dinner_together`（和对方一起吃正式大餐）只由她的邀请写入，没有哪个动作写它。
+两者都是 30 分钟的[冷却期](#一起做的动作的冷却期)，属于一般组，每个世界都适用，都不在水里。开始时结束正在进行的插曲和冷却期，在途的背景照常继续。它不作为事件讲述，因为她对“好”的回应已经说了；
+她照常回复，不算离线。两者都不能被抽到，也不能写进 `kinds`。
+engine 不给正式大餐写穿着：开着[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)时，对话说到这顿饭，管家就为它给她穿衣；不开时，她穿着原来的衣服。
 接受时不带图。两种都进故事导演读的事件，和用户一般组的一起做的事件一样；这两种选择本身不在它读的选择里。
 
 ### 被捕
@@ -3096,7 +3118,7 @@ engine 不给正式大餐写穿着：开着[服装管家](model-config.zh.md#tas
 - 这个实例最新的一次 `police_encounter` 开始于这次检查之前一小时以内；还没开始的不算；
 - 那次事件的那一掷中了：三次事件里有一次，由事件的 id 定死，所以同一次事件在每一轮读出的答案都一样；
 - 那次事件开始之后，这个实例的任何一个 session 里都没有提出过 `bail_out`，不管那次请求后来怎样；
-- 她没有和用户在一起：前景里没有一起做的事件，背景也不是 `traveling_together`；
+- 她没有和用户在一起：没有一起做的事件或冷却期在进行，背景也不是 `traveling_together`；
 - 部署开着 ghosting（`[tasks.pde_decision].ghosting`，默认开）：拒绝意味着十二个小时的沉默，关掉了沉默的部署不会有被捕；
 - 每种请求都要的跑道是清空的（见[她什么时候提出](#她什么时候提出)）：这个实例没有待回答的选择，没有分开，没有约会，而且是 genome 角色的 1:1 文字 session。
 
@@ -3168,7 +3190,7 @@ engine 不给正式大餐写穿着：开着[服装管家](model-config.zh.md#tas
 - `crates/eros-engine-core/src/pde.rs`：`refuses_give` 与 `UNUSED_SUBSTANCE_ACCEPT`，即 give 时掷的那一次；`period_refuses` 与 `PERIOD_ACCEPT`，即经期里掷的那一次；`together_ruled_out`，即激情组的门槛、泡泡浴和按摩浴缸的门槛，以及机器角色的上厕所；`world_ruled_out`，即她的世界拒绝的动作，`naturism_taste`，即她的世界怎么读 `naturism`；`romance_ruled_out`，即 `strip`、激情属性和 `lingerie`、`sexy_pajamas` 的 `ask_wear` 的门槛。
 - `crates/eros-engine-core/src/goodwill.rs`：`action_roll`，动作上读 goodwill 与 fame 的那一掷；`lift_of` 和 `accept_chance`，`fkk` 与不戴套在这一掷上的加成；`refusal_relief`，从角色卡对不戴套的拒绝里减掉的部分；`replies_offline`，她离线时让文字轮次得到回复的那一掷。
 - `crates/eros-engine-core/src/fame.rs`：`accept_value`，被接受的动作给 fame 加多少；`REFUSE_VALUE`，一次拒绝扣多少；`in_roll`，哪些动作的那一掷读 fame。
-- `crates/eros-engine-core/src/events.rs`：类别和种类、每个种类的规则、门槛、需求与角色系数、`EventKind::fits`、`Setting::class`、`WorldClass`（各大类的基础清单）与 `Setting::has_bound`（一个世界的清单：基础清单、它添的、它去掉的）、`Setting::has_toilets`、`has_firearms` 与 `has_weapons`（几条禁令）、`Setting::hygienic`、`loves_money`、`alcoholic` 与 `sex_addict`（对键的读法）、`Setting::clothing_line` 与 `wears`（给服装管家的那一行和它留下的款式）、`world_factor`（权重）、`Worlds::lives_off_the_land`（nature 大类的效果）、`Worlds`（一张卡的一到五个世界：`from_card`，以及多个世界怎么合并）与 `Setting::is_premise`、`lucky_factor`、`just_rained`（打雷的门槛）、`is_offline` 与 `is_told`、`slot`、`draw`、`lookback`；一起做的动作的属性 `together_group`、`is_wet`、`clothed_counterpart`、`undressed_by_fkk`，`dressing_undress`（`doing_makeup` 与 `changing_clothes` 的解开一半），以及由它们推出的 `ENDS_ON_CHEMISTRY_DROP`（淋浴和泡澡除外）和 `HOLDS_BACK_INTIMATE_ASKS`。
+- `crates/eros-engine-core/src/events.rs`：类别和种类、每个种类的规则、门槛、需求与角色系数、`EventKind::fits`、`Setting::class`、`WorldClass`（各大类的基础清单）与 `Setting::has_bound`（一个世界的清单：基础清单、它添的、它去掉的）、`Setting::has_toilets`、`has_firearms` 与 `has_weapons`（几条禁令）、`Setting::hygienic`、`loves_money`、`alcoholic` 与 `sex_addict`（对键的读法）、`Setting::clothing_line` 与 `wears`（给服装管家的那一行和它留下的款式）、`world_factor`（权重）、`Worlds::lives_off_the_land`（nature 大类的效果）、`Worlds`（一张卡的一到五个世界：`from_card`，以及多个世界怎么合并）与 `Setting::is_premise`、`lucky_factor`、`just_rained`（打雷的门槛）、`is_offline` 与 `is_told`、`slot`（`Slot::Together` 是一起做的动作的冷却期）、`told_to_scene`（冷却期里告诉场景任务的种类）、`draw`、`lookback`；一起做的动作的属性 `together_group`、`is_wet`、`clothed_counterpart`、`undressed_by_fkk`，`dressing_undress`（`doing_makeup` 与 `changing_clothes` 的解开一半），以及由它们推出的 `ENDS_ON_CHEMISTRY_DROP`（淋浴和泡澡除外）和 `HOLDS_BACK_INTIMATE_ASKS`。
 - `crates/eros-engine-core/src/types.rs`：`UserAction::together_kind`、`together_group`、`group`、`is_passion`、`refusal_lines` 与 `speaks_emotionally`；`stored_action`，用户行存下的带 `fkk` 的动作；`WearStyle` 与 `wear_words`，`ask_wear` 的各款式、措辞、分组，以及哪些会带进水里（`kept_in`）。
 - `crates/eros-engine-server/src/pipeline/wardrobe.rs`：`asked_wear`，被接受的 `ask_wear` 怎么给它的图定穿着；`inherited` 与 `keeps_into_the_water`，她把什么穿进在水里的一起做的事件。
 - `crates/eros-engine-server/src/pipeline/turn.rs`：`TurnFacts::carried_outfit` 与 `reply_outfit`，回复带入的穿着；`shown_clothing`，天体事件加在它上面的解开一半。
