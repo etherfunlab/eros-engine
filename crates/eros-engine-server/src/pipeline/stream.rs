@@ -197,6 +197,13 @@ pub enum ProtocolFrame {
         effects: Vec<eros_engine_core::effects::ActiveEffect>,
         needs: Option<eros_engine_core::needs::Levels>,
     },
+    /// The pages the web search of this message returned (spec 2026-12-27-
+    /// web-search-design.md §4). Right before the message's `done`, and only
+    /// when there are any.
+    Sources {
+        message_id: String,
+        sources: Vec<eros_engine_llm::openrouter::WebSource>,
+    },
     /// Group turns: who is about to speak, in order (after the director, or
     /// after the rule fallback).
     Cast {
@@ -667,30 +674,113 @@ fn inline_filter_metadata(
 /// The reply request as one hop sends it (spec 2026-12-20-no-earlier-scene-
 /// on-a-together-start-reply-model-vision-and-inline-softening-design.md
 /// §6.2, §7.2): without its picture when the hop's model cannot see
-/// (`sees`), and with `soften`, the deployment's softening instruction, as
-/// the last paragraph of its system prompt when the trigger fired for the
-/// hop. Borrowed when neither changes it, so a hop that takes the request as
-/// built copies nothing.
+/// (`sees`), with the search line when the hop searches the web (`searches`,
+/// spec 2026-12-27-web-search-design.md §3), and with `soften`, the
+/// deployment's softening instruction, as the last paragraph of its system
+/// prompt when the trigger fired for the hop. Borrowed when none of them
+/// changes it, so a hop that takes the request as built copies nothing.
 fn shape_for_hop<'a>(
     req: &'a eros_engine_llm::openrouter::ChatRequest,
     sees: bool,
+    searches: bool,
     soften: Option<&str>,
 ) -> std::borrow::Cow<'a, eros_engine_llm::openrouter::ChatRequest> {
     let drops_picture = req.image_url.is_some() && !sees;
-    if !drops_picture && soften.is_none() {
+    if !drops_picture && !req.web_search && soften.is_none() {
         return std::borrow::Cow::Borrowed(req);
     }
     let mut shaped = req.clone();
     if drops_picture {
         shaped.image_url = None;
     }
-    if let Some(instruction) = soften {
+    shaped.web_search = searches;
+    let paragraphs = searches
+        .then_some(crate::prompt::WEB_SEARCH_LINE)
+        .into_iter()
+        .chain(soften);
+    for instruction in paragraphs {
         if let Some(system) = shaped.messages.iter_mut().find(|m| m.role == "system") {
             system.content.push_str("\n\n");
             system.content.push_str(instruction);
         }
     }
     std::borrow::Cow::Owned(shaped)
+}
+
+/// Open one hop's reply stream within the open timeout (`Err` past it). A hop
+/// that searches the web and gets a 404 is asked once more without the search:
+/// that is how OpenRouter answers a tool sent to a model that takes none (spec
+/// 2026-12-27-web-search-design.md §3).
+async fn open_hop(
+    state: &AppState,
+    hop: &crate::byok::ChatHop,
+    req: &eros_engine_llm::openrouter::ChatRequest,
+    sees: bool,
+    soften: Option<&str>,
+) -> Result<
+    Result<eros_engine_llm::openrouter::DeltaStream, eros_engine_llm::error::LlmError>,
+    tokio::time::error::Elapsed,
+> {
+    let client = hop.client(&state.openrouter);
+    let open = |searches: bool| async move {
+        let hop_req = shape_for_hop(req, sees, searches, soften);
+        tokio::time::timeout(
+            state.model_config.open_timeout(),
+            client.execute_stream_as(&hop_req, &hop.slug),
+        )
+        .await
+    };
+    let searches = req.web_search && client.searches(&hop.slug);
+    match open(searches).await {
+        Ok(Err(eros_engine_llm::error::LlmError::Status(status, body, _)))
+            if searches && status == axum::http::StatusCode::NOT_FOUND =>
+        {
+            tracing::warn!(
+                model = %hop.audit,
+                "stream: 404 with a web search ({body}); asking again without it"
+            );
+            open(false).await
+        }
+        opened => opened,
+    }
+}
+
+/// Add `found` to the pages a reply's search returned, each URL once.
+fn add_sources(
+    sources: &mut Vec<eros_engine_llm::openrouter::WebSource>,
+    found: Vec<eros_engine_llm::openrouter::WebSource>,
+) {
+    for page in found {
+        if sources.iter().all(|s| s.url != page.url) {
+            sources.push(page);
+        }
+    }
+}
+
+/// `metadata` of a reply row with `sources`, the pages its web search
+/// returned. Unchanged when there are none.
+fn sources_metadata(
+    metadata: Option<serde_json::Value>,
+    sources: &[eros_engine_llm::openrouter::WebSource],
+) -> Option<serde_json::Value> {
+    if sources.is_empty() {
+        return metadata;
+    }
+    let mut bag = match metadata {
+        Some(serde_json::Value::Object(m)) => m,
+        _ => serde_json::Map::new(),
+    };
+    bag.insert("sources".into(), serde_json::json!(sources));
+    Some(serde_json::Value::Object(bag))
+}
+
+/// The pages [`sources_metadata`] stored, from the row's `metadata.sources`.
+pub(crate) fn stored_sources(
+    stored: Option<&serde_json::Value>,
+) -> Vec<eros_engine_llm::openrouter::WebSource> {
+    stored
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default()
 }
 
 /// Per-burst driver: walks the model fallback chain, emits Meta/Delta/Done
@@ -962,6 +1052,8 @@ pub(crate) fn drive_chat_burst_for(
                 // The model the provider's frames named for this hop: what
                 // `served_model` records beside the configured `model_id`.
                 let mut last_model: Option<String> = None;
+                // The pages this hop's web search returned.
+                let mut sources = Vec::new();
                 let mut truncated = false;
                 let mut empty_completion = false;
                 // Scrubs output_regex artifacts out of the wire deltas as they
@@ -996,17 +1088,15 @@ pub(crate) fn drive_chat_burst_for(
                 let inline_fired = inline
                     .as_ref()
                     .and_then(|f| f.trigger.should_filter(&bare_model_id, &tag_refs, random_draw));
-                let hop_req = shape_for_hop(
+                match open_hop(
+                    &state,
+                    hop,
                     &req,
                     state.model_config.reply_model_sees(&bare_model_id),
                     inline
                         .as_ref()
                         .filter(|_| inline_fired.is_some())
                         .map(|f| f.filter_prompt.as_str()),
-                );
-                match tokio::time::timeout(
-                    state.model_config.open_timeout(),
-                    hop.client(&state.openrouter).execute_stream_as(&hop_req, &hop.slug),
                 )
                 .await
                 {
@@ -1077,6 +1167,7 @@ pub(crate) fn drive_chat_burst_for(
                                     if c.usage.is_some()         { last_usage = c.usage; }
                                     if c.generation_id.is_some() { last_gen_id = c.generation_id; }
                                     if c.model.is_some()         { last_model = c.model; }
+                                    add_sources(&mut sources, c.sources);
                                     // "content_filter" = mid-generation safety cut
                                     // (Gemini/OpenAI): the text is incomplete, so it
                                     // rides the same truncation → chain-advance path
@@ -1256,6 +1347,10 @@ pub(crate) fn drive_chat_burst_for(
                     (strip.cleaned, audit, ghost)
                 };
                 let effective_ghost = is_ghost_fallback || regex_ghost;
+                // Only a reply that says something has sources.
+                if truncated || persist_content.is_empty() {
+                    sources.clear();
+                }
 
                 let usage_full = last_usage.as_ref().and_then(|u| serde_json::to_value(u).ok());
                 // Parent row FIRST, then every read below stores what came back.
@@ -1301,15 +1396,21 @@ pub(crate) fn drive_chat_burst_for(
                     truncated,
                     generation_id: last_gen_id.clone(),
                     filter_audit,
-                    metadata: inline_filter_metadata(
-                        if is_ghost_fallback {
-                            ghost_fallback_metadata(build_metadata(None, &[]), "empty_completion")
-                        } else if regex_ghost {
-                            ghost_fallback_metadata(build_metadata(None, &[]), "regex_strip")
-                        } else {
-                            build_metadata(None, &[])
-                        },
-                        inline_fired.as_ref(),
+                    metadata: sources_metadata(
+                        inline_filter_metadata(
+                            if is_ghost_fallback {
+                                ghost_fallback_metadata(
+                                    build_metadata(None, &[]),
+                                    "empty_completion",
+                                )
+                            } else if regex_ghost {
+                                ghost_fallback_metadata(build_metadata(None, &[]), "regex_strip")
+                            } else {
+                                build_metadata(None, &[])
+                            },
+                            inline_fired.as_ref(),
+                        ),
+                        &sources,
                     ),
                     speaker_session_id,
                 };
@@ -1330,6 +1431,12 @@ pub(crate) fn drive_chat_burst_for(
                 // filtered (mirrors the sync send_message path).
                 let mut wire_usage = usage_full;
                 filter_usage_keys(&mut wire_usage, &state.config.openrouter_usage_hidden_keys);
+                if !sources.is_empty() {
+                    yield ProtocolFrame::Sources {
+                        message_id: ulid_string(msg_ulid),
+                        sources,
+                    };
+                }
                 yield ProtocolFrame::Done {
                     message_id: ulid_string(msg_ulid),
                     truncated,
@@ -1520,6 +1627,8 @@ pub(crate) fn drive_chat_burst_for(
             let mut last_gen_id: Option<String> = None;
             // As in the live loop: the model this hop's frames named.
             let mut last_model: Option<String> = None;
+            // The pages this hop's web search returned.
+            let mut sources = Vec::new();
             let mut truncated = false;
             let mut empty_completion = false;
 
@@ -1533,14 +1642,12 @@ pub(crate) fn drive_chat_burst_for(
             let mut first_token_ms: Option<u64> = None;
             let mut attempt_outcome: &'static str = "served";
             // The shared request as this hop sends it, as in the live loop.
-            let hop_req = shape_for_hop(
+            match open_hop(
+                &state,
+                hop,
                 &req,
                 state.model_config.reply_model_sees(&bare_model_id),
                 None,
-            );
-            match tokio::time::timeout(
-                state.model_config.open_timeout(),
-                hop.client(&state.openrouter).execute_stream_as(&hop_req, &hop.slug),
             )
             .await
             {
@@ -1599,6 +1706,7 @@ pub(crate) fn drive_chat_burst_for(
                                 if c.usage.is_some() { last_usage = c.usage; }
                                 if c.generation_id.is_some() { last_gen_id = c.generation_id; }
                                 if c.model.is_some() { last_model = c.model; }
+                                add_sources(&mut sources, c.sources);
                                 match c.finish_reason.as_deref() {
                                     Some("length") => { truncated = true; attempt_outcome = "length"; }
                                     Some("content_filter") => { truncated = true; attempt_outcome = "content_filter"; }
@@ -2073,6 +2181,10 @@ pub(crate) fn drive_chat_burst_for(
             // turns are exempt (see the live path): an emptied text half of a
             // text+image turn is an image-only reply, not a silent one.
             let is_ghost = visible.is_empty() && !plan_action.promises_image();
+            // Only a reply that says something has sources.
+            if visible.is_empty() {
+                sources.clear();
+            }
 
             // Only for text the filter did NOT already stream: fail-open,
             // models-miss, regex-only and no-filter turns. After a post-emit
@@ -2095,14 +2207,17 @@ pub(crate) fn drive_chat_burst_for(
                 truncated: false,
                 generation_id: last_gen_id.clone(),
                 filter_audit,
-                metadata: if is_ghost {
-                    ghost_fallback_metadata(
-                        build_metadata(filter_failure.as_ref(), &filter_attempts),
-                        "regex_strip",
-                    )
-                } else {
-                    build_metadata(filter_failure.as_ref(), &filter_attempts)
-                },
+                metadata: sources_metadata(
+                    if is_ghost {
+                        ghost_fallback_metadata(
+                            build_metadata(filter_failure.as_ref(), &filter_attempts),
+                            "regex_strip",
+                        )
+                    } else {
+                        build_metadata(filter_failure.as_ref(), &filter_attempts)
+                    },
+                    &sources,
+                ),
                 speaker_session_id,
             };
             if let Err(e) = chat_repo.insert_assistant_batch(session_id, user_message_id, &[row]).await {
@@ -2130,6 +2245,12 @@ pub(crate) fn drive_chat_burst_for(
                 // `chain_failures` already carries the filter chain's own
                 // failures via the `extend` calls above.
                 o.failures = chain_failures.clone();
+            }
+            if !sources.is_empty() {
+                yield ProtocolFrame::Sources {
+                    message_id: ulid_string(cur_ulid),
+                    sources,
+                };
             }
             yield ProtocolFrame::Done {
                 message_id: ulid_string(cur_ulid),
@@ -6702,6 +6823,9 @@ pub struct PersistedUserMessage {
     pub outfit: Option<String>,
     /// Whether the user set `fkk` on this turn's together action.
     pub fkk: bool,
+    /// Whether the reply may search the web (spec 2026-12-27-web-search-
+    /// design.md §1).
+    pub web_search: bool,
 }
 
 impl PersistedUserMessage {
@@ -9521,6 +9645,10 @@ pub(crate) fn run_stream_with(
                 // request; each hop sends it or not by its own model
                 // (`shape_for_hop`).
                 req.image_url = pending_image.clone();
+                // Searching is for a world with an internet to search.
+                req.web_search = user_msg.web_search
+                    && eros_engine_core::events::EventKind::AtInternetCafeTogether
+                        .fits(crate::prompt::persona_traits(&input.persona).setting);
                 // Optional fire-and-forget raw-prompt disk log (PROMPT_LOG_DIR).
                 // Logged once here — before the fallback-model send loop — so a
                 // turn that retries across models still produces exactly one file.
@@ -9988,6 +10116,13 @@ pub fn replay_stream(
                 // the live burst above.
                 let mut usage = row.usage.clone();
                 filter_usage_keys(&mut usage, &state.config.openrouter_usage_hidden_keys);
+                let sources = stored_sources(row.msg.metadata.as_ref().and_then(|m| m.get("sources")));
+                if !sources.is_empty() {
+                    yield ProtocolFrame::Sources {
+                        message_id: ulid_string(msg_ulid),
+                        sources,
+                    };
+                }
                 yield ProtocolFrame::Done {
                     message_id: ulid_string(msg_ulid),
                     truncated: row.msg.truncated,
@@ -11702,6 +11837,7 @@ mod tests {
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -12088,6 +12224,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -12213,6 +12350,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -12369,6 +12507,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -12510,6 +12649,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -12659,6 +12799,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -12774,6 +12915,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -12880,6 +13022,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -12996,6 +13139,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -13196,6 +13340,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -13363,6 +13508,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -13465,6 +13611,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: Some("红色旗袍".into()),
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -13581,6 +13728,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -13681,6 +13829,7 @@ data: [DONE]\n\n";
                 action: Some(eros_engine_core::types::UserAction::Kiss),
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -14401,6 +14550,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -14531,6 +14681,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -14644,6 +14795,7 @@ data: [DONE]\n\n";
                 action: Some(action),
                 outfit: outfit.map(String::from),
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -15117,6 +15269,7 @@ data: [DONE]\n\n";
             action: Some(action),
             outfit: None,
             fkk: false,
+            web_search: false,
         };
         tweak(&mut msg);
         let frames: Vec<ProtocolFrame> = run_stream(std::sync::Arc::new(state), msg, None)
@@ -19210,6 +19363,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -19414,6 +19568,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -19562,6 +19717,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -19737,6 +19893,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -19926,6 +20083,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -20111,6 +20269,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -20993,6 +21152,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -21125,6 +21285,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -21187,6 +21348,7 @@ data: [DONE]\n\n";
                 ProtocolFrame::ActionResponse { .. } => "action_response",
                 ProtocolFrame::BodyState { .. } => "body_state",
                 ProtocolFrame::Cast { .. } => "cast",
+                ProtocolFrame::Sources { .. } => "sources",
                 ProtocolFrame::Reasoning { .. } => "reasoning",
                 ProtocolFrame::SpeakerError { .. } => "speaker_error",
             };
@@ -21650,6 +21812,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -21798,6 +21961,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -21969,6 +22133,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -22090,6 +22255,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -22210,6 +22376,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -22326,6 +22493,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -22441,6 +22609,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -22574,6 +22743,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -22780,6 +22950,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -22910,6 +23081,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -23037,6 +23209,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -23225,6 +23398,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -23402,6 +23576,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -23579,6 +23754,278 @@ data: [DONE]\n\n";
         assert!(!first_hop_sees(&[], &cfg));
     }
 
+    // ─── Web search (spec 2026-12-27-web-search-design.md) ───
+
+    /// The reply model `chat/m`, on OpenRouter with a search configured.
+    const SEARCHING: &str = "[tasks.chat_companion]\nmodel = \"chat/m\"\n\
+                             [providers.openrouter]\nweb_search = \"exa\"\n";
+
+    /// Two pages, one of them twice, and one that is no web page.
+    fn searched_reply() -> wiremock::ResponseTemplate {
+        let page = |url: &str, title: &str| {
+            serde_json::json!({"choices": [{"delta": {"content": "", "annotations": [{
+                "type": "url_citation",
+                "url_citation": {"url": url, "title": title, "content": "PAGE TEXT"},
+            }]}}]})
+        };
+        let frames = [
+            page("https://a.example/1", "一"),
+            page("https://b.example/2", "二"),
+            page("https://a.example/1", "一"),
+            page("javascript:alert(1)", "x"),
+            serde_json::json!({
+                "choices": [{"delta": {"content": "REPLY"}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                "id": "g", "model": "chat/m",
+            }),
+        ];
+        let mut body: String = frames.iter().map(|f| format!("data: {f}\n\n")).collect();
+        body.push_str("data: [DONE]\n\n");
+        wiremock::ResponseTemplate::new(200)
+            .insert_header("content-type", "text/event-stream")
+            .set_body_raw(body, "text/event-stream")
+    }
+
+    async fn search_mock(tool: wiremock::ResponseTemplate) -> wiremock::MockServer {
+        use wiremock::matchers::body_string_contains;
+        use wiremock::{Mock, MockServer};
+        let mock = MockServer::start().await;
+        Mock::given(body_string_contains("openrouter:web_search"))
+            .respond_with(tool)
+            .with_priority(1)
+            .mount(&mock)
+            .await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_raw(
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"REPLY\"}}],\"id\":\"g2\"}\n\ndata: [DONE]\n\n",
+                        "text/event-stream",
+                    ),
+            )
+            .mount(&mock)
+            .await;
+        mock
+    }
+
+    /// One 1:1 text turn under `config`, sent with `web_search`, by a persona
+    /// living in `setting`: the frames and the user row.
+    async fn searching_turn(
+        pool: &PgPool,
+        mock: &wiremock::MockServer,
+        config: &str,
+        web_search: bool,
+        setting: &str,
+    ) -> (Vec<ProtocolFrame>, Uuid) {
+        use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
+        use futures_util::StreamExt;
+        let user_id = Uuid::new_v4();
+        let (genome_id, instance_id, session_id) = seed_persona_and_session(pool, user_id).await;
+        sqlx::query("UPDATE engine.persona_genomes SET art_metadata = $2 WHERE id = $1")
+            .bind(genome_id)
+            .bind(serde_json::json!({"setting": setting}))
+            .execute(pool)
+            .await
+            .unwrap();
+        let mut state = crate::routes::companion::test_state(pool.clone());
+        let cfg = eros_engine_llm::model_config::ModelConfig::from_toml_str(config).unwrap();
+        state.openrouter = std::sync::Arc::new(
+            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
+                "k".into(),
+                format!("{}/api/v1/chat/completions", mock.uri()),
+            )
+            .with_openrouter_web_search(cfg.openrouter_web_search()),
+        );
+        state.model_config = std::sync::Arc::new(cfg);
+        let umid = match (ChatRepo { pool })
+            .upsert_user_message_idempotent(
+                session_id,
+                "who won last night",
+                &Ulid::new().to_string(),
+                "user",
+                None,
+            )
+            .await
+            .unwrap()
+        {
+            UpsertUserOutcome::Inserted { message_id } => message_id,
+            _ => unreachable!(),
+        };
+        let frames: Vec<ProtocolFrame> = run_stream(
+            std::sync::Arc::new(state),
+            PersistedUserMessage {
+                user_message_id: umid,
+                session_id,
+                user_id,
+                instance_id,
+                content: "who won last night".into(),
+                prompt_traits: vec![],
+                audit: None,
+                tier: None,
+                memory_scope: Default::default(),
+                affinity_scope: Default::default(),
+                image_url: None,
+                image: None,
+                quote: Default::default(),
+                user_locale: Default::default(),
+                user_gender: None,
+                action: None,
+                outfit: None,
+                fkk: false,
+                web_search,
+            },
+            None,
+        )
+        .collect()
+        .await;
+        (frames, umid)
+    }
+
+    fn pages() -> serde_json::Value {
+        serde_json::json!([
+            {"title": "一", "url": "https://a.example/1"},
+            {"title": "二", "url": "https://b.example/2"},
+        ])
+    }
+
+    /// The `sources` frames of a stream, as they go on the wire.
+    fn source_frames(frames: &[ProtocolFrame]) -> Vec<serde_json::Value> {
+        frames
+            .iter()
+            .filter(|f| matches!(f, ProtocolFrame::Sources { .. }))
+            .map(|f| serde_json::to_value(f).unwrap())
+            .collect()
+    }
+
+    /// Spec §3, §4: the tool and the line go out, and the pages found are on
+    /// the row and in a frame before `done`, live and replayed; their text is
+    /// nowhere.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_reply_searches_and_keeps_its_sources(pool: PgPool) {
+        use futures_util::StreamExt;
+        let mock = search_mock(searched_reply()).await;
+        let (frames, umid) = searching_turn(&pool, &mock, SEARCHING, true, "modern").await;
+        let sent = bodies_sent(&mock).await;
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(
+            sent[0].1["tools"],
+            serde_json::json!([{
+                "type": "openrouter:web_search",
+                "parameters": {"engine": "exa", "max_results": 3, "max_total_results": 3},
+            }])
+        );
+        let system = system_of(&sent, "chat/m");
+        assert!(
+            system.ends_with(&format!("\n\n{}", crate::prompt::WEB_SEARCH_LINE)),
+            "{system}"
+        );
+
+        let (meta, _, _) = reply_row_of(&pool, umid).await;
+        assert_eq!(meta["sources"], pages(), "{meta}");
+        let shape = frame_shape(&frames);
+        assert!(
+            shape
+                .windows(4)
+                .any(|w| w == ["meta", "delta", "sources", "done"]),
+            "{shape:?}"
+        );
+        let live = source_frames(&frames);
+        assert_eq!(live.len(), 1, "{live:?}");
+        assert_eq!(live[0]["type"], "sources");
+        assert_eq!(live[0]["sources"], pages());
+
+        let rows = eros_engine_store::chat::ChatRepo { pool: &pool }
+            .replay_chain(umid)
+            .await
+            .unwrap();
+        let state = std::sync::Arc::new(crate::routes::companion::test_state(pool.clone()));
+        let again: Vec<ProtocolFrame> =
+            replay_stream(state, Uuid::new_v4(), Uuid::new_v4(), false, rows)
+                .collect()
+                .await;
+        assert_eq!(source_frames(&again), live);
+    }
+
+    /// Spec §1, §2: no tool and no line for a turn that did not ask, an
+    /// endpoint with no search, and a world without the internet.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_reply_does_not_search_unasked_or_where_it_cannot(pool: PgPool) {
+        let plain = "[tasks.chat_companion]\nmodel = \"chat/m\"\n";
+        for (config, asked, setting) in [
+            (SEARCHING, false, "modern"),
+            (plain, true, "modern"),
+            (SEARCHING, true, "fantasy"),
+        ] {
+            let mock = search_mock(searched_reply()).await;
+            let (frames, umid) = searching_turn(&pool, &mock, config, asked, setting).await;
+            let sent = bodies_sent(&mock).await;
+            assert_eq!(sent.len(), 1, "{sent:?}");
+            assert!(sent[0].1.get("tools").is_none(), "{:?}", sent[0].1);
+            assert!(!system_of(&sent, "chat/m").contains("[联网]"));
+            assert!(source_frames(&frames).is_empty());
+            let (meta, _, _) = reply_row_of(&pool, umid).await;
+            assert!(meta.get("sources").is_none(), "{meta}");
+        }
+    }
+
+    /// Spec §3: a model that takes no tool answers by itself, without the
+    /// search and the line, and the turn records no failure.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_model_without_tools_is_asked_again_without_the_search(pool: PgPool) {
+        let refusal = wiremock::ResponseTemplate::new(404).set_body_json(serde_json::json!({
+            "error": {"message": "No endpoints found that support tool use.", "code": 404},
+        }));
+        let mock = search_mock(refusal).await;
+        let config = SEARCHING.replace(
+            "model = \"chat/m\"",
+            "model = \"chat/m\"\nfallback = [\"other/m\"]",
+        );
+        let (frames, umid) = searching_turn(&pool, &mock, &config, true, "modern").await;
+        let sent = bodies_sent(&mock).await;
+        let models: Vec<&str> = sent.iter().map(|(m, _)| m.as_str()).collect();
+        assert_eq!(models, ["chat/m", "chat/m"]);
+        assert!(sent[1].1.get("tools").is_none());
+        assert!(!system_of(&sent[1..], "chat/m").contains("[联网]"));
+        assert!(
+            frames.iter().any(|f| matches!(
+                f,
+                ProtocolFrame::Final { retries_chat: 0, llm_attempts, .. } if llm_attempts.is_empty()
+            )),
+            "{frames:?}"
+        );
+        let (meta, _, _) = reply_row_of(&pool, umid).await;
+        assert!(meta.get("sources").is_none(), "{meta}");
+    }
+
+    /// Spec §4: a reply the output filter rewrites keeps its sources, on the
+    /// bubble the client has.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_filtered_reply_keeps_its_sources(pool: PgPool) {
+        let mock = search_mock(searched_reply()).await;
+        let config = format!(
+            "{SEARCHING}[tasks.chat_output_filter]\nmodel = \"filter/m\"\n\
+             filter_prompt = \"REWRITE\"\n"
+        )
+        .replace(
+            "model = \"chat/m\"",
+            "model = \"chat/m\"\noutput_filter = true",
+        );
+        let (frames, umid) = searching_turn(&pool, &mock, &config, true, "modern").await;
+        let sent = bodies_sent(&mock).await;
+        let models: Vec<&str> = sent.iter().map(|(m, _)| m.as_str()).collect();
+        assert_eq!(models, ["chat/m", "filter/m"]);
+        assert!(
+            sent[1].1.get("tools").is_none(),
+            "the rewrite does not search"
+        );
+        let live = source_frames(&frames);
+        assert_eq!(live.len(), 1, "{frames:?}");
+        assert_eq!(live[0]["sources"], pages());
+        let (meta, _, _) = reply_row_of(&pool, umid).await;
+        assert_eq!(meta["sources"], pages(), "{meta}");
+    }
+
     // ─── Softening by the reply model (spec 2026-12-20-no-earlier-scene-on-a-
     // together-start-reply-model-vision-and-inline-softening-design.md §7) ───
 
@@ -23645,6 +24092,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -23927,6 +24375,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -24081,6 +24530,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -24222,6 +24672,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -24385,6 +24836,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -24543,6 +24995,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -24655,6 +25108,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -24792,6 +25246,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -24933,6 +25388,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -25093,6 +25549,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -25296,6 +25753,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -25447,6 +25905,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -25607,6 +26066,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -25790,6 +26250,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -26029,6 +26490,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -26183,6 +26645,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -26320,6 +26783,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -26499,6 +26963,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -26621,6 +27086,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -26762,6 +27228,7 @@ data: [DONE]\n\n";
                 action: Some(eros_engine_core::types::UserAction::Tip { amount_usd: 1.0 }),
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -26917,6 +27384,7 @@ data: [DONE]\n\n";
                 action: Some(eros_engine_core::types::UserAction::Tip { amount_usd: 1.0 }),
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -27266,6 +27734,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -27386,6 +27855,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -27533,6 +28003,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -27632,6 +28103,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -28861,6 +29333,7 @@ data: [DONE]\n\n";
             action: None,
             outfit: None,
             fkk: false,
+            web_search: false,
         }
     }
 
@@ -30099,6 +30572,7 @@ data: [DONE]\n\n";
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -32371,6 +32845,7 @@ data: [DONE]\n\n"
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -32614,6 +33089,7 @@ data: [DONE]\n\n"
             action: Some(eros_engine_core::types::UserAction::Kiss),
             outfit: None,
             fkk: false,
+            web_search: false,
         };
         match msg.to_event() {
             Event::UserMessage {
@@ -32903,6 +33379,7 @@ data: [DONE]\n\n"
                 action: Some(action),
                 outfit,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -33137,6 +33614,7 @@ data: [DONE]\n\n"
                 action: case.action,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -34487,6 +34965,7 @@ data: [DONE]\n\n"
                     action,
                     outfit: None,
                     fkk: false,
+                    web_search: false,
                 },
                 None,
             )
@@ -35383,6 +35862,7 @@ data: [DONE]\n\n"
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -37732,6 +38212,7 @@ data: [DONE]\n\n"
                 action,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -38653,6 +39134,7 @@ data: [DONE]\n\n"
                 action: Some(action),
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -39581,6 +40063,7 @@ data: [DONE]\n\n"
                 action: None,
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             None,
         )
@@ -40327,6 +40810,7 @@ data: [DONE]\n\n"
                 action: Some(action),
                 outfit: None,
                 fkk: false,
+                web_search: false,
             },
             card,
         )
@@ -43342,6 +43826,7 @@ data: [DONE]\n\n"
             action: None,
             outfit: None,
             fkk: false,
+            web_search: false,
         };
         tweak(&mut msg);
         let frames: Vec<ProtocolFrame> = run_stream(std::sync::Arc::new(state), msg, None)
@@ -45564,6 +46049,7 @@ data: [DONE]\n\n"
             action,
             outfit: None,
             fkk: false,
+            web_search: false,
         };
         tweak(&mut msg);
         (state, msg, mock, umid, instance_id)
@@ -46538,12 +47024,12 @@ data: [DONE]\n\n"
         use std::borrow::Cow;
         let plain = shaped_request(None);
         assert!(matches!(
-            shape_for_hop(&plain, false, None),
+            shape_for_hop(&plain, false, false, None),
             Cow::Borrowed(_)
         ));
         let pictured = shaped_request(Some("https://x/p.jpg"));
         assert!(matches!(
-            shape_for_hop(&pictured, true, None),
+            shape_for_hop(&pictured, true, false, None),
             Cow::Borrowed(_)
         ));
     }
@@ -46551,21 +47037,21 @@ data: [DONE]\n\n"
     #[test]
     fn shape_for_hop_drops_the_picture_for_a_hop_that_cannot_see() {
         let pictured = shaped_request(Some("https://x/p.jpg"));
-        let blind = shape_for_hop(&pictured, false, None);
+        let blind = shape_for_hop(&pictured, false, false, None);
         assert_eq!(blind.image_url, None);
         assert_eq!(texts(&blind), vec!["SYSTEM", "你看"]);
-        let seeing = shape_for_hop(&pictured, true, None);
+        let seeing = shape_for_hop(&pictured, true, false, None);
         assert_eq!(seeing.image_url.as_deref(), Some("https://x/p.jpg"));
     }
 
     #[test]
     fn shape_for_hop_appends_the_instruction_to_the_system_prompt() {
         let plain = shaped_request(None);
-        let softened = shape_for_hop(&plain, false, Some("SOFTEN"));
+        let softened = shape_for_hop(&plain, false, false, Some("SOFTEN"));
         assert_eq!(texts(&softened), vec!["SYSTEM\n\nSOFTEN", "你看"]);
         // Both at once: no picture, and the instruction.
         let pictured = shaped_request(Some("https://x/p.jpg"));
-        let both = shape_for_hop(&pictured, false, Some("SOFTEN"));
+        let both = shape_for_hop(&pictured, false, false, Some("SOFTEN"));
         assert_eq!(both.image_url, None);
         assert_eq!(texts(&both), vec!["SYSTEM\n\nSOFTEN", "你看"]);
         // The original is untouched.

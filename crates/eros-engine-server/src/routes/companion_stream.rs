@@ -1213,6 +1213,13 @@ pub struct StreamSendRequest {
     #[serde(default)]
     #[schema(max_length = 64)]
     pub outfit: Option<String>,
+    /// Lets this turn's reply search the web; the model decides whether the
+    /// message needs it. Default `false`. Read on a 1:1 text turn, where the
+    /// deployment has a search configured for the serving endpoint; ignored
+    /// anywhere else, a BYOK reply included. The pages found come as a
+    /// `sources` frame and as `sources` on the history entry.
+    #[serde(default)]
+    pub web_search: bool,
     /// Bring-your-own-key configuration for this turn's reply (spec
     /// 2026-10-08-byok-chat). Honoured only with the deployment's
     /// `X-Byok-Caller-Secret` header; refused on the async route.
@@ -1835,6 +1842,7 @@ pub async fn send_message_stream(
         byok: req.byok.as_ref().map(|b| crate::byok::QueuedByok {
             fallback_to_platform: b.fallback_to_platform,
         }),
+        web_search: req.web_search,
     })
     .expect("QueuedTurnParams serializes");
     let queue_repo = ChatQueueRepo { pool: &state.pool };
@@ -1888,6 +1896,7 @@ pub async fn send_message_stream(
                     action: req.action.as_ref().and_then(|a| a.to_core().ok()),
                     outfit: validated_outfit(req.outfit.as_deref()).ok().flatten(),
                     fkk: req.action.as_ref().is_some_and(UserActionDto::fkk),
+                    web_search: req.web_search,
                 };
                 let turn = ClaimedTurn {
                     queue_id,
@@ -2208,6 +2217,7 @@ mod tests {
             byok: None,
             outfit: None,
             character: None,
+            web_search: false,
         }
     }
 
@@ -5693,6 +5703,7 @@ mod validate_payload_tests {
             byok: None,
             outfit: None,
             character: None,
+            web_search: false,
         }
     }
 
@@ -5795,6 +5806,7 @@ mod validate_payload_tests {
             byok: None,
             outfit: None,
             character: None,
+            web_search: false,
         }
     }
 

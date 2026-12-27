@@ -74,6 +74,10 @@ pub(crate) struct QueuedTurnParams {
     /// served (spec 2026-10-08 §9.1). Never the endpoints, models or key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub byok: Option<crate::byok::QueuedByok>,
+    /// Whether the reply may search the web (spec 2026-12-27-web-search-
+    /// design.md §1).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub web_search: bool,
 }
 
 impl QueuedTurnParams {
@@ -272,6 +276,7 @@ pub async fn send_message_async(
         action: req.action.clone(),
         outfit,
         byok: None,
+        web_search: req.web_search,
     })
     .expect("QueuedTurnParams serializes");
 
@@ -771,6 +776,19 @@ mod tests {
         assert_eq!(legacy.user_gender, None);
         let bare = serde_json::to_value(super::QueuedTurnParams::default()).unwrap();
         assert!(bare.get("user_gender").is_none(), "{bare}");
+    }
+
+    #[test]
+    fn queued_params_carry_web_search_and_old_rows_parse_without_it() {
+        let asked = super::QueuedTurnParams {
+            web_search: true,
+            ..Default::default()
+        };
+        let value = serde_json::to_value(asked).unwrap();
+        let back: super::QueuedTurnParams = serde_json::from_value(value).unwrap();
+        assert!(back.web_search);
+        let legacy: super::QueuedTurnParams = serde_json::from_value(json!({})).unwrap();
+        assert!(!legacy.web_search);
     }
 
     #[test]

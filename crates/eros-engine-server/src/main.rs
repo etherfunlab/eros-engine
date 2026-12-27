@@ -510,7 +510,8 @@ async fn build_state(cfg: &ServerConfig, with_auth: bool) -> Result<AppState> {
             .with_openrouter_chat_url(model_config.openrouter_chat_url())
             .with_openrouter_headers(model_config.openrouter_header_map())
             .with_providers(model_config.build_providers())
-            .with_openrouter_body_rules(model_config.openrouter_body_rules()),
+            .with_openrouter_body_rules(model_config.openrouter_body_rules())
+            .with_openrouter_web_search(model_config.openrouter_web_search()),
     );
 
     // Computed once at boot, before model_config is moved into the state

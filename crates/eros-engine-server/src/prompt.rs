@@ -2435,6 +2435,11 @@ pub(crate) fn rung_line(a: &Affinity) -> String {
     format!("[亲密度] 当前档位=第 {} 档", a.intimacy_rung())
 }
 
+/// What a reply that may search the web is told of it (spec 2026-12-27-web-
+/// search-design.md §3).
+pub(crate) const WEB_SEARCH_LINE: &str = "[联网]\n你可以上网查。只有不查就答不上来的事才查。\
+    查到的用你自己的话说，不念链接，不列来源。";
+
 /// What a 1:1 text reply under `mode = "decisions"` is told of the turn's
 /// ruling, appended to its finished system prompt in every tone: the intimacy
 /// rung, unless the turn's scope is empty, and that a picture follows her
