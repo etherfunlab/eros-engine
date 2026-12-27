@@ -268,7 +268,7 @@ crates/
 
 - [好感度模型](affinity-model.zh.md)——6 個維度、档位写入管线、時間衰退、關係標籤、关系状态与冷战
 - [Ghost 機制](ghost-mechanics.zh.md)——評分公式 + 保護規則 + 實例計算
-- [群聊](group-chat.zh.md)——一位用户加至多七位角色、导演、发言者接力
+- [群聊](group-chat.zh.md)——一位用户加至多 64 位角色、导演、发言者接力
 - [生活事件与需求](life-events-needs.zh.md)——角色的需求和情绪、她的睡眠、事件抽取、背景事件、离线类、虚惊、生活选择与冷战
 - [活动：约会](activities.zh.md)——作为子会话的约会：邀约与门槛、约会回合、暂停的东西、结算、留下的记忆
 - [記憶層](memory-layers.zh.md)——共享层与私有层的记忆、dreaming、embedding、检索

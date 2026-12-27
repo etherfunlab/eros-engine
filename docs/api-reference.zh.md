@@ -1647,7 +1647,7 @@ engine 不接收也不保存用户的性别或性取向。
 
 返回的 `emoji` 是完整限定形式（`❤` 存为 `❤️`）。角色会在下一个文字回复回合看到用户上一条消息之后新点的 reaction；reaction 本身不触发回复，也不影响亲密度。
 
-部署配了 [`[tasks.chat_reaction]`](model-config.zh.md#taskschat_reaction--她给用户消息按表情opt-in) 时，她也会按：在她回复过的 1:1 聊天回合之后，她可能从同一个范围里挑一个 emoji 按在用户那条消息上。她的 reaction 存在用户那一行上，通过[历史](#get-compchatsession_idhistorylimit20offset0)读取；没有流帧通知，不影响亲密度，本路由既不能设置也不能撤掉它（对用户行返回 `409`）。群里每位入座的成员也都可以各自这样按，用户那一行把它们放在 `reactions` 里返回（见 [group-chat.zh.md](group-chat.zh.md#成员按表情)）。
+部署配了 [`[tasks.chat_reaction]`](model-config.zh.md#taskschat_reaction--她给用户消息按表情opt-in) 时，她也会按：在她回复过的 1:1 聊天回合之后，她可能从同一个范围里挑一个 emoji 按在用户那条消息上。她的 reaction 存在用户那一行上，通过[历史](#get-compchatsession_idhistorylimit20offset0)读取；没有流帧通知，不影响亲密度，本路由既不能设置也不能撤掉它（对用户行返回 `409`）。群里入座的成员也可以各自这样按，用户那一行把它们放在 `reactions` 里返回（见 [group-chat.zh.md](group-chat.zh.md#成员按表情)）。
 
 错误：`400`（不是恰好一个标准 emoji，或不在允许范围内）、`403`（不是你的会话）、`404`（会话或消息不存在）、`409`（不是 assistant 消息；或是群 session，`message` 里含 `wrong_channel`）。
 
@@ -1796,7 +1796,7 @@ history 记录里读 `read_at`，自己决定怎么渲染。
 
 ## 群聊
 
-群是一条 `channel = 'group'` 的 chat session，没有角色实例，至多七位成员，
+群是一条 `channel = 'group'` 的 chat session，没有角色实例，至多 64 位成员，
 每位成员是调用者已有的一条 1:1 文本 session。下列路由都要求 JWT 用户拥有该群，
 别人的群 id 一律 `404 group_not_found`。轮次、导演与帧的细节见 [group-chat.zh.md](group-chat.zh.md)。
 
@@ -1829,7 +1829,7 @@ history 记录里读 `read_at`，自己决定怎么渲染。
 | 404 | `group_not_found` | 群不存在、已解散或不属于调用者 |
 | 404 | `session_not_found` | 创建 / 加人：成员 session 不存在或不属于调用者 |
 | 404 | `member_not_found` | 踢人：该 session 不是群成员 |
-| 409 | `group_full` | 群里已有七位成员 |
+| 409 | `group_full` | 群里已有 64 位成员 |
 | 409 | `wrong_channel` | 成员 session 不是文本 session；发送时，该 session 不是群 |
 | 409 | `session_archived` | 成员 session 已归档 |
 | 409 | `instance_already_member` | 另一位成员是同一个角色实例 |
