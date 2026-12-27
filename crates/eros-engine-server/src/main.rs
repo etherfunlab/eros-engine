@@ -247,13 +247,6 @@ async fn run_server() -> Result<()> {
     // absent.
     tokio::spawn(crate::pipeline::view_extraction::sweeper(state.clone()));
 
-    // Fills in what each Venice call was charged. Inert without
-    // VENICE_ADMIN_API_KEY.
-    tokio::spawn(crate::pipeline::provider_cost::sweeper(
-        state.pool.clone(),
-        std::env::var("VENICE_ADMIN_API_KEY").ok(),
-    ));
-
     let app: Router = open_router
         .with_state(state)
         .merge(Scalar::with_url("/docs", api))
