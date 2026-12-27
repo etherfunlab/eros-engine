@@ -184,7 +184,9 @@ Rules, all enforced at boot (the engine refuses to boot on any violation):
   `Content-Type` are engine-owned and refuse the load if declared
   (case-insensitive) — a silently overridden `Authorization` is the worst
   kind of footgun. Every other name/value must be valid HTTP header material
-  or the load refuses.
+  or the load refuses. A value may carry non-ASCII characters (`App³`); it is
+  sent as its UTF-8 bytes. A line break or another control character is
+  refused.
 - **API key** comes from the environment as `<NAME_UPPERCASED>_API_KEY`
   (`venice` → `$VENICE_API_KEY`, `demonroute` → `$DEMONROUTE_API_KEY`), one
   key covering both the `chat` and `embeddings` endpoints of that entry,

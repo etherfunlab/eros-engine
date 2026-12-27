@@ -1657,17 +1657,17 @@ engine 不接收也不保存用户的性别或性取向。
 
 ### `PUT /v2/comp/session/{session_id}/message/{message_id}/reaction`
 
-给角色的某条消息点一个 emoji。请求体 `{"emoji": "👍🏽"}`；必须恰好是一个标准 emoji（含肤色变体与 ZWJ 组合），并且在部署允许的范围内（`GET /v2/comp/reactions`）。每条消息只有一个 reaction：发另一个 emoji 会替换，重复发当前这个不做任何改动。
+给角色的某条消息点一个 emoji。session 可以是 1:1 的，也可以是群；在群里，这条消息是某位成员说的话。请求体 `{"emoji": "👍🏽"}`；必须恰好是一个标准 emoji（含肤色变体与 ZWJ 组合），并且在部署允许的范围内（`GET /v2/comp/reactions`）。每条消息只有一个 reaction：发另一个 emoji 会替换，重复发当前这个不做任何改动。
 
 ```json
 {"message_id": "…", "emoji": "👍🏽", "reacted_at": "2026-10-05T12:00:00Z"}
 ```
 
-返回的 `emoji` 是完整限定形式（`❤` 存为 `❤️`）。角色会在下一个文字回复回合看到用户上一条消息之后新点的 reaction；reaction 本身不触发回复，也不影响亲密度。
+返回的 `emoji` 是完整限定形式（`❤` 存为 `❤️`）。角色会在下一个文字回复回合看到用户上一条消息之后新点的 reaction；reaction 本身不触发回复，也不影响亲密度。在群里，下一轮发言的每位成员都会读到它，被按的那位读到的是自己的话（见 [group-chat.zh.md](group-chat.zh.md#用户给成员的消息按表情)）。
 
 部署配了 [`[tasks.chat_reaction]`](model-config.zh.md#taskschat_reaction--她给用户消息按表情opt-in) 时，她也会按：在她回复过的 1:1 聊天回合之后，她可能从同一个范围里挑一个 emoji 按在用户那条消息上。她的 reaction 存在用户那一行上，通过[历史](#get-compchatsession_idhistorylimit20offset0)读取；没有流帧通知，不影响亲密度，本路由既不能设置也不能撤掉它（对用户行返回 `409`）。群里入座的成员也可以各自这样按，用户那一行把它们放在 `reactions` 里返回（见 [group-chat.zh.md](group-chat.zh.md#成员按表情)）。
 
-错误：`400`（不是恰好一个标准 emoji，或不在允许范围内）、`403`（不是你的会话）、`404`（会话或消息不存在）、`409`（不是 assistant 消息；或是群 session，`message` 里含 `wrong_channel`）。
+错误：`400`（不是恰好一个标准 emoji，或不在允许范围内）、`403`（不是你的会话）、`404`（会话或消息不存在）、`409`（不是 assistant 消息）。
 
 ### `DELETE /v2/comp/session/{session_id}/message/{message_id}/reaction`
 
@@ -1739,9 +1739,9 @@ SSE 帧是整轮最后一帧且只走线上——在它发出前断线，光看 
 约会结算并写了事件之后，回执还带 `effective_deltas_computed` 和 `label_changes`（后者只在有标签变化时出现），与
 [结束路由](#post-v2compsessionsession_idactivitiesactivity_idend)返回的 `activity` 是同一个对象。
 
-`reaction`（没有 reaction 的行上省略）为 `{emoji, reacted_at}`，是对方对这一行的 reaction：assistant 行上是用户按的，用户行上是她按的，由 [`chat_reaction`](model-config.zh.md#taskschat_reaction--她给用户消息按表情opt-in) 任务在回合之后写入。她的 reaction 落在该回合的 `final` 帧之后，所以回合刚结束时读到的那一页可能还没有它。
+`reaction`（没有 reaction 的行上省略）为 `{emoji, reacted_at}`，是对方对这一行的 reaction：assistant 行上是用户按的，1:1 和群都一样；1:1 的用户行上是她按的，由 [`chat_reaction`](model-config.zh.md#taskschat_reaction--她给用户消息按表情opt-in) 任务在回合之后写入。她的 reaction 落在该回合的 `final` 帧之后，所以回合刚结束时读到的那一页可能还没有它。
 
-`reactions`（只出现在群 session 的用户行上，没有 reaction 的行上省略）是群成员给这条消息按的 reaction，按时间从早到晚：`{member_session_id, emoji, reacted_at}` 的数组。`member_session_id` 是那位成员的 1:1 session，也就是群里的一句话作为 `speaker_session_id` 带的那个 id；那条 session 没了之后它省略，reaction 仍在。群的行从不带 `reaction`，1:1 的行从不带 `reactions`。它们同样落在该回合的 `final` 帧之后（见 [group-chat.zh.md](group-chat.zh.md#成员按表情)）。
+`reactions`（只出现在群 session 的用户行上，没有 reaction 的行上省略）是群成员给这条消息按的 reaction，按时间从早到晚：`{member_session_id, emoji, reacted_at}` 的数组。`member_session_id` 是那位成员的 1:1 session，也就是群里的一句话作为 `speaker_session_id` 带的那个 id；那条 session 没了之后它省略，reaction 仍在。群的用户行从不带 `reaction`，1:1 的行从不带 `reactions`。它们同样落在该回合的 `final` 帧之后（见 [group-chat.zh.md](group-chat.zh.md#成员按表情)）。
 
 `speaker_session_id`（只出现在群 session 的 assistant 行上，其余省略）是说这句话的成员 session；已离群的发言者，其名字通过 session 再到 instance 解析。
 
@@ -3180,7 +3180,7 @@ curl -X PUT -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: a
 | 401 | — | JWT 缺失 / 格式错 / 过期 / 密钥不符。响应体为空：认证层在任何 handler 之前就作答 |
 | 403 | `forbidden` | 路徑 user 跟 JWT user 不匹配，或想讀別人的 session；或 `/svc/v1/*` 的某个 secret header（`x-insights-export-secret`、`x-views-export-secret`、`x-user-erase-secret`、`x-genome-write-secret`）缺失或錯誤 |
 | 404 | `not_found` | session / 人格 / 消息 id 不存在 |
-| 409 | `conflict` | 资源当前的状态不允许这个操作。reaction 路由、改图和视频提示词路由在收到群 session 时返回它，`message` 里含 `wrong_channel`。1:1 的流式与异步发送、`/open`、`/events`、`/effects` 和生活选择路由拒绝群 session 时改用带代码的响应体（`code: wrong_channel`），群路由拒绝非群 session 时也一样。[约会](activities.zh.md)的拒绝不论来自哪条路由，同样用带代码的响应体：`activity_in_progress`、`activity_ended`、`activity_settling`、`choice_pending`，以及 `activity_not_found`（`404`） |
+| 409 | `conflict` | 资源当前的状态不允许这个操作。改图和视频提示词路由在收到群 session 时返回它，`message` 里含 `wrong_channel`。1:1 的流式与异步发送、`/open`、`/events`、`/effects` 和生活选择路由拒绝群 session 时改用带代码的响应体（`code: wrong_channel`），群路由拒绝非群 session 时也一样。[约会](activities.zh.md)的拒绝不论来自哪条路由，同样用带代码的响应体：`activity_in_progress`、`activity_ended`、`activity_settling`、`choice_pending`，以及 `activity_not_found`（`404`） |
 | 422 | `unprocessable` | 格式正确、但取值不可接受的请求 |
 | 429 | `too_many_requests` | 达到了每用户并发上限 |
 | 500 | `internal` | 其餘一切（DB 錯、LLM API 錯等） |

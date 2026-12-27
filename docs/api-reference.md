@@ -2280,7 +2280,8 @@ Errors carry the pre-stream body `{code, message, user_message}`:
 
 ### `PUT /v2/comp/session/{session_id}/message/{message_id}/reaction`
 
-React to one of the persona's messages with one emoji. Body `{"emoji": "👍🏽"}`;
+React to one of the persona's messages with one emoji. The session is a 1:1
+session or a group; in a group the message is a member's line. Body `{"emoji": "👍🏽"}`;
 the emoji must be exactly one standard emoji (skin-tone variants and ZWJ
 sequences included) and inside the deployment's allowed range
 (`GET /v2/comp/reactions`). One reaction per message: sending another emoji
@@ -2292,7 +2293,9 @@ replaces it; re-sending the current one changes nothing.
 
 `emoji` comes back fully qualified (`❤` is stored as `❤️`). The persona sees
 reactions set since the user's previous message on the next text reply turn;
-a reaction never triggers a reply and never moves affinity.
+a reaction never triggers a reply and never moves affinity. In a group every
+member who speaks on the next turn reads it, the member whose line it is as her
+own ([group-chat.md](group-chat.md#the-users-reaction-on-a-members-line)).
 
 She reacts too, where the deployment configures
 [`[tasks.chat_reaction]`](model-config.md#taskschat_reaction--she-reacts-to-the-users-message-opt-in):
@@ -2305,8 +2308,7 @@ herself, and the user's row carries them as `reactions`
 ([group-chat.md](group-chat.md#reactions)).
 
 Errors: `400` (not exactly one standard emoji, or not allowed), `403` (not your
-session), `404` (session or message not found), `409` (not an assistant message;
-or a group session, with a `message` containing `wrong_channel`).
+session), `404` (session or message not found), `409` (not an assistant message).
 
 ### `DELETE /v2/comp/session/{session_id}/message/{message_id}/reaction`
 
@@ -2404,7 +2406,8 @@ settled with an event, the receipt also carries `effective_deltas_computed` and
 `activity`.
 
 `reaction` (omitted on a row without one) is `{emoji, reacted_at}`, the other
-side's reaction to the row: the user's on an assistant row, and on a user row
+side's reaction to the row: the user's on an assistant row, of a 1:1 session
+or of a group, and on a user row of a 1:1 session
 hers, written after the turn by the
 [`chat_reaction`](model-config.md#taskschat_reaction--she-reacts-to-the-users-message-opt-in)
 task. Hers lands after the turn's `final` frame, so a page read right after a
@@ -2414,8 +2417,8 @@ turn may not carry it yet.
 is the group members' reactions to that message, oldest first: an array of
 `{member_session_id, emoji, reacted_at}`. `member_session_id` is the member's
 1:1 session, the id a group line carries as `speaker_session_id`; it is
-omitted once that session is gone, and the reaction stays. A group row never
-carries `reaction`, and a 1:1 row never carries `reactions`. They land after
+omitted once that session is gone, and the reaction stays. A user row of a
+group never carries `reaction`, and a 1:1 row never carries `reactions`. They land after
 the turn's `final` frame too ([group-chat.md](group-chat.md#reactions)).
 
 `speaker_session_id` (assistant rows of a group session only, omitted otherwise) is the member session that spoke the line; resolve a departed speaker's name through session, then instance.
@@ -4073,7 +4076,7 @@ on whichever route it comes from, as does the caller-secret refusal
 | 401 | — | Missing / malformed / expired / wrong-secret JWT. The body is empty: the auth layer answers before any handler |
 | 403 | `forbidden` | Path-user vs JWT-user mismatch, or trying to read a session you don't own; or a `/svc/v1/*` secret header (`x-insights-export-secret`, `x-views-export-secret`, `x-user-erase-secret`, `x-genome-write-secret`) missing or wrong |
 | 404 | `not_found` | Unknown session / persona / message id |
-| 409 | `conflict` | The resource's state does not permit the action. The reaction route, image edit and the video prompt routes return it for a group session, with a `message` containing `wrong_channel`. The 1:1 stream and async send routes, `/open`, `/events`, `/effects` and the life-choice route refuse a group session with the coded body instead (`code: wrong_channel`), as the group routes refuse a non-group session. A [date](activities.md)'s refusals use the coded body too, on whichever route they come from: `activity_in_progress`, `activity_ended`, `activity_settling`, `choice_pending`, and `activity_not_found` (a `404`) |
+| 409 | `conflict` | The resource's state does not permit the action. Image edit and the video prompt routes return it for a group session, with a `message` containing `wrong_channel`. The 1:1 stream and async send routes, `/open`, `/events`, `/effects` and the life-choice route refuse a group session with the coded body instead (`code: wrong_channel`), as the group routes refuse a non-group session. A [date](activities.md)'s refusals use the coded body too, on whichever route they come from: `activity_in_progress`, `activity_ended`, `activity_settling`, `choice_pending`, and `activity_not_found` (a `404`) |
 | 422 | `unprocessable` | A well-formed request whose values are not acceptable |
 | 429 | `too_many_requests` | A per-user concurrency cap was reached |
 | 500 | `internal` | Anything else (DB error, LLM API error, etc.) |

@@ -21,7 +21,8 @@
 - 群的存储是 `engine.chat_sessions`（`channel = 'group'`、`title`）、
   `engine.chat_session_members`（群、成员、`joined_at`）、
   `engine.chat_messages.speaker_session_id`（每条 assistant 消息是谁说的）和
-  `engine.chat_message_reactions`（成员给用户消息按的[表情](#成员按表情)）。
+  `engine.chat_message_reactions`（成员给用户消息按的[表情](#成员按表情)）。用户给成员的消息按的表情
+  存在那条消息自己的行上（`engine.chat_messages.reaction`、`reacted_at`）。
 
 ## 路由
 
@@ -123,12 +124,13 @@
 - `GET /comp/chat/{session_id}/messages/{message_id}/image-request`。
 
 群的历史条目里，assistant 行带 `speaker_session_id`（其余省略）。客户端通过 session 再到
-instance 解析已离群发言者的名字。成员按过表情的用户行带 `reactions`（见[成员按表情](#成员按表情)）。
+instance 解析已离群发言者的名字。成员按过表情的用户行带 `reactions`，
+用户按过表情的成员消息带 `reaction`（见[成员按表情](#成员按表情)）。
 
 ### 拒绝群 session 的路由
 
 把群 session 发给 1:1 路由会返回 `409`。1:1 的流式与异步发送、`/v2/comp/session/{id}/open`、
-`/events` 和 `/effects` 的响应带 `code: wrong_channel`。reaction 路由、改图和视频提示词路由用它们的普通响应体
+`/events` 和 `/effects` 的响应带 `code: wrong_channel`。改图和视频提示词路由用它们的普通响应体
 `{"error": "conflict", "message": …}`，`message` 里含 `wrong_channel`。
 `GET /comp/chat/{user_id}/sessions` 不列出群，群由 `/v2/comp/groups` 返回。
 dreaming（关系扫描）跳过群 session，群聊轮次也不计入扫描。
@@ -388,16 +390,39 @@ post-process 在 `final` 之后启动一次，从不阻塞流。没有走到 `fi
   对方说的「我升职了…」，小美回了 ❤️
   ```
 
-用户给成员的消息按表情不在其内：对群 session，`PUT` 和 `DELETE …/reaction` 仍然返回 `409`。导演不读 reaction，
+导演不读 reaction，
 reaction 也不影响亲密度。`probability = 0.25` 时，七人及以上的群平均每条消息 1.75 个 reaction；想少一些就调低
 `probability`，1:1 和群一起变。
+
+### 用户给成员的消息按表情
+
+用户用 1:1 的那两条路由给成员的消息按表情：
+[`PUT` 和 `DELETE …/reaction`](api-reference.zh.md#put-v2compsessionsession_idmessagemessage_idreaction)，
+传群的 session id 和那条消息的 id。不需要任何配置，允许的范围就是部署的那一份
+（`GET /v2/comp/reactions`）。
+
+- **每条消息一个。** 再按一个 emoji 会替换原来的，`DELETE` 撤掉。对用户自己的行返回 `409`，和 1:1 一样。
+- **存储。** 存在那条消息自己的行上，`engine.chat_messages.reaction` 和 `reacted_at`，也就是 1:1 的 reaction 用的那两列。
+- **历史。** 那条消息带 `reaction`，即 `{emoji, reacted_at}`。群的用户行从不带 `reaction`，成员的消息从不带
+  `reactions`，所以看键名就知道是谁按的。
+- **下一轮。** 下一轮的每位发言者都会在同一个 `[reactions]` 段里读到它，只读一次，按发生的先后排列：
+  被按的那位读到 `你说的`，其他人读到她的名字，那条消息的发言者已经不在时写作 `某位群友`。
+  引用的是对话记录里显示的那句话。图片写作 `发的照片`。
+
+  ```
+  [reactions]
+  你说的「今晚吃什么」，对方回了 ❤️
+  小美说的「早点睡」，对方回了 🔥
+  ```
+
+- 它不触发回复，不影响亲密度，也没有帧通知。
 
 ## v1 不包含
 
 - 异步发送、语音，以及用户上传图片（vision）。
 - 用户动作、礼物和打赏。
 - 角色的余效、需求和情绪、睡眠和生活事件：发言者的 prompt 和导演的上下文都不带这些，群里的消息也不会把她叫醒。发言者自己的事件只在两处看得到。她的图读它们，用于合成器的 `[此刻状态]` 和 `[此刻穿着]`。她的回复只用它们写穿着那一行：`doing_makeup`、`changing_clothes` 或带 `fkk` 的事件让她半脱时，这一行解开一半；在 `battle_maidens` 里并肩作战或切磋时，这一行是撕破的。回复里不会写她正在做什么。
-- 用户给成员的消息按 reaction、改图和视频提示词合成器。
+- 改图和视频提示词合成器。
 - 群路由上的 BYOK。
 - 群里的主动消息：导演只回应用户。
 - 每个用户轮次多于一轮发言：每位成员最多说一次。
