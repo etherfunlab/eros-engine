@@ -142,11 +142,12 @@ chat    = "https://proxy.internal/v1/chat/completions"
 headers = { "X-Team" = "companion", "X-Env" = "prod" }
 ```
 
-Each entry is a table with up to four keys — `chat` (an OpenAI-compatible
+Each entry is a table with up to five keys — `chat` (an OpenAI-compatible
 chat-completions URL), `embeddings` (an OpenRouter-compatible embeddings
 URL — see [`https://openrouter.ai/docs/api_reference/embeddings`](https://openrouter.ai/docs/api_reference/embeddings)
 for the wire shape), `headers` (sent verbatim on every request to this
-entry's endpoints), and `body` (the rules below). **A plain-string value is rejected**: the pre-0.9.4
+entry's endpoints), `body` (the rules below), and `web_search`
+([below](#web-search)). **A plain-string value is rejected**: the pre-0.9.4
 shape (`venice = "https://…"`) was dropped with no compatibility layer, and
 the boot error names the table form. `deny_unknown_fields` applies — an
 unknown key, an empty table, or an empty URL string also refuses the load.
@@ -243,6 +244,43 @@ headers    = { "HTTP-Referer" = "https://eros.example", "X-OpenRouter-Title" = "
   `[providers].openrouter.embeddings`. A still-set `OPENROUTER_BASE_URL` is
   not read and causes no boot error — it's just an unrelated env var now.
 - `voyage` remains undeclarable in `[providers]` (see above).
+
+<a id="web-search"></a>
+#### `web_search` — let replies search the web
+
+```toml
+[providers.openrouter]
+web_search = "exa"          # the engine of OpenRouter's search tool
+
+[providers.venice]
+chat       = "https://api.venice.ai/api/v1/chat/completions"
+web_search = "venice"       # this endpoint reads Venice's search parameters
+```
+
+A 1:1 text turn sent with [`web_search: true`](api-reference.md#web-search) may search
+when the entry that serves the reply has this key. Without it an entry never searches.
+
+- On `openrouter` the value is an engine: `exa`, `parallel`, `perplexity`, `firecrawl`,
+  `native` or `auto`. The last two use a model's own search where it has one, at that
+  model's price and with its own results; a named engine is the same for every model.
+  See [OpenRouter's documentation](https://openrouter.ai/docs) for what each costs and needs.
+- On any other entry the one value is `"venice"`, and the entry must declare `chat`.
+- Any other value refuses to boot.
+
+On OpenRouter a search brings back up to three pages; on Venice the provider decides how
+many. The hop that may search gets one more paragraph in its system prompt, telling her to look
+things up only when she cannot answer without, and in her own words. The pages count as
+input tokens. The provider charges for the search inside the call, so it is part of
+`usage.cost` in `engine.llm_generations`.
+
+The engine adds its parameters after the body rules are merged: `tools` gains an item, and
+`venice_parameters` keeps the other keys a rule set. A rule that turns on a provider's search
+by itself is outside all this: it applies to every call it matches, and the pages found are
+not collected as `sources` on a turn that did not ask.
+
+A model without tool support refuses OpenRouter's search tool with a `404`. The engine asks it
+again without the search before moving down the chain, so such a model costs one extra round
+trip on each turn that asks for a search.
 
 #### `[[providers.<name>.body]]` — custom body parameters
 
