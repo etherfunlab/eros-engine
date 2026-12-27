@@ -343,9 +343,9 @@ pub fn romance_ruled_out(event: &Event, chemistry: f64) -> bool {
 /// `toilet_together` when the persona is a `machine` (spec 2026-11-23-twelve-
 /// together-actions-and-propose-design.md §4.1), and a `sex_together` from a
 /// pair that is not romance-compatible unless it says `ignore_orientation`
-/// (spec 2026-11-27-passion-group-design.md §4, §5.4). Of the naturism
-/// actions only a `body_wash_together` and a `hot_tub_together` are ruled out
-/// for compatibility, with no bypass (spec 2026-11-27-together-action-groups-
+/// (spec 2026-11-27-passion-group-design.md §4, §5.4). The other two
+/// passion actions, `body_wash_together` and `hot_tub_together`, are ruled out
+/// the same way with no bypass, and no naturism action is (spec 2026-11-27-together-action-groups-
 /// design.md §5.1; spec 2026-12-22-body-wash-and-hot-tub-together-design.md
 /// §3). The pair is read through `scope::pair_read` with its
 /// `chemistry` score, as [`romance_ruled_out`] reads it.
@@ -2170,7 +2170,6 @@ mod tests {
             BathTogether,
             ShowerTogether,
             HotSpringTogether,
-            SaunaTogether,
             SwimTogether,
             FreeDiveTogether,
             HotSpringNakedTogether,
@@ -2190,6 +2189,7 @@ mod tests {
         }
         for a in [
             Strip,
+            SaunaTogether,
             StreakTogether,
             RideHorseNakedTogether,
             YogaNakedTogether,
@@ -2431,7 +2431,7 @@ mod tests {
         };
         // Each action reads its own key and no other.
         type Keyed = fn(Taste) -> PersonaTraits;
-        let cases: [(UserAction, Keyed); 11] = [
+        let cases: [(UserAction, Keyed); 9] = [
             (UserAction::ask_dancing(), |t| PersonaTraits {
                 dance: t,
                 ..PersonaTraits::default()
@@ -2459,14 +2459,6 @@ mod tests {
                 ..PersonaTraits::default()
             }),
             (UserAction::StreakTogether, |t| PersonaTraits {
-                naturism: t,
-                ..PersonaTraits::default()
-            }),
-            (UserAction::BodyWashTogether, |t| PersonaTraits {
-                naturism: t,
-                ..PersonaTraits::default()
-            }),
-            (UserAction::HotTubTogether, |t| PersonaTraits {
                 naturism: t,
                 ..PersonaTraits::default()
             }),
@@ -2915,8 +2907,21 @@ mod tests {
                 ..Default::default()
             };
             assert!(!fears(&a, &afraid), "{a:?}");
+            // A passion action reads no card taste (spec 2026-12-28-together-
+            // events-as-a-cooldown-design.md §8).
+            for taste in [crate::events::Taste::Love, crate::events::Taste::Dislike] {
+                let naturist = PersonaTraits {
+                    naturism: taste,
+                    ..Default::default()
+                };
+                assert_eq!(
+                    taste_roll(&action_msg(a.clone()), &naturist, 0.0, 0.0),
+                    None,
+                    "{a:?} {taste:?}"
+                );
+            }
         }
-        // The other naturism actions are not gated.
+        // No naturism action is gated.
         for a in [UserAction::ShowerTogether, UserAction::BathTogether] {
             assert!(
                 !together_ruled_out(&scoped(a.clone(), false), false, 0.0),

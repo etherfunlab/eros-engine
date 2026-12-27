@@ -3599,6 +3599,10 @@ mod tests {
             sex_to_wash_after(&events, session, t0()).is_some(),
             "a shower before it"
         );
+        // A sauna is no wash (spec 2026-12-28-together-events-as-a-cooldown-
+        // design.md §8).
+        let events = [wash(EventKind::SaunaTogether, 10), sex.clone()];
+        assert!(sex_to_wash_after(&events, session, t0()).is_some());
     }
 
     #[test]

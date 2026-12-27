@@ -2759,7 +2759,7 @@ pub(crate) fn is_naked_line(line: &str) -> bool {
 
 /// Whether a persona who fears the cold (`cold`) keeps a coat over `line`,
 /// the engine's clothing in the event `kind`: the line is 「什么都没穿」 and
-/// the event is neither wet nor sunbathing (spec 2026-12-08-card-v1-5-
+/// the event is neither wet, nor a sauna, nor sunbathing (spec 2026-12-08-card-v1-5-
 /// persona-keys-weather-rides-and-coat-design.md §8.2). Whether she was
 /// stripped since the event began is the caller's read.
 pub(crate) fn coat_applies(
@@ -2767,9 +2767,10 @@ pub(crate) fn coat_applies(
     kind: eros_engine_core::events::EventKind,
     cold: bool,
 ) -> bool {
+    use eros_engine_core::events::EventKind::{SaunaTogether, SunbathingTogether};
     cold && line == "什么都没穿"
         && !kind.is_wet()
-        && kind != eros_engine_core::events::EventKind::SunbathingTogether
+        && !matches!(kind, SaunaTogether | SunbathingTogether)
 }
 
 /// The picture of the passion act `act` (none for her own ask's row: the
@@ -8476,6 +8477,13 @@ mod tests {
         const TOWEL: &str = "身上只裹着一条浴巾";
         let at = |k, w: WaterWear| water_clothing(Some(k), &w);
         for w in [Female, Male, Other] {
+            // The two passion kinds in water: the engine says nothing (spec
+            // 2026-12-28-together-events-as-a-cooldown-design.md §7).
+            for k in [BodyWashingTogether, HotTubTogether] {
+                for compatible in [true, false] {
+                    assert_eq!(at(k, wear(compatible, w, false, 0.97, true)), None, "{k:?}");
+                }
+            }
             // Every nude kind: nothing on (spec 2026-11-27-together-action-
             // groups-design.md §7).
             for k in [
@@ -8734,7 +8742,8 @@ mod tests {
         use eros_engine_core::events::EventKind::{
             CyclingTogether, HavingSexTogether, NakedCatchingFishTogether, NakedDancingTogether,
             NakedHikingTogether, NakedHorseRidingTogether, NakedMassagingTogether,
-            NakedYogaTogether, StreakingTogether, SunbathingTogether, WalkingTogether,
+            NakedYogaTogether, SaunaTogether, StreakingTogether, SunbathingTogether,
+            WalkingTogether,
         };
         use eros_engine_core::events::{ActionGroup, EventKind, Undress};
         const NAKED: &str = "什么都没穿";
@@ -8766,11 +8775,13 @@ mod tests {
             assert!(coat_applies(NAKED, k, true), "{k:?}");
         }
         let wet: Vec<EventKind> = every().filter(|k| k.is_wet()).collect();
-        assert_eq!(wet.len(), 12);
+        assert_eq!(wet.len(), 11);
         for k in wet {
             assert!(!coat_applies(NAKED, k, true), "{k:?}");
         }
-        assert!(!coat_applies(NAKED, SunbathingTogether, true));
+        for k in [SunbathingTogether, SaunaTogether] {
+            assert!(!coat_applies(NAKED, k, true), "{k:?}");
+        }
         let half = half_over(Some("瑜伽服"));
         for line in [
             "String bikini",

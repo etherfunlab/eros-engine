@@ -120,6 +120,8 @@ mod tests {
             UserAction::Lick,
             UserAction::Touch,
             UserAction::AskMassage,
+            UserAction::BodyWashTogether,
+            UserAction::HotTubTogether,
             wear(Some(WearStyle::Lingerie)),
             wear(Some(WearStyle::SexyPajamas)),
         ];

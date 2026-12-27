@@ -405,11 +405,11 @@ pub enum UserAction {
     /// `gaming`, whose taste roll reads the card's `gaming`.
     InternetCafeTogether,
     /// The user asks her to wash each other with their bodies (spec
-    /// 2026-12-22-body-wash-and-hot-tub-together-design.md §3): a nude action
-    /// that behaves as `shower_together` does, placing `body_washing_together`,
-    /// with three differences. A pair that is not romance-compatible is
+    /// 2026-12-22-body-wash-and-hot-tub-together-design.md §3): a passion
+    /// action (spec 2026-12-28-together-events-as-a-cooldown-design.md §8),
+    /// placing `body_washing_together`. A pair that is not romance-compatible is
     /// refused before the judge (a pair at chemistry tier 5 reads as
-    /// compatible); a refusal drops chemistry; and a chemistry drop ends the
+    /// compatible), a refusal drops chemistry, and a chemistry drop ends the
     /// event while it is under way.
     BodyWashTogether,
     /// The user asks her to soak with them in a tub with water jets (spec
@@ -2752,9 +2752,7 @@ mod tests {
         );
     }
 
-    const NUDE_ACTIONS: [UserAction; 13] = [
-        UserAction::BodyWashTogether,
-        UserAction::HotTubTogether,
+    const NUDE_ACTIONS: [UserAction; 11] = [
         UserAction::CatchFishNakedTogether,
         UserAction::FreeDiveTogether,
         UserAction::dance_naked_together(),
@@ -2845,8 +2843,14 @@ mod tests {
         for a in all_actions() {
             let want = if NUDE_ACTIONS.contains(&a) {
                 Some(ActionGroup::Nude)
-            } else if matches!(a, UserAction::SexTogether { .. }) {
-                // Spec 2026-11-27-passion-group-design.md §4.
+            } else if matches!(
+                a,
+                UserAction::SexTogether { .. }
+                    | UserAction::BodyWashTogether
+                    | UserAction::HotTubTogether
+            ) {
+                // Spec 2026-11-27-passion-group-design.md §4; spec
+                // 2026-12-28-together-events-as-a-cooldown-design.md §8.
                 Some(ActionGroup::Sex)
             } else if THRILL_ACTIONS.contains(&a) {
                 Some(ActionGroup::Thrill)
@@ -4458,7 +4462,7 @@ mod tests {
             ),
         ] {
             assert_eq!(a.refusal_lines(), [Chemistry], "{a:?}");
-            assert_eq!(a.group(), Some(ActionGroup::Nude), "{a:?}");
+            assert_eq!(a.group(), Some(ActionGroup::Sex), "{a:?}");
             assert_eq!(a.together_kind(), Some(kind), "{a:?}");
             let json = serde_json::json!({ "type": wire });
             assert_eq!(serde_json::to_value(&a).unwrap(), json);

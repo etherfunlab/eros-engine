@@ -412,7 +412,7 @@ pub enum EventKind {
     /// She and the user wash each other with their bodies: written when she
     /// accepts the user's `body_wash_together`, or the user accepts her offer
     /// of the same name (spec 2026-12-22-body-wash-and-hot-tub-together-
-    /// design.md §3, §4). A naturism kind in water, which a chemistry drop
+    /// design.md §3, §4). A passion kind in water, which a chemistry drop
     /// ends.
     BodyWashingTogether,
     /// She and the user soak in a tub with water jets: written when she
@@ -615,10 +615,10 @@ impl EventKind {
     ];
 
     /// The kinds a chemistry drop ends while they are under way: the naturism
-    /// kinds other than a shower and a bath, and the passion kind, whoever
+    /// kinds other than a shower and a bath, and the passion kinds, whoever
     /// asked, so a row her accepted `sleep_together` ask placed ends too. A
     /// shower and a bath carry no sexual meaning and are not in the list; a
-    /// body wash and a hot tub carry one and are. A hot spring and a sauna are
+    /// body wash and a hot tub are passion kinds. A hot spring and a sauna are
     /// not in it either (spec 2026-11-26-more-together-actions-bath-outfit-
     /// chemistry-drop-and-custom-together-design.md §6; spec 2026-11-27-
     /// together-action-groups-design.md §5.1). A test pins it to
@@ -642,11 +642,10 @@ impl EventKind {
     /// 2026-11-26 §7): the wet kinds, a body wash and a hot tub among them,
     /// and `having_sex_together` (spec 2026-11-27-together-action-groups-
     /// design.md §5.2). A test pins it to `is_wet`.
-    pub const HOLDS_BACK_INTIMATE_ASKS: [EventKind; 13] = [
+    pub const HOLDS_BACK_INTIMATE_ASKS: [EventKind; 12] = [
         EventKind::BathingTogether,
         EventKind::ShoweringTogether,
         EventKind::HotSpringTogether,
-        EventKind::SaunaTogether,
         EventKind::HavingSexTogether,
         EventKind::SwimmingTogether,
         EventKind::ScubaDivingTogether,
@@ -1118,13 +1117,13 @@ impl EventKind {
     /// on land (spec 2026-12-14-outdoor-group-design.md §2). The naturism
     /// counterparts of outdoor kinds (free diving, naked hiking and the
     /// rest) stay in the naturism group, which
-    /// also holds a shower, a bath, a body wash and a hot tub (spec
-    /// 2026-12-22-body-wash-and-hot-tub-together-design.md §3). `None` for
-    /// every kind no together action places.
+    /// also holds a shower and a bath. The passion group holds sex, a body wash
+    /// and a hot tub (spec 2026-12-28-together-events-as-a-cooldown-design.md
+    /// §8). `None` for every kind no together action places.
     pub fn together_group(self) -> Option<ActionGroup> {
         use EventKind::*;
         match self {
-            HavingSexTogether => Some(ActionGroup::Sex),
+            HavingSexTogether | BodyWashingTogether | HotTubTogether => Some(ActionGroup::Sex),
             ShoweringTogether
             | BathingTogether
             | StreakingTogether
@@ -1135,9 +1134,7 @@ impl EventKind {
             | NakedHotSpringTogether
             | NakedDancingTogether
             | NakedMassagingTogether
-            | NakedCatchingFishTogether
-            | BodyWashingTogether
-            | HotTubTogether => Some(ActionGroup::Nude),
+            | NakedCatchingFishTogether => Some(ActionGroup::Nude),
             AdventuringTogether
             | CommittingCrimeTogether
             | PlayingWithFireTogether
@@ -1180,7 +1177,9 @@ impl EventKind {
     }
 
     /// Whether the kind happens in water (spec 2026-11-27 §4.2): it drives
-    /// her period roll and her held asks.
+    /// her period roll, her held asks and what counts as having washed. A
+    /// sauna does not (spec 2026-12-28-together-events-as-a-cooldown-design.md
+    /// §8).
     pub fn is_wet(self) -> bool {
         use EventKind::*;
         matches!(
@@ -1190,7 +1189,6 @@ impl EventKind {
                 | SurfingTogether
                 | WindsurfingTogether
                 | HotSpringTogether
-                | SaunaTogether
                 | ShoweringTogether
                 | BathingTogether
                 | FreeDivingTogether
@@ -7733,12 +7731,11 @@ mod tests {
             ]
         );
         assert_eq!(
-            EventKind::HOLDS_BACK_INTIMATE_ASKS,
-            [
+            EventKind::HOLDS_BACK_INTIMATE_ASKS.to_vec(),
+            vec![
                 BathingTogether,
                 ShoweringTogether,
                 HotSpringTogether,
-                SaunaTogether,
                 HavingSexTogether,
                 SwimmingTogether,
                 ScubaDivingTogether,
@@ -7752,7 +7749,7 @@ mod tests {
         );
         // Both are what the group and water properties derive (spec
         // 2026-11-27-together-action-groups-design.md §5.1, §5.2): the
-        // naturism kinds but a shower and a bath, and the passion kind.
+        // naturism kinds but a shower and a bath, and the passion kinds.
         let set = |mut v: Vec<EventKind>| {
             v.sort_by_key(|k| k.as_str());
             v
@@ -7787,7 +7784,6 @@ mod tests {
             vec![
                 BathingTogether,
                 ShoweringTogether,
-                SaunaTogether,
                 HotSpringTogether,
                 SwimmingTogether,
                 ScubaDivingTogether,
@@ -11433,11 +11429,21 @@ mod tests {
         assert_eq!(at(&idea, 0.3), Some(Creating));
     }
 
-    /// Spec 2026-12-22-body-wash-and-hot-tub-together-design.md §3, §6.
+    /// Spec 2026-12-28-together-events-as-a-cooldown-design.md §8: a sauna is
+    /// an ordinary general kind, not a wet one.
     #[test]
-    fn body_wash_and_hot_tub_are_naturism_kinds_in_water() {
+    fn a_sauna_is_a_dry_general_kind() {
+        assert_eq!(SaunaTogether.together_group(), Some(ActionGroup::General));
+        assert!(!SaunaTogether.is_wet());
+        assert!(!EventKind::HOLDS_BACK_INTIMATE_ASKS.contains(&SaunaTogether));
+    }
+
+    /// Spec 2026-12-22-body-wash-and-hot-tub-together-design.md §3, §6; the
+    /// group is spec 2026-12-28-together-events-as-a-cooldown-design.md §8's.
+    #[test]
+    fn body_wash_and_hot_tub_are_passion_kinds_in_water() {
         for k in [BodyWashingTogether, HotTubTogether] {
-            assert_eq!(k.together_group(), Some(ActionGroup::Nude), "{k:?}");
+            assert_eq!(k.together_group(), Some(ActionGroup::Sex), "{k:?}");
             assert!(k.is_wet(), "{k:?}");
             assert!(EventKind::HOLDS_BACK_INTIMATE_ASKS.contains(&k), "{k:?}");
             assert!(EventKind::ENDS_ON_CHEMISTRY_DROP.contains(&k), "{k:?}");

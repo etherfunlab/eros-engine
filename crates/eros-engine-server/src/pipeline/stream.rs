@@ -17512,7 +17512,8 @@ data: [DONE]\n\n";
     /// One accepted turn of [`BODY_WASH_AND_HOT_TUB`]'s action `i` for a
     /// compatible pair with pictures on: the event is placed for half an hour
     /// and ends the incident under way, the reply and the composer read its
-    /// label, and she wears nothing over a named outfit.
+    /// label, and the engine dresses her in nothing of its own: a named outfit
+    /// stands.
     async fn accepted_soak(pool: &PgPool, i: usize) {
         let (action, kind, label) = BODY_WASH_AND_HOT_TUB[i].clone();
         let (frames, mock, umid) = run_together_turn_tweaked(
@@ -17549,16 +17550,16 @@ data: [DONE]\n\n";
             composer.contains(&format!("[此刻状态]\n{label}\n")),
             "{composer}"
         );
-        assert!(composer.contains("[此刻穿着]\n什么都没穿\n"), "{composer}");
+        assert!(composer.contains("[此刻穿着]\n红色旗袍\n"), "{composer}");
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn an_accepted_body_wash_places_its_event_and_she_wears_nothing(pool: PgPool) {
+    async fn an_accepted_body_wash_places_its_event_and_leaves_her_clothes(pool: PgPool) {
         accepted_soak(&pool, 0).await;
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn an_accepted_hot_tub_places_its_event_and_she_wears_nothing(pool: PgPool) {
+    async fn an_accepted_hot_tub_places_its_event_and_leaves_her_clothes(pool: PgPool) {
         accepted_soak(&pool, 1).await;
     }
 
