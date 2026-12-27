@@ -138,11 +138,11 @@ chat    = "https://proxy.internal/v1/chat/completions"
 headers = { "X-Team" = "companion", "X-Env" = "prod" }
 ```
 
-每个条目都是一张表，最多四个 key——`chat`（OpenAI 兼容的
+每个条目都是一张表，最多五个 key——`chat`（OpenAI 兼容的
 chat-completions URL）、`embeddings`（OpenRouter 兼容的 embeddings
 URL，wire 形态见
 [`https://openrouter.ai/docs/api_reference/embeddings`](https://openrouter.ai/docs/api_reference/embeddings)）、
-`headers`（原样发到该条目所有端点的每个请求上），以及 `body`（见下文的规则）。**字符串值会被拒绝**：
+`headers`（原样发到该条目所有端点的每个请求上），`body`（见下文的规则），以及 `web_search`（[见下](#web-search)）。**字符串值会被拒绝**：
 0.9.4 之前的写法（`venice = "https://…"`）已彻底移除、无兼容层，启动报错
 会指出正确的表写法。适用 `deny_unknown_fields`——未知 key、空表、空
 URL 字符串同样拒绝加载。
@@ -226,6 +226,30 @@ headers    = { "HTTP-Referer" = "https://eros.example", "X-OpenRouter-Title" = "
   设置 `OPENROUTER_BASE_URL` 不会被读取，也不会导致启动报错——它现在只是
   一个无关的环境变量。
 - `voyage` 仍不能在 `[providers]` 中声明（见上文）。
+
+<a id="web-search"></a>
+#### `web_search` — 让回复可以联网搜索
+
+```toml
+[providers.openrouter]
+web_search = "exa"          # OpenRouter 搜索工具用的引擎
+
+[providers.venice]
+chat       = "https://api.venice.ai/api/v1/chat/completions"
+web_search = "venice"       # 这个端点认 Venice 的搜索参数
+```
+
+带 [`web_search: true`](api-reference.zh.md#web-search) 发送的 1:1 文字回合，在实际回复的条目写了这个 key 时可以搜索。没写的条目从不搜索。
+
+- 在 `openrouter` 上，值是引擎名：`exa`、`parallel`、`perplexity`、`firecrawl`、`native` 或 `auto`。后两个在模型自带搜索时用模型自己的，价格和结果随模型而变；指名的引擎对每个模型都一样。各引擎的价格和要求见 [OpenRouter 文档](https://openrouter.ai/docs)。
+- 在其他条目上，只有 `"venice"` 一个值，而且该条目必须声明 `chat`。
+- 其他值拒绝启动。
+
+在 OpenRouter 上一次搜索最多带回三个网页，在 Venice 上由 provider 决定数量。可以搜索的那一跳，system prompt 会多一段话，让她只在不查就答不上来时才查，并用自己的话说。网页内容按输入 token 计。搜索费由 provider 算在这次调用里，所以已经包含在 `engine.llm_generations` 的 `usage.cost` 中。
+
+engine 在合并 body 规则之后才加上自己的参数：`tools` 多一项，`venice_parameters` 保留规则写的其他键。用 body 规则直接打开 provider 的搜索不在此列：它对匹配到的每次调用都生效，没要求搜索的回合查到的网页也不会收进 `sources`。
+
+不支持工具的模型会用 `404` 拒绝 OpenRouter 的搜索工具。engine 会先去掉搜索再问它一次，然后才往下一个模型走；所以这种模型在每个要求搜索的回合都多一次往返。
 
 #### `[[providers.<name>.body]]` — 自定义 body 参数
 

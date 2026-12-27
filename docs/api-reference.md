@@ -130,6 +130,7 @@ Frame fields worth noting:
 - **`reasoning`** — `content`: a piece of the PDE judge's reasoning text (`{"type":"reasoning","content":"…"}`). Zero or more, sent first, ahead of `action_response`, `body_state` and the first `meta`. They appear only on a turn that asks the judge, and only when its model returns reasoning. Under `mode = "decisions"` (the default) the judge is asked about an action no rule or roll settled, and about a picture on an ordinary turn that can have one; under `"legacy"` it is asked on every turn that gets past the offline and goodwill ghosts. A body rule can turn reasoning on, and `reasoning = { enabled = false }` or `{ exclude = true }` turns it off (see [model-config.md](model-config.md)). When the judge returns none, the 1:1 frame sequence is unchanged. The content is display-only and decides nothing; whether to show it in full, collapsed or as a "thinking" indicator is the client's choice. When the judge falls back to another model, that model's reasoning keeps appending; no reset frame is sent. A group turn's director streams the same frame before `cast`. The judge's and the director's frames carry no `message_id`.
 - **`reasoning` with `message_id`** — the reply's own reasoning: `{"type":"reasoning","message_id":"01K…","content":"…"}`, where `message_id` is that reply's, as on its `meta` and `delta`. It appears whenever the chat model returns reasoning (a body rule controls it, per tone if wanted; see [model-config.md](model-config.md)). A reply's reasoning normally comes before its first `delta`: after its `meta`, or ahead of it on a turn whose output filter holds the reply text until generation ends. A provider that sends reasoning after text still has it forwarded. When an attempt fails and the chain falls back, the next attempt's frames carry the next attempt's `message_id`; an attempt that fails before its `meta` leaves reasoning under an id no other frame names, so a client drops reasoning still pending when `final` arrives. Display only, not stored, not re-sent on a replay.
 - **`action_response`** — on a turn that carries an `action` only: `user_message_id` and `response` (`"accept"` | `"refuse"`). Sent once, before the first `meta`, and re-sent on an idempotent replay (`reasoning` frames are not persisted and are not re-sent). Clients must tolerate frame types they do not know. A turn that then ends in `error` did not take effect, and history carries no `response` for it.
+- **`sources`** — `message_id` and `sources`, the web pages found for that message, each `{title, url}`. Only on a turn sent with [`web_search`](#web-search) whose reply searched. Sent once, right before that message's `done`, and re-sent on an idempotent replay.
 - **`body_state`** — the persona's state this turn's reply was written with: `user_message_id`; `effects`, the accepted gives still at work, newest first, each `{item, name?, quantity, level, phase, step, steps}` (`level` 1–4, `phase` `rising` | `peak` | `fading`, `step` of `steps`), `[]` when none; and `needs`, her needs and feelings as ten keys, each `low` | `mid` | `high`: the four needs `social`, `emotional`, `outing` and `indulgence`, which rest at `mid` (`indulgence` at `high` for a persona with a habit), and the six feelings `anxiety`, `dejection`, `irritability`, `fear`, `elation` and `play`, which rest at `low`; `null` when her state is not known (it is kept only on a deployment with a [judge prompt](model-config.md#her-needs-and-feelings), from her first turn on; see [life-events-needs.md](life-events-needs.md)). Sent once, when effects are at work or her state is known, after `action_response` (if any) and before the first `meta`, and re-sent on an idempotent replay (under `mode = "decisions"` a replay reads the stored row, which holds this message's label once it is applied, so its levels can differ from the ones the reply was written with). On a deployment with a judge prompt, under either `mode`, every 1:1 turn that gets past the offline and goodwill ghosts carries it, whether or not the judge was asked, also when no effect is at work and every level is at rest. A turn ghosted while she is offline, or on goodwill, carries none.
 
 **A failed turn in history.** A turn that ends in `error` did not take effect: affinity did not move, and an action turn's user row carries no `response`. It usually also leaves a `system_error` notice whose `user_message_id` names that user row. It leaves none when a failed reply attempt was already saved before the turn failed: the reply chain ran out with no fallback phrase to serve (none is configured, or the chain is BYOK-only, see [byok.md](byok.md)), or the turn timed out after a hop had already failed. The queue row then settles `done`, and history keeps each failed attempt's assistant row: empty, or the partial text it streamed. An async turn runs the same pipeline but gets up to `CHAT_QUEUE_MAX_ATTEMPTS` attempts: one that fails before any reply attempt was saved is retried, and only its last attempt is settled as above. One that fails after a reply attempt was saved is not retried.
@@ -431,6 +432,29 @@ The async endpoint takes it too; image edit does not. It is kept in the turn's
 queue row (`chat_turn_queue.params`), so a turn run from the queue or revived
 after a deploy draws as asked, and in the composer's audit `inputs` as
 `partner_gender`; it is not recorded on the user row.
+
+<a id="web-search"></a>
+**Optional: web search.** `web_search: true` lets this turn's reply look something up on
+the web. Default `false`. The model decides whether the message needs a search: a
+question about last night's game gets one, small talk does not. A turn that searches
+takes longer to its first `delta` and costs more, one search charge on top of the tokens.
+
+```json
+{ "content": "昨晚的决赛谁赢了", "client_msg_id": "01J…", "web_search": true }
+```
+
+The switch asks, it does not promise: the reply searches when the model and provider that
+answer have a [search configured](model-config.md#web-search), and is written without one
+otherwise. It never fails the turn. It has no effect on a [BYOK](byok.md) reply, or with a
+persona whose world has no internet, such as a fantasy one. The async endpoint takes it
+too, and a burst answered as one takes the newest message's. The group, voice and image
+edit routes do not.
+
+The pages found, `[{"title": "…", "url": "https://…"}]`, come as the `sources` frame and as
+`sources` on the reply's history entry, where an async client reads them. She does not read
+out links or name sources; showing them is the client's choice. They are what the search
+returned, not a claim that the reply used each. URLs are always `http` or `https`; a title is
+the page's own text, to be rendered as plain text. The text of the pages is not stored.
 
 Holidays come from three sources: the thirteen Chinese lunisolar festivals
 (`tyme4rs`, every user), the country's public holidays (`py-holidays-rs`,
@@ -2330,6 +2354,9 @@ the image. The flag also tells a rehydrating client that a turn promised an
 image (the `image_request` SSE frame is the turn's last frame and wire-only —
 a disconnect before it fires would otherwise be undetectable from history).
 
+`sources` (assistant rows only, omitted otherwise) lists the pages the reply's
+[web search](#web-search) found, each `{title, url}`.
+
 `reply_to_message_id` echoes the quote a `user` row was sent with (see
 **Optional: quote** above): the id of the row it quoted, always in this same
 session.
@@ -3422,7 +3449,7 @@ echoes the quote a `user` row was sent with (see the stream route's
 session; omitted on ordinary turns and on turns whose anchor failed to resolve,
 so a cold mount can re-render the quote without keeping local state.
 `action` (user rows only, omitted otherwise) is the action the row was sent
-with, plus `response` (`"accept"` | `"refuse"`) once the turn took effect, a `sex_together`'s act and custom clothing as base64 as on the canonical route. `turn` (user rows only) is the canonical route's `{status, merged_into}`, with the same four statuses; the start bundle carries it too. `reaction` (omitted on a row without one) is `{emoji, reacted_at}`, the user's on an assistant row and hers on a user row, as on the canonical route; the start bundle carries it too. `reactions` (a user row of a group session only, omitted on a row without any) is the canonical route's array of the group members' reactions, `{member_session_id, emoji, reacted_at}` each; the start bundle resolves 1:1 sessions only and never carries it. `occasion` (assistant rows the persona wrote on her own only, omitted otherwise) is the canonical route's field of the same name, `life_choice` and `cold_war` included; the start bundle carries it too. `life_choice` (the assistant row of her ask only, omitted otherwise) is the canonical route's receipt of the same name, `{id, kind, status, resolved_at}`, with the same five statuses and the same `resolved_at` rule; the start bundle carries it too. `activity` (the user row of an accepted date invitation only, omitted otherwise) is the canonical route's receipt of the same name, and a date's sub-session id is served here too; the start bundle carries the receipt as well. Same auth, ownership check, and
+with, plus `response` (`"accept"` | `"refuse"`) once the turn took effect, a `sex_together`'s act and custom clothing as base64 as on the canonical route. `turn` (user rows only) is the canonical route's `{status, merged_into}`, with the same four statuses; the start bundle carries it too. `reaction` (omitted on a row without one) is `{emoji, reacted_at}`, the user's on an assistant row and hers on a user row, as on the canonical route; the start bundle carries it too. `reactions` (a user row of a group session only, omitted on a row without any) is the canonical route's array of the group members' reactions, `{member_session_id, emoji, reacted_at}` each; the start bundle resolves 1:1 sessions only and never carries it. `occasion` (assistant rows the persona wrote on her own only, omitted otherwise) is the canonical route's field of the same name, `life_choice` and `cold_war` included; the start bundle carries it too. `life_choice` (the assistant row of her ask only, omitted otherwise) is the canonical route's receipt of the same name, `{id, kind, status, resolved_at}`, with the same five statuses and the same `resolved_at` rule; the start bundle carries it too. `activity` (the user row of an accepted date invitation only, omitted otherwise) is the canonical route's receipt of the same name, and a date's sub-session id is served here too; the start bundle carries the receipt as well. `sources` (assistant rows only, omitted otherwise) is the canonical route's list of the pages a [web search](#web-search) found; the start bundle carries it too. Same auth, ownership check, and
 `limit ∈ [1, 50]` clamp as the canonical history route. **Intentional
 divergence:** the default `limit` is 50 (the canonical route defaults to 20),
 because the BFF exists for a cold mount that wants a full backscroll in one

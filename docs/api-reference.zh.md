@@ -121,6 +121,7 @@ data: {"type":"final","filtered":false,"prompt_injected":null,"tier":null,"retri
 - **`reasoning`** —— `content`：判官推理文本的一段（`{"type":"reasoning","content":"…"}`）。零条或多条，最先发出，排在 `action_response`、`body_state` 和第一个 `meta` 之前。只在问了判官的回合、并且它的模型返回了推理时才出现。`mode = "decisions"`（默认）下，判官只被问两种事：规则和掷骰都没有定下的动作，以及可以带图的普通回合要不要附图；`"legacy"` 下，越过离线 ghost 和 goodwill ghost 的每一轮都问。body 规则可以打开推理，`reasoning = { enabled = false }` 或 `{ exclude = true }` 可以关闭（见 [model-config.zh.md](model-config.zh.md)）。判官没有返回推理时，1:1 的帧序列不变。内容仅供展示，不决定任何事；完整显示、折叠还是做成“思考中”提示，由客户端自行决定。判官回退到别的模型时，那个模型的推理接着往后追加，不发重置帧。群聊轮次的导演在 `cast` 之前发同样的帧。判官与导演的帧不带 `message_id`。
 - **带 `message_id` 的 `reasoning`** —— 回复自己的推理：`{"type":"reasoning","message_id":"01K…","content":"…"}`，`message_id` 就是这条回复的，与它的 `meta`、`delta` 相同。聊天模型返回推理就会出现（由 body 规则控制，可按语气分开设，见 [model-config.zh.md](model-config.zh.md)）。一条回复的推理通常排在它第一个 `delta` 之前：在它的 `meta` 之后；如果这一轮的 output filter 要等生成结束才放出正文，则排在 `meta` 之前。供应商在正文之后才发的推理也照样转发。某次尝试失败、链路回退时，下一次尝试的帧带下一次尝试的 `message_id`；在 `meta` 之前就失败的尝试，会留下没有其他帧提到的 id 下的推理，所以客户端在收到 `final` 时丢掉还挂着的推理。仅供展示，不落库，重放时不重发。
 - **`action_response`** —— 只在带 `action` 的回合出现：`user_message_id` 和 `response`（`"accept"` | `"refuse"`）。在第一个 `meta` 之前发一次，幂等重放时会重发（`reasoning` 帧不落库，重放时不重发）。客户端必须容忍不认识的帧类型。之后若该回合以 `error` 结束，这一轮就没有生效，历史里也不带它的 `response`。
+- **`sources`** —— `message_id` 和 `sources`：为这条消息查到的网页，每项 `{title, url}`。只在带 [`web_search`](#web-search) 发送、而且回复确实查了的回合出现。只发一次，紧接在那条消息的 `done` 之前；幂等重放时会再发。
 - **`body_state`** —— 这一回合回复写成时角色的状态：`user_message_id`；`effects`，仍在起作用的被接受的 give，新的在前，每项 `{item, name?, quantity, level, phase, step, steps}`（`level` 1–4，`phase` 为 `rising` | `peak` | `fading`，`steps` 中的第 `step` 步），没有时为 `[]`；`needs`，她的需求和情绪，共十个键，各为 `low` | `mid` | `high`：四项需求 `social`、`emotional`、`outing`、`indulgence` 静息在 `mid`（有嗜好的角色 `indulgence` 静息在 `high`），六种情绪 `anxiety`、`dejection`、`irritability`、`fear`、`elation`、`play` 静息在 `low`；她的状态未知时为 `null`（只有配了[判官 prompt](model-config.zh.md#她的需求和情绪) 的部署才保存这份状态，从她的第一个回合起就有，见 [life-events-needs.zh.md](life-events-needs.zh.md)）。有余效或她的状态已知时发，只发一次，在 `action_response`（若有）之后、第一个 `meta` 之前，幂等重放时重发（`mode = "decisions"` 下重放读的是已存的行，本条消息的标签一旦应用就在其中，所以档位可能与回复写成时的不同）。配了判官 prompt 的部署上，不论哪种 `mode`，每个越过离线 ghost 和 goodwill ghost 的 1:1 回合都带它，不管这一轮有没有问判官，没有余效、各档都在静息位置时也带。她离线时被 ghost 的回合和因 goodwill 被 ghost 的回合不带。
 
 **失败轮次在历史里的样子。** 以 `error` 结束的轮次没有生效：亲密度没有变化，动作轮次的用户行不带 `response`。通常还会留下一条 `system_error` 通知，它的 `user_message_id` 指向那条用户行。如果轮次失败之前已经有失败的回复尝试落库，就不留通知：回复链用尽时没有兜底话术可发（没有配置，或者整条链都是 BYOK，见 [byok.zh.md](byok.zh.md)），或者某一跳失败之后整轮超时。这时队列行按 `done` 结算，历史里保留每次失败尝试的 assistant 行，内容为空，或是它流出过的半截文本。async 端点的轮次走同一条管线，但最多可以尝试 `CHAT_QUEUE_MAX_ATTEMPTS` 次：还没有任何回复尝试落库就失败的会重试，只有最后一次尝试按上面的方式结算；已经有回复尝试落库之后才失败的不再重试。
@@ -362,6 +363,17 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 非法值不会让这一轮失败：解析不了的时区当没传。原始值记在用户消息行的 metadata 里。
 
 **可选：用户性别。** `user_gender` 是用户的性别，`"male"` 或 `"female"`。只有画图合成器读它：进行中的事件里有一件是她和用户一起做的（`traveling_together`、`on_a_date` 或任何 `…_together` 种类，这一轮被接受的一起做的动作写入的那种也算）时，合成器会被告知这个性别，图里画到用户时就按它画（见 [model-config.zh.md](model-config.zh.md#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)）；没写 `active` 的 `sex_together` 的 1:1 图里，它还决定谁主动（见[激情组](life-events-needs.zh.md#激情组)）。判官、回复 prompt、性向相容和任何门槛都不读它。其他值（包括不是字符串的值）按没传处理，从不让这一轮失败。async 端点同样接受它，改图端点不接受。它存在这一轮的队列行（`chat_turn_queue.params`）里，所以从队列跑的、或部署后复活的回合照样按请求画；合成器的审计 `inputs` 里以 `partner_gender` 记录它；用户消息行上不记录。
+
+<a id="web-search"></a>
+**可选：联网搜索。** `web_search: true` 让这一轮的回复可以上网查。默认 `false`。要不要查由模型决定：问昨晚的比赛会查，闲聊不会。查了的回合第一个 `delta` 来得更晚，也更贵：token 之外多一次搜索费。
+
+```json
+{ "content": "昨晚的决赛谁赢了", "client_msg_id": "01J…", "web_search": true }
+```
+
+这个开关是允许，不是保证：实际回复的模型和 provider [配置了搜索](model-config.zh.md#web-search)才会查，没配就照常回复，从不让这一轮失败。它对 [BYOK](byok.zh.md) 回复，以及所在世界没有互联网的角色（例如奇幻世界）不起作用。async 端点同样接受它，合并回答的一串消息取最新那条的值。群聊、语音和改图的端点不接受。
+
+查到的网页 `[{"title": "…", "url": "https://…"}]` 通过 `sources` 帧发出，也写在这条回复的历史条目的 `sources` 上，async 客户端从那里读。她不会念链接，也不会报来源；要不要显示由客户端决定。它们是搜索返回的网页，不代表回复每一个都用到了。URL 一定是 `http` 或 `https`；标题是网页自己的文字，要按纯文本渲染。网页正文不保存。
 
 节日有三个来源：13 个农历传统节日（`tyme4rs`，所有用户都有），所在国家的法定假日（`py-holidays-rs`，
 补休日和政治类日子已去掉：国庆、建国、战争、革命、纪念日、选举），以及四个固定日期：02-14 情人节、
@@ -1689,6 +1701,8 @@ composed prompt 当时就没记下来——真的取不回来了，应当如实�
 静默丢掉。这个标记同时让重连的客户端知道某一轮承诺过一张图（`image_request`
 SSE 帧是整轮最后一帧且只走线上——在它发出前断线，光看 history 本来无从察觉）。
 
+`sources`（只出现在 assistant 行上，其余省略）列出这条回复[联网搜索](#web-search)查到的网页，每项 `{title, url}`。
+
 `reply_to_message_id` 回显 `user` 行发送时带的引用（见上面**可选：引用**）：
 它引用的那条消息的 id，一定在同一个 session 里。
 
@@ -2609,6 +2623,8 @@ canonical `/comp/*` 路由永遠不會為了遷就前端而被改形狀——而
 `start` 打包的历史同样带它。`life_choice`（只出现在她提出请求的那条 assistant 行上，其余省略）是 canonical 路由里同名的回执，
 `{id, kind, status, resolved_at}`，五种状态和 `resolved_at` 的规则都一样；`start` 打包的历史同样带它。
 `activity`（只出现在被接受的约会邀约那一行用户消息上，其余省略）是 canonical 路由里同名的回执，约会的子会话 id 在这里同样能读；`start` 打包的历史同样带这个回执。
+`sources`（只出现在 assistant 行上，其余省略）列出这条回复[联网搜索](#web-search)查到的网页，每项 `{title, url}`。
+
 `reply_to_message_id` 回显 `user` 行发送时带的引用（见 stream 路由的**可选：引用**
 一节）——它引用的那条消息的 id，一定在同一个 session 里；
 普通轮次、以及锚点没解析成功的轮次都省略该字段，这样冷启动不必自己存状态
