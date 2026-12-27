@@ -212,7 +212,7 @@ pub enum UserAction {
     ToiletTogether,
     SmokeTogether,
     FallAsleepTogether,
-    /// The passion group's one action (spec 2026-11-27-passion-group-
+    /// Sex, of the passion group (spec 2026-11-27-passion-group-
     /// design.md §5): the client may name the act, say who leads and what
     /// each side wears. All default, it is the plain `sex_together` of
     /// before and serialises as `{"type":"sex_together"}`. Gated for an
