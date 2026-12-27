@@ -30,7 +30,8 @@ A group builds no relationship of its own. Each persona's affinity lives in its
   `engine.chat_session_members` (group, member, `joined_at`),
   `engine.chat_messages.speaker_session_id` (who spoke each assistant line) and
   `engine.chat_message_reactions` (the members' [reactions](#reactions) to the
-  user's lines).
+  user's lines). The user's reaction to a member's line is on that line's own
+  row (`engine.chat_messages.reaction`, `reacted_at`).
 
 ## Routes
 
@@ -160,14 +161,15 @@ These take a group session id as they are:
 
 History entries of a group carry `speaker_session_id` on assistant rows
 (omitted otherwise). A client resolves a departed speaker's name through
-session, then instance. A user row the members reacted to carries `reactions`
+session, then instance. A user row the members reacted to carries `reactions`,
+and a member's line the user reacted to carries `reaction`
 ([reactions](#reactions)).
 
 ### Routes that refuse a group session
 
 A group session sent to a 1:1 route returns `409`. The 1:1 stream and async
 send routes, `/v2/comp/session/{id}/open`, `/events` and `/effects` answer with
-`code: wrong_channel`. The reaction route, image edit and the video prompt
+`code: wrong_channel`. Image edit and the video prompt
 routes answer with their plain body, `{"error": "conflict", "message": …}`, whose `message` contains
 `wrong_channel`. `GET /comp/chat/{user_id}/sessions` leaves groups out;
 `/v2/comp/groups` lists them. Dreaming (the relationship scan) skips group
@@ -508,8 +510,9 @@ chat. A group needs no configuration of its own: the block, its prompt and its
   gone. No frame announces a reaction: the task ends after `final`, and a
   client reads history to draw it. A group's `last_message` and `unread_count`
   do not count reactions.
-- **The next turn.** Every speaker of the following turn reads them once, in
-  her `[reactions]` section: `你回了` for her own, the member's name for
+- **The next turn.** Every member who answers the following turn in text reads
+  them once, in her `[reactions]` section (a member who only sends a picture
+  does not): `你回了` for her own, the member's name for
   another's, `某位群友` for a member who is gone.
 
   ```
@@ -518,18 +521,48 @@ chat. A group needs no configuration of its own: the block, its prompt and its
   对方说的「我升职了…」，小美回了 ❤️
   ```
 
-The user's reaction on a member's line is not part of this: `PUT` and `DELETE`
-`…/reaction` still answer `409` on a group session. The director does not read
+The director does not read
 reactions, and they move no affinity. At `probability = 0.25` a group of seven
 or more averages 1.75 reactions a message; a deployment lowers `probability` to thin
 them, for 1:1 and groups alike.
+
+### The user's reaction on a member's line
+
+The user reacts to a member's line with the 1:1 routes,
+[`PUT` and `DELETE …/reaction`](api-reference.md#put-v2compsessionsession_idmessagemessage_idreaction),
+given the group's session id and the line's message id. It needs no
+configuration, and the allowed range is the deployment's
+(`GET /v2/comp/reactions`).
+
+- **One per line.** Another emoji replaces it, and `DELETE` clears it. The
+  user's own row answers `409`, as in a 1:1 chat.
+- **Storage.** On the line's own row, `engine.chat_messages.reaction` and
+  `reacted_at`: the columns a 1:1 reaction uses.
+- **History.** The line carries `reaction`, `{emoji, reacted_at}`. A user row
+  of a group never carries `reaction`, and a member's line never carries
+  `reactions`, so the key says whose it is.
+- **The next turn.** Every member who answers the following turn in text reads
+  it once, in the same `[reactions]` section and in the order things happened:
+  the member whose line it is reads `你说的`, anyone else her name, and
+  `某位群友` when the line's speaker is gone. The quote is cut as a 1:1
+  `[reactions]` line cuts it: the line without its opening sentence and action
+  blocks, 20 characters at most. A picture with no text reads `你发的照片`, or
+  `小美发的照片`.
+
+  ```
+  [reactions]
+  你说的「今晚吃什么」，对方回了 ❤️
+  小美说的「早点睡」，对方回了 🔥
+  ```
+
+- It triggers no reply and moves no affinity, and no frame announces it.
 
 ## Not in v1
 
 - Async send, voice, and user image upload (vision).
 - User actions, gifts and tips.
 - The persona's lingering effects, needs and feelings, sleep and life events: a speaker's prompt and the director's context carry none of them, and a group message does not wake her. A speaker's own events show in two places only. Her picture reads them for the composer's `[此刻状态]` and `[此刻穿着]`. Her reply reads them for its outfit line: half undone while `doing_makeup`, `changing_clothes` or an `fkk` event leaves her so, and torn by a fight or a spar in `battle_maidens`. The reply is not told what she is doing.
-- The user's reaction on a member's line, image edit and the video prompt composer.
+- Image edit and the video prompt composer.
 - BYOK on the group route.
 - Proactive group messages: the director only answers the user.
 - More than one round per user turn: each member speaks at most once.

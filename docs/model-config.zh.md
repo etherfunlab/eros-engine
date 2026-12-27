@@ -174,7 +174,8 @@ model = "bge-m3@local"               # 由 [providers].local.embeddings 提供�
   `embeddings` 都算）每个请求上的表。`Authorization` 和 `Content-Type`
   是引擎自有的，声明它们（不区分大小写）即拒绝加载——静默覆盖
   `Authorization` 是最糟糕的那种坑。其余每个 name/value 都必须是合法的
-  HTTP header，否则拒绝加载。
+  HTTP header，否则拒绝加载。值可以带非 ASCII 字符（`App³`），按 UTF-8 字节发送；
+  换行会被拒绝。
 - **API key** 来自环境变量 `<大写名称>_API_KEY`（`venice` →
   `$VENICE_API_KEY`），一个 key 同时覆盖该条目的 `chat` 和 `embeddings`
   端点，仅对被某个模型 slug 实际引用的 provider 强制要求；已声明但未引用
