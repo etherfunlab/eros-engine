@@ -2276,7 +2276,7 @@ after a 1:1 chat turn she answered, she may tap one emoji from the same range
 onto the user's message. Hers is stored on the user's row and read through
 [history](#get-compchatsession_idhistorylimit20offset0); no frame announces
 it, it moves no affinity, and this route neither sets nor clears it (`409` on
-a user row). In a group every seated member may do the same, each for
+a user row). In a group the seated members may do the same, each for
 herself, and the user's row carries them as `reactions`
 ([group-chat.md](group-chat.md#reactions)).
 
@@ -2479,7 +2479,7 @@ See [2026-08-19-chat-message-read-at-design.md](superpowers/specs/2026-08-19-cha
 ## Group chat
 
 A group is a chat session with `channel = 'group'`, no persona instance, and up to
-seven members, each an existing 1:1 text session of the caller. Every route below
+64 members, each an existing 1:1 text session of the caller. Every route below
 requires the JWT user to own the group; any other group id is
 `404 group_not_found`. The turn, the director and the frames are described in
 [group-chat.md](group-chat.md).
@@ -2516,7 +2516,7 @@ Every refusal below carries the pre-stream body `{code, message, user_message}`
 | 404 | `group_not_found` | the group is unknown, dissolved or not the caller's |
 | 404 | `session_not_found` | create / add member: a member session is unknown or not the caller's |
 | 404 | `member_not_found` | kick: the session is not a member of the group |
-| 409 | `group_full` | the group already has seven members |
+| 409 | `group_full` | the group already has 64 members |
 | 409 | `wrong_channel` | member session is not a text session; on send, the session is not a group |
 | 409 | `session_archived` | member session is archived |
 | 409 | `instance_already_member` | another member has the same persona instance |

@@ -222,9 +222,10 @@ the user said. No raw line is written to the shared layer: only the persona a
 line was said to can recall it. The assistant's prose is never embedded: fed
 back into the prompt through recall, it pulled replies toward repeating a line.
 
-**Group turns** embed the user's message once and write one row for every
-seated member, into that member's private layer, whether or not it spoke, since
-every member was present; a member whose persona instance is inactive is not
+**Group turns** embed the user's message once and write one row per
+member into that member's private layer: every seated member of a group of up to
+seven, whether or not it spoke, since every member was present, and in a larger
+group only those who spoke or were mentioned. A member whose persona instance is inactive is not
 seated that turn. Nothing goes to the shared layer. Group rows carry the group
 as `session_id` and the prefix `（群聊）用户：`, so a later 1:1 recall knows where
 the line was said. See [group-chat.md](group-chat.md#what-reaches-11).

@@ -2,7 +2,7 @@
 
 [English](group-chat.md) · [中文](group-chat.zh.md)
 
-One user talks with up to seven personas in a single conversation. The user
+One user talks with up to 64 personas in a single conversation. The user
 says something, and the personas who have a reason to answer do so in turn,
 each in their own voice and with the relationship it already has with the user.
 Later speakers hear what earlier speakers just said.
@@ -16,7 +16,7 @@ A group builds no relationship of its own. Each persona's affinity lives in its
   (`instance_id` is NULL). It reuses the turn queue, history cursors, read
   markers, image-request recovery and `llm_generations` attribution of any
   other session.
-- Its members are the caller's own 1:1 text sessions, **at most seven**
+- Its members are the caller's own 1:1 text sessions, **at most 64**
   (`MAX_GROUP_MEMBERS`). Member order is `joined_at`. A persona instance can
   appear once per group.
 - It has a nullable `title`: trimmed, 1 to 64 characters, no control
@@ -80,7 +80,7 @@ Create and add-member refusals:
 
 | Condition | Response |
 |---|---|
-| The group already has seven members | `409 group_full` |
+| The group already has 64 members | `409 group_full` |
 | Member session is unknown or not the caller's | `404 session_not_found` |
 | Member session is not a `text` session | `409 wrong_channel` |
 | Member session is archived | `409 session_archived` |
@@ -188,8 +188,8 @@ POST /v2/comp/group/{gid}/message/stream
             │     persist assistant rows (speaker_session_id)
             ├─ final
             ├─ settle the queue row
-            └─ spawn post-process: memory (every seated member), reactions
-                                   (every seated member rolls, opt-in), then the views
+            └─ spawn post-process: memory and reactions (opt-in),
+                                   both for a few members in a large group, then the views
                                    reader (once, when due); no affinity
 ```
 
@@ -206,6 +206,7 @@ member whose persona instance is inactive is not seated that turn. Affinity is
 read only: it is time-decayed and refreshed in memory, a member with no
 affinity row yet gets the default in memory, and no row is created or written.
 The snapshot is fixed for the turn, so a member kicked mid-turn may finish it.
+Eight members load at a time.
 
 **Speakers run one after another.** Each finishes, and its rows are persisted,
 before the next starts. Every request is the 1:1 reply request, built with that
@@ -276,8 +277,8 @@ final
 
 A failed speaker emits `meta → done{truncated:true}` for each attempt and then
 `speaker_error` when its chat chain is exhausted, or a bare `speaker_error`
-when it leaves no row: its reply request could not be built, or its image row
-could not be persisted. A terminal `error` can replace anything
+when it leaves no row: its reply request could not be built, its image row
+could not be persisted, or [the turn had no time left for it](#failure-and-settle). A terminal `error` can replace anything
 after the first frame.
 
 | Frame | Payload |
@@ -299,9 +300,10 @@ as a "thinking" indicator is the client's decision.
 | Director fails, is empty or is absent | Rule fallback; the audit row records the status |
 | One speaker's chain is exhausted | `meta → done{truncated:true} → speaker_error` (the attempt row is persisted, as on 1:1); the relay continues with the next speaker |
 | A speaker's request cannot be built, or its image row cannot be persisted | A bare `speaker_error`; the relay continues with the next speaker |
+| Four fifths of `CHAT_QUEUE_GEN_TIMEOUT_SECS` are used and somebody has spoken | No further speaker starts. Each one left gets a bare `speaker_error` with the code `generation_timeout`, and the turn ends with `final` and runs its post-process |
 | The composer fails | The text half lands; the `image_request` carries the speaker's portrait fallback and no `companion` |
 | No speaker produced a reply | The stream ends with an `error` frame instead of `final`, and no post-process runs |
-| `CHAT_QUEUE_GEN_TIMEOUT_SECS` expires | One budget covers the director and every speaker. Speakers who finished stay persisted, the rest are skipped, and the terminal frame is `error generation_timeout`. No post-process runs: the finished speakers' lines stay, but the user's line reaches no member's memory for that turn |
+| `CHAT_QUEUE_GEN_TIMEOUT_SECS` expires while a speaker is still answering | One budget covers the director and every speaker. Speakers who finished stay persisted, the rest are skipped, and the terminal frame is `error generation_timeout`. No post-process runs: the finished speakers' lines stay, but the user's line reaches no member's memory for that turn |
 | Settle | The turn settles `done` if any assistant row landed. A `system_error` notice, which carries no speaker, is written only when none did |
 | Client disconnect | The turn completes and persists |
 | The process dies mid-turn | The stale-claim reaper releases the claim, and the chat-queue worker settles a released group turn as unservable: failed, with one notice. A group turn is never re-driven in the background |
@@ -418,7 +420,19 @@ is exhausted and the wire prompt is the speaker's solo portrait, no
 `companion` is sent; the compose audit row still records who was asked for.
 The 1:1 path is unchanged.
 
-**Rule fallback.** Every seated member speaks `reply_text`, in join order. It
+**Rule fallback.** A few members speak `reply_text`. The mentioned ones come first, in
+the order they were mentioned, and all of them speak. The others are drawn at random
+until the turn has its number of speakers, itself drawn at random: from one to a quarter
+of the people present, the user counted, rounded down.
+
+| Seated members | Speakers, unless more are mentioned |
+|---|---|
+| 1 to 6 | 1 |
+| 7 to 10 | 1 or 2 |
+| 31 | 1 to 8 |
+| 64 | 1 to 16 |
+
+It
 applies when the director fails, times out, returns unparseable output or an
 empty list, and when `[tasks.group_director]` is absent.
 
@@ -446,9 +460,11 @@ Post-process is spawned once after `final` and never blocks the stream. A
 turn that ends without `final` (no reply, or the generation timeout) runs
 none.
 
-- **Memory.** The user's message is embedded once. **Every seated member**, whether
-  or not it spoke, gets one private-layer row with the content
-  `（群聊）用户：{message}` and `session_id` = the group. No shared row is written.
+- **Memory.** The user's message is embedded once. With up to seven
+  seated members, **every one of them**, whether or not it spoke, gets one
+  private-layer row with the content `（群聊）用户：{message}` and `session_id` = the
+  group. With more, only those who spoke or were mentioned get one: the others read the
+  line in the group's recent history, and do not recall it in their 1:1 chats. No shared row is written.
   Each member write rechecks that the member session is not archived. See
   [memory-layers.md](memory-layers.md).
 - **Views.** The user's line counts for the views reader, which runs at most once
@@ -466,7 +482,8 @@ chat. A group needs no configuration of its own: the block, its prompt and its
 `probability` are the 1:1 ones.
 
 - **Who rolls.** Every member seated for the turn rolls her own dice, whether
-  or not she spoke, so one message can carry several reactions. The seats are
+  or not she spoke, so one message can carry several reactions. With more than seven
+  seated, seven drawn at random for the turn roll. The seats are
   the turn's snapshot: a member kicked mid-turn may still react to it. It is
   part of post-process, so only a turn at least one member answered rolls.
 - **The call.** Each hit is one model call of that member's own, with her
@@ -501,7 +518,7 @@ chat. A group needs no configuration of its own: the block, its prompt and its
 The user's reaction on a member's line is not part of this: `PUT` and `DELETE`
 `…/reaction` still answer `409` on a group session. The director does not read
 reactions, and they move no affinity. At `probability = 0.25` a group of seven
-averages 1.75 reactions a message; a deployment lowers `probability` to thin
+or more averages 1.75 reactions a message; a deployment lowers `probability` to thin
 them, for 1:1 and groups alike.
 
 ## Not in v1

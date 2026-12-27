@@ -869,11 +869,11 @@ dreaming 清扫器一次认领最多十段关系，轮到哪一段才刷新哪�
 | `chat_image_edit_compose` | `routes::image_edit`，通过 `resolve_image_edit_compose()`（`POST /v2/comp/session/{session_id}/message/{message_id}/image/edit` 的图片-EDIT 合成器；根据一条指令改写角色已发过的图。**即便对该端点本身也是可选的**——块缺失时端点走 `[tasks.chat_image_prompt_compose]` 的模型链与参数，配上引擎内置的编辑 prompt；两块都缺失时端点回 501） | live（可选） |
 | `chat_video_prompt_compose` | `pipeline::video::run`，由 `routes::video_compose` 通过 `resolve_video_prompt_compose()` 启动（`POST /v2/comp/session/{session_id}/message/{message_id}/video/compose` 的视频提示词合成器：为她发过的一张图写一行简短的图生视频指示，只写图给不了的东西；需要能看图的模型。`filter_prompt` 可选，不写用内置提示词；任务块缺失时两条路由都返回 501。见[下文](#taskschat_video_prompt_compose--视频提示词合成器opt-in)） | live（opt-in） |
 | `chat_vision` | `pipeline::stream`，通过 `resolve_vision()`（视觉预处理阶段：在 reply prompt 前将 `image_url` 附件描述为 JSON，回话模型列在 `vision_models` 里时改在回复之后；任务块缺失或 `filter_prompt` 为空白时关闭） | live（opt-in） |
-| `group_director` | `pipeline::group`，通过 `resolve_group_director()`（群聊导演：一次流式调用为群聊轮次选出发言者；缺失 ⇒ 所有成员按加入顺序依次发言；任务块存在但 `filter_prompt` 为空白则拒绝启动） | live（opt-in） |
+| `group_director` | `pipeline::group`，通过 `resolve_group_director()`（群聊导演：一次流式调用为群聊轮次选出发言者；缺失 ⇒ 被点名的成员和随机几位发言；任务块存在但 `filter_prompt` 为空白则拒绝启动） | live（opt-in） |
 | `chat_product_qa` | `pipeline::stream`，通过 `resolve_product_qa()`（判官 `product_qa` 动作的出戏产品问答执行器；任务块缺失时关闭；任务块存在而 `filter_prompt` 为空白时拒绝启动；还需要配了判官 prompt 并且 `mode = "legacy"`） | live（opt-in） |
 | `affinity_evaluation` | `pipeline::post_process`（好感度裁决，每个评过的回合调用一次——每次都有 warmth/patience 两个 1..3 绝对档，[窗口](affinity-model.zh.md#窗口)在这一轮收口的线再加上它的档位线轴，由引擎侧换算；每个 Reply 轮次后以 fire-and-forget 方式运行；**不接受 `filter_prompt`** —— 该 prompt 由引擎持有，设置该键会拒绝启动——**任何写法都算，包括显式留空**。与这里其它任务不同，空白在这里不等于"关闭"，请直接不写这个键。见 issue #210） | live |
 | `affinity_summary` | `pipeline::post_process::summarize_feeling`（改写 `companion_affinity.feeling_clause`——即 `[feelings]` 块的第一人称叙述——依据档位标签与近期判官理由；仅在好感度写入之后、"移动回合"上运行（任意判官档位不为零、端点档位偏离基线，或动作被拒绝而降档；ghost 轮次不会进入 post-process），且仅当本次请求确实注入了好感度轴；按当轮请求计费给当前用户，不是 sweeper。**不接受 `filter_prompt`**——该 prompt 由引擎持有，与 `affinity_evaluation` 同样处理，设置该键会拒绝启动。块缺失 ⇒ `feeling_clause` 保持 `NULL`，`[feelings]` 永不渲染） | live（opt-in） |
-| `chat_reaction` | `pipeline::reaction::react`，由 `pipeline::post_process::run_with` 通过 `resolve_reaction()` 调用（她给用户消息按的表情：在她回复过的 1:1 聊天回合之后，引擎先掷骰（`probability`），掷中才调用一次，由模型挑一个 emoji 或不按，结果存在用户那一行上；群聊回合之后每位入座成员各掷一次，由 `pipeline::post_process::run_group` 调 `pipeline::reaction::react_in_group`，每掷中一次调用一次，结果存在 `engine.chat_message_reactions` 里；任务块缺失或 `filter_prompt` 为空白时关闭。见[下文](#taskschat_reaction--她给用户消息按表情opt-in)） | live（opt-in） |
+| `chat_reaction` | `pipeline::reaction::react`，由 `pipeline::post_process::run_with` 通过 `resolve_reaction()` 调用（她给用户消息按的表情：在她回复过的 1:1 聊天回合之后，引擎先掷骰（`probability`），掷中才调用一次，由模型挑一个 emoji 或不按，结果存在用户那一行上；群聊回合之后入座成员各掷一次、最多七位，由 `pipeline::post_process::run_group` 调 `pipeline::reaction::react_in_group`，每掷中一次调用一次，结果存在 `engine.chat_message_reactions` 里；任务块缺失或 `filter_prompt` 为空白时关闭。见[下文](#taskschat_reaction--她给用户消息按表情opt-in)） | live（opt-in） |
 | `activity_judge` | `pipeline::activity`，通过 `resolve_activity_judge()`（结算一场[约会](activities.zh.md)：约会结束后调用一次，返回对整场约会的结论（和逐轮评估器同样的 ordinal 形状）、约会的片段和其中的纪事时刻。**只配参数，不接受 `filter_prompt`**——prompt 由引擎持有，设置该键会拒绝启动，**任何写法都一样，显式留空也算**——与 `affinity_evaluation` 同样处理。块缺失 ⇒ 判官用 `affinity_evaluation` 的模型和预算（那个块也缺失时才落到全局默认值）；不论哪种情况，`max_tokens` 都至少抬到 1200。见[下文](#tasksactivity_judge--约会判官)） | live |
 | `view_extraction` | `pipeline::view_extraction`，通过 `resolve_view_extraction()`（从用户自己打的行里抽取他的观念，每个用户同时只有一次运行：1:1 文字回合或群聊回合之后就地运行，清扫器处理闲置的用户，`backfill-views` 处理历史。持有 prompt，除 prompt 外，抽取用到的每个数值都必填。这个块是观念的总开关——任务块缺失时什么都不读，也没有观念进入 prompt。见[下文](#tasksview_extraction--观念opt-in)） | live（opt-in） |
 | `dreaming_scan` | `pipeline::dreaming::scan`，通过 `resolve_dreaming_scan()`（关系扫描：一段关系的一截对话一次调用，返回关于用户的记忆、片段摘要和纪事时刻；待扫轮数到 20 时就地运行，也由 dreaming 清扫器和 `backfill-dreaming` 运行。持有 prompt，`filter_prompt` 必填。这个块是扫描的总开关——任务块缺失即关闭。prompt 给每条记忆打的 `domain` 标签决定它写进哪一层、写不写。契约见[下文](#tasksdreaming_scan--关系扫描opt-in)） | live（opt-in） |
@@ -1448,7 +1448,7 @@ v3.2 的契约，在 v3.4 移除。每个越过离线 ghost 和 goodwill ghost �
 
 群聊回合用同一个块跑同一个任务：一份 `filter_prompt`、一个 `probability` 同时管 1:1 和群，没有群专用的键（见 [group-chat.zh.md](group-chat.zh.md#成员按表情)）。
 
-- **什么时候。** 在群聊回合的 post-process 里，所以是在至少一位成员回复了的轮次之后。这一轮入座的每位成员各对着 `probability` 抽一次，不管她有没有开口；入座名单是这一轮的快照。
+- **什么时候。** 在群聊回合的 post-process 里，所以是在至少一位成员回复了的轮次之后。这一轮入座的每位成员各对着 `probability` 抽一次，不管她有没有开口；入座超过七位时，随机抽七位来掷。入座名单是这一轮的快照。
 - **调用。** 每位掷中的成员一次，带她自己的 `[角色人格]`，尝试链和答案的规则同上。这些调用一起跑，一个失败不影响别的。
 - **它读什么。** `[最近对话]` 是用户这条消息之前群里的八行，写法和[导演读的对话记录](group-chat.zh.md#导演)相同：每一行挂在说话人的名字下，用户的挂在 `用户` 下。`[对方这条消息]` 是用户的文字。`[她的回复]` 是她这一轮的消息，用换行连接，只有图没有文字的读作 `（发了一张照片）`；她没开口时为 `（无）`。`[群友的回复]` 是只有群里的调用才有的一段：其他成员这一轮说的话，按开口的顺序，每行一条 `{name}：{text}`；没有时不出现。
 - **写入。** 每个 reaction 在 `engine.chat_message_reactions` 里写一行（消息、成员的 1:1 session、emoji、写入的那一刻），不写用户那一行的两列。只写在这个群 `role = 'user'` 的行上，只在群和成员自己的 session 都仍然有效时写，每位成员对每条消息只写一次：第二次不写。
@@ -1456,7 +1456,7 @@ v3.2 的契约，在 v3.4 移除。每个越过离线 ghost 和 goodwill ghost �
 - **客户端看到什么。** 历史路由把它们作为用户那一行的 `reactions` 返回，是 `{member_session_id, emoji, reacted_at}` 的数组（见[历史](api-reference.zh.md#get-compchatsession_idhistorylimit20offset0)）。
 - **审计。** 每次得到回答的调用都在 `engine.llm_generations` 里记一行，任务名为 `chat_reaction`，带群 session 的 id。
 
-**费用。** 每个这样的 1:1 回合最多一次调用，群聊回合每位入座成员最多一次，而且只在掷中时；某次尝试在传输上失败时每个模型再多一次。`probability = 0.25` 时，七人群平均每条消息 1.75 次调用。不在回复路径上。
+**费用。** 每个这样的 1:1 回合最多一次调用，群聊回合每位入座成员最多一次、合计不超过七次，而且只在掷中时；某次尝试在传输上失败时每个模型再多一次。`probability = 0.25` 时，七人及以上的群平均每条消息 1.75 次调用。不在回复路径上。
 
 **审计。** 每次得到回答的调用都在 `engine.llm_generations` 里记一行，任务名为 `chat_reaction`。没有事件表：她在 1:1 里的 reaction 就是带着 reaction 的那些用户行，群里的就是 `engine.chat_message_reactions` 的那些行。这个任务名在 engine 已知的任务名之列。
 
