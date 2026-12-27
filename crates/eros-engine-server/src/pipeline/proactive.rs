@@ -608,15 +608,12 @@ fn plain_kind_cue(
         | AdventuringTogether
         | PlayingWithFireTogether
         | SingingTogether
-        | SkinnyDippingTogether
         | FreeDivingTogether
-        | NakedSurfingTogether
         | CommittingCrimeTogether
         | FishingTogether
         | NakedHorseRidingTogether
         | NakedYogaTogether
         | NakedHikingTogether
-        | NakedSkiingTogether
         | NakedHotSpringTogether
         | NakedDancingTogether
         | MassagingTogether
@@ -795,6 +792,11 @@ pub(crate) struct Greeting {
     /// Her message carries her picture, composed with these, for an occasion
     /// that does not carry one itself.
     pub image: Option<ImageReplyParams>,
+    /// The together action the answer she speaks about just placed, a kind of
+    /// `Slot::Together`, whose stored row no reader of the foreground sees:
+    /// her words and her picture count it as starting (spec 2026-12-28-
+    /// together-events-as-a-cooldown-design.md §6).
+    pub placed: Option<EventKind>,
 }
 
 /// The request for her message, ready to send.
@@ -914,10 +916,11 @@ async fn prepare(state: &AppState, g: &Greeting) -> Result<Prepared, AppError> {
         .await?;
     // The facts the reply renders (spec 2026-12-04-turn-facts-and-scene-state-
     // design.md §4.6): what the scene state held at the request's moment, the
-    // stored events, not the event the message starts, which only her picture
-    // counts, and how far the user's `fkk` on the stored foreground undresses
-    // her (spec 2026-12-05-fkk-and-thrill-moves-design.md §6). The picture's
-    // own facts are built in `store`.
+    // stored events with the together action the answer placed starting (spec
+    // 2026-12-28-together-events-as-a-cooldown-design.md §6), not the event
+    // the message starts, which only her picture counts, and how far the
+    // stored foreground undresses her (spec 2026-12-05-fkk-and-thrill-moves-
+    // design.md §6). The picture's own facts are built in `store`.
     let before = crate::pipeline::scene::before(state, g.instance_id, None, g.now.now).await;
     // The pair as what the user starts reads it words and undresses the
     // event under way (spec 2026-12-05-sauna-ladder-and-ask-wear-fkk-
@@ -929,6 +932,7 @@ async fn prepare(state: &AppState, g: &Greeting) -> Result<Prepared, AppError> {
         before: before.clone(),
         under_way: crate::prompt::events_reply_text(
             &current,
+            g.placed.map(|kind| (kind, None, None)),
             compatible,
             crate::prompt::music_taste(&g.persona),
         ),
@@ -1049,9 +1053,10 @@ async fn prepare(state: &AppState, g: &Greeting) -> Result<Prepared, AppError> {
 /// Her picture, composed from what she just said (spec 2026-10-26-event-
 /// message-image-design.md §4): the recent scene ends with her message, and
 /// no user message asked for it. `starting` is the event her message starts,
-/// not stored yet, which counts as live; the stored events are read at the
-/// request's moment. Fail-open, as on a chat turn: a failed composition is the
-/// generic portrait, with no `compose_model`.
+/// not stored yet, or the together action the answer placed, which counts as
+/// live; the stored events are read at the request's moment. Fail-open, as on
+/// a chat turn: a failed composition is the generic portrait, with no
+/// `compose_model`.
 async fn her_picture(
     state: &AppState,
     g: &Greeting,
@@ -1123,6 +1128,8 @@ async fn her_picture(
             now: g.now.clone(),
             before: prep.before.clone(),
             last_scene: prep.last_scene.clone(),
+            starts_together: starting
+                .is_some_and(|kind| kind.slot() == eros_engine_core::events::Slot::Together),
             doing: shown.state,
             engine_clothing: shown.clothing_override,
             inherited: shown.wear,
@@ -1161,16 +1168,16 @@ async fn store(
             },
             _,
         ) => Some(her_picture(state, &g, prep, content, Some(*kind), image).await),
-        // The answer's event is already stored, so nothing counts as
-        // starting. A failed composition sends her words without a picture
-        // (spec 2026-12-22-life-choices-2-0-design.md §10). What the attempt
-        // wrote stays: the composer's `chat_images_events` row (`exhausted`,
-        // with its failed attempts), which no message points at; the answered
-        // calls in `llm_generations` (the composer's unusable replies, and the
-        // wardrobe steward's when it was asked);
-        // and the outfit the picture would have shown, on her scene state,
-        // when it is one to keep (`build_delegated_image_prompt_for`).
-        (_, Some(image)) => Some(her_picture(state, &g, prep, content, None, image).await)
+        // The together action the answer placed counts as starting; any other
+        // event of an answer is read from its row. A failed composition sends
+        // her words without a picture (spec 2026-12-22-life-choices-2-0-
+        // design.md §10). What the attempt wrote stays: the composer's
+        // `chat_images_events` row (`exhausted`, with its failed attempts),
+        // which no message points at; the answered calls in `llm_generations`
+        // (the composer's unusable replies, and the wardrobe steward's when it
+        // was asked); and the outfit the picture would have shown, on her scene
+        // state, when it is one to keep (`build_delegated_image_prompt_for`).
+        (_, Some(image)) => Some(her_picture(state, &g, prep, content, g.placed, image).await)
             .filter(|img| img.compose_model.is_some()),
         _ => None,
     };
@@ -2970,6 +2977,7 @@ mod stream_tests {
             metadata: serde_json::Map::new(),
             message_id: None,
             image: None,
+            placed: None,
         }
     }
 
@@ -3397,11 +3405,11 @@ mod stream_tests {
         assert_eq!(facts.carried_outfit(true), Some("米色开衫"));
     }
 
-    /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §6: her message during
-    /// an fkk jog shows the outfit she carries half undressed for a
-    /// romance-compatible pair, and as it is for a pair that is not.
+    /// Spec 2026-12-28-together-events-as-a-cooldown-design.md §7: her
+    /// message in the cooldown of an fkk jog shows the outfit she carries as
+    /// it is, for a romance-compatible pair too.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn her_message_during_an_fkk_jog_half_undresses_the_carried_outfit(pool: PgPool) {
+    async fn her_message_in_an_fkk_jogs_cooldown_carries_her_outfit_as_it_is(pool: PgPool) {
         let state = state_for(pool.clone(), "http://127.0.0.1:9");
         let half = crate::prompt::half_undressed("女仆装");
         for compatible in [true, false] {
@@ -3458,15 +3466,8 @@ mod stream_tests {
                 .map(|m| m.content.as_str())
                 .collect::<Vec<_>>()
                 .join("\n");
-            if compatible {
-                assert!(
-                    system.contains(&format!("- 此刻的穿着：{half}")),
-                    "{system}"
-                );
-            } else {
-                assert!(system.contains("- 此刻的穿着：女仆装"), "{system}");
-                assert!(!system.contains(&half), "{system}");
-            }
+            assert!(system.contains("- 此刻的穿着：女仆装"), "{system}");
+            assert!(!system.contains(&half), "{compatible}: {system}");
         }
     }
 

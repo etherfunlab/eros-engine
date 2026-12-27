@@ -107,6 +107,38 @@ impl SceneStateRepo<'_> {
         })
     }
 
+    /// Whether she accepted an `ask_strip` or a `strip` on a user's message of
+    /// any session of `instance_id` sent after the turn that wrote her stored
+    /// outfit and up to the reader's moment, [`before`](Self::before)'s: what
+    /// takes a stored coat off (spec 2026-12-28-together-events-as-a-cooldown-
+    /// design.md §7). `false` without a stored outfit. One statement.
+    pub async fn stripped_since_outfit(
+        &self,
+        instance_id: Uuid,
+        driving_message: Option<Uuid>,
+        now: DateTime<Utc>,
+    ) -> Result<bool, sqlx::Error> {
+        sqlx::query_scalar(
+            "WITH m AS ( \
+               SELECT COALESCE((SELECT sent_at FROM engine.chat_messages WHERE id = $2), $3) AS t \
+             ) \
+             SELECT EXISTS ( \
+               SELECT 1 FROM engine.chat_scene_state st, m, engine.chat_messages msg \
+                WHERE st.instance_id = $1 \
+                  AND msg.session_id IN (SELECT s.id FROM engine.chat_sessions s \
+                                          WHERE s.instance_id = $1) \
+                  AND msg.role = 'user' \
+                  AND msg.sent_at > st.outfit_turn_at AND msg.sent_at <= m.t \
+                  AND msg.metadata -> 'action' ->> 'type' IN ('ask_strip', 'strip') \
+                  AND msg.metadata -> 'action' ->> 'response' = 'accept')",
+        )
+        .bind(instance_id)
+        .bind(driving_message)
+        .bind(now)
+        .fetch_one(self.pool)
+        .await
+    }
+
     /// Write the place, but only while `live_session_id` is live, checked and
     /// written in one transaction that holds the session row (see
     /// `session_archive::lock_live_session`). `Ok(false)`: the session is
@@ -492,6 +524,89 @@ mod tests {
                 .unwrap(),
             SceneBefore::default()
         );
+    }
+
+    /// Spec 2026-12-28-together-events-as-a-cooldown-design.md §7: an accepted
+    /// strip counts from after the turn that wrote the outfit to the reader's
+    /// moment, both by the message's `sent_at`.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_strip_counts_since_the_turn_that_wrote_the_outfit(pool: PgPool) {
+        let repo = SceneStateRepo { pool: &pool };
+        for (action, at, want) in [
+            (
+                serde_json::json!({"type": "strip", "response": "accept"}),
+                60,
+                true,
+            ),
+            (
+                serde_json::json!({"type": "ask_strip", "response": "accept"}),
+                60,
+                true,
+            ),
+            (
+                serde_json::json!({"type": "strip", "response": "refuse"}),
+                60,
+                false,
+            ),
+            (
+                serde_json::json!({"type": "kiss", "response": "accept"}),
+                60,
+                false,
+            ),
+            (
+                serde_json::json!({"type": "strip", "response": "accept"}),
+                -60,
+                false,
+            ),
+            (
+                serde_json::json!({"type": "strip", "response": "accept"}),
+                180,
+                false,
+            ),
+        ] {
+            let (instance, session) = seed(&pool).await;
+            let wrote = message(&pool, session, t(0)).await;
+            let strip = message(&pool, session, t(at)).await;
+            sqlx::query("UPDATE engine.chat_messages SET metadata = $2 WHERE id = $1")
+                .bind(strip)
+                .bind(serde_json::json!({ "action": action }))
+                .execute(&pool)
+                .await
+                .unwrap();
+            let reader = message(&pool, session, t(120)).await;
+            assert!(!repo
+                .stripped_since_outfit(instance, Some(reader), t(999))
+                .await
+                .unwrap());
+            assert!(repo
+                .set_outfit_if_live(
+                    session,
+                    instance,
+                    &OutfitWrite {
+                        clothing: "外套",
+                        source: Some("engine"),
+                        wear: None,
+                    },
+                    Some(wrote),
+                )
+                .await
+                .unwrap());
+            assert_eq!(
+                repo.stripped_since_outfit(instance, Some(reader), t(999))
+                    .await
+                    .unwrap(),
+                want,
+                "{action} {at}"
+            );
+            // Without a message `now` is the moment.
+            assert_eq!(
+                repo.stripped_since_outfit(instance, None, t(120))
+                    .await
+                    .unwrap(),
+                want,
+                "{action} {at}"
+            );
+        }
     }
 
     #[sqlx::test(migrations = "./migrations")]

@@ -26,8 +26,8 @@ pub const ACCEPT_TIER_1: f64 = 0.01;
 /// What an accept adds on a kiss, a hug, a strip, falling asleep together
 /// and every naturism action.
 pub const ACCEPT_TIER_2: f64 = 0.02;
-/// What an accept adds on a passion gesture and on an `ask_wear` of the
-/// passion group.
+/// What an accept adds on a passion gesture and on every action of the
+/// passion group but a `sex_together`.
 pub const ACCEPT_TIER_3: f64 = 0.03;
 
 /// What an accept of `action` adds to fame (§4); `None` for `tip` and
@@ -41,8 +41,8 @@ pub fn accept_value(action: &UserAction, lift: Lift) -> Option<f64> {
         return Some(ACCEPT_TIER_1);
     }
     let group = action.group();
-    // Any action whose group is the passion group takes tier 3: today an
-    // `ask_wear` of a passion style, since `sex_together` is settled above.
+    // The rest of the passion group takes tier 3: a body wash, a hot tub and
+    // an `ask_wear` of a passion style.
     Some(if action.is_passion() || group == Some(ActionGroup::Sex) {
         ACCEPT_TIER_3
     } else if matches!(
@@ -120,6 +120,8 @@ mod tests {
             UserAction::Lick,
             UserAction::Touch,
             UserAction::AskMassage,
+            UserAction::BodyWashTogether,
+            UserAction::HotTubTogether,
             wear(Some(WearStyle::Lingerie)),
             wear(Some(WearStyle::SexyPajamas)),
         ];
@@ -132,7 +134,7 @@ mod tests {
             UserAction::FallAsleepTogether,
             UserAction::ShowerTogether,
             UserAction::BathTogether,
-            UserAction::SkinnyDipTogether,
+            UserAction::FreeDiveTogether,
             UserAction::MassageNakedTogether,
             wear(Some(WearStyle::Underwear)),
         ];

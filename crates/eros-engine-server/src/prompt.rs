@@ -1390,15 +1390,12 @@ pub(crate) fn action_phrase(a: &UserAction) -> String {
         UserAction::AdventureTogether => "想和你一起去冒险".into(),
         UserAction::PlayWithFireTogether => "想和你一起玩火".into(),
         UserAction::SingTogether => "想和你一起唱歌".into(),
-        UserAction::SkinnyDipTogether => "想和你一起裸泳".into(),
         UserAction::FreeDiveTogether => "想和你一起裸体自由潜水".into(),
-        UserAction::SurfNakedTogether => "想和你一起裸体冲浪".into(),
         UserAction::CommitCrimeTogether => "想和你一起去犯罪".into(),
         UserAction::FishTogether => "想和你一起钓鱼".into(),
         UserAction::RideHorseNakedTogether => "想和你一起裸体骑马".into(),
         UserAction::YogaNakedTogether => "想和你一起裸体做瑜伽".into(),
         UserAction::HikeNakedTogether => "想和你一起裸体爬山".into(),
-        UserAction::SkiNakedTogether => "想和你一起裸体滑雪".into(),
         UserAction::HotSpringNakedTogether => "想和你一起裸体泡温泉".into(),
         UserAction::DanceNakedTogether { .. } => match a.dance_words() {
             Some(words) => format!("想和你一起裸着跳{words}"),
@@ -1943,15 +1940,12 @@ pub(crate) fn event_label(kind: eros_engine_core::events::EventKind) -> &'static
         AdventuringTogether => "和对方一起冒险",
         PlayingWithFireTogether => "和对方一起玩火",
         SingingTogether => "和对方一起唱歌",
-        SkinnyDippingTogether => "和对方一起裸泳",
         FreeDivingTogether => "和对方一起裸体自由潜水",
-        NakedSurfingTogether => "和对方一起裸体冲浪",
         CommittingCrimeTogether => "和对方一起犯罪",
         FishingTogether => "和对方一起钓鱼",
         NakedHorseRidingTogether => "和对方一起裸体骑马",
         NakedYogaTogether => "和对方一起裸体做瑜伽",
         NakedHikingTogether => "和对方一起裸体爬山",
-        NakedSkiingTogether => "和对方一起裸体滑雪",
         NakedHotSpringTogether => "和对方一起裸体泡温泉",
         NakedDancingTogether => "和对方一起裸舞",
         MassagingTogether => "让对方给自己按摩",
@@ -2127,6 +2121,9 @@ fn stored_in(
             .foreground
             .as_ref()
             .map(|e| (e.past(), e.text.as_deref(), e.fkk)),
+        // Said by neither (spec 2026-12-28-together-events-as-a-cooldown-
+        // design.md §5).
+        Slot::Together => None,
     }
 }
 
@@ -2229,23 +2226,15 @@ pub(crate) fn events_judge_text(
 /// pair's compatibility (spec 2026-12-05-fkk-and-thrill-moves-design.md §6).
 ///
 /// A `singing_together` or `disco_together` entry carries `music_taste`
-/// inside its bracket, after the time: 「和对方一起唱歌（约 1 小时后结束；
-/// 你的音乐品味：独立摇滚）」 (spec 2026-12-09-card-v1-6-1-design.md §5.2).
+/// inside its bracket: 「和对方一起唱歌（刚开始；你的音乐品味：独立摇滚）」
+/// (spec 2026-12-09-card-v1-6-1-design.md §5.2).
+///
+/// The event being started this moment (`starting`) stands in its slot, a
+/// together action in the foreground's, in the place that slot has in the
+/// order, replacing what `c` holds there. It has no end to show:
+/// 「和对方一起泡温泉（刚开始）」 (spec 2026-12-04-turn-facts-and-scene-state-
+/// design.md §4.2). `starting` carries its own undress.
 pub(crate) fn events_reply_text(
-    c: &eros_engine_store::events::CurrentEvents,
-    romance_compatible: bool,
-    music_taste: Option<&str>,
-) -> Option<String> {
-    events_reply_text_starting(c, None, romance_compatible, music_taste)
-}
-
-/// [`events_reply_text`] with the event being started this moment
-/// (`starting`, not stored yet) in its slot, in the place its slot has in the
-/// order, replacing what `c` holds there. Its length is rolled after the
-/// reply, so it has no end to show: 「和对方一起泡温泉（刚开始）」 (spec
-/// 2026-12-04-turn-facts-and-scene-state-design.md §4.2). `starting` carries
-/// its own undress.
-pub(crate) fn events_reply_text_starting(
     c: &eros_engine_store::events::CurrentEvents,
     starting: Option<Doing<'_>>,
     romance_compatible: bool,
@@ -2261,8 +2250,12 @@ pub(crate) fn events_reply_text_starting(
     let items: Vec<String> = RENDER_ORDER
         .into_iter()
         .filter_map(|slot| {
-            if let Some((kind, text, undress)) = starting.filter(|(kind, _, _)| kind.slot() == slot)
-            {
+            if let Some((kind, text, undress)) = starting.filter(|(kind, _, _)| {
+                let takes = kind.slot();
+                takes == slot
+                    || (takes == eros_engine_core::events::Slot::Together
+                        && slot == eros_engine_core::events::Slot::Foreground)
+            }) {
                 return Some(format!(
                     "{}（刚开始{}）",
                     doing_label(kind, text, undress),
@@ -2744,7 +2737,7 @@ pub(crate) fn half_undressed(base: &str) -> String {
 pub(crate) fn half_over(line: Option<&str>) -> String {
     match line.map(str::trim).filter(|l| !l.is_empty()) {
         None => half_undressed("衣服"),
-        Some(l) if is_naked_line(l) || l == "半裸" || l.ends_with("，解开了一半") => {
+        Some(l) if is_naked_line(l) || l == "半裸" || l.contains("，解开了一半") => {
             l.to_string()
         }
         Some(l) => half_undressed(l),
@@ -2763,19 +2756,20 @@ pub(crate) fn is_naked_line(line: &str) -> bool {
     line == "什么都没穿" || line == COAT_LINE
 }
 
-/// Whether a persona who fears the cold (`cold`) keeps a coat over `line`,
-/// the engine's clothing in the event `kind`: the line is 「什么都没穿」 and
-/// the event is neither wet nor sunbathing (spec 2026-12-08-card-v1-5-
-/// persona-keys-weather-rides-and-coat-design.md §8.2). Whether she was
-/// stripped since the event began is the caller's read.
+/// Whether a persona who fears the cold (`cold`) keeps a coat over `line`, the
+/// engine's clothing in the event `kind`: the line is 「什么都没穿」 and the event is
+/// neither wet, nor a sauna, nor sunbathing (spec 2026-12-08-card-v1-5-persona-
+/// keys-weather-rides-and-coat-design.md §8.2). Whether she was stripped since
+/// the event began is the caller's read.
 pub(crate) fn coat_applies(
     line: &str,
     kind: eros_engine_core::events::EventKind,
     cold: bool,
 ) -> bool {
+    use eros_engine_core::events::EventKind::{SaunaTogether, SunbathingTogether};
     cold && line == "什么都没穿"
         && !kind.is_wet()
-        && kind != eros_engine_core::events::EventKind::SunbathingTogether
+        && !matches!(kind, SaunaTogether | SunbathingTogether)
 }
 
 /// The picture of the passion act `act` (none for her own ask's row: the
@@ -2947,15 +2941,16 @@ impl WaterWear {
     }
 }
 
-/// What the composer's `[此刻穿着]` says when the foreground of a picture is
-/// naked or in the water with the user, over the judge's clothing and a
-/// named outfit (spec 2026-11-27-together-action-groups-design.md §7): any
-/// nude kind, nothing on; a swim or a hot spring, the swimsuit of her
+/// What the engine dresses her in for `foreground`, the together action a
+/// picture's turn starts or the event under way, over the judge's clothing
+/// and a named outfit (spec 2026-11-27-together-action-groups-design.md §7;
+/// spec 2026-12-28-together-events-as-a-cooldown-design.md §7): any naturism
+/// kind and sex, nothing on; a swim or a hot spring, the swimsuit of her
 /// gender, compatibility, virginity and chemistry tier (spec 2026-11-27-
 /// swim-outfit-ladder-and-fish-together-design.md §4), a hot spring falling
 /// back to the towel, loose for a compatible pair, where the ladder writes
 /// nothing; a sauna, its own ladder ([`sauna_line`]). `None` for any other
-/// foreground.
+/// kind, whose clothes are the scene tasks' to say.
 pub(crate) fn water_clothing(
     foreground: Option<eros_engine_core::events::EventKind>,
     wear: &WaterWear,
@@ -7673,6 +7668,7 @@ mod tests {
             Slot::Foreground => c.foreground = Some(e),
             Slot::Background => c.background = Some(e),
             Slot::Cycle => c.cycle = Some(cycle_event(e)),
+            Slot::Together => c.together = Some(e),
         }
         c
     }
@@ -7698,31 +7694,18 @@ mod tests {
             (EventKind::SingingTogether, "和对方一起唱歌"),
             (EventKind::DiscoTogether, "和对方一起蹦迪"),
         ] {
-            let c = only(event_at(kind, 0, 60));
-            let plain = events_reply_text(&c, false, None).unwrap();
-            assert!(plain.starts_with(&format!("{label}（")), "{plain}");
+            let nothing = eros_engine_store::events::CurrentEvents::none(chrono::Utc::now());
             assert_eq!(
-                events_reply_text(&c, false, taste).unwrap(),
-                format!("{}；你的音乐品味：独立摇滚）", plain.trim_end_matches('）')),
+                events_reply_text(&nothing, Some((kind, None, None)), false, None).unwrap(),
+                format!("{label}（刚开始）"),
                 "{kind:?}"
             );
-            let nothing = eros_engine_store::events::CurrentEvents {
-                foreground: None,
-                ..c.clone()
-            };
             assert_eq!(
-                events_reply_text_starting(&nothing, Some((kind, None, None)), false, taste)
-                    .unwrap(),
+                events_reply_text(&nothing, Some((kind, None, None)), false, taste).unwrap(),
                 format!("{label}（刚开始；你的音乐品味：独立摇滚）"),
                 "{kind:?}"
             );
-            // The judge and the composer keep the bare label.
-            assert!(
-                !events_judge_text(&c, None, None, None, None, false)
-                    .unwrap()
-                    .contains("音乐品味"),
-                "{kind:?}"
-            );
+            // The composer keeps the bare label.
             assert_eq!(
                 current_state(None, None, Some((kind, None, None))).as_deref(),
                 Some(label),
@@ -7741,8 +7724,8 @@ mod tests {
         ] {
             let c = only(event_at(kind, 0, 60));
             assert_eq!(
-                events_reply_text(&c, false, Some("独立摇滚")),
-                events_reply_text(&c, false, None),
+                events_reply_text(&c, None, false, Some("独立摇滚")),
+                events_reply_text(&c, None, false, None),
                 "{kind:?}"
             );
             let nothing = eros_engine_store::events::CurrentEvents {
@@ -7750,13 +7733,8 @@ mod tests {
                 ..c.clone()
             };
             assert_eq!(
-                events_reply_text_starting(
-                    &nothing,
-                    Some((kind, None, None)),
-                    false,
-                    Some("独立摇滚")
-                ),
-                events_reply_text_starting(&nothing, Some((kind, None, None)), false, None),
+                events_reply_text(&nothing, Some((kind, None, None)), false, Some("独立摇滚")),
+                events_reply_text(&nothing, Some((kind, None, None)), false, None),
                 "{kind:?}"
             );
         }
@@ -7771,7 +7749,7 @@ mod tests {
             "临时接到工作（2 小时前开始，约 2 小时后结束）"
         );
         assert_eq!(
-            events_reply_text(&c, false, None).unwrap(),
+            events_reply_text(&c, None, false, None).unwrap(),
             "临时接到工作（约 2 小时后结束）"
         );
         let c = only(event_at(EventKind::AnimalEncounter, 20, 40));
@@ -7780,7 +7758,7 @@ mod tests {
             "路上遇到小动物（不到 1 小时前开始，不到 1 小时后结束）"
         );
         assert_eq!(
-            events_reply_text(&c, false, None).unwrap(),
+            events_reply_text(&c, None, false, None).unwrap(),
             "路上遇到小动物（不到 1 小时后结束）"
         );
         // Rounded to whole hours: 89 minutes → 1, 151 minutes → 3.
@@ -7795,7 +7773,7 @@ mod tests {
         ] {
             let c = only(event_at(kind, 61, 61));
             assert!(
-                events_reply_text(&c, false, None)
+                events_reply_text(&c, None, false, None)
                     .unwrap()
                     .starts_with(label),
                 "{kind:?}"
@@ -7818,7 +7796,7 @@ mod tests {
             "长途旅游（2 天前开始，约 3 天后结束）；在看书（不到 1 小时前开始，约 2 小时后结束）"
         );
         assert_eq!(
-            events_reply_text(&c, false, None).unwrap(),
+            events_reply_text(&c, None, false, None).unwrap(),
             "长途旅游（约 3 天后结束）；在看书（约 2 小时后结束）"
         );
         let nothing = eros_engine_store::events::CurrentEvents::none(at);
@@ -7826,7 +7804,7 @@ mod tests {
             events_judge_text(&nothing, None, None, None, None, false),
             None
         );
-        assert_eq!(events_reply_text(&nothing, false, None), None);
+        assert_eq!(events_reply_text(&nothing, None, false, None), None);
     }
 
     /// Spec 2026-12-04-turn-facts-and-scene-state-design.md §4.2: the event
@@ -7839,7 +7817,7 @@ mod tests {
             background: Some(trip),
             ..eros_engine_store::events::CurrentEvents::none(at)
         };
-        let text = events_reply_text_starting(
+        let text = events_reply_text(
             &c,
             Some((EventKind::HotSpringTogether, None, None)),
             false,
@@ -7847,7 +7825,7 @@ mod tests {
         )
         .unwrap();
         assert!(
-            text.starts_with(&events_reply_text(&c, false, None).unwrap()),
+            text.starts_with(&events_reply_text(&c, None, false, None).unwrap()),
             "{text}"
         );
         assert!(
@@ -7860,7 +7838,7 @@ mod tests {
         // Nothing stored: the starting event stands alone.
         let nothing = eros_engine_store::events::CurrentEvents::none(at);
         assert_eq!(
-            events_reply_text_starting(
+            events_reply_text(
                 &nothing,
                 Some((EventKind::HotSpringTogether, None, None)),
                 false,
@@ -7879,7 +7857,7 @@ mod tests {
             foreground: Some(reading),
             ..eros_engine_store::events::CurrentEvents::none(at)
         };
-        let text = events_reply_text_starting(
+        let text = events_reply_text(
             &c,
             Some((EventKind::HotSpringTogether, None, None)),
             false,
@@ -7897,6 +7875,36 @@ mod tests {
         assert_eq!(text, "和对方一起泡温泉（刚开始）");
     }
 
+    /// Spec 2026-12-28-together-events-as-a-cooldown-design.md §5: a stored
+    /// together row is said to neither the judge nor the reply; one being
+    /// started takes the foreground's place.
+    #[test]
+    fn a_together_row_in_its_cooldown_is_not_said() {
+        use eros_engine_core::events::EventKind;
+        let (hike, at) = event_at(EventKind::HikingTogether, 10, 20);
+        let (reading, _) = event_at(EventKind::Reading, 30, 90);
+        let c = eros_engine_store::events::CurrentEvents {
+            together: Some(hike),
+            ..eros_engine_store::events::CurrentEvents::none(at)
+        };
+        assert_eq!(events_judge_text(&c, None, None, None, None, true), None);
+        assert_eq!(events_reply_text(&c, None, true, None), None);
+        let busy = eros_engine_store::events::CurrentEvents {
+            foreground: Some(reading),
+            ..c
+        };
+        assert_eq!(
+            events_reply_text(
+                &busy,
+                Some((EventKind::EatingTogether, None, None)),
+                false,
+                None
+            )
+            .as_deref(),
+            Some("和对方一起吃饭（刚开始）")
+        );
+    }
+
     /// A starting event is read in the position its slot has in the order:
     /// the background first, her cycle, then the foreground, the user's words
     /// of a `custom_together` included.
@@ -7909,8 +7917,7 @@ mod tests {
             ..eros_engine_store::events::CurrentEvents::none(at)
         };
         assert_eq!(
-            events_reply_text_starting(&c, Some((EventKind::LongTrip, None, None)), false, None)
-                .unwrap(),
+            events_reply_text(&c, Some((EventKind::LongTrip, None, None)), false, None).unwrap(),
             format!(
                 "{}（刚开始）；{}（{}）",
                 event_label(EventKind::LongTrip),
@@ -7919,7 +7926,7 @@ mod tests {
             )
         );
         assert_eq!(
-            events_reply_text_starting(
+            events_reply_text(
                 &c,
                 Some((EventKind::CustomTogether, Some("去放烟花"), None)),
                 false,
@@ -8004,7 +8011,7 @@ mod tests {
             ..eros_engine_store::events::CurrentEvents::none(at)
         };
         assert_eq!(
-            events_reply_text(&c, false, None).unwrap(),
+            events_reply_text(&c, None, false, None).unwrap(),
             "出差（约 14 小时后结束）；月经没来"
         );
         assert_eq!(
@@ -8013,7 +8020,10 @@ mod tests {
         );
         let (scare, at) = event_at(EventKind::PregnancyScare, 30, 90);
         let c = only((scare, at));
-        assert_eq!(events_reply_text(&c, false, None).unwrap(), "验出怀孕");
+        assert_eq!(
+            events_reply_text(&c, None, false, None).unwrap(),
+            "验出怀孕"
+        );
         assert_eq!(
             events_judge_text(&c, None, None, None, None, false).unwrap(),
             "验出怀孕"
@@ -8052,7 +8062,7 @@ mod tests {
             )
         );
         assert_eq!(
-            events_reply_text(&c, false, None).unwrap(),
+            events_reply_text(&c, None, false, None).unwrap(),
             format!(
                 "{}（{}）；{}（{}）；{}（{}）",
                 event_label(LongTrip),
@@ -8070,7 +8080,7 @@ mod tests {
             Some(event_label(PeriodScare))
         );
         assert_eq!(
-            events_reply_text(&late, false, None).as_deref(),
+            events_reply_text(&late, None, false, None).as_deref(),
             Some(event_label(PeriodScare))
         );
     }
@@ -8482,6 +8492,13 @@ mod tests {
         const TOWEL: &str = "身上只裹着一条浴巾";
         let at = |k, w: WaterWear| water_clothing(Some(k), &w);
         for w in [Female, Male, Other] {
+            // The two passion kinds in water: the engine says nothing (spec
+            // 2026-12-28-together-events-as-a-cooldown-design.md §7).
+            for k in [BodyWashingTogether, HotTubTogether] {
+                for compatible in [true, false] {
+                    assert_eq!(at(k, wear(compatible, w, false, 0.97, true)), None, "{k:?}");
+                }
+            }
             // Every nude kind: nothing on (spec 2026-11-27-together-action-
             // groups-design.md §7).
             for k in [
@@ -8489,7 +8506,7 @@ mod tests {
                 BathingTogether,
                 HavingSexTogether,
                 StreakingTogether,
-                SkinnyDippingTogether,
+                FreeDivingTogether,
                 NakedHorseRidingTogether,
                 NakedYogaTogether,
                 NakedHikingTogether,
@@ -8740,13 +8757,12 @@ mod tests {
         use eros_engine_core::events::EventKind::{
             CyclingTogether, HavingSexTogether, NakedCatchingFishTogether, NakedDancingTogether,
             NakedHikingTogether, NakedHorseRidingTogether, NakedMassagingTogether,
-            NakedSkiingTogether, NakedYogaTogether, StreakingTogether, SunbathingTogether,
+            NakedYogaTogether, SaunaTogether, StreakingTogether, SunbathingTogether,
             WalkingTogether,
         };
         use eros_engine_core::events::{ActionGroup, EventKind, Undress};
         const NAKED: &str = "什么都没穿";
         for k in [
-            NakedSkiingTogether,
             NakedYogaTogether,
             NakedHikingTogether,
             NakedCatchingFishTogether,
@@ -8774,11 +8790,13 @@ mod tests {
             assert!(coat_applies(NAKED, k, true), "{k:?}");
         }
         let wet: Vec<EventKind> = every().filter(|k| k.is_wet()).collect();
-        assert_eq!(wet.len(), 14);
+        assert_eq!(wet.len(), 11);
         for k in wet {
             assert!(!coat_applies(NAKED, k, true), "{k:?}");
         }
-        assert!(!coat_applies(NAKED, SunbathingTogether, true));
+        for k in [SunbathingTogether, SaunaTogether] {
+            assert!(!coat_applies(NAKED, k, true), "{k:?}");
+        }
         let half = half_over(Some("瑜伽服"));
         for line in [
             "String bikini",
@@ -8790,7 +8808,7 @@ mod tests {
             COAT_LINE,
             "",
         ] {
-            assert!(!coat_applies(line, NakedSkiingTogether, true), "{line}");
+            assert!(!coat_applies(line, NakedHikingTogether, true), "{line}");
         }
         // `WaterWear::of` reads the card's `fear_cold`: only a JSON `true`.
         let pair = eros_engine_core::scope::pair_read(AffinityScope::default(), 0.5);
@@ -11337,11 +11355,6 @@ mod tests {
             ),
             (UserAction::SingTogether, "想和你一起唱歌", "和对方一起唱歌"),
             (
-                UserAction::SkinnyDipTogether,
-                "想和你一起裸泳",
-                "和对方一起裸泳",
-            ),
-            (
                 UserAction::CommitCrimeTogether,
                 "想和你一起去犯罪",
                 "和对方一起犯罪",
@@ -11457,36 +11470,23 @@ mod tests {
         );
     }
 
-    /// §6: a stored fkk event of a kind with a naturism counterpart reads
-    /// half-undressed only for a romance-compatible pair; a kind without one
-    /// reads naked for any pair.
+    /// §6: a stored fkk event of a kind without a naturism counterpart reads
+    /// naked for any pair, and a starting event carries its own undress.
     #[test]
-    fn incompatible_counterpart_fkk_reads_plain() {
-        use eros_engine_core::events::EventKind::{SwimmingTogether, WalkingTogether};
-        let (mut swim, at) = event_at(SwimmingTogether, 0, 60);
-        swim.fkk = true;
-        let c = only((swim, at));
-        let plain = events_reply_text(&c, false, None).unwrap();
-        assert_eq!(plain, "和对方一起游泳（约 1 小时后结束）");
-        assert!(!plain.contains(FKK_HALF), "{plain}");
-        assert_eq!(
-            events_reply_text(&c, true, None).unwrap(),
-            format!("和对方一起游泳{FKK_HALF}（约 1 小时后结束）")
-        );
-
-        let (mut walk, at) = event_at(WalkingTogether, 0, 60);
-        walk.fkk = true;
-        let c = only((walk, at));
+    fn an_fkk_event_reads_naked_for_any_pair() {
+        use eros_engine_core::events::EventKind::{AsleepTogether, WalkingTogether};
+        let (mut asleep, at) = event_at(AsleepTogether, 0, 60);
+        asleep.fkk = true;
+        let c = only((asleep, at));
         for compatible in [false, true] {
             assert_eq!(
-                events_reply_text(&c, compatible, None).unwrap(),
-                format!("和对方一起散步{FKK_NAKED}（约 1 小时后结束）")
+                events_reply_text(&c, None, compatible, None).unwrap(),
+                format!("和对方睡在一起{FKK_NAKED}（约 1 小时后结束）")
             );
         }
-        // A starting event carries its own undress.
         let nothing = eros_engine_store::events::CurrentEvents::none(at);
         assert_eq!(
-            events_reply_text_starting(
+            events_reply_text(
                 &nothing,
                 Some((WalkingTogether, None, Some(Undress::Naked))),
                 false,
@@ -11497,33 +11497,19 @@ mod tests {
         );
     }
 
-    /// §6: the judge's `[近期事件]` words an fkk event under way, a half
-    /// undress in the judge's own sentence (spec 2026-12-05-fkk-half-undress-
-    /// wording-design.md §5).
+    /// §6: the judge's `[近期事件]` words an fkk event under way.
     #[test]
     fn the_judge_event_line_words_an_fkk_event() {
-        use eros_engine_core::events::EventKind::{SwimmingTogether, WalkingTogether};
-        let (mut walk, at) = event_at(WalkingTogether, 30, 60);
-        walk.fkk = true;
-        let c = only((walk, at));
+        use eros_engine_core::events::EventKind::AsleepTogether;
+        let (mut asleep, at) = event_at(AsleepTogether, 30, 60);
+        asleep.fkk = true;
+        let c = only((asleep, at));
         for compatible in [false, true] {
             assert_eq!(
                 events_judge_text(&c, None, None, None, None, compatible).unwrap(),
-                format!("和对方一起散步{FKK_NAKED}（不到 1 小时前开始，约 1 小时后结束）")
+                format!("和对方睡在一起{FKK_NAKED}（不到 1 小时前开始，约 1 小时后结束）")
             );
         }
-
-        let (mut swim, at) = event_at(SwimmingTogether, 30, 60);
-        swim.fkk = true;
-        let c = only((swim, at));
-        assert_eq!(
-            events_judge_text(&c, None, None, None, None, false).unwrap(),
-            "和对方一起游泳（不到 1 小时前开始，约 1 小时后结束）"
-        );
-        assert_eq!(
-            events_judge_text(&c, None, None, None, None, true).unwrap(),
-            format!("和对方一起游泳{FKK_HALF_ASKED}（不到 1 小时前开始，约 1 小时后结束）")
-        );
     }
 
     /// Spec 2026-12-05-fkk-half-undress-wording-design.md §5: a half undress
@@ -11531,7 +11517,7 @@ mod tests {
     /// judge's, and nothing on the picture's lines or in a transcript.
     #[test]
     fn a_half_undress_is_worded_by_its_reader() {
-        use eros_engine_core::events::EventKind::{JoggingTogether, SwimmingTogether};
+        use eros_engine_core::events::EventKind::JoggingTogether;
         use eros_engine_core::events::Undress;
         let jog = UserAction::JogTogether;
         let half = Some(Undress::Half);
@@ -11548,12 +11534,10 @@ mod tests {
             doing_label(JoggingTogether, None, half),
             "和对方一起慢跑（天体）"
         );
-        let (mut swim, at) = event_at(SwimmingTogether, 30, 60);
-        swim.fkk = true;
-        let c = only((swim, at));
+        let nothing = eros_engine_store::events::CurrentEvents::none(chrono::Utc::now());
         assert_eq!(
-            events_reply_text(&c, true, None).unwrap(),
-            "和对方一起游泳（天体）（约 1 小时后结束）"
+            events_reply_text(&nothing, Some((JoggingTogether, None, half)), true, None).unwrap(),
+            "和对方一起慢跑（天体）（刚开始）"
         );
 
         // The judge's lines.
@@ -11562,10 +11546,6 @@ mod tests {
             "对方想和你一起慢跑（天体，衣服还穿着，只解开一半）"
         );
         assert_eq!(asked_action(&jog, None), action_subject(&jog, None));
-        assert_eq!(
-            events_judge_text(&c, None, None, None, None, true).unwrap(),
-            "和对方一起游泳（天体，衣服还穿着，只解开一半）（不到 1 小时前开始，约 1 小时后结束）"
-        );
 
         // The picture's lines.
         assert_eq!(
@@ -11619,20 +11599,20 @@ mod tests {
     }
 
     /// §8.3: her state block and the composer's `[此刻状态]` print the words
-    /// of a `custom_together` under way.
+    /// of a `custom_together` this turn starts.
     #[test]
     fn a_custom_together_under_way_prints_its_text() {
         use eros_engine_core::events::EventKind::{CustomTogether, ShortTrip};
-        let (mut e, at) = event_at(CustomTogether, 0, 60);
-        e.text = Some("去海边放烟花".into());
-        let c = only((e, at));
+        let nothing = eros_engine_store::events::CurrentEvents::none(chrono::Utc::now());
         assert_eq!(
-            events_reply_text(&c, false, None).unwrap(),
-            "和对方一起：「去海边放烟花」（约 1 小时后结束）"
-        );
-        assert_eq!(
-            events_judge_text(&c, None, None, None, None, false).unwrap(),
-            "和对方一起：「去海边放烟花」（不到 1 小时前开始，约 1 小时后结束）"
+            events_reply_text(
+                &nothing,
+                Some((CustomTogether, Some("去海边放烟花"), None)),
+                false,
+                None
+            )
+            .unwrap(),
+            "和对方一起：「去海边放烟花」（刚开始）"
         );
         assert_eq!(
             current_state(
@@ -15377,18 +15357,6 @@ mod tests {
                 FreeDivingTogether,
                 "和对方一起裸体自由潜水",
             ),
-            (
-                UserAction::SurfNakedTogether,
-                "想和你一起裸体冲浪",
-                NakedSurfingTogether,
-                "和对方一起裸体冲浪",
-            ),
-            (
-                UserAction::SkiNakedTogether,
-                "想和你一起裸体滑雪",
-                NakedSkiingTogether,
-                "和对方一起裸体滑雪",
-            ),
         ] {
             assert_eq!(action_phrase(&a), phrase);
             assert_eq!(action_subject(&a, None), format!("对方{phrase}"));
@@ -15424,13 +15392,10 @@ mod tests {
                         "{k:?}"
                     );
                 }
-                for k in [
-                    FreeDivingTogether,
-                    NakedSurfingTogether,
-                    NakedSkiingTogether,
-                ] {
-                    assert_eq!(water_clothing(Some(k), &wear), Some("什么都没穿"), "{k:?}");
-                }
+                assert_eq!(
+                    water_clothing(Some(FreeDivingTogether), &wear),
+                    Some("什么都没穿")
+                );
                 assert_eq!(water_clothing(Some(SkiingTogether), &wear), None);
             }
         }

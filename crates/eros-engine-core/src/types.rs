@@ -212,7 +212,7 @@ pub enum UserAction {
     ToiletTogether,
     SmokeTogether,
     FallAsleepTogether,
-    /// The passion group's one action (spec 2026-11-27-passion-group-
+    /// Sex, of the passion group (spec 2026-11-27-passion-group-
     /// design.md §5): the client may name the act, say who leads and what
     /// each side wears. All default, it is the plain `sex_together` of
     /// before and serialises as `{"type":"sex_together"}`. Gated for an
@@ -269,12 +269,18 @@ pub enum UserAction {
     /// `jog_together` or `ride_horse_together` does (spec 2026-11-27-swim-
     /// outfit-ladder-and-fish-together-design.md §7).
     WorkoutTogether,
+    /// A stored `skinny_dip_together`, removed as an action type, reads as
+    /// this (spec 2026-12-28-together-events-as-a-cooldown-design.md §8).
+    #[serde(alias = "skinny_dip_together")]
     SwimTogether,
     /// Spec 2026-11-28-dives-ski-and-surf-together-design.md: behaves as
     /// `swim_together` does.
     ScubaDiveTogether,
     /// Spec 2026-11-28-dives-ski-and-surf-together-design.md: behaves as
-    /// `swim_together` does.
+    /// `swim_together` does. A stored `surf_naked_together`, removed as an
+    /// action type, reads as this (spec 2026-12-28-together-events-as-a-
+    /// cooldown-design.md §8).
+    #[serde(alias = "surf_naked_together")]
     SurfTogether,
     /// The user asks her to windsurf with them (spec 2026-12-13-five-
     /// accessories-shoes-six-card-keys-two-worlds-windsurf-five-life-events-
@@ -284,14 +290,16 @@ pub enum UserAction {
     CycleTogether,
     HikeTogether,
     /// Spec 2026-11-28-dives-ski-and-surf-together-design.md: behaves as
-    /// `hike_together` does.
+    /// `hike_together` does. A stored `ski_naked_together`, removed as an
+    /// action type, reads as this (spec 2026-12-28-together-events-as-a-
+    /// cooldown-design.md §8).
+    #[serde(alias = "ski_naked_together")]
     SkiTogether,
-    /// The user asks her to dance, go adventuring, play with fire, sing,
-    /// skinny-dip or commit a crime with them (spec 2026-11-26-more-together-
+    /// The user asks her to dance, go adventuring, play with fire, sing
+    /// or commit a crime with them (spec 2026-11-26-more-together-
     /// actions-bath-outfit-chemistry-drop-and-custom-together-design.md §4).
     /// Adventure, fire and crime are thrill actions and a refusal drops bond;
-    /// `skinny_dip_together` is a nude action, answered in the `emotional`
-    /// tone; a refused dance, song or skinny dip drops chemistry (spec
+    /// a refused dance or song drops chemistry (spec
     /// 2026-11-27-together-action-groups-design.md §5).
     /// A stored `ask_for_dance`, removed as an action type, reads as this
     /// (spec 2026-11-28 §4.1).
@@ -306,32 +314,26 @@ pub enum UserAction {
     AdventureTogether,
     PlayWithFireTogether,
     SingTogether,
-    SkinnyDipTogether,
-    /// Spec 2026-11-28-dives-ski-and-surf-together-design.md: behaves as
-    /// `skinny_dip_together` does.
+    /// A naturism action (spec 2026-11-28-dives-ski-and-surf-together-
+    /// design.md), answered in the `emotional` tone; refused, it drops
+    /// chemistry.
     FreeDiveTogether,
-    /// Spec 2026-11-28-dives-ski-and-surf-together-design.md: behaves as
-    /// `skinny_dip_together` does.
-    SurfNakedTogether,
     CommitCrimeTogether,
     /// The user asks her to go fishing with them (spec 2026-11-27-swim-
     /// outfit-ladder-and-fish-together-design.md §6.1): behaves as
-    /// `hike_together` does, two to three hours.
+    /// `hike_together` does.
     FishTogether,
     /// The user asks her to ride a horse naked with them (spec 2026-11-27-
-    /// swim-outfit-ladder-and-fish-together-design.md §6.2): a nude action,
-    /// the counterpart of `ride_horse_together`, so a refusal drops bond and
+    /// swim-outfit-ladder-and-fish-together-design.md §6.2): a naturism
+    /// action, the counterpart of `ride_horse_together`, so a refusal drops bond and
     /// chemistry (spec 2026-11-27-together-action-groups-design.md §5.3).
     RideHorseNakedTogether,
     /// The user asks her to do yoga, hike or take a hot spring naked with
-    /// them (spec 2026-11-27-together-action-groups-design.md §6): nude
+    /// them (spec 2026-11-27-together-action-groups-design.md §6): naturism
     /// counterparts of `yoga_together`, `hike_together` and
     /// `hot_spring_together`.
     YogaNakedTogether,
     HikeNakedTogether,
-    /// Spec 2026-11-28-dives-ski-and-surf-together-design.md: behaves as
-    /// `hike_naked_together` does.
-    SkiNakedTogether,
     HotSpringNakedTogether,
     /// Spec 2026-11-28-dance-massage-and-passion-actions-design.md §4.2, §5.
     /// It may say which dance, as `ask_dancing` does.
@@ -351,7 +353,7 @@ pub enum UserAction {
     /// thrill actions; sunbathing (as `swim_together`, but dry), viewing a
     /// house (as `walk_together`, `modern` only), hot pot (as
     /// `drink_together`, a habit action on `hotpot`) and a high-speed train
-    /// ride (as `walk_together`, two to three hours, `modern` only) are
+    /// ride (as `walk_together`, `modern` only) are
     /// general.
     DiscoTogether,
     RockClimbTogether,
@@ -363,7 +365,7 @@ pub enum UserAction {
     /// The user treats her to a meal or a milk tea, asks her to treat them
     /// to one, or asks her to cook with them (spec 2026-12-08-card-v1-6-
     /// cooking-treats-and-meal-invitations-design.md §3): each as
-    /// `drink_together`, a general habit action of an hour, cooking as
+    /// `drink_together`, a general habit action, cooking as
     /// `hotpot_together` on its own key. She takes one dish, one milk tea, or
     /// eats what they cooked; the two asks to treat read `loves_money` as one
     /// more reason for the habit roll.
@@ -403,11 +405,11 @@ pub enum UserAction {
     /// `gaming`, whose taste roll reads the card's `gaming`.
     InternetCafeTogether,
     /// The user asks her to wash each other with their bodies (spec
-    /// 2026-12-22-body-wash-and-hot-tub-together-design.md §3): a nude action
-    /// that behaves as `shower_together` does, placing `body_washing_together`,
-    /// with three differences. A pair that is not romance-compatible is
+    /// 2026-12-22-body-wash-and-hot-tub-together-design.md §3): a passion
+    /// action (spec 2026-12-28-together-events-as-a-cooldown-design.md §8),
+    /// placing `body_washing_together`. A pair that is not romance-compatible is
     /// refused before the judge (a pair at chemistry tier 5 reads as
-    /// compatible); a refusal drops chemistry; and a chemistry drop ends the
+    /// compatible), a refusal drops chemistry, and a chemistry drop ends the
     /// event while it is under way.
     BodyWashTogether,
     /// The user asks her to soak with them in a tub with water jets (spec
@@ -674,15 +676,12 @@ impl UserAction {
             UserAction::AdventureTogether => Some(EventKind::AdventuringTogether),
             UserAction::PlayWithFireTogether => Some(EventKind::PlayingWithFireTogether),
             UserAction::SingTogether => Some(EventKind::SingingTogether),
-            UserAction::SkinnyDipTogether => Some(EventKind::SkinnyDippingTogether),
             UserAction::FreeDiveTogether => Some(EventKind::FreeDivingTogether),
-            UserAction::SurfNakedTogether => Some(EventKind::NakedSurfingTogether),
             UserAction::CommitCrimeTogether => Some(EventKind::CommittingCrimeTogether),
             UserAction::FishTogether => Some(EventKind::FishingTogether),
             UserAction::RideHorseNakedTogether => Some(EventKind::NakedHorseRidingTogether),
             UserAction::YogaNakedTogether => Some(EventKind::NakedYogaTogether),
             UserAction::HikeNakedTogether => Some(EventKind::NakedHikingTogether),
-            UserAction::SkiNakedTogether => Some(EventKind::NakedSkiingTogether),
             UserAction::HotSpringNakedTogether => Some(EventKind::NakedHotSpringTogether),
             UserAction::DanceNakedTogether { .. } => Some(EventKind::NakedDancingTogether),
             UserAction::MassageTogether => Some(EventKind::MassagingTogether),
@@ -800,15 +799,12 @@ impl UserAction {
             | UserAction::AdventureTogether
             | UserAction::PlayWithFireTogether
             | UserAction::SingTogether
-            | UserAction::SkinnyDipTogether
             | UserAction::FreeDiveTogether
-            | UserAction::SurfNakedTogether
             | UserAction::CommitCrimeTogether
             | UserAction::FishTogether
             | UserAction::RideHorseNakedTogether
             | UserAction::YogaNakedTogether
             | UserAction::HikeNakedTogether
-            | UserAction::SkiNakedTogether
             | UserAction::HotSpringNakedTogether
             | UserAction::MassageTogether
             | UserAction::MassageNakedTogether
@@ -2211,11 +2207,6 @@ mod tests {
             ),
             (UserAction::SingTogether, "sing_together", SingingTogether),
             (
-                UserAction::SkinnyDipTogether,
-                "skinny_dip_together",
-                SkinnyDippingTogether,
-            ),
-            (
                 UserAction::CommitCrimeTogether,
                 "commit_crime_together",
                 CommittingCrimeTogether,
@@ -2256,8 +2247,7 @@ mod tests {
     }
 
     #[test]
-    fn only_skinny_dip_of_the_six_speaks_emotionally_and_only_crime_drops_bond() {
-        assert!(UserAction::SkinnyDipTogether.speaks_emotionally());
+    fn none_of_the_five_speaks_emotionally_and_only_crime_drops_bond() {
         for a in [
             UserAction::dance_together(),
             UserAction::AdventureTogether,
@@ -2270,10 +2260,6 @@ mod tests {
         assert_eq!(
             UserAction::CommitCrimeTogether.refusal_lines(),
             [AffinityLine::Bond]
-        );
-        assert_eq!(
-            UserAction::SkinnyDipTogether.refusal_lines(),
-            [AffinityLine::Chemistry]
         );
         assert_eq!(
             UserAction::SingTogether.refusal_lines(),
@@ -2325,10 +2311,9 @@ mod tests {
             UserAction::FarmTogether,
             UserAction::CatchFishTogether,
         ];
-        const BOTH: [UserAction; 5] = [
+        const BOTH: [UserAction; 4] = [
             UserAction::StreakTogether,
             UserAction::HikeNakedTogether,
-            UserAction::SkiNakedTogether,
             UserAction::RideHorseNakedTogether,
             UserAction::CatchFishNakedTogether,
         ];
@@ -2358,7 +2343,7 @@ mod tests {
             assert_eq!(a.refusal_lines(), want, "{a:?}");
         }
         for a in [
-            UserAction::SkinnyDipTogether,
+            UserAction::FreeDiveTogether,
             UserAction::YogaNakedTogether,
             UserAction::HotSpringNakedTogether,
             UserAction::sex_together(),
@@ -2380,7 +2365,7 @@ mod tests {
         }
         for a in [
             UserAction::HotSpringNakedTogether,
-            UserAction::SkinnyDipTogether,
+            UserAction::FreeDiveTogether,
             UserAction::sex_together(),
         ] {
             assert_eq!(a.refusal_lines(), [Chemistry], "{a:?}");
@@ -2388,8 +2373,7 @@ mod tests {
     }
 
     /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §4: the five moved
-    /// actions (three of them now in the outdoor group) drop bond on a refusal;
-    /// the naked ski keeps both.
+    /// actions (three of them now in the outdoor group) drop bond on a refusal.
     #[test]
     fn the_moved_actions_drop_bond_on_refusal() {
         for a in [
@@ -2402,10 +2386,6 @@ mod tests {
         ] {
             assert_eq!(a.refusal_lines(), &[AffinityLine::Bond], "{a:?}");
         }
-        assert_eq!(
-            UserAction::SkiNakedTogether.refusal_lines(),
-            &[AffinityLine::Bond, AffinityLine::Chemistry]
-        );
     }
 
     /// Spec 2026-11-27-swim-outfit-ladder-and-fish-together-design.md §6.1.
@@ -2707,7 +2687,6 @@ mod tests {
             AdventureTogether,
             PlayWithFireTogether,
             SingTogether,
-            SkinnyDipTogether,
             CommitCrimeTogether,
             FishTogether,
             RideHorseNakedTogether,
@@ -2716,10 +2695,8 @@ mod tests {
             ScubaDiveTogether,
             FreeDiveTogether,
             SkiTogether,
-            SkiNakedTogether,
             SurfTogether,
             WindsurfTogether,
-            SurfNakedTogether,
             HotSpringNakedTogether,
             UserAction::dance_naked_together(),
             MassageTogether,
@@ -2775,19 +2752,14 @@ mod tests {
         );
     }
 
-    const NUDE_ACTIONS: [UserAction; 16] = [
-        UserAction::BodyWashTogether,
-        UserAction::HotTubTogether,
+    const NUDE_ACTIONS: [UserAction; 11] = [
         UserAction::CatchFishNakedTogether,
         UserAction::FreeDiveTogether,
-        UserAction::SurfNakedTogether,
-        UserAction::SkiNakedTogether,
         UserAction::dance_naked_together(),
         UserAction::MassageNakedTogether,
         UserAction::ShowerTogether,
         UserAction::BathTogether,
         UserAction::StreakTogether,
-        UserAction::SkinnyDipTogether,
         UserAction::RideHorseNakedTogether,
         UserAction::YogaNakedTogether,
         UserAction::HikeNakedTogether,
@@ -2871,8 +2843,14 @@ mod tests {
         for a in all_actions() {
             let want = if NUDE_ACTIONS.contains(&a) {
                 Some(ActionGroup::Nude)
-            } else if matches!(a, UserAction::SexTogether { .. }) {
-                // Spec 2026-11-27-passion-group-design.md §4.
+            } else if matches!(
+                a,
+                UserAction::SexTogether { .. }
+                    | UserAction::BodyWashTogether
+                    | UserAction::HotTubTogether
+            ) {
+                // Spec 2026-11-27-passion-group-design.md §4; spec
+                // 2026-12-28-together-events-as-a-cooldown-design.md §8.
                 Some(ActionGroup::Sex)
             } else if THRILL_ACTIONS.contains(&a) {
                 Some(ActionGroup::Thrill)
@@ -3585,6 +3563,20 @@ mod tests {
         );
     }
 
+    /// Spec 2026-12-28-together-events-as-a-cooldown-design.md §8.
+    #[test]
+    fn a_stored_removed_naturism_action_reads_as_its_clothed_one() {
+        for (stored, want) in [
+            ("skinny_dip_together", UserAction::SwimTogether),
+            ("ski_naked_together", UserAction::SkiTogether),
+            ("surf_naked_together", UserAction::SurfTogether),
+        ] {
+            let read: UserAction =
+                serde_json::from_value(serde_json::json!({ "type": stored })).unwrap();
+            assert_eq!(read, want, "{stored}");
+        }
+    }
+
     #[test]
     fn ask_massage_is_a_gesture() {
         let a = UserAction::AskMassage;
@@ -3860,19 +3852,7 @@ mod tests {
                 UserAction::FreeDiveTogether,
                 "free_dive_together",
                 FreeDivingTogether,
-                UserAction::SkinnyDipTogether,
-            ),
-            (
-                UserAction::SurfNakedTogether,
-                "surf_naked_together",
-                NakedSurfingTogether,
-                UserAction::SkinnyDipTogether,
-            ),
-            (
-                UserAction::SkiNakedTogether,
-                "ski_naked_together",
-                NakedSkiingTogether,
-                UserAction::HikeNakedTogether,
+                UserAction::HotSpringNakedTogether,
             ),
         ] {
             assert_eq!(
@@ -4181,7 +4161,7 @@ mod tests {
             WindsurfingTogether,
             HotSpringTogether,
             SaunaTogether,
-            SkinnyDippingTogether,
+            FreeDivingTogether,
             NakedHotSpringTogether,
             JoggingTogether,
         ];
@@ -4482,7 +4462,7 @@ mod tests {
             ),
         ] {
             assert_eq!(a.refusal_lines(), [Chemistry], "{a:?}");
-            assert_eq!(a.group(), Some(ActionGroup::Nude), "{a:?}");
+            assert_eq!(a.group(), Some(ActionGroup::Sex), "{a:?}");
             assert_eq!(a.together_kind(), Some(kind), "{a:?}");
             let json = serde_json::json!({ "type": wire });
             assert_eq!(serde_json::to_value(&a).unwrap(), json);

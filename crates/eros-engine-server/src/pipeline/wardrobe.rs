@@ -148,16 +148,22 @@ pub(crate) async fn last_worn(
 }
 
 /// Whether the outfit she changed into is kept into `kind` instead of the
-/// engine dressing her for it: every wet kind outside the naturism group,
-/// whether general (swim, hot spring, sauna) or thrill (scuba, surf) (spec
-/// 2026-12-01-ask-wear-design.md §10; spec 2026-12-05-fkk-and-thrill-moves-
-/// design.md §4), and sunbathing, which is dry but dressed as a swim (spec
-/// 2026-12-06-together-actions-dances-items-habits-and-lucky-color-design.md
-/// §2.1).
+/// engine dressing her for it: every wet kind outside the naturism and
+/// passion groups (spec 2026-12-01-ask-wear-design.md §10; spec 2026-12-05-
+/// fkk-and-thrill-moves-design.md §4), and two dry ones the engine dresses:
+/// sunbathing as a swim (spec 2026-12-06-together-actions-dances-items-habits-
+/// and-lucky-color-design.md §2.1), and the sauna.
 pub(crate) fn keeps_into_the_water(kind: eros_engine_core::events::EventKind) -> bool {
     use eros_engine_core::events::{ActionGroup, EventKind};
-    (kind.is_wet() || kind == EventKind::SunbathingTogether)
-        && kind.together_group() != Some(ActionGroup::Nude)
+    let dry = matches!(
+        kind,
+        EventKind::SaunaTogether | EventKind::SunbathingTogether
+    );
+    (kind.is_wet() || dry)
+        && !matches!(
+            kind.together_group(),
+            Some(ActionGroup::Nude | ActionGroup::Sex)
+        )
 }
 
 /// What she changed into before the wet together event `kind` (one that
@@ -1494,10 +1500,10 @@ mod tests {
     }
 
     /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §4: the outfit is kept
-    /// into every wet kind outside the naturism group, whatever else the
-    /// kind's group is.
+    /// into every wet kind outside the naturism and passion groups, a sauna
+    /// and sunbathing.
     #[test]
-    fn an_outfit_is_kept_into_every_wet_kind_but_naturism() {
+    fn an_outfit_is_kept_into_every_wet_kind_but_naturism_and_passion() {
         use eros_engine_core::events::EventKind::*;
         for k in [
             SwimmingTogether,
@@ -1510,7 +1516,12 @@ mod tests {
         ] {
             assert!(keeps_into_the_water(k), "{k:?}");
         }
-        for k in [SkinnyDippingTogether, FreeDivingTogether, JoggingTogether] {
+        for k in [
+            FreeDivingTogether,
+            BodyWashingTogether,
+            HotTubTogether,
+            JoggingTogether,
+        ] {
             assert!(!keeps_into_the_water(k), "{k:?}");
         }
     }

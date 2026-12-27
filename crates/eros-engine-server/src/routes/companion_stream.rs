@@ -208,15 +208,12 @@ pub enum UserActionKind {
     AdventureTogether,
     PlayWithFireTogether,
     SingTogether,
-    SkinnyDipTogether,
     FreeDiveTogether,
-    SurfNakedTogether,
     CommitCrimeTogether,
     FishTogether,
     RideHorseNakedTogether,
     YogaNakedTogether,
     HikeNakedTogether,
-    SkiNakedTogether,
     HotSpringNakedTogether,
     DanceNakedTogether,
     MassageTogether,
@@ -506,104 +503,91 @@ impl From<DateDurationDto> for eros_engine_core::types::DateDuration {
 /// `disco_together`, `rock_climb_together`, `mushroom_together`,
 /// `spar_together`, `hunt_together` and an `ask_wear` of style `topless`, the
 /// water actions `scuba_dive_together`, `surf_together` and
-/// `windsurf_together`, the bathing actions `shower_together`,
-/// `bath_together`, `hot_spring_together` and `sauna_together`, and
-/// `jog_together`, `hike_together`, `fish_together`, `cycle_together`,
-/// `ride_horse_together`, `camp_together`, `farm_together` and
-/// `catch_fish_together` → bond; `streak_together`, `hike_naked_together`,
-/// `ski_naked_together`, `ride_horse_naked_together`,
+/// `windsurf_together`, the bathing actions `shower_together`, `bath_together`,
+/// `hot_spring_together` and `sauna_together`, and `jog_together`,
+/// `hike_together`, `fish_together`, `cycle_together`, `ride_horse_together`,
+/// `camp_together`, `farm_together` and `catch_fish_together` → bond;
+/// `streak_together`, `hike_naked_together`, `ride_horse_naked_together`,
 /// `catch_fish_naked_together` and a `sex_together` with a `name` → bond and
 /// chemistry; every other physical or custom action, `body_wash_together` and
-/// `hot_tub_together` among them → chemistry); a refused
-/// `tip`, `bluff`, `threaten`, `trick`, `date`, `propose`, `break_up`,
-/// `challenge`, `bet`, `play_mahjong`, `play_poker`, `challenge_cooking` or
-/// `quarrel_together` costs nothing.
-/// An accepted `gift` joins the persona's items or wardrobe. A `date` asks her
-/// out; accepted, it runs in a session of its own for its `duration`, and
-/// nothing else is sent to the persona's text sessions meanwhile. An accepted
-/// `shower_together`, `bath_together` or `sauna_together` starts a
-/// `showering_together` (30 minutes), `bathing_together` (30 minutes) or
-/// `sauna_together` (one hour) event, ending the incident under way; on a
-/// date it starts none. An accepted `body_wash_together` or
-/// `hot_tub_together` starts a `body_washing_together` or `hot_tub_together`
-/// event (30 minutes each) the same way; a `hot_tub_together` to a persona
-/// whose world has no hot tub, as `fantasy` has none, is refused and costs
-/// nothing. Twelve more together actions do the same:
-/// `toilet_together` → `using_toilet_together`, `smoke_together` →
-/// `smoking_together`, `smoke_weed_together` → `smoking_weed_together` and
-/// `streak_together` → `streaking_together` (30 minutes each);
+/// `hot_tub_together` among them → chemistry); a refused `tip`, `bluff`,
+/// `threaten`, `trick`, `date`, `propose`, `break_up`, `challenge`, `bet`,
+/// `play_mahjong`, `play_poker`, `challenge_cooking` or `quarrel_together`
+/// costs nothing. An accepted `gift` joins the persona's items or wardrobe. A
+/// `date` asks her out; accepted, it runs in a session of its own for its
+/// `duration`, and nothing else is sent to the persona's text sessions
+/// meanwhile. An accepted together action starts an event of 30 minutes, ending
+/// the incident under way; on a date it starts none. While it runs no other
+/// event is drawn for her. `fall_asleep_together` starts the one longer event,
+/// `asleep_together`, of one to four hours, and she still answers. The events:
+/// `shower_together` → `showering_together`, `bath_together` →
+/// `bathing_together`, `sauna_together` → `sauna_together`,
+/// `body_wash_together` → `body_washing_together`, `hot_tub_together` →
+/// `hot_tub_together`, `toilet_together` → `using_toilet_together`,
+/// `smoke_together` → `smoking_together`, `smoke_weed_together` →
+/// `smoking_weed_together`, `streak_together` → `streaking_together`,
 /// `sex_together` → `having_sex_together`, `walk_together` →
-/// `walking_together`, `jog_together` → `jogging_together`, `yoga_together`
-/// → `yoga_together`, `stargaze_together` → `stargazing_together`,
-/// `ride_horse_together` → `horse_riding_together` and `drink_together` →
-/// `drinking_together` (one hour each); `fall_asleep_together` →
-/// `asleep_together` (one to four hours, and she still answers). An accepted
-/// `smoke_together`, `smoke_weed_together` or `drink_together` also counts as
-/// a `give` of one cigarette, herb or alcohol. `hot_spring_together` starts
-/// `hot_spring_together` (one hour) and `fight_together` starts
-/// `fighting_together` (one to two hours); a `fight_together` to a persona
-/// whose `setting` is not `fantasy` is refused and costs nothing.
-/// `workout_together` → `working_out_together`, `swim_together` →
-/// `swimming_together` and `cycle_together` → `cycling_together` (one hour
-/// each); `hike_together` → `hiking_together` (two to three hours). A
-/// `cycle_together` to a persona whose `setting` is `fantasy` is refused and
-/// costs nothing. Six more together actions start an event the same way:
+/// `walking_together`, `jog_together` → `jogging_together`, `yoga_together` →
+/// `yoga_together`, `stargaze_together` → `stargazing_together`,
+/// `ride_horse_together` → `horse_riding_together`, `drink_together` →
+/// `drinking_together`, `hot_spring_together` → `hot_spring_together`,
+/// `fight_together` → `fighting_together`, `workout_together` →
+/// `working_out_together`, `swim_together` → `swimming_together`,
+/// `cycle_together` → `cycling_together`, `hike_together` → `hiking_together`,
 /// `dance_together` → `dancing_together`, `play_with_fire_together` →
 /// `playing_with_fire_together`, `sing_together` → `singing_together`,
-/// `skinny_dip_together` → `skinny_dipping_together` and
-/// `commit_crime_together` → `committing_crime_together` (one hour each);
-/// `adventure_together` → `adventuring_together` (two to three hours).
-/// `fish_together` → `fishing_together` (two to three hours) and
-/// `ride_horse_naked_together` → `naked_horse_riding_together` (one hour)
-/// start an event the same way, as do `yoga_naked_together` →
-/// `naked_yoga_together` and `hot_spring_naked_together` →
-/// `naked_hot_spring_together` (one hour each) and `hike_naked_together` →
-/// `naked_hiking_together` (two to three hours). A `sex_together` from a
-/// pair whose scopes are not romance-compatible is refused before the judge
+/// `commit_crime_together` → `committing_crime_together`, `adventure_together`
+/// → `adventuring_together`, `fish_together` → `fishing_together`,
+/// `ride_horse_naked_together` → `naked_horse_riding_together`,
+/// `yoga_naked_together` → `naked_yoga_together`, `hot_spring_naked_together` →
+/// `naked_hot_spring_together` and `hike_naked_together` →
+/// `naked_hiking_together`; the others are named the same way. An accepted
+/// `smoke_together`, `smoke_weed_together` or `drink_together` also counts as a
+/// `give` of one cigarette, herb or alcohol. Refused, and costing nothing, are
+/// a `hot_tub_together` to a persona whose world has no hot tub, as `fantasy`
+/// has none, a `fight_together` to one whose `setting` is not `fantasy`, and a
+/// `cycle_together` to one whose `setting` is `fantasy`. A `sex_together` from
+/// a pair whose scopes are not romance-compatible is refused before the judge
 /// unless it says `ignore_orientation`; so is a `body_wash_together` or a
 /// `hot_tub_together`, whatever it says, and no other together action is
 /// refused for the pair's scopes. A pair at chemistry tier 5 counts as
-/// compatible. A `sex_together` may name the
-/// act (`name` or `name_base64`), say who leads (`active`) and what each side
-/// wears (`remain_clothing`); these shape her picture, and a read returns the
-/// act and custom clothing as base64. A `sex_together` may also say it is
-/// without protection (`protection: false`); her `risky` and `is_virgin` keys
-/// are then rolled before the judge. During her period a
-/// `sex_together`, or a together action that happens in water
-/// (`swim_together`, `scuba_dive_together`, `surf_together`,
-/// `windsurf_together`, `hot_spring_together`, `sauna_together`,
-/// `shower_together`, `bath_together`, `body_wash_together`,
-/// `hot_tub_together`, `skinny_dip_together`, `free_dive_together`,
-/// `surf_naked_together`, `hot_spring_naked_together`), is refused two times
-/// in three before the judge, and that refusal costs nothing.
+/// compatible. A `sex_together` may name the act (`name` or `name_base64`), say
+/// who leads (`active`) and what each side wears (`remain_clothing`); these
+/// shape her picture, and a read returns the act and custom clothing as base64.
+/// A `sex_together` may also say it is without protection (`protection:
+/// false`); her `risky` and `is_virgin` keys are then rolled before the judge.
+/// During her period a `sex_together`, or a together action that happens in
+/// water (`swim_together`, `scuba_dive_together`, `surf_together`,
+/// `windsurf_together`, `hot_spring_together`, `shower_together`,
+/// `bath_together`, `body_wash_together`, `hot_tub_together`, `free_dive_together`, `hot_spring_naked_together`), is
+/// refused two times in three before the judge, and that refusal costs nothing.
 /// `custom_together` asks her to do something with the user in the user's own
-/// `text` (required): accepted, it starts a `custom_together` event (one
-/// hour), and nothing rules it out before the judge; refused, it costs
-/// chemistry. The `message_id` of the event an accepted together action starts
-/// is the user's message that asked, not hers.
-/// `propose` asks her to marry the user and starts no event: it
-/// is refused unless the pair is `dating`, `fwb` or `situationship`, and
-/// accepted, the pair is `engaged`. `break_up` ends the relationship and
-/// starts no event: it is refused unless the pair's status is breakable
-/// (`dating`, `partner`, `fwb`, `situationship`, `engaged`); accepted, the
-/// pair is `ex` and a chemistry line at `0` or above lands in tier −1 (both
-/// its axes at −0.075), and refused, a cold war starts. On a BYOC instance no
-/// status moves: `propose` is hers to answer and `break_up` is always refused.
-/// On a date both act on the inviting session's relationship. `challenge` and
-/// `bet` ask whether she takes the user up on it; no winner is decided and a
-/// refusal costs nothing. `play_mahjong`, `play_poker` and
+/// `text` (required): accepted, it starts a `custom_together` event (30
+/// minutes, or one second while she is on a vehicle), and nothing rules it out
+/// before the judge; refused, it costs chemistry. The `message_id` of the event an accepted together action starts
+/// is the user's message that asked, not hers. `propose` asks her to marry the
+/// user and starts no event: it is refused unless the pair is `dating`, `fwb`
+/// or `situationship`, and accepted, the pair is `engaged`. `break_up` ends the
+/// relationship and starts no event: it is refused unless the pair's status is
+/// breakable (`dating`, `partner`, `fwb`, `situationship`, `engaged`);
+/// accepted, the pair is `ex` and a chemistry line at `0` or above lands in
+/// tier −1 (both its axes at −0.075), and refused, a cold war starts. On a BYOC
+/// instance no status moves: `propose` is hers to answer and `break_up` is
+/// always refused. On a date both act on the inviting session's relationship.
+/// `challenge` and `bet` ask whether she takes the user up on it; no winner is
+/// decided and a refusal costs nothing. `play_mahjong`, `play_poker` and
 /// `challenge_cooking` are asked the same way and start no event; her `bet`
-/// key, when `love` or `dislike`, is rolled before the judge on the two
-/// games. `farm_together` → `farming_together`, `catch_fish_together` →
+/// key, when `love` or `dislike`, is rolled before the judge on the two games.
+/// `farm_together` → `farming_together`, `catch_fish_together` →
 /// `catching_fish_together` and `catch_fish_naked_together` →
-/// `naked_catching_fish_together` (two to three hours each) and
-/// `seafood_together` → `eating_seafood_together` (one hour) start an event as
-/// the other together actions do. A refused `farm_together` or
-/// `catch_fish_together` costs bond, a refused `catch_fish_naked_together`
-/// bond and chemistry; an accepted `seafood_together` also counts as a `give`
-/// of one cuisine. `internet_cafe_together` → `at_internet_cafe_together` (two
-/// to three hours) does the same, and to a persona whose world has no
-/// `gaming`, as `fantasy` has none, it is refused and costs nothing.
+/// `naked_catching_fish_together` and `seafood_together` →
+/// `eating_seafood_together` start an event as the other together actions do. A
+/// refused `farm_together` or `catch_fish_together` costs bond, a refused
+/// `catch_fish_naked_together` bond and chemistry; an accepted
+/// `seafood_together` also counts as a `give` of one cuisine.
+/// `internet_cafe_together` → `at_internet_cafe_together` does the same, and to
+/// a persona whose world has no `gaming`, as `fantasy` has none, it is refused
+/// and costs nothing.
 #[derive(Debug, Clone, Deserialize, Serialize, utoipa::ToSchema)]
 pub struct UserActionDto {
     #[serde(rename = "type")]
@@ -981,15 +965,12 @@ impl UserActionDto {
             UserActionKind::AdventureTogether => UserAction::AdventureTogether,
             UserActionKind::PlayWithFireTogether => UserAction::PlayWithFireTogether,
             UserActionKind::SingTogether => UserAction::SingTogether,
-            UserActionKind::SkinnyDipTogether => UserAction::SkinnyDipTogether,
             UserActionKind::FreeDiveTogether => UserAction::FreeDiveTogether,
-            UserActionKind::SurfNakedTogether => UserAction::SurfNakedTogether,
             UserActionKind::CommitCrimeTogether => UserAction::CommitCrimeTogether,
             UserActionKind::FishTogether => UserAction::FishTogether,
             UserActionKind::RideHorseNakedTogether => UserAction::RideHorseNakedTogether,
             UserActionKind::YogaNakedTogether => UserAction::YogaNakedTogether,
             UserActionKind::HikeNakedTogether => UserAction::HikeNakedTogether,
-            UserActionKind::SkiNakedTogether => UserAction::SkiNakedTogether,
             UserActionKind::HotSpringNakedTogether => UserAction::HotSpringNakedTogether,
             UserActionKind::DanceNakedTogether => {
                 let (style, name) = dance(self)?;
@@ -1102,13 +1083,22 @@ impl UserActionView {
     /// clothing are stored in plain text and read back as base64 only (spec
     /// 2026-11-27-passion-group-design.md §5.3). A stored `ask_for_dance`, no
     /// longer an action type, reads back as `dance_together` (spec
-    /// 2026-11-28-dance-massage-and-passion-actions-design.md §4.1).
+    /// 2026-11-28-dance-massage-and-passion-actions-design.md §4.1), and a
+    /// stored naked swim, ski or surf as the clothed one (spec 2026-12-28-
+    /// together-events-as-a-cooldown-design.md §8).
     pub(crate) fn from_metadata_action(raw: &serde_json::Value) -> Option<Self> {
         use base64::Engine as _;
         let b64 = |t: &str| base64::engine::general_purpose::STANDARD.encode(t.as_bytes());
         let mut raw = raw.clone();
-        if raw.get("type").and_then(|t| t.as_str()) == Some("ask_for_dance") {
-            raw["type"] = serde_json::json!("dance_together");
+        let now = match raw.get("type").and_then(|t| t.as_str()) {
+            Some("ask_for_dance") => Some("dance_together"),
+            Some("skinny_dip_together") => Some("swim_together"),
+            Some("ski_naked_together") => Some("ski_together"),
+            Some("surf_naked_together") => Some("surf_together"),
+            _ => None,
+        };
+        if let Some(now) = now {
+            raw["type"] = serde_json::json!(now);
         }
         if raw.get("type").and_then(|t| t.as_str()) == Some("sex_together") {
             if let Some(name) = raw.as_object_mut().and_then(|o| o.remove("name")) {
@@ -6194,11 +6184,6 @@ mod validate_payload_tests {
                 UserAction::SingTogether,
             ),
             (
-                "skinny_dip_together",
-                UserActionKind::SkinnyDipTogether,
-                UserAction::SkinnyDipTogether,
-            ),
-            (
                 "commit_crime_together",
                 UserActionKind::CommitCrimeTogether,
                 UserAction::CommitCrimeTogether,
@@ -6744,6 +6729,39 @@ mod validate_payload_tests {
         );
     }
 
+    /// Spec 2026-12-28-together-events-as-a-cooldown-design.md §8.
+    #[test]
+    fn the_removed_naturism_actions_are_no_longer_accepted() {
+        for removed in [
+            "skinny_dip_together",
+            "ski_naked_together",
+            "surf_naked_together",
+        ] {
+            assert!(
+                serde_json::from_value::<UserActionDto>(serde_json::json!({ "type": removed }))
+                    .is_err(),
+                "{removed}"
+            );
+        }
+    }
+
+    /// Spec 2026-12-28-together-events-as-a-cooldown-design.md §8.
+    #[test]
+    fn a_stored_removed_naturism_action_reads_back_as_its_clothed_one() {
+        for (stored, want) in [
+            ("skinny_dip_together", UserActionKind::SwimTogether),
+            ("ski_naked_together", UserActionKind::SkiTogether),
+            ("surf_naked_together", UserActionKind::SurfTogether),
+        ] {
+            let view = UserActionView::from_metadata_action(
+                &serde_json::json!({ "type": stored, "response": "accept" }),
+            )
+            .unwrap_or_else(|| panic!("history parses a stored {stored}"));
+            assert_eq!(view.action.kind, want, "{stored}");
+            assert_eq!(view.response, Some(ActionResponseDto::Accept), "{stored}");
+        }
+    }
+
     #[test]
     fn the_four_new_actions_map_one_to_one() {
         for (wire, kind, want) in [
@@ -7143,10 +7161,8 @@ mod validate_payload_tests {
             ("scuba_dive_together", UserAction::ScubaDiveTogether),
             ("free_dive_together", UserAction::FreeDiveTogether),
             ("ski_together", UserAction::SkiTogether),
-            ("ski_naked_together", UserAction::SkiNakedTogether),
             ("surf_together", UserAction::SurfTogether),
             ("windsurf_together", UserAction::WindsurfTogether),
-            ("surf_naked_together", UserAction::SurfNakedTogether),
         ] {
             let dto: UserActionDto = serde_json::from_value(serde_json::json!({"type": wire}))
                 .unwrap_or_else(|e| panic!("{wire}: {e}"));

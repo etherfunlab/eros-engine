@@ -56,7 +56,7 @@ const MAX_EVENT_KEY_CHARS: usize = 128;
 /// `hot_spring_together`, `fighting_together`, `working_out_together`,
 /// `swimming_together`, `cycling_together`, `hiking_together`,
 /// `dancing_together`, `adventuring_together`, `playing_with_fire_together`,
-/// `singing_together`, `skinny_dipping_together`,
+/// `singing_together`,
 /// `committing_crime_together`, `fishing_together`,
 /// `naked_horse_riding_together`, `naked_yoga_together`,
 /// `naked_hiking_together`, `naked_hot_spring_together` and
@@ -195,15 +195,12 @@ pub enum EventKindDto {
     AdventuringTogether,
     PlayingWithFireTogether,
     SingingTogether,
-    SkinnyDippingTogether,
     FreeDivingTogether,
-    NakedSurfingTogether,
     CommittingCrimeTogether,
     FishingTogether,
     NakedHorseRidingTogether,
     NakedYogaTogether,
     NakedHikingTogether,
-    NakedSkiingTogether,
     NakedHotSpringTogether,
     NakedDancingTogether,
     MassagingTogether,
@@ -380,15 +377,12 @@ impl From<EventKindDto> for EventKind {
             EventKindDto::AdventuringTogether => EventKind::AdventuringTogether,
             EventKindDto::PlayingWithFireTogether => EventKind::PlayingWithFireTogether,
             EventKindDto::SingingTogether => EventKind::SingingTogether,
-            EventKindDto::SkinnyDippingTogether => EventKind::SkinnyDippingTogether,
             EventKindDto::FreeDivingTogether => EventKind::FreeDivingTogether,
-            EventKindDto::NakedSurfingTogether => EventKind::NakedSurfingTogether,
             EventKindDto::CommittingCrimeTogether => EventKind::CommittingCrimeTogether,
             EventKindDto::FishingTogether => EventKind::FishingTogether,
             EventKindDto::NakedHorseRidingTogether => EventKind::NakedHorseRidingTogether,
             EventKindDto::NakedYogaTogether => EventKind::NakedYogaTogether,
             EventKindDto::NakedHikingTogether => EventKind::NakedHikingTogether,
-            EventKindDto::NakedSkiingTogether => EventKind::NakedSkiingTogether,
             EventKindDto::NakedHotSpringTogether => EventKind::NakedHotSpringTogether,
             EventKindDto::NakedDancingTogether => EventKind::NakedDancingTogether,
             EventKindDto::MassagingTogether => EventKind::MassagingTogether,
@@ -551,15 +545,12 @@ impl From<EventKind> for EventKindDto {
             EventKind::AdventuringTogether => EventKindDto::AdventuringTogether,
             EventKind::PlayingWithFireTogether => EventKindDto::PlayingWithFireTogether,
             EventKind::SingingTogether => EventKindDto::SingingTogether,
-            EventKind::SkinnyDippingTogether => EventKindDto::SkinnyDippingTogether,
             EventKind::FreeDivingTogether => EventKindDto::FreeDivingTogether,
-            EventKind::NakedSurfingTogether => EventKindDto::NakedSurfingTogether,
             EventKind::CommittingCrimeTogether => EventKindDto::CommittingCrimeTogether,
             EventKind::FishingTogether => EventKindDto::FishingTogether,
             EventKind::NakedHorseRidingTogether => EventKindDto::NakedHorseRidingTogether,
             EventKind::NakedYogaTogether => EventKindDto::NakedYogaTogether,
             EventKind::NakedHikingTogether => EventKindDto::NakedHikingTogether,
-            EventKind::NakedSkiingTogether => EventKindDto::NakedSkiingTogether,
             EventKind::NakedHotSpringTogether => EventKindDto::NakedHotSpringTogether,
             EventKind::NakedDancingTogether => EventKindDto::NakedDancingTogether,
             EventKind::MassagingTogether => EventKindDto::MassagingTogether,
@@ -1352,6 +1343,7 @@ async fn plan_event(
             metadata,
             message_id: Some(message_id),
             image: None,
+            placed: None,
         }),
     };
     Ok((plan, traits))
@@ -3417,7 +3409,7 @@ mod tests {
     /// Spec 2026-11-26-more-together-actions-bath-outfit-chemistry-drop-and-
     /// custom-together-design.md §4.
     #[test]
-    fn the_six_new_together_kinds_are_placed_kinds_on_the_wire() {
+    fn the_new_together_kinds_are_placed_kinds_on_the_wire() {
         for (kind, wire) in [
             (EventKind::DancingTogether, "dancing_together"),
             (EventKind::AdventuringTogether, "adventuring_together"),
@@ -3426,7 +3418,6 @@ mod tests {
                 "playing_with_fire_together",
             ),
             (EventKind::SingingTogether, "singing_together"),
-            (EventKind::SkinnyDippingTogether, "skinny_dipping_together"),
             (
                 EventKind::CommittingCrimeTogether,
                 "committing_crime_together",
@@ -4951,31 +4942,6 @@ mod tests {
         json!({"type": "custom_together", "text": "去海边放烟花"})
     }
 
-    /// `GET /effects`' `event`.
-    async fn effects_event(pool: &PgPool, session_id: Uuid, user_id: Uuid) -> serde_json::Value {
-        use axum::body::{to_bytes, Body};
-        use tower::ServiceExt;
-        let req = axum::http::Request::builder()
-            .uri(format!("/v2/comp/session/{session_id}/effects"))
-            .header(
-                axum::http::header::AUTHORIZATION,
-                format!(
-                    "Bearer {}",
-                    crate::routes::companion::testutil::mint_test_jwt(user_id)
-                ),
-            )
-            .body(Body::empty())
-            .unwrap();
-        let res = crate::routes::companion::testutil::build_router(test_state(pool.clone()))
-            .oneshot(req)
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
-        let body: serde_json::Value =
-            serde_json::from_slice(&to_bytes(res.into_body(), 65536).await.unwrap()).unwrap();
-        body["event"].clone()
-    }
-
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn the_event_view_carries_the_custom_text(pool: PgPool) {
         let user_id = Uuid::new_v4();
@@ -4990,7 +4956,18 @@ mod tests {
             now - chrono::Duration::minutes(10),
         )
         .await;
-        let event = effects_event(&pool, session_id, user_id).await;
+        let view = || {
+            let pool = pool.clone();
+            async move {
+                let current = eros_engine_store::events::EventRepo { pool: &pool }
+                    .current(instance_id, None, Utc::now(), None)
+                    .await
+                    .unwrap();
+                let e = current.together.expect("a together row under way");
+                serde_json::to_value(EventView::new(&e, &Default::default())).unwrap()
+            }
+        };
+        let event = view().await;
         assert_eq!(event["kind"], json!("custom_together"), "{event}");
         assert_eq!(event["text"], json!("去海边放烟花"), "{event}");
         assert_eq!(event["message_id"], json!(asked), "the user's row");
@@ -5005,7 +4982,7 @@ mod tests {
             now - chrono::Duration::minutes(5),
         )
         .await;
-        let event = effects_event(&pool, session_id, user_id).await;
+        let event = view().await;
         assert_eq!(event["kind"], json!("jogging_together"), "{event}");
         assert_eq!(event.get("text"), Some(&json!(null)), "{event}");
     }
@@ -5097,7 +5074,7 @@ mod tests {
         assert!(calls(&mock).await.is_empty(), "nothing is generated");
     }
 
-    /// Spec 2026-11-28-dives-ski-and-surf-together-design.md: the six kinds
+    /// Spec 2026-11-28-dives-ski-and-surf-together-design.md: the kinds
     /// are on the wire under their own names.
     #[test]
     fn the_dive_ski_and_surf_kinds_are_on_the_wire() {
@@ -5106,10 +5083,8 @@ mod tests {
             (EventKind::ScubaDivingTogether, "scuba_diving_together"),
             (EventKind::FreeDivingTogether, "free_diving_together"),
             (EventKind::SkiingTogether, "skiing_together"),
-            (EventKind::NakedSkiingTogether, "naked_skiing_together"),
             (EventKind::SurfingTogether, "surfing_together"),
             (EventKind::WindsurfingTogether, "windsurfing_together"),
-            (EventKind::NakedSurfingTogether, "naked_surfing_together"),
         ] {
             let dto = EventKindDto::from(kind);
             assert_eq!(serde_json::to_value(dto).unwrap(), wire);

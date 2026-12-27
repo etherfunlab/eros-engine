@@ -4622,7 +4622,7 @@ mod tests {
             &pool,
             instance,
             session,
-            "skinny_dipping_together",
+            "free_diving_together",
             sent + chrono::Duration::seconds(1),
         )
         .await;
@@ -4654,7 +4654,7 @@ mod tests {
             &pool,
             instance,
             session,
-            "skinny_dipping_together",
+            "free_diving_together",
             minutes_ago(5),
         )
         .await;

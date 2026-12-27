@@ -435,6 +435,7 @@ async fn plan_open(
             metadata,
             message_id: None,
             image: None,
+            placed: None,
         },
     })
 }

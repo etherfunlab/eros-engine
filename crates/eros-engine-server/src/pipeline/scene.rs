@@ -24,7 +24,7 @@ use eros_engine_llm::model_config::{ResolvedScene, SCENE_DIRECTOR_TASK, SCENE_SE
 use eros_engine_store::scene::{SceneEventInsert, SceneEventRepo, ROLE_DIRECTOR, ROLE_SECRETARY};
 use eros_engine_store::scene_state::{OutfitWrite, SceneBefore, SceneStateRepo, StoredPlace};
 
-use super::stream::{picture_state_of, sanitize_inner_state, split_failures};
+use super::stream::{sanitize_inner_state, scene_task_state, split_failures};
 use crate::prompt::{
     meta_i32, meta_str, persona_local_time, persona_traits, span_text, NowContext,
 };
@@ -670,7 +670,7 @@ pub(crate) async fn note(
         role: role_line(persona),
         last_scene: stored_place.map(note_line).unwrap_or_default(),
         scene: turn_scene.unwrap_or_default().to_string(),
-        current_state: events_state(state, persona, now.now, romance_compatible)
+        current_state: events_state(state, persona, driving_message, now.now, romance_compatible)
             .await
             .unwrap_or_default(),
         time: persona_local_time(persona, now),
@@ -708,13 +708,14 @@ pub(crate) async fn note(
     .await;
 }
 
-/// The events under way at `now`, worded as the composer's `[此刻状态]`
-/// words them, an event the turn placed included, its `fkk` by
+/// The events under way at `now` as `scene_task_state` words them, the event
+/// the user message `driving_message` placed included, its `fkk` by
 /// `romance_compatible`. Fail-open: a failed read is warned and leaves the
 /// section absent.
 async fn events_state(
     state: &AppState,
     persona: &CompanionPersona,
+    driving_message: Uuid,
     now: DateTime<Utc>,
     romance_compatible: bool,
 ) -> Option<String> {
@@ -727,7 +728,7 @@ async fn events_state(
         )
         .await;
     match current {
-        Ok(current) => picture_state_of(&current, None, romance_compatible),
+        Ok(current) => scene_task_state(&current, Some(driving_message), romance_compatible),
         Err(e) => {
             tracing::warn!(instance = %persona.instance.id, error = %e, "scene: event read failed");
             None
@@ -741,23 +742,38 @@ async fn events_state(
 /// 2026-12-04-turn-facts-and-scene-state-design.md §6.3): the place and the
 /// outfit of `instance_id` as of `driving_message`, the user message the turn
 /// answers, `None` for a message she sends on her own, whose moment is `now`.
-/// A failed read is warned and reads as nothing stored.
+/// A failed read is warned and reads as nothing stored. A stored coat is off
+/// once she has accepted an `ask_strip` or a `strip` since it was written
+/// (spec 2026-12-28-together-events-as-a-cooldown-design.md §7).
 pub(crate) async fn before(
     state: &AppState,
     instance_id: Uuid,
     driving_message: Option<Uuid>,
     now: DateTime<Utc>,
 ) -> SceneBefore {
-    match (SceneStateRepo { pool: &state.pool })
-        .before(instance_id, driving_message, now)
-        .await
-    {
+    let repo = SceneStateRepo { pool: &state.pool };
+    let mut before = match repo.before(instance_id, driving_message, now).await {
         Ok(before) => before,
         Err(e) => {
             tracing::warn!(instance = %instance_id, error = %e, "scene: state read failed");
             SceneBefore::default()
         }
+    };
+    if let Some(outfit) = before.outfit.as_mut() {
+        if outfit.clothing == crate::prompt::COAT_LINE {
+            match repo
+                .stripped_since_outfit(instance_id, driving_message, now)
+                .await
+            {
+                Ok(true) => outfit.clothing = "什么都没穿".into(),
+                Ok(false) => {}
+                Err(e) => {
+                    tracing::warn!(instance = %instance_id, error = %e, "coat: strip read failed")
+                }
+            }
+        }
     }
+    before
 }
 
 /// Write the turn's scene to the scene state, once the reply is generated and
@@ -900,7 +916,8 @@ pub(crate) mod test_support {
     /// What a picture of hers at `at` leaves in `instance`'s scene state, by
     /// the outfit table of spec 2026-12-04-turn-facts-and-scene-state-
     /// design.md §6.2: a picture with `wear`, or with clothing not dressed by
-    /// the engine, writes its outfit; any other leaves the outfit as it is.
+    /// the engine, writes its outfit; any other leaves the outfit as it is
+    /// ([`seed_outfit`] writes a start turn's).
     /// Seed a list of pictures oldest first.
     pub(crate) async fn seed_picture(
         pool: &sqlx::PgPool,
@@ -913,6 +930,20 @@ pub(crate) mod test_support {
         if wear.is_none() && (clothing.is_empty() || source == Some("engine")) {
             return;
         }
+        seed_outfit(pool, instance, clothing, source, wear, at).await;
+    }
+
+    /// Her outfit in `instance`'s scene state, written at `at` whoever
+    /// dressed her, as the picture of a together action's start turn writes
+    /// it.
+    pub(crate) async fn seed_outfit(
+        pool: &sqlx::PgPool,
+        instance: Uuid,
+        clothing: &str,
+        source: Option<&str>,
+        wear: Option<&str>,
+        at: DateTime<Utc>,
+    ) {
         sqlx::query(
             "INSERT INTO engine.chat_scene_state \
                (instance_id, outfit, outfit_source, outfit_wear, outfit_at, outfit_turn_at) \
@@ -1881,6 +1912,55 @@ mod tests {
             stored_place(&pool, &turn).await.map(|p| p.place).as_deref(),
             Some("在山顶看风景")
         );
+    }
+
+    /// Spec 2026-12-28-together-events-as-a-cooldown-design.md §6: the
+    /// secretary of the turn that started a meal is told of it, the one of a
+    /// later turn is not.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_secretary_is_told_of_a_meal_on_the_turn_that_starts_it(pool: PgPool) {
+        for (by_this_turn, told) in [(true, true), (false, false)] {
+            let turn = seed_turn(&pool).await;
+            let asked = if by_this_turn {
+                turn.message_id
+            } else {
+                sqlx::query_scalar(
+                    "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+                     VALUES ($1, 'user', '一起吃饭吧', $2) RETURNING id",
+                )
+                .bind(turn.session_id)
+                .bind(minutes_before(10))
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+            };
+            sqlx::query(
+                "INSERT INTO engine.persona_events \
+                   (instance_id, session_id, event_key, kind, started_at, ends_at, message_id) \
+                 VALUES ($1, $2, 'meal', 'eating_together', $3, $4, $5)",
+            )
+            .bind(turn.instance_id)
+            .bind(turn.session_id)
+            .bind(minutes_before(10))
+            .bind(noon() + chrono::Duration::minutes(20))
+            .bind(asked)
+            .execute(&pool)
+            .await
+            .unwrap();
+            let mock = MockServer::start().await;
+            mount(&mock, "s", answers("gen_s", "在餐厅")).await;
+            let state = state_for(&pool, &mock, SECRETARY_ON);
+
+            note_with(&state, &turn, None).await;
+
+            let sent = payloads_to(&mock, "s").await;
+            assert_eq!(
+                sent[0].contains("[此刻状态]\n和对方一起吃饭\n\n"),
+                told,
+                "{}",
+                sent[0]
+            );
+        }
     }
 
     /// Spec 2026-12-04-turn-facts-and-scene-state-design.md §6.2: the turn's
