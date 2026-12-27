@@ -124,9 +124,10 @@ fn weekday_cn(wd: Weekday) -> &'static str {
 /// Coarse day-part bucket from a local hour (0-23).
 fn period_cn(hour: u32) -> &'static str {
     match hour {
-        5..=7 => "清晨",
-        8..=17 => "白天",
-        18..=22 => "傍晚",
+        5..=6 => "清晨",
+        7..=16 => "白天",
+        17..=18 => "傍晚",
+        19..=22 => "晚上",
         _ => "深夜",
     }
 }
@@ -254,7 +255,7 @@ fn now_context_at(
 }
 
 /// Her local date, weekday, time and day-part on the persona clock `[now]`
-/// uses for her: 「2026-11-28（周六）21:05，傍晚」.
+/// uses for her: 「2026-11-28（周六）21:05，晚上」.
 pub(crate) fn persona_local_time(persona: &CompanionPersona, now: &NowContext) -> String {
     let tz = persona_clock_tz(meta_str(persona, "timezone"), now.user_timezone);
     let local = now.now.with_timezone(&tz);
@@ -266,6 +267,27 @@ pub(crate) fn persona_local_time(persona: &CompanionPersona, now: &NowContext) -
         mm = local.minute(),
         period = period_cn(local.hour()),
     )
+}
+
+/// Her day-part alone, on the same clock: the composer's `[此刻时段]` (spec
+/// 2026-12-27-picture-time-of-day-design.md §2).
+pub(crate) fn persona_day_part(persona: &CompanionPersona, now: &NowContext) -> &'static str {
+    let tz = persona_clock_tz(meta_str(persona, "timezone"), now.user_timezone);
+    period_cn(now.now.with_timezone(&tz).hour())
+}
+
+/// A composer payload without its `[此刻时段]` section, for tests that pin the
+/// order of the others. Panics unless the section is there exactly once, with
+/// a day part the engine writes.
+#[cfg(test)]
+pub(crate) fn without_day_part(payload: &str) -> String {
+    assert_eq!(payload.matches("[此刻时段]").count(), 1, "{payload}");
+    let section = ["清晨", "白天", "傍晚", "晚上", "深夜"]
+        .iter()
+        .map(|p| format!("[此刻时段]\n{p}\n\n"))
+        .find(|s| payload.contains(s.as_str()))
+        .unwrap_or_else(|| panic!("no known day part: {payload}"));
+    payload.replace(&section, "")
 }
 
 // Cold floors shared by the `[mood]` directives and the nudge veto. At or
@@ -10563,6 +10585,26 @@ mod tests {
             !m.contains("语气友善自然") && !m.contains("语气平淡"),
             "{m}"
         );
+    }
+
+    /// Spec 2026-12-27-picture-time-of-day-design.md §1.
+    #[test]
+    fn the_day_parts_change_at_their_hours() {
+        for (hour, part) in [
+            (4, "深夜"),
+            (5, "清晨"),
+            (6, "清晨"),
+            (7, "白天"),
+            (16, "白天"),
+            (17, "傍晚"),
+            (18, "傍晚"),
+            (19, "晚上"),
+            (22, "晚上"),
+            (23, "深夜"),
+            (0, "深夜"),
+        ] {
+            assert_eq!(period_cn(hour), part, "{hour}");
+        }
     }
 
     #[test]

@@ -4031,7 +4031,8 @@ mod tests {
         let c = calls(&mock).await;
         let payload = last_content(&c[1]);
         assert!(
-            payload.contains("[身体状态]\n（无）\n\n[此刻状态]\n刚拍了张自拍\n\n[最近场景]"),
+            crate::prompt::without_day_part(&payload)
+                .contains("[身体状态]\n（无）\n\n[此刻状态]\n刚拍了张自拍\n\n[最近场景]"),
             "{payload}"
         );
         let m = out.message.expect("a message");

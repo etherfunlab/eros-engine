@@ -1039,7 +1039,7 @@ mod tests {
     const EVERY_SECTION: &str =
         "[人物外观]\nauburn hair\n\n[穿搭设定]\n平时穿白衬衫配百褶裙\n\n[衣柜]\n（无）\n\n\
          [上次穿着]\n米色开衫（10 分钟前）\n\n[此刻状态]\n短途旅游；在坐火车\n\n\
-         [此刻时间]\n2026-11-28（周六）21:05，傍晚\n\n[最近场景]\nSCENE\n\n[对方最新消息]\nLATEST";
+         [此刻时间]\n2026-11-28（周六）21:05，晚上\n\n[最近场景]\nSCENE\n\n[对方最新消息]\nLATEST";
 
     /// Spec 2026-12-03-scene-director-and-secretary-design.md §5:
     /// `[此刻所在]` follows `[此刻状态]` (the slot, when there is no state)
@@ -1208,7 +1208,7 @@ mod tests {
                 "brief": "只穿裙子",
                 "items": "「白色开衫」",
                 "last_worn": "毛衣（10 分钟前）",
-                "now": "2026-11-28（周六）21:05，傍晚",
+                "now": "2026-11-28（周六）21:05，晚上",
             })
         );
         let s = steward_payload(&p, Some(&worn), None, None, None, None, &now, "S", "L");

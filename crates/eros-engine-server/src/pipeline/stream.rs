@@ -4868,6 +4868,7 @@ pub(crate) fn compose_user_payload(
         None,
         None,
         None,
+        None,
     )
 }
 
@@ -4882,7 +4883,8 @@ pub(crate) fn compose_user_payload(
 /// `[对方]` when `place` names where she is (spec 2026-12-03-scene-director-and-
 /// secretary-design.md §5), and `[刚才所在]` right after it when `last_place`
 /// names the place carried from before (spec 2026-12-04-turn-facts-and-scene-
-/// state-design.md §4.3).
+/// state-design.md §4.3). `[此刻时段]` follows them when `day_part` names her
+/// part of the day (spec 2026-12-27-picture-time-of-day-design.md §2).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn compose_user_payload_with(
     appearance: &str,
@@ -4895,6 +4897,7 @@ pub(crate) fn compose_user_payload_with(
     current_state: Option<&str>,
     place: Option<&str>,
     last_place: Option<&str>,
+    day_part: Option<&str>,
     partner_gender: Option<&str>,
     companion: Option<&ImageCompanionContext>,
     intimacy: Option<&str>,
@@ -4913,6 +4916,9 @@ pub(crate) fn compose_user_payload_with(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| format!("[刚才所在]\n{s}\n\n"))
+        .unwrap_or_default();
+    let day_part = day_part
+        .map(|s| format!("[此刻时段]\n{s}\n\n"))
         .unwrap_or_default();
     let partner = partner_gender
         .map(str::trim)
@@ -4945,7 +4951,7 @@ pub(crate) fn compose_user_payload_with(
         })
         .unwrap_or_default();
     format!(
-        "[人物外观]\n{appearance}\n\n[此刻穿着]\n{clothing}\n\n{companion}[身体状态]\n{body_state}\n\n{state}{place}{last_place}{partner}{intimacy}[最近场景]\n{recent_scene}\n\n[对方最新消息]\n{latest_user_msg}\n\n[风格]\n{style}\n\n[画幅]\n{aspect_ratio}"
+        "[人物外观]\n{appearance}\n\n[此刻穿着]\n{clothing}\n\n{companion}[身体状态]\n{body_state}\n\n{state}{place}{last_place}{day_part}{partner}{intimacy}[最近场景]\n{recent_scene}\n\n[对方最新消息]\n{latest_user_msg}\n\n[风格]\n{style}\n\n[画幅]\n{aspect_ratio}"
     )
 }
 
@@ -5153,12 +5159,13 @@ pub(crate) fn render_compose_payload(
         None,
         None,
         None,
+        None,
     )
 }
 
 /// [`render_compose_payload`] with what she is doing, where she is, where she
-/// was a short while ago, the user's gender and the second person of a group
-/// picture.
+/// was a short while ago, her part of the day, the user's gender and the
+/// second person of a group picture.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render_compose_payload_with(
     persona: &eros_engine_core::persona::CompanionPersona,
@@ -5171,6 +5178,7 @@ pub(crate) fn render_compose_payload_with(
     current_state: Option<&str>,
     place: Option<&str>,
     last_place: Option<&str>,
+    day_part: Option<&str>,
     partner_gender: Option<&str>,
     companion: Option<&ImageCompanionContext>,
     intimacy: Option<&str>,
@@ -5209,6 +5217,7 @@ pub(crate) fn render_compose_payload_with(
         current_state,
         place,
         last_place,
+        day_part,
         partner_gender,
         companion,
         intimacy,
@@ -6283,6 +6292,7 @@ pub(crate) async fn build_delegated_image_prompt_for(
     // 2026-12-05-ask-wear-turn-picture-inputs-design.md §4).
     let recent_scene = facts.picture_scene(scene);
     let doing = facts.picture_state();
+    let day_part = crate::prompt::persona_day_part(persona, &facts.now);
     // The steward's conclusion: the turn's own when its facts carry one,
     // else asked here (spec 2026-12-19-steward-answer-in-the-reply-underwear-
     // under-a-world-and-after-on-together-actions-design.md §5.1).
@@ -6344,6 +6354,7 @@ pub(crate) async fn build_delegated_image_prompt_for(
                     doing.as_deref(),
                     facts.scene.as_deref(),
                     facts.picture_last_scene(),
+                    Some(day_part),
                     facts.partner_gender,
                     companion,
                     facts.intimacy.as_deref(),
@@ -6440,6 +6451,7 @@ pub(crate) async fn build_delegated_image_prompt_for(
         companion,
         facts.intimacy.as_deref(),
     );
+    compose_inputs["day_part"] = day_part.into();
     if let Some(by) = clothing_source {
         compose_inputs["clothing_source"] = by.into();
     }
@@ -14051,7 +14063,8 @@ data: [DONE]\n\n";
         assert_eq!(reqs.len(), 1, "composer is the only provider call");
         let payload = composer_payload(&reqs[0]);
         assert!(
-            payload.contains("[身体状态]\n（无）\n\n[此刻状态]\n短途旅游；在坐火车\n\n[最近场景]"),
+            crate::prompt::without_day_part(&payload)
+                .contains("[身体状态]\n（无）\n\n[此刻状态]\n短途旅游；在坐火车\n\n[最近场景]"),
             "{payload}"
         );
         let inputs: serde_json::Value =
@@ -14114,7 +14127,8 @@ data: [DONE]\n\n";
         assert_eq!(reqs.len(), 1, "the composer is the only provider call");
         let payload = composer_payload(&reqs[0]);
         assert!(
-            payload.contains("[此刻状态]\n和对方一起慢跑\n\n[对方]\n男性\n\n[最近场景]"),
+            crate::prompt::without_day_part(&payload)
+                .contains("[此刻状态]\n和对方一起慢跑\n\n[对方]\n男性\n\n[最近场景]"),
             "{payload}"
         );
         let inputs: serde_json::Value =
@@ -17561,7 +17575,8 @@ data: [DONE]\n\n";
         assert_eq!(action_response_of(&frames), "accept");
         assert!(payload.contains("[此刻穿着]\n红色旗袍\n"), "{payload}");
         assert!(
-            payload.contains("[此刻状态]\n和对方一起慢跑\n\n[对方]\n男性\n\n[最近场景]"),
+            crate::prompt::without_day_part(&payload)
+                .contains("[此刻状态]\n和对方一起慢跑\n\n[对方]\n男性\n\n[最近场景]"),
             "{payload}"
         );
         assert_eq!(clothing, "红色旗袍");
@@ -32060,6 +32075,7 @@ data: [DONE]\n\n"
                 None,
                 None,
                 None,
+                None,
                 None
             ),
             base
@@ -32078,6 +32094,7 @@ data: [DONE]\n\n"
             "realistic",
             "3:4",
             "（无）",
+            None,
             None,
             None,
             None,
@@ -32107,6 +32124,7 @@ data: [DONE]\n\n"
                 "（无）",
                 state,
                 place,
+                None,
                 None,
                 partner,
                 None,
@@ -32183,6 +32201,7 @@ data: [DONE]\n\n"
                 None,
                 None,
                 None,
+                None,
                 None
             ),
             base
@@ -32202,6 +32221,7 @@ data: [DONE]\n\n"
                 "3:4",
                 "（无）",
                 Some("  "),
+                None,
                 None,
                 None,
                 None,
@@ -32228,12 +32248,39 @@ data: [DONE]\n\n"
             None,
             None,
             None,
+            None,
         );
         assert!(
             with.contains("[身体状态]\n（无）\n\n[此刻状态]\n洗澡中\n\n[最近场景]"),
             "{with}"
         );
         assert_eq!(with.matches("[此刻状态]").count(), 1, "{with}");
+    }
+
+    /// Spec 2026-12-27-picture-time-of-day-design.md §2: `[此刻时段]` sits
+    /// after the place and before `[对方]`.
+    #[test]
+    fn the_day_part_follows_the_place() {
+        let with = compose_user_payload_with(
+            "freckled",
+            "（无）",
+            "（无）",
+            "（无）",
+            "realistic",
+            "3:4",
+            "（无）",
+            None,
+            Some("在海边"),
+            None,
+            Some("深夜"),
+            Some("男性"),
+            None,
+            None,
+        );
+        assert!(
+            with.contains("[此刻所在]\n在海边\n\n[此刻时段]\n深夜\n\n[对方]\n男性\n\n[最近场景]"),
+            "{with}"
+        );
     }
 
     #[test]
@@ -32248,6 +32295,7 @@ data: [DONE]\n\n"
                 "3:4",
                 "（无）",
                 state,
+                None,
                 None,
                 None,
                 partner,
@@ -32379,6 +32427,7 @@ data: [DONE]\n\n"
             Some("和对方一起慢跑"),
             None,
             None,
+            None,
             Some("男性"),
             None,
             None,
@@ -32408,6 +32457,7 @@ data: [DONE]\n\n"
             Some("慢跑"),
             None,
             Some("在地铁上"),
+            None,
             None,
             None,
             None,
@@ -32453,6 +32503,7 @@ data: [DONE]\n\n"
             "3:4",
             "（无）",
             Some("洗澡中"),
+            None,
             None,
             None,
             None,
@@ -32684,6 +32735,7 @@ data: [DONE]\n\n"
             None,
             None,
             None,
+            None,
         );
         assert!(
             out.contains(
@@ -32709,6 +32761,7 @@ data: [DONE]\n\n"
                 None,
                 Some("短途旅游"),
                 place,
+                None,
                 None,
                 None,
                 None,
@@ -40315,7 +40368,8 @@ data: [DONE]\n\n"
         let (s, umid) = sauna_picture_turn(&pool, "reply_text", Some("male")).await;
         let payload = the_composer_payload(&s.mock).await;
         assert!(
-            payload.contains("[此刻状态]\n和对方一起蒸桑拿\n\n[对方]\n男性\n"),
+            crate::prompt::without_day_part(&payload)
+                .contains("[此刻状态]\n和对方一起蒸桑拿\n\n[对方]\n男性\n"),
             "{payload}"
         );
         assert_eq!(audited_partner_gender(&pool).await, "男性");
@@ -40336,7 +40390,8 @@ data: [DONE]\n\n"
         let (s, _) = sauna_picture_turn(&pool, "reply_image", Some("female")).await;
         let payload = the_composer_payload(&s.mock).await;
         assert!(
-            payload.contains("[此刻状态]\n和对方一起蒸桑拿\n\n[对方]\n女性\n"),
+            crate::prompt::without_day_part(&payload)
+                .contains("[此刻状态]\n和对方一起蒸桑拿\n\n[对方]\n女性\n"),
             "{payload}"
         );
         assert_eq!(audited_partner_gender(&pool).await, "女性");
@@ -40347,7 +40402,8 @@ data: [DONE]\n\n"
         let (s, umid) = sauna_picture_turn(&pool, "reply_text", None).await;
         let payload = the_composer_payload(&s.mock).await;
         assert!(
-            payload.contains("[此刻状态]\n和对方一起蒸桑拿\n\n[最近场景]"),
+            crate::prompt::without_day_part(&payload)
+                .contains("[此刻状态]\n和对方一起蒸桑拿\n\n[最近场景]"),
             "{payload}"
         );
         assert!(!payload.contains("[对方]"), "{payload}");
@@ -46475,6 +46531,19 @@ data: [DONE]\n\n"
         );
         let inputs = newest_inputs(&pool, session).await;
         assert_eq!(inputs["place"], "在公司加班", "{inputs}");
+        // Spec 2026-12-27-picture-time-of-day-design.md §2: her part of the
+        // day, the one the steward's clock line ends with, on the row too.
+        let day_part = inputs["day_part"].as_str().expect("a day part");
+        assert!(
+            composer[0].contains(&format!("[此刻时段]\n{day_part}\n\n")),
+            "{}",
+            composer[0]
+        );
+        assert!(
+            steward[0].contains(&format!("，{day_part}\n")),
+            "{}",
+            steward[0]
+        );
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
