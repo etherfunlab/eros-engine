@@ -1,7 +1,7 @@
 # Together Events as a Cooldown — Design
 
 - **Date:** 2026-12-28
-- **Status:** Draft, for the owner's approval
+- **Status:** Approved by the owner, 2026-12-28
 - **Type:** Engine change, for the release after v3.4. No migration. No wire
   field changes, but three action names and three event kinds are removed, and
   what some fields say changes (§9).
@@ -70,6 +70,8 @@ therefore builds on a picture of the new scene.
   removed: a swim, a ski or a surf with `fkk` comes to much the same. The other
   naturism kinds stay as distinct things to do, with a different threshold and
   a different contrast for her than an everyday activity with `fkk`.
+- Those three are sports, so what she thinks of the sport decides, not what she
+  thinks of naturism. With `fkk` they are fully naked for every pair.
 
 ## 3. Goals, non-goals, anti-goals
 
@@ -284,8 +286,6 @@ A migrating guide says this, and an issue goes to the web repository.
   until she changes.
 - The partner's gender stays in pictures for the kinds told to the scene
   tasks.
-- `fkk` on a swim, a ski or a surf is naked for every pair, by the existing
-  rule for a kind without a naturism counterpart.
 - The judge is not told of a cooldown.
 - Without a steward, a picture falls back to the line the engine stored; an
   unchanged outfit keeps its `wear`.
