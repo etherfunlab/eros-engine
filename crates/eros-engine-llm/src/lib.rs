@@ -11,6 +11,7 @@ pub mod openrouter;
 pub mod provider;
 pub mod stream_clean;
 pub mod stream_scrub;
+pub mod venice_billing;
 pub mod voyage;
 
 pub use error::LlmError;

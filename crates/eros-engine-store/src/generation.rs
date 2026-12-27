@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Writer for `engine.llm_generations` — one row per billable LLM generation.
 
+use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -57,6 +58,68 @@ impl LlmGenerationRepo<'_> {
         .await?;
         Ok(())
     }
+
+    /// When the oldest row without an amount in (`since`, `until`) was
+    /// recorded. A bring-your-own-key row, whose id the engine mints, is the
+    /// end user's spend and never counts.
+    pub async fn oldest_unpriced(
+        &self,
+        since: DateTime<Utc>,
+        until: DateTime<Utc>,
+    ) -> Result<Option<DateTime<Utc>>, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT min(created_at) FROM engine.llm_generations \
+              WHERE created_at > $1 AND created_at < $2 \
+                AND generation_id NOT LIKE 'byok-%' \
+                AND NOT coalesce(usage, '{}'::jsonb) ? 'cost'",
+        )
+        .bind(since)
+        .bind(until)
+        .fetch_one(self.pool)
+        .await
+    }
+
+    /// Write what each generation was charged into its `usage`: `cost` in USD
+    /// and `billed`, the amount per currency. Only rows recorded in (`since`,
+    /// `until`) that carry no `cost` are written, so an id with no row and a
+    /// priced row change nothing. Returns the number written.
+    pub async fn price(
+        &self,
+        charges: &[PricedGeneration],
+        since: DateTime<Utc>,
+        until: DateTime<Utc>,
+    ) -> Result<u64, sqlx::Error> {
+        let ids: Vec<&str> = charges.iter().map(|c| c.generation_id.as_str()).collect();
+        let costs: Vec<f64> = charges.iter().map(|c| c.cost).collect();
+        let billed: Vec<&serde_json::Value> = charges.iter().map(|c| &c.billed).collect();
+        let done = sqlx::query(
+            "UPDATE engine.llm_generations g \
+                SET usage = coalesce(g.usage, '{}'::jsonb) \
+                            || jsonb_build_object('cost', c.cost, 'billed', c.billed) \
+               FROM unnest($1::text[], $2::float8[], $3::jsonb[]) \
+                    AS c(generation_id, cost, billed) \
+              WHERE g.generation_id = c.generation_id AND g.created_at > $4 AND g.created_at < $5 \
+                AND NOT coalesce(g.usage, '{}'::jsonb) ? 'cost'",
+        )
+        .bind(ids)
+        .bind(costs)
+        .bind(billed)
+        .bind(since)
+        .bind(until)
+        .execute(self.pool)
+        .await?;
+        Ok(done.rows_affected())
+    }
+}
+
+/// What a provider's ledger says one generation was charged (spec
+/// 2026-12-27-venice-real-cost-design.md).
+pub struct PricedGeneration {
+    pub generation_id: String,
+    /// The total in USD.
+    pub cost: f64,
+    /// The amount per ledger currency, an object.
+    pub billed: serde_json::Value,
 }
 
 #[cfg(test)]
@@ -298,5 +361,85 @@ mod tests {
         })
         .await
         .expect("an unrecognised task name must insert");
+    }
+
+    async fn aged(pool: &PgPool, id: &str, usage: Option<serde_json::Value>, minutes: i32) {
+        sqlx::query(
+            "INSERT INTO engine.llm_generations (generation_id, task, usage, created_at) \
+             VALUES ($1, 'chat_companion', $2, now() - make_interval(mins => $3))",
+        )
+        .bind(id)
+        .bind(usage)
+        .bind(minutes)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    async fn usage_of(pool: &PgPool, id: &str) -> Option<serde_json::Value> {
+        sqlx::query_scalar("SELECT usage FROM engine.llm_generations WHERE generation_id = $1")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_row_counts_as_unpriced_only_without_an_amount(pool: PgPool) {
+        let repo = LlmGenerationRepo { pool: &pool };
+        let now = Utc::now();
+        let minutes = chrono::Duration::minutes;
+        let oldest = || async {
+            repo.oldest_unpriced(now - minutes(1000), now - minutes(10))
+                .await
+                .unwrap()
+                .map(|at| (now - at).num_minutes())
+        };
+        aged(&pool, "priced", Some(usage()), 500).await;
+        aged(&pool, "free", Some(serde_json::json!({ "cost": 0 })), 500).await;
+        aged(&pool, "byok-1", None, 500).await;
+        aged(&pool, "too-old", None, 2000).await;
+        aged(&pool, "too-new", None, 5).await;
+        assert_eq!(oldest().await, None);
+        let tokens = serde_json::json!({ "total_tokens": 3 });
+        aged(&pool, "tokens", Some(tokens), 100).await;
+        assert!((99..=101).contains(&oldest().await.unwrap()));
+        aged(&pool, "no-usage", None, 200).await;
+        assert!((199..=201).contains(&oldest().await.unwrap()));
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_price_joins_the_usage_and_is_written_once(pool: PgPool) {
+        let repo = LlmGenerationRepo { pool: &pool };
+        let until = Utc::now() - chrono::Duration::minutes(10);
+        let since = until - chrono::Duration::minutes(1000);
+        aged(
+            &pool,
+            "a",
+            Some(serde_json::json!({ "total_tokens": 3 })),
+            60,
+        )
+        .await;
+        aged(&pool, "b", None, 60).await;
+        aged(&pool, "priced", Some(usage()), 60).await;
+        aged(&pool, "too-new", None, 5).await;
+        aged(&pool, "too-old", None, 2000).await;
+        let charge = |id: &str| PricedGeneration {
+            generation_id: id.into(),
+            cost: 0.0012,
+            billed: serde_json::json!({ "DIEM": 0.0012 }),
+        };
+        let charges = ["a", "b", "priced", "too-new", "too-old", "no-row"].map(charge);
+        assert_eq!(repo.price(&charges, since, until).await.unwrap(), 2);
+        assert_eq!(
+            usage_of(&pool, "a").await.unwrap(),
+            serde_json::json!({ "total_tokens": 3, "cost": 0.0012, "billed": { "DIEM": 0.0012 } })
+        );
+        assert_eq!(usage_of(&pool, "b").await.unwrap()["cost"], 0.0012);
+        assert_eq!(usage_of(&pool, "priced").await.unwrap(), usage());
+        assert_eq!(usage_of(&pool, "too-new").await, None);
+        assert_eq!(usage_of(&pool, "too-old").await, None);
+        assert_eq!(repo.price(&charges, since, until).await.unwrap(), 0);
+        assert_eq!(repo.price(&[], since, until).await.unwrap(), 0);
     }
 }
