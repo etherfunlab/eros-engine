@@ -1663,7 +1663,7 @@ engine 不接收也不保存用户的性别或性取向。
 {"message_id": "…", "emoji": "👍🏽", "reacted_at": "2026-10-05T12:00:00Z"}
 ```
 
-返回的 `emoji` 是完整限定形式（`❤` 存为 `❤️`）。角色会在下一个文字回复回合看到用户上一条消息之后新点的 reaction；reaction 本身不触发回复，也不影响亲密度。在群里，下一轮发言的每位成员都会读到它，被按的那位读到的是自己的话（见 [group-chat.zh.md](group-chat.zh.md#用户给成员的消息按表情)）。
+返回的 `emoji` 是完整限定形式（`❤` 存为 `❤️`）。角色会在下一个文字回复回合看到用户上一条消息之后新点的 reaction；reaction 本身不触发回复，也不影响亲密度。在群里，下一轮用文字回复的每位成员都会读到它，被按的那位读到的是自己的话（见 [group-chat.zh.md](group-chat.zh.md#用户给成员的消息按表情)）。
 
 部署配了 [`[tasks.chat_reaction]`](model-config.zh.md#taskschat_reaction--她给用户消息按表情opt-in) 时，她也会按：在她回复过的 1:1 聊天回合之后，她可能从同一个范围里挑一个 emoji 按在用户那条消息上。她的 reaction 存在用户那一行上，通过[历史](#get-compchatsession_idhistorylimit20offset0)读取；没有流帧通知，不影响亲密度，本路由既不能设置也不能撤掉它（对用户行返回 `409`）。群里入座的成员也可以各自这样按，用户那一行把它们放在 `reactions` 里返回（见 [group-chat.zh.md](group-chat.zh.md#成员按表情)）。
 

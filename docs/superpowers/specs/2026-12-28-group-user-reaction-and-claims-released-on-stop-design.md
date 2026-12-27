@@ -66,7 +66,9 @@ group is the guard in `routes/reaction.rs`, `assistant_row`.
 - The user cannot react to their own row: `409`, as in 1:1.
 - A reaction never triggers a reply and never moves affinity, as in 1:1.
 - No frame and no event on the user's bus; history is enough, as in 1:1.
-- The director does not read it. Only speakers do.
+- The director does not read it. Only speakers do, and only those who answer
+  in text: a member the director gives a picture only reads no `[reactions]`,
+  as with the members' reactions.
 - A reaction set after the next turn's read is never read (the 1:1 window).
 - A blank member row that is not a picture gives no line.
 
@@ -104,8 +106,11 @@ signal today: `main` awaits `axum::serve` and the process dies where it stands.
   1. the worker stops claiming;
   2. the turns this process's worker is driving are aborted, and the worker
      waits for those tasks to end;
-  3. their rows still `claimed` go back to `pending` in one statement, with
-     `last_error = 'released at shutdown'`;
+  3. the claims of the drives the abort cut short go back to `pending` in one
+     statement, with `last_error = 'released at shutdown'`. A claim is the
+     queue row and the attempt it was claimed on: a row that is no longer
+     `claimed`, or that went back and was claimed again on a later attempt, is
+     not touched;
   4. the process exits.
 - Abort comes before release so the stopped process cannot persist a reply
   after another instance has claimed the turn. A reply that was persisted
@@ -113,13 +118,15 @@ signal today: `main` awaits `axum::serve` and the process dies where it stands.
   (`turn_already_served`), which settles the turn without driving it.
 - Another instance picks the turn up at its next wake: the tick
   (`CHAT_QUEUE_TICK_SECS`, 5 s by default) at the latest.
-- The worker tracks the queue ids it claimed and has not settled, in process.
-  No `claimed_by` column.
+- The worker tracks its claims in process, one per drive task. A drive that
+  ended on its own has settled its row; one that panicked is left to the stale
+  window, as it is without a stop. No `claimed_by` column.
 
 ### My calls (the owner may overturn)
 
-- The released claim keeps its attempt: `attempts` is not given back. This is
-  the existing `release`, and a turn would need three stops in a row to fail.
+- The released claim keeps its attempt: `attempts` is not given back. A stop
+  is not a failure of the turn, so a turn released on its last attempt is
+  driven once more, and its next failure is terminal.
 - Only worker-claimed turns are released. A turn claimed by its own handler (a
   1:1 stream turn, a group turn) is left as it is today: its user saw the
   connection die, it is a single-attempt turn, and it is reaped after the stale

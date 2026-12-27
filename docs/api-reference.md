@@ -2294,7 +2294,7 @@ replaces it; re-sending the current one changes nothing.
 `emoji` comes back fully qualified (`❤` is stored as `❤️`). The persona sees
 reactions set since the user's previous message on the next text reply turn;
 a reaction never triggers a reply and never moves affinity. In a group every
-member who speaks on the next turn reads it, the member whose line it is as her
+member who answers the next turn in text reads it, the member whose line it is as her
 own ([group-chat.md](group-chat.md#the-users-reaction-on-a-members-line)).
 
 She reacts too, where the deployment configures

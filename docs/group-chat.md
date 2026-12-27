@@ -510,8 +510,9 @@ chat. A group needs no configuration of its own: the block, its prompt and its
   gone. No frame announces a reaction: the task ends after `final`, and a
   client reads history to draw it. A group's `last_message` and `unread_count`
   do not count reactions.
-- **The next turn.** Every speaker of the following turn reads them once, in
-  her `[reactions]` section: `你回了` for her own, the member's name for
+- **The next turn.** Every member who answers the following turn in text reads
+  them once, in her `[reactions]` section (a member who only sends a picture
+  does not): `你回了` for her own, the member's name for
   another's, `某位群友` for a member who is gone.
 
   ```
@@ -540,11 +541,13 @@ configuration, and the allowed range is the deployment's
 - **History.** The line carries `reaction`, `{emoji, reacted_at}`. A user row
   of a group never carries `reaction`, and a member's line never carries
   `reactions`, so the key says whose it is.
-- **The next turn.** Every speaker of the following turn reads it once, in the
-  same `[reactions]` section and in the order things happened: the member
-  whose line it is reads `你说的`, anyone else her name, and `某位群友` when the
-  line's speaker is gone. Her line is quoted as the transcript shows it. A
-  picture reads `发的照片`.
+- **The next turn.** Every member who answers the following turn in text reads
+  it once, in the same `[reactions]` section and in the order things happened:
+  the member whose line it is reads `你说的`, anyone else her name, and
+  `某位群友` when the line's speaker is gone. The quote is cut as a 1:1
+  `[reactions]` line cuts it: the line without its opening sentence and action
+  blocks, 20 characters at most. A picture with no text reads `你发的照片`, or
+  `小美发的照片`.
 
   ```
   [reactions]
