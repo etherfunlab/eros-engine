@@ -11862,6 +11862,27 @@ output_regex = [ { models = ["x/y"], pattern = '[' } ]
         assert!(cfg.validate_providers_with(|_| None).is_err());
     }
 
+    /// A header value may carry non-ASCII characters, and is sent as its UTF-8
+    /// bytes. `http` from 1.6.0 refuses such a value in
+    /// `HeaderValue::from_str`; the lockfile holds 1.5.0.
+    #[test]
+    fn providers_header_value_may_carry_non_ascii() {
+        let cfg = ModelConfig::from_toml_str(
+            "[providers]\nvenice = { chat = \"https://x/c\", headers = { \"X-Title\" = \"App³\" } }\n",
+        )
+        .unwrap();
+        check_header_pairs(
+            "[providers].venice.headers",
+            cfg.providers["venice"].headers.as_ref().unwrap(),
+        )
+        .unwrap();
+        let map = cfg.build_providers_with(|_| Some("k".to_string()));
+        assert_eq!(
+            map["venice"].headers.get("X-Title").unwrap().as_bytes(),
+            "App³".as_bytes()
+        );
+    }
+
     #[test]
     fn build_providers_skips_embedding_only_entries_and_carries_headers() {
         let cfg = ModelConfig::from_toml_str(
