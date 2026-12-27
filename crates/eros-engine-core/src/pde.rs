@@ -107,11 +107,11 @@ fn lowered(taste: crate::events::Taste) -> crate::events::Taste {
 
 /// Whether one of the persona's fears covers this action (spec 2026-12-08-
 /// card-v1-5-persona-keys-weather-rides-and-coat-design.md §2.4): `fear_cold`
-/// a ski, naked or not; `fear_heat` a sauna, a hot spring (naked or not) and
+/// a ski; `fear_heat` a sauna, a hot spring (naked or not) and
 /// sunbathing. A `hotpot_together` is the habit roll's ([`refuses_give`]).
 fn fears(action: &UserAction, persona: &crate::events::PersonaTraits) -> bool {
     match action {
-        UserAction::SkiTogether | UserAction::SkiNakedTogether => persona.fear_cold,
+        UserAction::SkiTogether => persona.fear_cold,
         UserAction::SaunaTogether
         | UserAction::HotSpringTogether
         | UserAction::HotSpringNakedTogether
@@ -1291,7 +1291,7 @@ mod tests {
             UserAction::ShowerTogether,
             UserAction::BathTogether,
             UserAction::StreakTogether,
-            UserAction::SkinnyDipTogether,
+            UserAction::FreeDiveTogether,
             UserAction::RideHorseNakedTogether,
             UserAction::YogaNakedTogether,
             UserAction::HikeNakedTogether,
@@ -1606,7 +1606,7 @@ mod tests {
     #[test]
     fn no_naturism_roll_in_a_world_without_clothes() {
         use crate::events::{PersonaTraits, Setting, Taste};
-        let dip = action_msg(UserAction::SkinnyDipTogether);
+        let dive = action_msg(UserAction::FreeDiveTogether);
         for naturism in [Taste::Love, Taste::Dislike] {
             let p = PersonaTraits {
                 setting: Setting::Unclothed.into(),
@@ -1614,7 +1614,11 @@ mod tests {
                 ..Default::default()
             };
             for roll in [0.0, 0.99] {
-                assert_eq!(taste_roll(&dip, &p, 0.0, roll), None, "{naturism:?} {roll}");
+                assert_eq!(
+                    taste_roll(&dive, &p, 0.0, roll),
+                    None,
+                    "{naturism:?} {roll}"
+                );
             }
         }
     }
@@ -1631,12 +1635,12 @@ mod tests {
             naturism,
             ..Default::default()
         };
-        let dip = action_msg(UserAction::SkinnyDipTogether);
-        assert_eq!(taste_roll(&dip, &maiden(Taste::Neutral), 0.0, 0.0), yes);
-        assert_eq!(taste_roll(&dip, &maiden(Taste::Neutral), 0.0, 0.99), None);
+        let dive = action_msg(UserAction::FreeDiveTogether);
+        assert_eq!(taste_roll(&dive, &maiden(Taste::Neutral), 0.0, 0.0), yes);
+        assert_eq!(taste_roll(&dive, &maiden(Taste::Neutral), 0.0, 0.99), None);
         assert_eq!(
             taste_roll(
-                &dip,
+                &dive,
                 &PersonaTraits {
                     setting: Setting::BattleMaidens.into(),
                     ..Default::default()
@@ -1646,8 +1650,8 @@ mod tests {
             ),
             yes
         );
-        assert_eq!(taste_roll(&dip, &maiden(Taste::Dislike), 0.0, 0.99), no);
-        assert_eq!(taste_roll(&dip, &maiden(Taste::Love), 0.0, 0.0), yes);
+        assert_eq!(taste_roll(&dive, &maiden(Taste::Dislike), 0.0, 0.99), no);
+        assert_eq!(taste_roll(&dive, &maiden(Taste::Love), 0.0, 0.0), yes);
         let underwear = action_msg(UserAction::AskWear {
             style: Some(WearStyle::Underwear),
             name: None,
@@ -1678,7 +1682,7 @@ mod tests {
         }
         // In `modern` a neutral key makes no roll, as before.
         let modern = PersonaTraits::default();
-        for e in [&dip, &underwear] {
+        for e in [&dive, &underwear] {
             for roll in [0.0, 0.99] {
                 assert_eq!(taste_roll(e, &modern, 0.0, roll), None);
             }
@@ -1909,7 +1913,7 @@ mod tests {
         for a in [
             UserAction::HikeTogether,
             UserAction::FightTogether,
-            UserAction::SkinnyDipTogether,
+            UserAction::FreeDiveTogether,
             UserAction::Strip,
             UserAction::Bet,
         ] {
@@ -1929,17 +1933,17 @@ mod tests {
     fn body_cult_takes_to_the_naturism_group() {
         use crate::events::{PersonaTraits, Setting, Taste};
         let (yes, no) = (Some(ActionResponse::Accept), Some(ActionResponse::Refuse));
-        let dip = action_msg(UserAction::SkinnyDipTogether);
+        let dive = action_msg(UserAction::FreeDiveTogether);
         let devotee = |naturism| PersonaTraits {
             setting: Setting::BodyCult.into(),
             naturism,
             ..Default::default()
         };
-        assert_eq!(taste_roll(&dip, &devotee(Taste::Neutral), 0.0, 0.0), yes);
-        assert_eq!(taste_roll(&dip, &devotee(Taste::Neutral), 0.0, 0.99), None);
+        assert_eq!(taste_roll(&dive, &devotee(Taste::Neutral), 0.0, 0.0), yes);
+        assert_eq!(taste_roll(&dive, &devotee(Taste::Neutral), 0.0, 0.99), None);
         assert_eq!(
             taste_roll(
-                &dip,
+                &dive,
                 &PersonaTraits {
                     setting: Setting::BodyCult.into(),
                     ..Default::default()
@@ -1949,9 +1953,9 @@ mod tests {
             ),
             yes
         );
-        assert_eq!(taste_roll(&dip, &devotee(Taste::Dislike), 0.0, 0.99), no);
-        assert_eq!(taste_roll(&dip, &devotee(Taste::Dislike), 0.0, 0.0), None);
-        assert_eq!(taste_roll(&dip, &devotee(Taste::Love), 0.0, 0.0), yes);
+        assert_eq!(taste_roll(&dive, &devotee(Taste::Dislike), 0.0, 0.99), no);
+        assert_eq!(taste_roll(&dive, &devotee(Taste::Dislike), 0.0, 0.0), None);
+        assert_eq!(taste_roll(&dive, &devotee(Taste::Love), 0.0, 0.0), yes);
         for setting in Setting::ALL {
             if matches!(
                 setting,
@@ -1965,7 +1969,7 @@ mod tests {
             };
             for roll in [0.0, 0.99] {
                 assert_eq!(
-                    taste_roll(&dip, &neutral, 0.0, roll),
+                    taste_roll(&dive, &neutral, 0.0, roll),
                     None,
                     "{setting:?} {roll}"
                 );
@@ -1997,12 +2001,12 @@ mod tests {
     }
 
     /// Spec 2026-11-26-more-together-actions-bath-outfit-chemistry-drop-and-
-    /// custom-together-design.md §4: `skinny_dip_together` is rolled as
-    /// `swim_together` is; its five siblings are neither rolled nor
+    /// custom-together-design.md §4: `free_dive_together` is rolled as
+    /// `swim_together` is; the dry five are neither rolled nor
     /// world-bound. Neither it nor the naked ride is gated (spec 2026-11-27-
     /// together-action-groups-design.md §5.1).
     #[test]
-    fn skinny_dip_is_rolled_on_her_period() {
+    fn free_dive_is_rolled_on_her_period() {
         use crate::events::Setting;
         use crate::scope::{AffinityScope, MemoryScope};
         let scoped = |a: UserAction, compatible: bool| {
@@ -2023,16 +2027,16 @@ mod tests {
             }
             e
         };
-        let dip = |compatible| scoped(UserAction::SkinnyDipTogether, compatible);
-        assert!(!together_ruled_out(&dip(false), false, 0.0));
-        assert!(!together_ruled_out(&dip(true), false, 0.0));
+        let dive = |compatible| scoped(UserAction::FreeDiveTogether, compatible);
+        assert!(!together_ruled_out(&dive(false), false, 0.0));
+        assert!(!together_ruled_out(&dive(true), false, 0.0));
         assert!(period_refuses(
-            &action_msg(UserAction::SkinnyDipTogether),
+            &action_msg(UserAction::FreeDiveTogether),
             true,
             0.5
         ));
         assert!(!period_refuses(
-            &action_msg(UserAction::SkinnyDipTogether),
+            &action_msg(UserAction::FreeDiveTogether),
             true,
             0.1
         ));
@@ -2054,7 +2058,7 @@ mod tests {
             }
         }
         assert!(!world_ruled_out(
-            &action_msg(UserAction::SkinnyDipTogether),
+            &action_msg(UserAction::FreeDiveTogether),
             Setting::Fantasy
         ));
         // The naked ride is dry, so never rolled.
@@ -2168,7 +2172,7 @@ mod tests {
             HotSpringTogether,
             SaunaTogether,
             SwimTogether,
-            SkinnyDipTogether,
+            FreeDiveTogether,
             HotSpringNakedTogether,
             BodyWashTogether,
             HotTubTogether,
@@ -3256,9 +3260,8 @@ mod tests {
             ..Default::default()
         };
         for a in [
-            UserAction::SurfNakedTogether,
             UserAction::FreeDiveTogether,
-            UserAction::SkinnyDipTogether,
+            UserAction::HotSpringNakedTogether,
         ] {
             assert_eq!(taste_of(&a, &p), Some(Love), "{a:?}");
         }
@@ -3989,7 +3992,7 @@ mod tests {
     #[test]
     fn the_fears_refuse_their_actions() {
         use crate::events::{PersonaTraits, Taste::*};
-        let cold = [UserAction::SkiTogether, UserAction::SkiNakedTogether];
+        let cold = [UserAction::SkiTogether];
         let heat = [
             UserAction::SaunaTogether,
             UserAction::HotSpringTogether,
@@ -4037,14 +4040,14 @@ mod tests {
         };
         assert_eq!(taste_roll(&ski, &fears_and_loves_risk, 0.0, 0.1), None);
         assert_eq!(taste_roll(&ski, &fears_and_loves_risk, 0.0, 0.9), None);
-        let naked_ski = action_msg(UserAction::SkiNakedTogether);
+        let naked_spring = action_msg(UserAction::HotSpringNakedTogether);
         let fears_and_dislikes_naturism = PersonaTraits {
-            fear_cold: true,
+            fear_heat: true,
             naturism: Dislike,
             ..Default::default()
         };
         assert_eq!(
-            taste_roll(&naked_ski, &fears_and_dislikes_naturism, 0.0, 0.9),
+            taste_roll(&naked_spring, &fears_and_dislikes_naturism, 0.0, 0.9),
             Some(ActionResponse::Refuse)
         );
         // Without the fear a loved ski still accepts, and a lowered one does
@@ -4184,7 +4187,7 @@ mod tests {
     #[test]
     fn the_naturism_reading_of_several_worlds() {
         use crate::events::{PersonaTraits, Setting, Taste, Worlds};
-        let dip = action_msg(UserAction::SkinnyDipTogether);
+        let dive = action_msg(UserAction::FreeDiveTogether);
         let in_worlds = |settings: &[Setting], naturism| PersonaTraits {
             setting: Worlds::of(settings),
             naturism,
@@ -4194,12 +4197,12 @@ mod tests {
         for bare in [Setting::BattleMaidens, Setting::BodyCult] {
             for settings in [[Setting::Modern, bare], [bare, Setting::Modern]] {
                 let p = in_worlds(&settings, Taste::Neutral);
-                assert_eq!(taste_roll(&dip, &p, 0.0, 0.0), yes, "{settings:?}");
-                assert_eq!(taste_roll(&dip, &p, 0.0, 0.99), None, "{settings:?}");
+                assert_eq!(taste_roll(&dive, &p, 0.0, 0.0), yes, "{settings:?}");
+                assert_eq!(taste_roll(&dive, &p, 0.0, 0.99), None, "{settings:?}");
                 // The card's own word stays.
                 let p = in_worlds(&settings, Taste::Dislike);
                 assert_eq!(
-                    taste_roll(&dip, &p, 0.0, 0.99),
+                    taste_roll(&dive, &p, 0.0, 0.99),
                     Some(ActionResponse::Refuse),
                     "{settings:?}"
                 );
@@ -4208,14 +4211,14 @@ mod tests {
                 for naturism in [Taste::Neutral, Taste::Love, Taste::Dislike] {
                     let p = in_worlds(&settings, naturism);
                     for roll in [0.0, 0.99] {
-                        assert_eq!(taste_roll(&dip, &p, 0.0, roll), None, "{settings:?}");
+                        assert_eq!(taste_roll(&dive, &p, 0.0, roll), None, "{settings:?}");
                     }
                 }
             }
         }
         let plain = in_worlds(&[Setting::Modern, Setting::Fantasy], Taste::Neutral);
         for roll in [0.0, 0.99] {
-            assert_eq!(taste_roll(&dip, &plain, 0.0, roll), None);
+            assert_eq!(taste_roll(&dive, &plain, 0.0, roll), None);
         }
     }
 

@@ -608,15 +608,12 @@ fn plain_kind_cue(
         | AdventuringTogether
         | PlayingWithFireTogether
         | SingingTogether
-        | SkinnyDippingTogether
         | FreeDivingTogether
-        | NakedSurfingTogether
         | CommittingCrimeTogether
         | FishingTogether
         | NakedHorseRidingTogether
         | NakedYogaTogether
         | NakedHikingTogether
-        | NakedSkiingTogether
         | NakedHotSpringTogether
         | NakedDancingTogether
         | MassagingTogether

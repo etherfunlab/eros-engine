@@ -1894,7 +1894,7 @@ mod tests {
         }
         assert!(points_at_the_user(JoggingTogether));
         assert!(points_at_the_user(ScubaDivingTogether));
-        assert!(points_at_the_user(SkinnyDippingTogether));
+        assert!(points_at_the_user(FreeDivingTogether));
         assert!(!points_at_the_user(Reading));
     }
 
@@ -1907,7 +1907,7 @@ mod tests {
             (WindsurfingTogether, true),
             (HotSpringTogether, true),
             (SaunaTogether, true),
-            (SkinnyDippingTogether, true),
+            (FreeDivingTogether, true),
             (NakedHotSpringTogether, true),
             (JoggingTogether, true),
             (Reading, false),
@@ -2172,8 +2172,8 @@ mod tests {
             ),
             (
                 11,
-                json!({"type": "skinny_dip_together", "fkk": true, "response": "accept"}),
-                SkinnyDippingTogether,
+                json!({"type": "free_dive_together", "fkk": true, "response": "accept"}),
+                FreeDivingTogether,
                 true,
                 None,
             ),
@@ -2222,7 +2222,7 @@ mod tests {
             let undressed = repo.undressed_since(i, t("2026-10-01T10:59:59Z")).await;
             assert_eq!(
                 undressed.unwrap(),
-                want_fkk && !matches!(kind, HavingSexTogether | SkinnyDippingTogether),
+                want_fkk && !matches!(kind, HavingSexTogether | FreeDivingTogether),
                 "case {n}"
             );
             let past = repo.undressed_since(i, t("2026-10-01T11:00:00Z")).await;
@@ -3174,15 +3174,12 @@ mod tests {
     }
 
     /// A shower together carries no sexual meaning: a chemistry drop ends a
-    /// skinny dip under way beside it and leaves the shower running.
+    /// free dive under way beside it and leaves the shower running.
     #[sqlx::test(migrations = "./migrations")]
     async fn a_chemistry_end_leaves_a_shower_together(pool: PgPool) {
         let (_, i, s) = instance_and_session(&pool).await;
         let mut ids = Vec::new();
-        for (key, kind) in [
-            ("shower", ShoweringTogether),
-            ("dip", SkinnyDippingTogether),
-        ] {
+        for (key, kind) in [("shower", ShoweringTogether), ("dive", FreeDivingTogether)] {
             let id: Uuid = sqlx::query_scalar(
                 "INSERT INTO engine.persona_events \
                    (instance_id, session_id, event_key, kind, started_at, ends_at) \

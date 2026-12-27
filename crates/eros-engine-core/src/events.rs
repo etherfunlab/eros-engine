@@ -325,15 +325,9 @@ pub enum EventKind {
     /// She and the user sing together: written when she accepts the user's
     /// `sing_together`.
     SingingTogether,
-    /// She and the user skinny-dip together: written when she accepts the
-    /// user's `skinny_dip_together`.
-    SkinnyDippingTogether,
     /// She and the user free-dive naked together: written when she accepts
     /// the user's `free_dive_together`.
     FreeDivingTogether,
-    /// She and the user surf naked together: written when she accepts the
-    /// user's `surf_naked_together`.
-    NakedSurfingTogether,
     /// She and the user commit a crime together: written when she accepts
     /// the user's `commit_crime_together`; it names no crime.
     CommittingCrimeTogether,
@@ -350,9 +344,6 @@ pub enum EventKind {
     /// 2026-11-27-together-action-groups-design.md §6).
     NakedYogaTogether,
     NakedHikingTogether,
-    /// She and the user ski naked together: written when she accepts the
-    /// user's `ski_naked_together`.
-    NakedSkiingTogether,
     NakedHotSpringTogether,
     /// She and the user dance naked together: written when she accepts the
     /// user's `dance_naked_together` (spec 2026-11-28-dance-massage-and-
@@ -551,7 +542,7 @@ impl EventKind {
     ];
 
     /// Kinds the writers place directly, never drawn: parsed and stored, not in `ALL`.
-    pub const SPECIAL: [EventKind; 72] = [
+    pub const SPECIAL: [EventKind; 69] = [
         EventKind::TakingSpace,
         EventKind::FellOut,
         EventKind::TakenAway,
@@ -586,15 +577,12 @@ impl EventKind {
         EventKind::AdventuringTogether,
         EventKind::PlayingWithFireTogether,
         EventKind::SingingTogether,
-        EventKind::SkinnyDippingTogether,
         EventKind::FreeDivingTogether,
-        EventKind::NakedSurfingTogether,
         EventKind::CommittingCrimeTogether,
         EventKind::FishingTogether,
         EventKind::NakedHorseRidingTogether,
         EventKind::NakedYogaTogether,
         EventKind::NakedHikingTogether,
-        EventKind::NakedSkiingTogether,
         EventKind::NakedHotSpringTogether,
         EventKind::NakedDancingTogether,
         EventKind::MassagingTogether,
@@ -635,16 +623,13 @@ impl EventKind {
     /// chemistry-drop-and-custom-together-design.md §6; spec 2026-11-27-
     /// together-action-groups-design.md §5.1). A test pins it to
     /// `together_group`.
-    pub const ENDS_ON_CHEMISTRY_DROP: [EventKind; 15] = [
+    pub const ENDS_ON_CHEMISTRY_DROP: [EventKind; 12] = [
         EventKind::HavingSexTogether,
         EventKind::StreakingTogether,
-        EventKind::SkinnyDippingTogether,
         EventKind::FreeDivingTogether,
-        EventKind::NakedSurfingTogether,
         EventKind::NakedHorseRidingTogether,
         EventKind::NakedYogaTogether,
         EventKind::NakedHikingTogether,
-        EventKind::NakedSkiingTogether,
         EventKind::NakedHotSpringTogether,
         EventKind::NakedDancingTogether,
         EventKind::NakedMassagingTogether,
@@ -657,7 +642,7 @@ impl EventKind {
     /// 2026-11-26 §7): the wet kinds, a body wash and a hot tub among them,
     /// and `having_sex_together` (spec 2026-11-27-together-action-groups-
     /// design.md §5.2). A test pins it to `is_wet`.
-    pub const HOLDS_BACK_INTIMATE_ASKS: [EventKind; 15] = [
+    pub const HOLDS_BACK_INTIMATE_ASKS: [EventKind; 13] = [
         EventKind::BathingTogether,
         EventKind::ShoweringTogether,
         EventKind::HotSpringTogether,
@@ -667,9 +652,7 @@ impl EventKind {
         EventKind::ScubaDivingTogether,
         EventKind::SurfingTogether,
         EventKind::WindsurfingTogether,
-        EventKind::SkinnyDippingTogether,
         EventKind::FreeDivingTogether,
-        EventKind::NakedSurfingTogether,
         EventKind::NakedHotSpringTogether,
         EventKind::BodyWashingTogether,
         EventKind::HotTubTogether,
@@ -842,15 +825,12 @@ impl EventKind {
             EventKind::AdventuringTogether => "adventuring_together",
             EventKind::PlayingWithFireTogether => "playing_with_fire_together",
             EventKind::SingingTogether => "singing_together",
-            EventKind::SkinnyDippingTogether => "skinny_dipping_together",
             EventKind::FreeDivingTogether => "free_diving_together",
-            EventKind::NakedSurfingTogether => "naked_surfing_together",
             EventKind::CommittingCrimeTogether => "committing_crime_together",
             EventKind::FishingTogether => "fishing_together",
             EventKind::NakedHorseRidingTogether => "naked_horse_riding_together",
             EventKind::NakedYogaTogether => "naked_yoga_together",
             EventKind::NakedHikingTogether => "naked_hiking_together",
-            EventKind::NakedSkiingTogether => "naked_skiing_together",
             EventKind::NakedHotSpringTogether => "naked_hot_spring_together",
             EventKind::NakedDancingTogether => "naked_dancing_together",
             EventKind::MassagingTogether => "massaging_together",
@@ -971,9 +951,7 @@ impl EventKind {
             | DancingTogether
             | PlayingWithFireTogether
             | SingingTogether
-            | SkinnyDippingTogether
             | FreeDivingTogether
-            | NakedSurfingTogether
             | CommittingCrimeTogether
             | NakedHorseRidingTogether
             | NakedYogaTogether
@@ -1002,7 +980,6 @@ impl EventKind {
             | AdventuringTogether
             | FishingTogether
             | NakedHikingTogether
-            | NakedSkiingTogether
             | DiscoTogether
             | RockClimbingTogether
             | EatingMushroomsTogether
@@ -1139,8 +1116,8 @@ impl EventKind {
     /// dances-items-habits-and-lucky-color-design.md §2); the outdoor
     /// group holds swim, scuba dive, surf and windsurf and fourteen kinds done
     /// on land (spec 2026-12-14-outdoor-group-design.md §2). The naturism
-    /// counterparts of thrill and outdoor kinds (skinny dip, free diving,
-    /// naked surf, naked ski and the rest) stay in the naturism group, which
+    /// counterparts of outdoor kinds (free diving, naked hiking and the
+    /// rest) stay in the naturism group, which
     /// also holds a shower, a bath, a body wash and a hot tub (spec
     /// 2026-12-22-body-wash-and-hot-tub-together-design.md §3). `None` for
     /// every kind no together action places.
@@ -1151,13 +1128,10 @@ impl EventKind {
             ShoweringTogether
             | BathingTogether
             | StreakingTogether
-            | SkinnyDippingTogether
             | FreeDivingTogether
-            | NakedSurfingTogether
             | NakedHorseRidingTogether
             | NakedYogaTogether
             | NakedHikingTogether
-            | NakedSkiingTogether
             | NakedHotSpringTogether
             | NakedDancingTogether
             | NakedMassagingTogether
@@ -1219,9 +1193,7 @@ impl EventKind {
                 | SaunaTogether
                 | ShoweringTogether
                 | BathingTogether
-                | SkinnyDippingTogether
                 | FreeDivingTogether
-                | NakedSurfingTogether
                 | NakedHotSpringTogether
                 | BodyWashingTogether
                 | HotTubTogether
@@ -1235,10 +1207,7 @@ impl EventKind {
         match self {
             StreakingTogether => Some(JoggingTogether),
             NakedHikingTogether => Some(HikingTogether),
-            NakedSkiingTogether => Some(SkiingTogether),
-            SkinnyDippingTogether => Some(SwimmingTogether),
             FreeDivingTogether => Some(ScubaDivingTogether),
-            NakedSurfingTogether => Some(SurfingTogether),
             NakedHotSpringTogether => Some(HotSpringTogether),
             NakedYogaTogether => Some(YogaTogether),
             NakedHorseRidingTogether => Some(HorseRidingTogether),
@@ -1540,15 +1509,12 @@ fn rule(kind: EventKind) -> Rule {
         AdventuringTogether => (0.0, 0, Lasts::Hours(2, 3)),
         PlayingWithFireTogether => (0.0, 0, Lasts::Hours(1, 1)),
         SingingTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        SkinnyDippingTogether => (0.0, 0, Lasts::Hours(1, 1)),
         FreeDivingTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        NakedSurfingTogether => (0.0, 0, Lasts::Hours(1, 1)),
         CommittingCrimeTogether => (0.0, 0, Lasts::Hours(1, 1)),
         FishingTogether => (0.0, 0, Lasts::Hours(2, 3)),
         NakedHorseRidingTogether => (0.0, 0, Lasts::Hours(1, 1)),
         NakedYogaTogether => (0.0, 0, Lasts::Hours(1, 1)),
         NakedHikingTogether => (0.0, 0, Lasts::Hours(2, 3)),
-        NakedSkiingTogether => (0.0, 0, Lasts::Hours(2, 3)),
         NakedHotSpringTogether => (0.0, 0, Lasts::Hours(1, 1)),
         NakedDancingTogether => (0.0, 0, Lasts::Hours(1, 1)),
         MassagingTogether => (0.0, 0, Lasts::Minutes(30)),
@@ -3018,7 +2984,7 @@ pub struct PersonaTraits {
     pub loves_money: bool,
     /// `art_metadata.fear_cold`: `true` only for a JSON `true`. A reply
     /// sentence, and the taste roll lowers what it reads on `ski_together`
-    /// and `ski_naked_together` one step (spec 2026-12-08-card-v1-5-persona-
+    /// one step (spec 2026-12-08-card-v1-5-persona-
     /// keys-weather-rides-and-coat-design.md §2.4). It also keeps a coat on
     /// her over the engine's naked line on a dry naked event and in bed, read
     /// through the server's `WaterWear` (§8.2).
@@ -5068,7 +5034,7 @@ mod tests {
         assert!(!EventKind::ALL.contains(&TakingSpace));
         assert!(!EventKind::ALL.contains(&FellOut));
         assert_eq!(EventKind::ALL.len(), 92);
-        assert_eq!(EventKind::SPECIAL.len(), 72);
+        assert_eq!(EventKind::SPECIAL.len(), 69);
         for k in EventKind::SPECIAL {
             assert_eq!(serde_json::to_value(k).unwrap(), k.as_str());
             assert_eq!(EventKind::parse(k.as_str()), Some(k));
@@ -7616,13 +7582,6 @@ mod tests {
                 Duration::hours(1),
             ),
             (
-                SkinnyDippingTogether,
-                "skinny_dipping_together",
-                EventCategory::Short,
-                Duration::hours(1),
-                Duration::hours(1),
-            ),
-            (
                 CommittingCrimeTogether,
                 "committing_crime_together",
                 EventCategory::Short,
@@ -7761,13 +7720,10 @@ mod tests {
             [
                 HavingSexTogether,
                 StreakingTogether,
-                SkinnyDippingTogether,
                 FreeDivingTogether,
-                NakedSurfingTogether,
                 NakedHorseRidingTogether,
                 NakedYogaTogether,
                 NakedHikingTogether,
-                NakedSkiingTogether,
                 NakedHotSpringTogether,
                 NakedDancingTogether,
                 NakedMassagingTogether,
@@ -7788,9 +7744,7 @@ mod tests {
                 ScubaDivingTogether,
                 SurfingTogether,
                 WindsurfingTogether,
-                SkinnyDippingTogether,
                 FreeDivingTogether,
-                NakedSurfingTogether,
                 NakedHotSpringTogether,
                 BodyWashingTogether,
                 HotTubTogether,
@@ -7839,9 +7793,7 @@ mod tests {
                 ScubaDivingTogether,
                 SurfingTogether,
                 WindsurfingTogether,
-                SkinnyDippingTogether,
                 FreeDivingTogether,
-                NakedSurfingTogether,
                 NakedHotSpringTogether,
                 BodyWashingTogether,
                 HotTubTogether,
@@ -7850,15 +7802,12 @@ mod tests {
         let pairs = [
             (StreakingTogether, JoggingTogether),
             (NakedHikingTogether, HikingTogether),
-            (SkinnyDippingTogether, SwimmingTogether),
             (NakedHotSpringTogether, HotSpringTogether),
             (NakedYogaTogether, YogaTogether),
             (NakedHorseRidingTogether, HorseRidingTogether),
             (NakedDancingTogether, DancingTogether),
             (NakedMassagingTogether, MassagingTogether),
             (FreeDivingTogether, ScubaDivingTogether),
-            (NakedSurfingTogether, SurfingTogether),
-            (NakedSkiingTogether, SkiingTogether),
             (NakedCatchingFishTogether, CatchingFishTogether),
         ];
         for k in every() {
@@ -7872,13 +7821,12 @@ mod tests {
         );
         for (nude, clothed) in pairs {
             assert_eq!(nude.together_group(), Some(ActionGroup::Nude));
-            // Hot spring, dancing and massage are general and ski is thrill
+            // Hot spring, dancing and massage are general
             // (spec 2026-12-05-fkk-and-thrill-moves-design.md §4); every
             // other clothed counterpart is in the outdoor group (spec
             // 2026-12-14-outdoor-group-design.md §2).
             let group = match clothed {
                 HotSpringTogether | DancingTogether | MassagingTogether => ActionGroup::General,
-                SkiingTogether => ActionGroup::Thrill,
                 _ => ActionGroup::Outdoor,
             };
             assert_eq!(clothed.together_group(), Some(group), "{clothed:?}");
@@ -7891,8 +7839,8 @@ mod tests {
 
     /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §4: five kinds the
     /// general group held read as thrill, three of them now in the outdoor
-    /// group (spec 2026-12-14-outdoor-group-design.md §2); their naturism
-    /// counterparts stay.
+    /// group (spec 2026-12-14-outdoor-group-design.md §2); a free dive stays
+    /// naturism.
     #[test]
     fn five_general_kinds_moved_to_thrill_or_outdoor() {
         for k in [UsingToiletTogether, SmokingWeedTogether, SkiingTogether] {
@@ -7901,13 +7849,7 @@ mod tests {
         for k in [ScubaDivingTogether, SurfingTogether, WindsurfingTogether] {
             assert_eq!(k.together_group(), Some(ActionGroup::Outdoor), "{k:?}");
         }
-        for k in [
-            FreeDivingTogether,
-            NakedSurfingTogether,
-            NakedSkiingTogether,
-        ] {
-            assert_eq!(k.together_group(), Some(ActionGroup::Nude), "{k:?}");
-        }
+        assert_eq!(FreeDivingTogether.together_group(), Some(ActionGroup::Nude));
     }
 
     /// Spec 2026-12-14-outdoor-group-design.md §2: the eighteen kinds of the
@@ -7985,26 +7927,49 @@ mod tests {
         ] {
             assert!(k.is_wet(), "{k:?}");
         }
-        for k in [
-            SkinnyDippingTogether,
-            FreeDivingTogether,
-            NakedSurfingTogether,
+        assert_eq!(FreeDivingTogether.together_group(), Some(ActionGroup::Nude));
+        assert_eq!(
+            ScubaDivingTogether.undressed_by_fkk(true, true),
+            Some(Undress::Half)
+        );
+        assert_eq!(ScubaDivingTogether.undressed_by_fkk(true, false), None);
+        assert_eq!(ScubaDivingTogether.undressed_by_fkk(false, true), None);
+        for k in [SwimmingTogether, SurfingTogether, WindsurfingTogether] {
+            for compatible in [true, false] {
+                assert_eq!(
+                    k.undressed_by_fkk(true, compatible),
+                    Some(Undress::Naked),
+                    "{k:?}"
+                );
+            }
+        }
+    }
+
+    /// Spec 2026-12-28-together-events-as-a-cooldown-design.md §8.
+    #[test]
+    fn the_three_removed_kinds_do_not_parse() {
+        for kind in [
+            "skinny_dipping_together",
+            "naked_skiing_together",
+            "naked_surfing_together",
         ] {
-            assert_eq!(k.together_group(), Some(ActionGroup::Nude), "{k:?}");
+            assert_eq!(EventKind::parse(kind), None, "{kind}");
         }
-        for k in [SwimmingTogether, ScubaDivingTogether, SurfingTogether] {
-            assert_eq!(k.undressed_by_fkk(true, true), Some(Undress::Half), "{k:?}");
-            assert_eq!(k.undressed_by_fkk(true, false), None, "{k:?}");
-            assert_eq!(k.undressed_by_fkk(false, true), None, "{k:?}");
+    }
+
+    /// Spec 2026-12-28-together-events-as-a-cooldown-design.md §8.
+    #[test]
+    fn fkk_leaves_a_swim_a_ski_and_a_surf_naked_for_every_pair() {
+        use EventKind::*;
+        for k in [SwimmingTogether, SkiingTogether, SurfingTogether] {
+            for compatible in [true, false] {
+                assert_eq!(
+                    k.undressed_by_fkk(true, compatible),
+                    Some(Undress::Naked),
+                    "{k:?} {compatible}"
+                );
+            }
         }
-        assert_eq!(
-            WindsurfingTogether.undressed_by_fkk(true, true),
-            Some(Undress::Naked)
-        );
-        assert_eq!(
-            WindsurfingTogether.undressed_by_fkk(true, false),
-            Some(Undress::Naked)
-        );
     }
 
     /// Spec 2026-11-08-strip-and-world-setting-design.md §4; spec
@@ -9756,17 +9721,7 @@ mod tests {
             (
                 FreeDivingTogether,
                 "free_diving_together",
-                SkinnyDippingTogether,
-            ),
-            (
-                NakedSurfingTogether,
-                "naked_surfing_together",
-                SkinnyDippingTogether,
-            ),
-            (
-                NakedSkiingTogether,
-                "naked_skiing_together",
-                NakedHikingTogether,
+                NakedHotSpringTogether,
             ),
         ] {
             assert_eq!(kind.as_str(), wire);
@@ -9817,14 +9772,6 @@ mod tests {
             FreeDivingTogether.clothed_counterpart(),
             Some(ScubaDivingTogether)
         );
-        assert_eq!(
-            NakedSurfingTogether.clothed_counterpart(),
-            Some(SurfingTogether)
-        );
-        assert_eq!(
-            NakedSkiingTogether.clothed_counterpart(),
-            Some(SkiingTogether)
-        );
         for clothed in [
             ScubaDivingTogether,
             SurfingTogether,
@@ -9850,8 +9797,8 @@ mod tests {
             (WalkingTogether, true, Some(Naked)),
             (WalkingTogether, false, Some(Naked)),
             (ScubaDivingTogether, true, Some(Half)),
-            (SurfingTogether, true, Some(Half)),
-            (SurfingTogether, false, None),
+            (SurfingTogether, true, Some(Naked)),
+            (SurfingTogether, false, Some(Naked)),
             // Windsurfing has no naked counterpart (spec 2026-12-13-five-
             // accessories-shoes-six-card-keys-two-worlds-windsurf-five-life-
             // events-served-model-and-card-v1-7-3-design.md §8).
@@ -9860,7 +9807,7 @@ mod tests {
             (CommittingCrimeTogether, false, Some(Naked)),
             (UsingToiletTogether, false, Some(Naked)),
             (CustomTogether, false, Some(Naked)),
-            (SkinnyDippingTogether, true, None),
+            (FreeDivingTogether, true, None),
             (HavingSexTogether, true, None),
             (Reading, true, None),
         ];
@@ -9875,19 +9822,16 @@ mod tests {
     }
 
     #[test]
-    fn the_naturism_counterparts_are_the_twelve() {
+    fn the_naturism_counterparts_are_the_nine() {
         let have: Vec<_> = EventKind::SPECIAL
             .into_iter()
             .filter(|k| k.has_naturism_counterpart())
             .collect();
-        assert_eq!(have.len(), 12);
+        assert_eq!(have.len(), 9);
         for k in [
             JoggingTogether,
             HikingTogether,
-            SkiingTogether,
-            SwimmingTogether,
             ScubaDivingTogether,
-            SurfingTogether,
             HotSpringTogether,
             YogaTogether,
             HorseRidingTogether,
@@ -11254,7 +11198,7 @@ mod tests {
         assert_eq!(TakenAway.as_str(), "taken_away");
         assert_eq!(EventKind::parse("taken_away"), Some(TakenAway));
         assert!(EventKind::SPECIAL.contains(&TakenAway) && !EventKind::ALL.contains(&TakenAway));
-        assert_eq!(EventKind::SPECIAL.len(), 72);
+        assert_eq!(EventKind::SPECIAL.len(), 69);
         assert_eq!(TakenAway.category(), EventCategory::Mid);
         assert_eq!(TakenAway.slot(), Slot::Foreground);
         assert_eq!(TakenAway.place(), Place::Neutral);

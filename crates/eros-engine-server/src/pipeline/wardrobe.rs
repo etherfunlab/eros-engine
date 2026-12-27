@@ -1510,7 +1510,7 @@ mod tests {
         ] {
             assert!(keeps_into_the_water(k), "{k:?}");
         }
-        for k in [SkinnyDippingTogether, FreeDivingTogether, JoggingTogether] {
+        for k in [FreeDivingTogether, JoggingTogether] {
             assert!(!keeps_into_the_water(k), "{k:?}");
         }
     }

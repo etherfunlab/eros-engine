@@ -14269,7 +14269,7 @@ data: [DONE]\n\n";
             None,
             cold(),
             &[],
-            &[("naked_skiing_together", 10)],
+            &[("naked_hiking_together", 10)],
             |m| m.image = None,
         )
         .await;
@@ -14278,7 +14278,7 @@ data: [DONE]\n\n";
             reply.contains(&format!("- 此刻的穿着：{COAT_LINE}")),
             "{reply}"
         );
-        assert!(reply.contains("和对方一起裸体滑雪"), "{reply}");
+        assert!(reply.contains("和对方一起裸体爬山"), "{reply}");
         let (frames, mock, session) = steward_turn_placed(
             &pool,
             "",
@@ -14286,7 +14286,7 @@ data: [DONE]\n\n";
             None,
             cold(),
             &[],
-            &[("naked_skiing_together", 10)],
+            &[("naked_hiking_together", 10)],
             |_| {},
         )
         .await;
@@ -14297,7 +14297,7 @@ data: [DONE]\n\n";
             "{composer}"
         );
         assert!(
-            composer.contains("[此刻状态]\n和对方一起裸体滑雪\n"),
+            composer.contains("[此刻状态]\n和对方一起裸体爬山\n"),
             "{composer}"
         );
         let inputs = newest_inputs(&pool, session).await;
@@ -14325,7 +14325,7 @@ data: [DONE]\n\n";
                 None,
                 Some(serde_json::json!({"fear_cold": true})),
                 &[],
-                &[("naked_skiing_together", 10, None)],
+                &[("naked_hiking_together", 10, None)],
                 &[(
                     mins,
                     "user",
@@ -14415,11 +14415,11 @@ data: [DONE]\n\n";
     async fn remain_clothing_keeps_the_coat_she_was_shown_in(pool: PgPool) {
         use crate::prompt::COAT_LINE;
         let cold = serde_json::json!({"fear_cold": true});
-        let ski = Some("naked_skiing_together");
+        let hike = Some("naked_hiking_together");
         let (_, mock, _) = coat_sex_turn(
             &pool,
             cold.clone(),
-            ski,
+            hike,
             kept_sex(),
             &[],
             true,
@@ -14433,7 +14433,7 @@ data: [DONE]\n\n";
             "{reply}"
         );
         let (frames, mock, session) =
-            coat_sex_turn(&pool, cold, ski, kept_sex(), &[], false, None, |_| {}).await;
+            coat_sex_turn(&pool, cold, hike, kept_sex(), &[], false, None, |_| {}).await;
         assert_eq!(image_requests(&frames), 1);
         let composer = &payloads_to(&mock, "composer").await[0];
         assert!(
@@ -14454,13 +14454,13 @@ data: [DONE]\n\n";
         let cold = serde_json::json!({"fear_cold": true});
         for (before, strips, line) in [
             (
-                "naked_skiing_together",
+                "naked_hiking_together",
                 vec![(20, "ask_strip")],
                 "什么都没穿",
             ),
-            ("naked_skiing_together", vec![(20, "strip")], "什么都没穿"),
-            ("naked_skiing_together", vec![(40, "ask_strip")], COAT_LINE),
-            ("skinny_dipping_together", vec![], "什么都没穿"),
+            ("naked_hiking_together", vec![(20, "strip")], "什么都没穿"),
+            ("naked_hiking_together", vec![(40, "ask_strip")], COAT_LINE),
+            ("free_diving_together", vec![], "什么都没穿"),
         ] {
             let (frames, mock, session) = coat_sex_turn(
                 &pool,
@@ -14490,11 +14490,11 @@ data: [DONE]\n\n";
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_strip_during_the_act_takes_a_carried_coat_off(pool: PgPool) {
         let cold = serde_json::json!({"fear_cold": true});
-        let ski = Some("naked_skiing_together");
+        let hike = Some("naked_hiking_together");
         let (frames, _, session) = coat_sex_turn(
             &pool,
             cold.clone(),
-            ski,
+            hike,
             kept_sex(),
             &[],
             false,
@@ -14512,7 +14512,7 @@ data: [DONE]\n\n";
         let (_, _, session) = coat_sex_turn(
             &pool,
             cold,
-            ski,
+            hike,
             kept_sex(),
             &[(5, "strip")],
             false,
@@ -14554,7 +14554,7 @@ data: [DONE]\n\n";
         let (_, _, session) = coat_sex_turn(
             &pool,
             serde_json::json!({}),
-            Some("naked_skiing_together"),
+            Some("naked_hiking_together"),
             kept_sex(),
             &[],
             false,
@@ -14574,7 +14574,7 @@ data: [DONE]\n\n";
         use crate::prompt::COAT_LINE;
         use eros_engine_core::types::UserAction;
         let cold = || Some(serde_json::json!({"fear_cold": true}));
-        for kind in ["naked_skiing_together", "having_sex_together"] {
+        for kind in ["naked_hiking_together", "having_sex_together"] {
             for (action, chemistry) in
                 [(UserAction::Strip, None), (UserAction::AskStrip, Some(0.2))]
             {
@@ -15107,13 +15107,13 @@ data: [DONE]\n\n";
         assert_eq!(clothing, "红色旗袍");
     }
 
-    /// §5: an accepted skinny dip draws her with nothing on, whatever her
+    /// §5: an accepted free dive draws her with nothing on, whatever her
     /// gender says.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn an_accepted_skinny_dip_draws_her_with_nothing_on(pool: PgPool) {
+    async fn an_accepted_free_dive_draws_her_with_nothing_on(pool: PgPool) {
         let (frames, payload, _, clothing, _) = water_picture_turn(
             &pool,
-            eros_engine_core::types::UserAction::SkinnyDipTogether,
+            eros_engine_core::types::UserAction::FreeDiveTogether,
             "accept",
             true,
             |_| {},
@@ -16820,43 +16820,43 @@ data: [DONE]\n\n";
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_cold_persona_keeps_a_coat_on_in_state_for_picture(pool: PgPool) {
         use crate::prompt::COAT_LINE;
-        use eros_engine_core::events::EventKind::NakedSkiingTogether;
+        use eros_engine_core::events::EventKind::NakedHikingTogether;
         const NAKED: &str = "什么都没穿";
         let answered = |kind: &str, response: &str| serde_json::json!({"action": {"type": kind, "response": response}});
         // (the stored kind, fear_cold, each (minutes after the event began, a
         // user message's metadata), a foreground starting, the line)
         let table = [
-            ("naked_skiing_together", true, vec![], None, COAT_LINE),
+            ("naked_hiking_together", true, vec![], None, COAT_LINE),
             (
-                "naked_skiing_together",
+                "naked_hiking_together",
                 true,
                 vec![(10, answered("ask_strip", "accept"))],
                 None,
                 NAKED,
             ),
             (
-                "naked_skiing_together",
+                "naked_hiking_together",
                 true,
                 vec![(10, answered("strip", "accept"))],
                 None,
                 NAKED,
             ),
             (
-                "naked_skiing_together",
+                "naked_hiking_together",
                 true,
                 vec![(10, answered("ask_strip", "refuse"))],
                 None,
                 COAT_LINE,
             ),
             (
-                "naked_skiing_together",
+                "naked_hiking_together",
                 true,
                 vec![(10, answered("kiss", "accept"))],
                 None,
                 COAT_LINE,
             ),
             (
-                "naked_skiing_together",
+                "naked_hiking_together",
                 true,
                 vec![(-5, answered("ask_strip", "accept"))],
                 None,
@@ -16870,13 +16870,13 @@ data: [DONE]\n\n";
                 None,
                 NAKED,
             ),
-            ("skinny_dipping_together", true, vec![], None, NAKED),
-            ("naked_skiing_together", false, vec![], None, NAKED),
+            ("free_diving_together", true, vec![], None, NAKED),
+            ("naked_hiking_together", false, vec![], None, NAKED),
             (
                 "walking_together",
                 true,
                 vec![(10, answered("strip", "accept"))],
-                Some(NakedSkiingTogether),
+                Some(NakedHikingTogether),
                 COAT_LINE,
             ),
         ];
@@ -16941,8 +16941,8 @@ data: [DONE]\n\n";
                 Some(line),
                 "{kind} cold {cold} {rows:?} {starting:?}"
             );
-            if kind == "naked_skiing_together" {
-                assert_eq!(picture.state.as_deref(), Some("和对方一起裸体滑雪"));
+            if kind == "naked_hiking_together" {
+                assert_eq!(picture.state.as_deref(), Some("和对方一起裸体爬山"));
             }
         }
     }
@@ -36913,7 +36913,7 @@ data: [DONE]\n\n"
     }
 
     /// [`run_status_turn`] with both chemistry axes at `chemistry` when
-    /// given, and, when `dipping`, a `skinny_dipping_together` of hers under
+    /// given, and, when `diving`, a `free_diving_together` of hers under
     /// way since ten minutes before the turn.
     #[allow(clippy::too_many_arguments)]
     async fn run_status_turn_at(
@@ -36924,7 +36924,7 @@ data: [DONE]\n\n"
         byoc: bool,
         response: &str,
         chemistry: Option<f64>,
-        dipping: bool,
+        diving: bool,
     ) -> (Vec<ProtocolFrame>, wiremock::MockServer, Uuid, Uuid) {
         use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
         use futures_util::StreamExt;
@@ -37007,11 +37007,11 @@ data: [DONE]\n\n"
             .await
             .unwrap();
         }
-        if dipping {
+        if diving {
             sqlx::query(
                 "INSERT INTO engine.persona_events \
                    (instance_id, session_id, event_key, kind, started_at, ends_at) \
-                 VALUES ($1, $2, 'skinny_dipping_together', 'skinny_dipping_together', \
+                 VALUES ($1, $2, 'free_diving_together', 'free_diving_together', \
                          now() - interval '10 minutes', now() + interval '1 hour')",
             )
             .bind(instance_id)
@@ -37245,11 +37245,11 @@ data: [DONE]\n\n"
         .unwrap()
     }
 
-    /// Whether the session's `skinny_dipping_together` has ended.
+    /// Whether the session's `free_diving_together` has ended.
     async fn dip_ended(pool: &PgPool, session: Uuid) -> bool {
         sqlx::query_scalar(
             "SELECT ends_at <= now() FROM engine.persona_events \
-              WHERE session_id = $1 AND kind = 'skinny_dipping_together'",
+              WHERE session_id = $1 AND kind = 'free_diving_together'",
         )
         .bind(session)
         .fetch_one(pool)
@@ -40243,7 +40243,7 @@ data: [DONE]\n\n"
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn an_unclothed_persona_is_drawn_naked_with_no_coat_and_no_steward(pool: PgPool) {
         let art = || Some(serde_json::json!({"setting": "unclothed", "fear_cold": true}));
-        for kind in ["naked_skiing_together", "hot_spring_together"] {
+        for kind in ["naked_hiking_together", "hot_spring_together"] {
             let (_, mock, _) = steward_turn_placed(
                 &pool,
                 STEWARD_ON,

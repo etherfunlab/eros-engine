@@ -1772,10 +1772,10 @@ mod tests {
     }
 
     /// Spec 2026-11-26-more-together-actions-bath-outfit-chemistry-drop-and-
-    /// custom-together-design.md §4: a naked swim stays in the conversation as
+    /// custom-together-design.md §4: a naked free dive stays in the conversation as
     /// streaking does; the other five reach her story.
     #[sqlx::test(migrations = "./migrations")]
-    async fn life_events_keep_skinny_dipping_out_and_take_the_other_five(pool: PgPool) {
+    async fn life_events_keep_a_free_dive_out_and_take_the_other_five(pool: PgPool) {
         let repo = StoryRepo { pool: &pool };
         let owner = Uuid::new_v4();
         let inst = seed_instance(&pool, owner, "A", "active").await;
@@ -1786,7 +1786,7 @@ mod tests {
             EventKind::AdventuringTogether,
             EventKind::PlayingWithFireTogether,
             EventKind::SingingTogether,
-            EventKind::SkinnyDippingTogether,
+            EventKind::FreeDivingTogether,
             EventKind::CommittingCrimeTogether,
         ];
         for (i, k) in kinds.iter().enumerate() {
@@ -1835,7 +1835,7 @@ mod tests {
             EventKind::BathingTogether,
             EventKind::HavingSexTogether,
             EventKind::StreakingTogether,
-            EventKind::SkinnyDippingTogether,
+            EventKind::FreeDivingTogether,
             EventKind::NakedHorseRidingTogether,
             EventKind::NakedYogaTogether,
             EventKind::NakedHikingTogether,
@@ -1866,7 +1866,7 @@ mod tests {
 
     /// Spec 2026-11-27-swim-outfit-ladder-and-fish-together-design.md §6:
     /// fishing reaches her story; a naked ride stays in the conversation as
-    /// a skinny dip does.
+    /// a free dive does.
     #[sqlx::test(migrations = "./migrations")]
     async fn life_events_take_fishing_and_keep_the_naked_ride_out(pool: PgPool) {
         let repo = StoryRepo { pool: &pool };

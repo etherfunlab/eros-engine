@@ -208,15 +208,12 @@ pub enum UserActionKind {
     AdventureTogether,
     PlayWithFireTogether,
     SingTogether,
-    SkinnyDipTogether,
     FreeDiveTogether,
-    SurfNakedTogether,
     CommitCrimeTogether,
     FishTogether,
     RideHorseNakedTogether,
     YogaNakedTogether,
     HikeNakedTogether,
-    SkiNakedTogether,
     HotSpringNakedTogether,
     DanceNakedTogether,
     MassageTogether,
@@ -511,7 +508,7 @@ impl From<DateDurationDto> for eros_engine_core::types::DateDuration {
 /// `jog_together`, `hike_together`, `fish_together`, `cycle_together`,
 /// `ride_horse_together`, `camp_together`, `farm_together` and
 /// `catch_fish_together` → bond; `streak_together`, `hike_naked_together`,
-/// `ski_naked_together`, `ride_horse_naked_together`,
+/// `ride_horse_naked_together`,
 /// `catch_fish_naked_together` and a `sex_together` with a `name` → bond and
 /// chemistry; every other physical or custom action, `body_wash_together` and
 /// `hot_tub_together` among them → chemistry); a refused
@@ -547,11 +544,10 @@ impl From<DateDurationDto> for eros_engine_core::types::DateDuration {
 /// `swimming_together` and `cycle_together` → `cycling_together` (one hour
 /// each); `hike_together` → `hiking_together` (two to three hours). A
 /// `cycle_together` to a persona whose `setting` is `fantasy` is refused and
-/// costs nothing. Six more together actions start an event the same way:
+/// costs nothing. Five more together actions start an event the same way:
 /// `dance_together` → `dancing_together`, `play_with_fire_together` →
-/// `playing_with_fire_together`, `sing_together` → `singing_together`,
-/// `skinny_dip_together` → `skinny_dipping_together` and
-/// `commit_crime_together` → `committing_crime_together` (one hour each);
+/// `playing_with_fire_together`, `sing_together` → `singing_together`
+/// and `commit_crime_together` → `committing_crime_together` (one hour each);
 /// `adventure_together` → `adventuring_together` (two to three hours).
 /// `fish_together` → `fishing_together` (two to three hours) and
 /// `ride_horse_naked_together` → `naked_horse_riding_together` (one hour)
@@ -573,8 +569,8 @@ impl From<DateDurationDto> for eros_engine_core::types::DateDuration {
 /// (`swim_together`, `scuba_dive_together`, `surf_together`,
 /// `windsurf_together`, `hot_spring_together`, `sauna_together`,
 /// `shower_together`, `bath_together`, `body_wash_together`,
-/// `hot_tub_together`, `skinny_dip_together`, `free_dive_together`,
-/// `surf_naked_together`, `hot_spring_naked_together`), is refused two times
+/// `hot_tub_together`, `free_dive_together`,
+/// `hot_spring_naked_together`), is refused two times
 /// in three before the judge, and that refusal costs nothing.
 /// `custom_together` asks her to do something with the user in the user's own
 /// `text` (required): accepted, it starts a `custom_together` event (one
@@ -981,15 +977,12 @@ impl UserActionDto {
             UserActionKind::AdventureTogether => UserAction::AdventureTogether,
             UserActionKind::PlayWithFireTogether => UserAction::PlayWithFireTogether,
             UserActionKind::SingTogether => UserAction::SingTogether,
-            UserActionKind::SkinnyDipTogether => UserAction::SkinnyDipTogether,
             UserActionKind::FreeDiveTogether => UserAction::FreeDiveTogether,
-            UserActionKind::SurfNakedTogether => UserAction::SurfNakedTogether,
             UserActionKind::CommitCrimeTogether => UserAction::CommitCrimeTogether,
             UserActionKind::FishTogether => UserAction::FishTogether,
             UserActionKind::RideHorseNakedTogether => UserAction::RideHorseNakedTogether,
             UserActionKind::YogaNakedTogether => UserAction::YogaNakedTogether,
             UserActionKind::HikeNakedTogether => UserAction::HikeNakedTogether,
-            UserActionKind::SkiNakedTogether => UserAction::SkiNakedTogether,
             UserActionKind::HotSpringNakedTogether => UserAction::HotSpringNakedTogether,
             UserActionKind::DanceNakedTogether => {
                 let (style, name) = dance(self)?;
@@ -1102,13 +1095,22 @@ impl UserActionView {
     /// clothing are stored in plain text and read back as base64 only (spec
     /// 2026-11-27-passion-group-design.md §5.3). A stored `ask_for_dance`, no
     /// longer an action type, reads back as `dance_together` (spec
-    /// 2026-11-28-dance-massage-and-passion-actions-design.md §4.1).
+    /// 2026-11-28-dance-massage-and-passion-actions-design.md §4.1), and a
+    /// stored naked swim, ski or surf as the clothed one (spec 2026-12-28-
+    /// together-events-as-a-cooldown-design.md §8).
     pub(crate) fn from_metadata_action(raw: &serde_json::Value) -> Option<Self> {
         use base64::Engine as _;
         let b64 = |t: &str| base64::engine::general_purpose::STANDARD.encode(t.as_bytes());
         let mut raw = raw.clone();
-        if raw.get("type").and_then(|t| t.as_str()) == Some("ask_for_dance") {
-            raw["type"] = serde_json::json!("dance_together");
+        let now = match raw.get("type").and_then(|t| t.as_str()) {
+            Some("ask_for_dance") => Some("dance_together"),
+            Some("skinny_dip_together") => Some("swim_together"),
+            Some("ski_naked_together") => Some("ski_together"),
+            Some("surf_naked_together") => Some("surf_together"),
+            _ => None,
+        };
+        if let Some(now) = now {
+            raw["type"] = serde_json::json!(now);
         }
         if raw.get("type").and_then(|t| t.as_str()) == Some("sex_together") {
             if let Some(name) = raw.as_object_mut().and_then(|o| o.remove("name")) {
@@ -6194,11 +6196,6 @@ mod validate_payload_tests {
                 UserAction::SingTogether,
             ),
             (
-                "skinny_dip_together",
-                UserActionKind::SkinnyDipTogether,
-                UserAction::SkinnyDipTogether,
-            ),
-            (
                 "commit_crime_together",
                 UserActionKind::CommitCrimeTogether,
                 UserAction::CommitCrimeTogether,
@@ -6744,6 +6741,39 @@ mod validate_payload_tests {
         );
     }
 
+    /// Spec 2026-12-28-together-events-as-a-cooldown-design.md §8.
+    #[test]
+    fn the_removed_naturism_actions_are_no_longer_accepted() {
+        for removed in [
+            "skinny_dip_together",
+            "ski_naked_together",
+            "surf_naked_together",
+        ] {
+            assert!(
+                serde_json::from_value::<UserActionDto>(serde_json::json!({ "type": removed }))
+                    .is_err(),
+                "{removed}"
+            );
+        }
+    }
+
+    /// Spec 2026-12-28-together-events-as-a-cooldown-design.md §8.
+    #[test]
+    fn a_stored_removed_naturism_action_reads_back_as_its_clothed_one() {
+        for (stored, want) in [
+            ("skinny_dip_together", UserActionKind::SwimTogether),
+            ("ski_naked_together", UserActionKind::SkiTogether),
+            ("surf_naked_together", UserActionKind::SurfTogether),
+        ] {
+            let view = UserActionView::from_metadata_action(
+                &serde_json::json!({ "type": stored, "response": "accept" }),
+            )
+            .unwrap_or_else(|| panic!("history parses a stored {stored}"));
+            assert_eq!(view.action.kind, want, "{stored}");
+            assert_eq!(view.response, Some(ActionResponseDto::Accept), "{stored}");
+        }
+    }
+
     #[test]
     fn the_four_new_actions_map_one_to_one() {
         for (wire, kind, want) in [
@@ -7143,10 +7173,8 @@ mod validate_payload_tests {
             ("scuba_dive_together", UserAction::ScubaDiveTogether),
             ("free_dive_together", UserAction::FreeDiveTogether),
             ("ski_together", UserAction::SkiTogether),
-            ("ski_naked_together", UserAction::SkiNakedTogether),
             ("surf_together", UserAction::SurfTogether),
             ("windsurf_together", UserAction::WindsurfTogether),
-            ("surf_naked_together", UserAction::SurfNakedTogether),
         ] {
             let dto: UserActionDto = serde_json::from_value(serde_json::json!({"type": wire}))
                 .unwrap_or_else(|e| panic!("{wire}: {e}"));

@@ -56,7 +56,7 @@ const MAX_EVENT_KEY_CHARS: usize = 128;
 /// `hot_spring_together`, `fighting_together`, `working_out_together`,
 /// `swimming_together`, `cycling_together`, `hiking_together`,
 /// `dancing_together`, `adventuring_together`, `playing_with_fire_together`,
-/// `singing_together`, `skinny_dipping_together`,
+/// `singing_together`,
 /// `committing_crime_together`, `fishing_together`,
 /// `naked_horse_riding_together`, `naked_yoga_together`,
 /// `naked_hiking_together`, `naked_hot_spring_together` and
@@ -195,15 +195,12 @@ pub enum EventKindDto {
     AdventuringTogether,
     PlayingWithFireTogether,
     SingingTogether,
-    SkinnyDippingTogether,
     FreeDivingTogether,
-    NakedSurfingTogether,
     CommittingCrimeTogether,
     FishingTogether,
     NakedHorseRidingTogether,
     NakedYogaTogether,
     NakedHikingTogether,
-    NakedSkiingTogether,
     NakedHotSpringTogether,
     NakedDancingTogether,
     MassagingTogether,
@@ -380,15 +377,12 @@ impl From<EventKindDto> for EventKind {
             EventKindDto::AdventuringTogether => EventKind::AdventuringTogether,
             EventKindDto::PlayingWithFireTogether => EventKind::PlayingWithFireTogether,
             EventKindDto::SingingTogether => EventKind::SingingTogether,
-            EventKindDto::SkinnyDippingTogether => EventKind::SkinnyDippingTogether,
             EventKindDto::FreeDivingTogether => EventKind::FreeDivingTogether,
-            EventKindDto::NakedSurfingTogether => EventKind::NakedSurfingTogether,
             EventKindDto::CommittingCrimeTogether => EventKind::CommittingCrimeTogether,
             EventKindDto::FishingTogether => EventKind::FishingTogether,
             EventKindDto::NakedHorseRidingTogether => EventKind::NakedHorseRidingTogether,
             EventKindDto::NakedYogaTogether => EventKind::NakedYogaTogether,
             EventKindDto::NakedHikingTogether => EventKind::NakedHikingTogether,
-            EventKindDto::NakedSkiingTogether => EventKind::NakedSkiingTogether,
             EventKindDto::NakedHotSpringTogether => EventKind::NakedHotSpringTogether,
             EventKindDto::NakedDancingTogether => EventKind::NakedDancingTogether,
             EventKindDto::MassagingTogether => EventKind::MassagingTogether,
@@ -551,15 +545,12 @@ impl From<EventKind> for EventKindDto {
             EventKind::AdventuringTogether => EventKindDto::AdventuringTogether,
             EventKind::PlayingWithFireTogether => EventKindDto::PlayingWithFireTogether,
             EventKind::SingingTogether => EventKindDto::SingingTogether,
-            EventKind::SkinnyDippingTogether => EventKindDto::SkinnyDippingTogether,
             EventKind::FreeDivingTogether => EventKindDto::FreeDivingTogether,
-            EventKind::NakedSurfingTogether => EventKindDto::NakedSurfingTogether,
             EventKind::CommittingCrimeTogether => EventKindDto::CommittingCrimeTogether,
             EventKind::FishingTogether => EventKindDto::FishingTogether,
             EventKind::NakedHorseRidingTogether => EventKindDto::NakedHorseRidingTogether,
             EventKind::NakedYogaTogether => EventKindDto::NakedYogaTogether,
             EventKind::NakedHikingTogether => EventKindDto::NakedHikingTogether,
-            EventKind::NakedSkiingTogether => EventKindDto::NakedSkiingTogether,
             EventKind::NakedHotSpringTogether => EventKindDto::NakedHotSpringTogether,
             EventKind::NakedDancingTogether => EventKindDto::NakedDancingTogether,
             EventKind::MassagingTogether => EventKindDto::MassagingTogether,
@@ -3417,7 +3408,7 @@ mod tests {
     /// Spec 2026-11-26-more-together-actions-bath-outfit-chemistry-drop-and-
     /// custom-together-design.md §4.
     #[test]
-    fn the_six_new_together_kinds_are_placed_kinds_on_the_wire() {
+    fn the_new_together_kinds_are_placed_kinds_on_the_wire() {
         for (kind, wire) in [
             (EventKind::DancingTogether, "dancing_together"),
             (EventKind::AdventuringTogether, "adventuring_together"),
@@ -3426,7 +3417,6 @@ mod tests {
                 "playing_with_fire_together",
             ),
             (EventKind::SingingTogether, "singing_together"),
-            (EventKind::SkinnyDippingTogether, "skinny_dipping_together"),
             (
                 EventKind::CommittingCrimeTogether,
                 "committing_crime_together",
@@ -5097,7 +5087,7 @@ mod tests {
         assert!(calls(&mock).await.is_empty(), "nothing is generated");
     }
 
-    /// Spec 2026-11-28-dives-ski-and-surf-together-design.md: the six kinds
+    /// Spec 2026-11-28-dives-ski-and-surf-together-design.md: the kinds
     /// are on the wire under their own names.
     #[test]
     fn the_dive_ski_and_surf_kinds_are_on_the_wire() {
@@ -5106,10 +5096,8 @@ mod tests {
             (EventKind::ScubaDivingTogether, "scuba_diving_together"),
             (EventKind::FreeDivingTogether, "free_diving_together"),
             (EventKind::SkiingTogether, "skiing_together"),
-            (EventKind::NakedSkiingTogether, "naked_skiing_together"),
             (EventKind::SurfingTogether, "surfing_together"),
             (EventKind::WindsurfingTogether, "windsurfing_together"),
-            (EventKind::NakedSurfingTogether, "naked_surfing_together"),
         ] {
             let dto = EventKindDto::from(kind);
             assert_eq!(serde_json::to_value(dto).unwrap(), wire);

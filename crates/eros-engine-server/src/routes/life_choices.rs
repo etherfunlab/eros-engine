@@ -1353,14 +1353,14 @@ mod tests {
     /// A decline whose drop carries chemistry down a tier ends the intimate
     /// event under way since before the answer, after the answer commits.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn declining_her_ask_during_a_skinny_dip_ends_it(pool: PgPool) {
+    async fn declining_her_ask_during_a_free_dive_ends_it(pool: PgPool) {
         let mock = companion_mock(Some(HURT)).await;
         let state = with_companion(test_state(pool.clone()), &mock.uri());
         let s = scene(&pool).await;
         let choice = s.ask_kind("sleep_together", recent(30)).await;
         let now = recent(0);
         s.put(
-            "skinny_dipping_together",
+            "free_diving_together",
             now - Duration::minutes(10),
             now + Duration::minutes(20),
         )
@@ -1371,7 +1371,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(s.tiers().await, (3, 3), "chemistry fell a tier");
-        let ends = s.ends_at("skinny_dipping_together").await;
+        let ends = s.ends_at("free_diving_together").await;
         assert!(ends >= now && ends <= Utc::now(), "{ends}");
     }
 
@@ -2527,7 +2527,7 @@ mod tests {
             let (dip_ends, reading_ends) =
                 (now + Duration::minutes(20), now + Duration::minutes(100));
             s.put(
-                "skinny_dipping_together",
+                "free_diving_together",
                 now - Duration::minutes(10),
                 dip_ends,
             )
@@ -2539,7 +2539,7 @@ mod tests {
                 .await
                 .unwrap();
 
-            let ends = s.ends_at("skinny_dipping_together").await;
+            let ends = s.ends_at("free_diving_together").await;
             if ended {
                 assert!(ends >= now && ends <= Utc::now(), "{chemistry}: {ends}");
             } else {

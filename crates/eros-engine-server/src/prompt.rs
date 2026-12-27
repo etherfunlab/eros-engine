@@ -1390,15 +1390,12 @@ pub(crate) fn action_phrase(a: &UserAction) -> String {
         UserAction::AdventureTogether => "想和你一起去冒险".into(),
         UserAction::PlayWithFireTogether => "想和你一起玩火".into(),
         UserAction::SingTogether => "想和你一起唱歌".into(),
-        UserAction::SkinnyDipTogether => "想和你一起裸泳".into(),
         UserAction::FreeDiveTogether => "想和你一起裸体自由潜水".into(),
-        UserAction::SurfNakedTogether => "想和你一起裸体冲浪".into(),
         UserAction::CommitCrimeTogether => "想和你一起去犯罪".into(),
         UserAction::FishTogether => "想和你一起钓鱼".into(),
         UserAction::RideHorseNakedTogether => "想和你一起裸体骑马".into(),
         UserAction::YogaNakedTogether => "想和你一起裸体做瑜伽".into(),
         UserAction::HikeNakedTogether => "想和你一起裸体爬山".into(),
-        UserAction::SkiNakedTogether => "想和你一起裸体滑雪".into(),
         UserAction::HotSpringNakedTogether => "想和你一起裸体泡温泉".into(),
         UserAction::DanceNakedTogether { .. } => match a.dance_words() {
             Some(words) => format!("想和你一起裸着跳{words}"),
@@ -1943,15 +1940,12 @@ pub(crate) fn event_label(kind: eros_engine_core::events::EventKind) -> &'static
         AdventuringTogether => "和对方一起冒险",
         PlayingWithFireTogether => "和对方一起玩火",
         SingingTogether => "和对方一起唱歌",
-        SkinnyDippingTogether => "和对方一起裸泳",
         FreeDivingTogether => "和对方一起裸体自由潜水",
-        NakedSurfingTogether => "和对方一起裸体冲浪",
         CommittingCrimeTogether => "和对方一起犯罪",
         FishingTogether => "和对方一起钓鱼",
         NakedHorseRidingTogether => "和对方一起裸体骑马",
         NakedYogaTogether => "和对方一起裸体做瑜伽",
         NakedHikingTogether => "和对方一起裸体爬山",
-        NakedSkiingTogether => "和对方一起裸体滑雪",
         NakedHotSpringTogether => "和对方一起裸体泡温泉",
         NakedDancingTogether => "和对方一起裸舞",
         MassagingTogether => "让对方给自己按摩",
@@ -8489,7 +8483,7 @@ mod tests {
                 BathingTogether,
                 HavingSexTogether,
                 StreakingTogether,
-                SkinnyDippingTogether,
+                FreeDivingTogether,
                 NakedHorseRidingTogether,
                 NakedYogaTogether,
                 NakedHikingTogether,
@@ -8740,13 +8734,11 @@ mod tests {
         use eros_engine_core::events::EventKind::{
             CyclingTogether, HavingSexTogether, NakedCatchingFishTogether, NakedDancingTogether,
             NakedHikingTogether, NakedHorseRidingTogether, NakedMassagingTogether,
-            NakedSkiingTogether, NakedYogaTogether, StreakingTogether, SunbathingTogether,
-            WalkingTogether,
+            NakedYogaTogether, StreakingTogether, SunbathingTogether, WalkingTogether,
         };
         use eros_engine_core::events::{ActionGroup, EventKind, Undress};
         const NAKED: &str = "什么都没穿";
         for k in [
-            NakedSkiingTogether,
             NakedYogaTogether,
             NakedHikingTogether,
             NakedCatchingFishTogether,
@@ -8774,7 +8766,7 @@ mod tests {
             assert!(coat_applies(NAKED, k, true), "{k:?}");
         }
         let wet: Vec<EventKind> = every().filter(|k| k.is_wet()).collect();
-        assert_eq!(wet.len(), 14);
+        assert_eq!(wet.len(), 12);
         for k in wet {
             assert!(!coat_applies(NAKED, k, true), "{k:?}");
         }
@@ -8790,7 +8782,7 @@ mod tests {
             COAT_LINE,
             "",
         ] {
-            assert!(!coat_applies(line, NakedSkiingTogether, true), "{line}");
+            assert!(!coat_applies(line, NakedHikingTogether, true), "{line}");
         }
         // `WaterWear::of` reads the card's `fear_cold`: only a JSON `true`.
         let pair = eros_engine_core::scope::pair_read(AffinityScope::default(), 0.5);
@@ -11337,11 +11329,6 @@ mod tests {
             ),
             (UserAction::SingTogether, "想和你一起唱歌", "和对方一起唱歌"),
             (
-                UserAction::SkinnyDipTogether,
-                "想和你一起裸泳",
-                "和对方一起裸泳",
-            ),
-            (
                 UserAction::CommitCrimeTogether,
                 "想和你一起去犯罪",
                 "和对方一起犯罪",
@@ -11462,16 +11449,16 @@ mod tests {
     /// reads naked for any pair.
     #[test]
     fn incompatible_counterpart_fkk_reads_plain() {
-        use eros_engine_core::events::EventKind::{SwimmingTogether, WalkingTogether};
-        let (mut swim, at) = event_at(SwimmingTogether, 0, 60);
-        swim.fkk = true;
-        let c = only((swim, at));
+        use eros_engine_core::events::EventKind::{JoggingTogether, WalkingTogether};
+        let (mut jogging, at) = event_at(JoggingTogether, 0, 60);
+        jogging.fkk = true;
+        let c = only((jogging, at));
         let plain = events_reply_text(&c, false, None).unwrap();
-        assert_eq!(plain, "和对方一起游泳（约 1 小时后结束）");
+        assert_eq!(plain, "和对方一起慢跑（约 1 小时后结束）");
         assert!(!plain.contains(FKK_HALF), "{plain}");
         assert_eq!(
             events_reply_text(&c, true, None).unwrap(),
-            format!("和对方一起游泳{FKK_HALF}（约 1 小时后结束）")
+            format!("和对方一起慢跑{FKK_HALF}（约 1 小时后结束）")
         );
 
         let (mut walk, at) = event_at(WalkingTogether, 0, 60);
@@ -11502,7 +11489,7 @@ mod tests {
     /// wording-design.md §5).
     #[test]
     fn the_judge_event_line_words_an_fkk_event() {
-        use eros_engine_core::events::EventKind::{SwimmingTogether, WalkingTogether};
+        use eros_engine_core::events::EventKind::{JoggingTogether, WalkingTogether};
         let (mut walk, at) = event_at(WalkingTogether, 30, 60);
         walk.fkk = true;
         let c = only((walk, at));
@@ -11513,16 +11500,16 @@ mod tests {
             );
         }
 
-        let (mut swim, at) = event_at(SwimmingTogether, 30, 60);
-        swim.fkk = true;
-        let c = only((swim, at));
+        let (mut jogging, at) = event_at(JoggingTogether, 30, 60);
+        jogging.fkk = true;
+        let c = only((jogging, at));
         assert_eq!(
             events_judge_text(&c, None, None, None, None, false).unwrap(),
-            "和对方一起游泳（不到 1 小时前开始，约 1 小时后结束）"
+            "和对方一起慢跑（不到 1 小时前开始，约 1 小时后结束）"
         );
         assert_eq!(
             events_judge_text(&c, None, None, None, None, true).unwrap(),
-            format!("和对方一起游泳{FKK_HALF_ASKED}（不到 1 小时前开始，约 1 小时后结束）")
+            format!("和对方一起慢跑{FKK_HALF_ASKED}（不到 1 小时前开始，约 1 小时后结束）")
         );
     }
 
@@ -11531,7 +11518,7 @@ mod tests {
     /// judge's, and nothing on the picture's lines or in a transcript.
     #[test]
     fn a_half_undress_is_worded_by_its_reader() {
-        use eros_engine_core::events::EventKind::{JoggingTogether, SwimmingTogether};
+        use eros_engine_core::events::EventKind::JoggingTogether;
         use eros_engine_core::events::Undress;
         let jog = UserAction::JogTogether;
         let half = Some(Undress::Half);
@@ -11548,12 +11535,12 @@ mod tests {
             doing_label(JoggingTogether, None, half),
             "和对方一起慢跑（天体）"
         );
-        let (mut swim, at) = event_at(SwimmingTogether, 30, 60);
-        swim.fkk = true;
-        let c = only((swim, at));
+        let (mut jogging, at) = event_at(JoggingTogether, 30, 60);
+        jogging.fkk = true;
+        let c = only((jogging, at));
         assert_eq!(
             events_reply_text(&c, true, None).unwrap(),
-            "和对方一起游泳（天体）（约 1 小时后结束）"
+            "和对方一起慢跑（天体）（约 1 小时后结束）"
         );
 
         // The judge's lines.
@@ -11564,7 +11551,7 @@ mod tests {
         assert_eq!(asked_action(&jog, None), action_subject(&jog, None));
         assert_eq!(
             events_judge_text(&c, None, None, None, None, true).unwrap(),
-            "和对方一起游泳（天体，衣服还穿着，只解开一半）（不到 1 小时前开始，约 1 小时后结束）"
+            "和对方一起慢跑（天体，衣服还穿着，只解开一半）（不到 1 小时前开始，约 1 小时后结束）"
         );
 
         // The picture's lines.
@@ -15377,18 +15364,6 @@ mod tests {
                 FreeDivingTogether,
                 "和对方一起裸体自由潜水",
             ),
-            (
-                UserAction::SurfNakedTogether,
-                "想和你一起裸体冲浪",
-                NakedSurfingTogether,
-                "和对方一起裸体冲浪",
-            ),
-            (
-                UserAction::SkiNakedTogether,
-                "想和你一起裸体滑雪",
-                NakedSkiingTogether,
-                "和对方一起裸体滑雪",
-            ),
         ] {
             assert_eq!(action_phrase(&a), phrase);
             assert_eq!(action_subject(&a, None), format!("对方{phrase}"));
@@ -15424,13 +15399,10 @@ mod tests {
                         "{k:?}"
                     );
                 }
-                for k in [
-                    FreeDivingTogether,
-                    NakedSurfingTogether,
-                    NakedSkiingTogether,
-                ] {
-                    assert_eq!(water_clothing(Some(k), &wear), Some("什么都没穿"), "{k:?}");
-                }
+                assert_eq!(
+                    water_clothing(Some(FreeDivingTogether), &wear),
+                    Some("什么都没穿")
+                );
                 assert_eq!(water_clothing(Some(SkiingTogether), &wear), None);
             }
         }

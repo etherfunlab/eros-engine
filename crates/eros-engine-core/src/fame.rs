@@ -132,7 +132,7 @@ mod tests {
             UserAction::FallAsleepTogether,
             UserAction::ShowerTogether,
             UserAction::BathTogether,
-            UserAction::SkinnyDipTogether,
+            UserAction::FreeDiveTogether,
             UserAction::MassageNakedTogether,
             wear(Some(WearStyle::Underwear)),
         ];
