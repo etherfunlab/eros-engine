@@ -551,7 +551,7 @@ data: [DONE]\n\n";
 
         let status = wait_for_status(&pool, queue_id, &["done", "failed"]).await;
         assert_eq!(status, "done");
-        // Tolerant on PDE (it may pick ghost with the rule engine): if the
+        // Tolerant on PDE (it may ghost): if the
         // action was a reply, the assistant row must exist; a ghosted turn is
         // still done with ghost_decision on the user row.
         let assistant: i64 = sqlx::query_scalar(
@@ -576,43 +576,10 @@ data: [DONE]\n\n";
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn failing_turn_releases_then_goes_terminal_with_system_error(pool: PgPool) {
-        // Adapted from the task brief's contingency, but not the way the brief
-        // anticipated. The brief expected a bare hard-500 chain to reach
-        // run_stream's Error frame directly; two things make that untrue for
-        // the plain-reply (`chat_companion`) path specifically:
-        //
-        // 1. `engine.error_handling_config` seeds 10 pseudo-ghost fallback
-        //    phrases in every fresh migrated DB (migration 0020), so on chain
-        //    exhaustion `build_stream_failure_pseudo_ghost` finds a phrase and
-        //    serves it as a Done frame — regardless of failure kind (verified
-        //    against `stream.rs`'s `exhausted_chain_pseudo_ghost_records_the_
-        //    hops_and_the_verdict`, which hits the same path off a 503).
-        //    Swapping to a connection-refused URL (the brief's suggested fix)
-        //    would NOT help: the pseudo-ghost is keyed on chain exhaustion,
-        //    not on the transport shape of the failure.
-        // 2. Clearing the phrase table (mirroring
-        //    `product_qa_error_frame_carries_the_providers_status`,
-        //    stream.rs:13133) is necessary but not sufficient for the plain
-        //    reply path: `run_stream`'s LIVE per-attempt loop persists a row
-        //    and yields `Done{truncated:true}` for EVERY failed attempt (see
-        //    stream.rs:508-535, the `Ok(Err(e))` arm falling through to the
-        //    shared persist-and-Done code at :686-730) before the chain
-        //    exhaustion check ever runs — confirmed empirically: a plain-reply
-        //    turn against an always-500 mock, even with phrases cleared,
-        //    yields `[Meta, Done{truncated:true}, Error]`. Per the completion
-        //    ladder, any Done ⇒ Success, so that combination can never
-        //    classify as Failure through this action type.
-        //
-        // `chat_product_qa` walks its own hand-rolled candidate loop instead
-        // of the shared per-attempt persist logic (see
-        // `recovered_product_qa_chain_persists_the_507_on_the_answer_row`'s
-        // comment, stream.rs:13279-13282) and its no-phrase exhaustion arm
-        // persists nothing and emits ONLY an Error frame
-        // (`product_qa_error_frame_carries_the_providers_status` asserts
-        // `rows == 0`). Routing this test's turn through product_qa — via a
-        // mocked PDE judge, exactly like that test does — is the actually
-        // effective way to reach zero-Done+Error (Failure) end to end through
-        // the real worker/queue pipeline.
+        // A turn fails when it ends in `error` with no reply of any kind. With
+        // no fallback phrase an exhausted chain ends in `error`, and a turn
+        // whose reply is filtered persists no broken-off attempt on the way
+        // there (a live one stores and sends each as a truncated reply).
         sqlx::query(
             "UPDATE engine.error_handling_config \
              SET payload = '[]'::jsonb \
@@ -623,24 +590,7 @@ data: [DONE]\n\n";
         .unwrap();
 
         let mock = MockServer::start().await;
-        let verdict = serde_json::json!({ "action": "product_qa", "inner_state": "" }).to_string();
-        let judge_body = serde_json::json!({
-            "id": "gj", "model": "pde/judge",
-            "choices": [{"message": {"content": verdict}}],
-        });
         Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(wiremock::matchers::body_string_contains("pde/judge"))
-            .respond_with(crate::pipeline::reasoning_call::test_support::sse_completion(judge_body))
-            .mount(&mock)
-            .await;
-        // Both product_qa executor candidates fail — the chain exhausts.
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(wiremock::matchers::body_string_contains("qa/exec-a"))
-            .respond_with(ResponseTemplate::new(500))
-            .mount(&mock)
-            .await;
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(wiremock::matchers::body_string_contains("qa/exec-b"))
             .respond_with(ResponseTemplate::new(500))
             .mount(&mock)
             .await;
@@ -660,10 +610,8 @@ data: [DONE]\n\n";
         let mut state = crate::routes::companion::test_state(pool.clone());
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
-                "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
-                 [tasks.chat_product_qa]\nmodel=\"qa/exec-a\"\nfallback=[\"qa/exec-b\"]\nretry_depth=1\n\
-                 filter_prompt=\"Answer using the product docs below.\"\n",
+                "[tasks.chat_companion]\nmodel=\"deepseek/x\"\noutput_filter=true\n\
+                 [tasks.chat_output_filter]\nmodel=\"fast/m\"\nfilter_prompt=\"REWRITE\"\n",
             )
             .unwrap(),
         );
@@ -678,7 +626,7 @@ data: [DONE]\n\n";
         let EnqueueOutcome::Queued { queue_id, .. } = repo
             .enqueue_user_message(
                 session_id,
-                "这个产品能用几年",
+                "在吗",
                 "01JW000000000000000000002A",
                 "user",
                 None,
@@ -835,7 +783,7 @@ data: [DONE]\n\n";
         let mock = MockServer::start().await;
         // Judge → reply_text, so the turn is never ghosted and the chat call
         // definitely fires.
-        let verdict = serde_json::json!({ "action": "reply_text", "inner_state": "" }).to_string();
+        let verdict = serde_json::json!({"action_response": null, "picture": null}).to_string();
         let judge_body = serde_json::json!({
             "id": "gj", "model": "pde/judge",
             "choices": [{"message": {"content": verdict}}],
@@ -872,7 +820,7 @@ data: [DONE]\n\n";
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n",
+                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n",
             )
             .unwrap(),
         );
@@ -964,7 +912,7 @@ data: [DONE]\n\n";
         use wiremock::matchers::body_string_contains;
 
         let mock = MockServer::start().await;
-        let verdict = serde_json::json!({ "action": "reply_text", "inner_state": "" }).to_string();
+        let verdict = serde_json::json!({"action_response": null, "picture": null}).to_string();
         let judge_body = serde_json::json!({
             "id": "gj", "model": "pde/judge",
             "choices": [{"message": {"content": verdict}}],
@@ -1001,7 +949,7 @@ data: [DONE]\n\n";
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n",
+                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n",
             )
             .unwrap(),
         );
@@ -1574,7 +1522,7 @@ data: [DONE]\n\n";
         let judge = serde_json::json!({
             "id": "gj", "model": "pde/judge",
             "choices": [{"message": {"content":
-                r#"{"action":"reply_text","inner_state":"开心"}"#}}],
+                r#"{"action_response": null, "picture": null}"#}}],
         });
         Mock::given(wm_path("/api/v1/chat/completions"))
             .and(wiremock::matchers::body_string_contains("pde/judge"))
@@ -1624,7 +1572,8 @@ data: [DONE]\n\n";
             "[providers.mockembed]\nembeddings = \"{}/v1/embeddings\"\n\
              [tasks.embedding]\nmodel = \"m@mockembed\"\n\
              [tasks.chat_companion]\nmodel = \"chat/x\"\nhistory_rows = 1\n{tones}\n\
-             [tasks.pde_decision]\nmode = \"legacy\"\nmodel = \"pde/judge\"\nfilter_prompt = \"Decide.\"\n",
+             [tasks.pde_decision]\nmodel = \"pde/judge\"\nfilter_prompt = \"Decide.\"\n\
+             [tasks.chat_image_prompt_compose]\nmodel = \"composer\"\n",
             mock.uri()
         ))
         .unwrap();

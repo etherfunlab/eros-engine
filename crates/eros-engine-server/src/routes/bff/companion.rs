@@ -57,7 +57,8 @@ pub struct BffHistoryEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub read_at: Option<DateTime<Utc>>,
     /// Conversation-flavor marker: `"product_qa"` = out-of-character product
-    /// answer (excluded from companion context). Omitted for normal turns.
+    /// answer from before v3.4 (excluded from companion context). Omitted for
+    /// normal turns.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub channel: Option<String>,
     /// Present (always `true`) only on assistant rows whose turn delegated an

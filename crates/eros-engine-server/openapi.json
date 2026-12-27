@@ -524,7 +524,7 @@
         },
         "responses": {
           "200": {
-            "description": "SSE event stream (text/event-stream). The `meta` frame's `action_type` is one of `reply` | `ghost` | `reply_image` | `reply_text_image` | `product_qa`. Note the asymmetry: a plain-text `reply_text` turn is reported as `reply` (there is no `reply_text` on the wire), while the text+image variant keeps its full `reply_text_image` name. `product_qa` marks an out-of-character product answer (excluded from companion context; also reported on replay). Clients must tolerate unknown `action_type` values. The `final` frame of a turn whose date invitation she accepted carries `activity` (`id`, `sub_session_id`, `duration`, `place`, `content`, `status`, `started_at`, `ends_at`): the date it opened, whose turns are sent to `sub_session_id`. It is absent on every other turn.",
+            "description": "SSE event stream (text/event-stream). The `meta` frame's `action_type` is one of `reply` | `ghost` | `reply_image` | `reply_text_image` | `product_qa`. Note the asymmetry: a plain-text `reply_text` turn is reported as `reply` (there is no `reply_text` on the wire), while the text+image variant keeps its full `reply_text_image` name. `product_qa` is sent only when a turn answered before v3.4 is replayed: an out-of-character product answer, excluded from companion context. Clients must tolerate unknown `action_type` values. The `final` frame of a turn whose date invitation she accepted carries `activity` (`id`, `sub_session_id`, `duration`, `place`, `content`, `status`, `started_at`, `ends_at`): the date it opened, whose turns are sent to `sub_session_id`. It is absent on every other turn.",
             "content": {
               "text/event-stream": {}
             }
@@ -4607,7 +4607,7 @@
               "string",
               "null"
             ],
-            "description": "Conversation-flavor marker: `\"product_qa\"` = out-of-character product\nanswer (excluded from companion context). Omitted for normal turns."
+            "description": "Conversation-flavor marker: `\"product_qa\"` = out-of-character product\nanswer from before v3.4 (excluded from companion context). Omitted for\nnormal turns."
           },
           "client_msg_id": {
             "type": [
@@ -5175,7 +5175,7 @@
               "string",
               "null"
             ],
-            "description": "Conversation-flavor marker: `\"product_qa\"` = out-of-character product\nanswer (excluded from companion context). Omitted for normal turns."
+            "description": "Conversation-flavor marker: `\"product_qa\"` = out-of-character product\nanswer from before v3.4 (excluded from companion context). Omitted for\nnormal turns."
           },
           "content": {
             "type": "string"

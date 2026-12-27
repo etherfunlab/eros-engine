@@ -1153,8 +1153,7 @@ impl<'a> AffinityRepo<'a> {
     /// `gift` events for this session, strictly before the current turn's user
     /// row (`before_message_id`), skipping rows whose `context` has no non-empty
     /// `affinity_reason`. The `e.created_at < (sent_at of before_message_id)`
-    /// cutoff is resolved via subquery — same race-safety pattern as
-    /// `ChatRepo::recent_product_qa_pairs`: under concurrent
+    /// cutoff is resolved via subquery: under concurrent
     /// same-session streams, a later turn's affinity event (written after
     /// this message arrived) cannot leak into this turn's prompt as a
     /// "future" reason.

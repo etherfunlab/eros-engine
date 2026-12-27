@@ -1751,11 +1751,6 @@ pub enum ActionType {
     Ghost,
     ReplyImage,     // reserved — degrades to ReplyText until the image executor ships
     ReplyTextImage, // reserved — degrades to ReplyText until the image executor ships
-    /// Out-of-character product answer (PDE action `product_qa`): a dedicated
-    /// executor replies from operator-authored product docs; the turn is
-    /// invisible to the companion brain. Never produced by the rule engine.
-    ProductQa,
-    Proactive, // KEPT — built by pde::decide for ProactiveTrigger/AppOpen; matched in post_process
 }
 
 impl ActionType {
@@ -1837,20 +1832,18 @@ pub struct ActionPlan {
     pub affinity_deltas: AffinityDeltas,
     pub energy_cost: f64,
     pub context_hints: Vec<String>,
-    /// Judge-decided reply mode for this turn. `Some` only on LLM-judge,
-    /// text-bearing turns (reply_text / reply_text_image); `None` everywhere
-    /// else — rule PDE, fail-open, tips, ghost, reply_image — and `None`
-    /// means the dice own the turn's cadence.
+    /// The turn's reply mode, on a text-bearing turn only (reply_text /
+    /// reply_text_image). The server names none, and `None` means the dice own
+    /// the turn's cadence.
     pub reply_mode: Option<ReplyMode>,
     /// The dice as rolled at plan finalisation. All-false when a definite
     /// reply_mode suppressed the roll, when the action bears no text, or on
-    /// paths that never roll (proactive, edit turns).
+    /// paths that never roll (edit turns).
     pub nudges: TurnNudges,
     /// What the persona has on this turn: the caller's named outfit when the
-    /// event carries one, else the judge's (free text, sanitized by the
-    /// server). Carried on every reply plan, a bare image turn included,
-    /// since the composer dresses the picture with it; `None` on ghost,
-    /// product_qa and proactive plans.
+    /// event carries one. Carried on every reply plan, a bare image turn
+    /// included, since the composer dresses the picture with it; `None` on a
+    /// ghost plan.
     pub clothing: Option<String>,
     /// What the picture showed, for post-process affinity on image turns.
     /// Written by the stream AFTER the composer resolves — always `None` at
@@ -3279,7 +3272,6 @@ mod tests {
         assert!(ActionType::ReplyImage.is_text_reply());
         assert!(ActionType::ReplyTextImage.is_text_reply());
         assert!(!ActionType::Ghost.is_text_reply());
-        assert!(!ActionType::Proactive.is_text_reply());
     }
 
     #[test]

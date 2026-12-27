@@ -3,20 +3,16 @@
 # engine's rules and rolls leave open is accepted, and no picture is attached
 # to an ordinary turn.
 #
-# mode: "decisions" (default) or "legacy".
-#   decisions: the judge is asked one thing, and only when there is something
-#     to rule on: accept or refuse an action no rule or roll settled, or
-#     whether to attach a picture to an ordinary turn that can carry one. It
-#     writes no mood, no reply mode and no clothing, and no other turn calls
-#     it. A failed call accepts the action and attaches no picture.
-#   legacy: the v3.2 contract (action / inner_state / reply_mode / clothing /
-#     signal, asked every turn). A v3.2 `filter_prompt` works only with
-#     `mode = "legacy"`. Removed in v3.4.
+# The judge is asked one thing, and only when there is something to rule on:
+# accept or refuse an action no rule or roll settled, or whether to attach a
+# picture to an ordinary turn that can carry one. It writes no mood, no reply
+# mode and no clothing, and no other turn calls it. A failed call accepts the
+# action and attaches no picture.
 #
 # ghosting: SAFETY SWITCH. Default true. Set `ghosting = false` and the
 # companion never goes silent, whatever else is configured.
 #
-# ghost_chance (decisions only): 0.0 to 1.0, default 0.0. On an ordinary text
+# ghost_chance: 0.0 to 1.0, default 0.0. On an ordinary text
 # turn whose ghost score qualifies (never before ten of the user's messages
 # precede the turn, a third time in a row, or within an hour of the last time),
 # the engine rolls this chance to leave the message unanswered. 0.0 never does.
@@ -26,9 +22,8 @@ model       = "deepseek/deepseek-v4-flash-0731"
 #retry_depth = 1
 temperature = 0.3
 max_tokens  = 400
-#mode        = "legacy"   # keep the v3.2 contract for one more release
 #ghosting    = false      # uncomment to hard-disable ghosting for this deployment
-#ghost_chance = 0.2       # decisions only: how often a qualifying turn is left unanswered
+#ghost_chance = 0.2       # how often a qualifying turn is left unanswered
 #structured_output = true   # send response_format=json_schema on the judge (default true); set false if your provider 400s on it
 #timeout_secs = 15         # per-attempt limit, opening through finishing the read; raise it when reasoning is on
 # Uncomment filter_prompt to enable the judge. Output JSON only, no code fences.
@@ -55,33 +50,11 @@ max_tokens  = 400
 #不要输出 JSON 以外的任何内容,不要写理由。
 #"""
 
-# ── 产品问答 (chat_product_qa) ──────────────────────────────────────────────
-# 只在 mode = "legacy" 时可用（[tasks.pde_decision]），随它在 v3.4 一起移除；默认的
-# decisions 下本块不生效，启动时打一条 WARN：「the judge no longer routes product
-# questions and the task is inert」。
-# OPT-IN。判官判定 action="product_qa" 时触发：终端用户问「这个产品是什么/
-# 怎么收费」类问题，由本 task 的模型链独立作答（纯说明口吻，不注入 persona）。
-# 回答落库但 channel='product_qa'，对伴侣上下文/记忆/好感度完全不可见；
-# 客户端实时流 / 断线重放 / 历史记录照常可见。
-# 还需要配了判官的 prompt（[tasks.pde_decision].filter_prompt），否则本块同样被
-# 忽略（boot WARN）。filter_prompt REQUIRED：块存在而 prompt 空白 ⇒ 拒绝启动。
-#[tasks.chat_product_qa]
-#model        = "deepseek/deepseek-v4-flash-0731"
-#fallback     = ["google/gemini-3.1-flash-lite"]
-#retry_depth  = 1
-#temperature  = 0.3
-#max_tokens   = 800
-#filter_prompt = """
-#你是 XX 产品的官方说明助手。以下是产品资料：
-#…（产品定位、功能、价格、会员、退订方式等）…
-#只根据资料作答；资料没有的信息明确说不知道，不编造。语气友好简洁，不扮演角色。
-#"""
-
 # ── 服装管家 (pde_wardrobe) ─────────────────────────────────────────────────
 # OPT-IN。配了 filter_prompt 就由它决定画图时角色穿什么（composer 的 [此刻穿着]），
-# 群聊导演写的 clothing（以及 legacy 判官写的）在它开启时不使用。
-# 没配它、判官又是默认的 decisions 时，1:1 回合里除了请求的 outfit 和引擎自己写的
-# 那几种情况，没有别的来源写她的穿着，[此刻穿着] 是（无）；群聊回合照用导演的 clothing。
+# 群聊导演写的 clothing 在它开启时不使用。
+# 没配它时，1:1 回合里除了请求的 outfit 和引擎自己写的那几种情况，没有别的来源写
+# 她的穿着，[此刻穿着] 是（无）；群聊回合照用导演的 clothing。
 # 只在要出图、且引擎和调用方都没有定穿着时调用。需要 chat_image_prompt_compose。
 # 图文同回的 1:1 回合在回复之前问它，最多等 wait_secs 秒（默认 2）：答案同时进这一轮的聊天提示词和这张图。
 # 它定的穿着在那张图之后的 45 分钟内进入聊天提示词，之后失效。

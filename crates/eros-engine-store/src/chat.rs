@@ -78,7 +78,7 @@ pub struct ChatMessage {
     pub assistant_action_type: Option<String>,
     /// Conversation-flavor marker (migrations 0030/0034): NULL = normal text
     /// turn; 'voice' = voice channel; 'product_qa' = out-of-character product
-    /// answer (excluded from companion context).
+    /// answer (excluded from companion context; nothing writes it any more).
     #[serde(default)]
     pub channel: Option<String>,
     /// Input-filter rewrite of a `role='user'` row: the model-facing effective
@@ -160,7 +160,8 @@ pub struct ChatMessageSlim {
     /// key). NULL for rows that never carried one (e.g. assistant turns).
     pub client_msg_id: Option<String>,
     /// Conversation-flavor marker: `"product_qa"` = out-of-character product
-    /// answer (excluded from companion context). NULL for normal turns.
+    /// answer (excluded from companion context; nothing writes it any more).
+    /// NULL for normal turns.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub channel: Option<String>,
     /// Read receipt (migration 0053). See `ChatMessage::read_at`.
@@ -1271,61 +1272,6 @@ impl<'a> ChatRepo<'a> {
         .fetch_all(self.pool)
         .await
     }
-
-    /// Up to `limit` recent (question, answer) pairs on the product-QA channel,
-    /// strictly before `message_id`'s sent_at, chronological. The cutoff is
-    /// resolved via subquery — `message_id`'s own `sent_at`, looked up inside
-    /// the query — rather than a caller-supplied timestamp, which avoids a
-    /// race with concurrent streams on the same session inserting a row
-    /// between wall-clock-now and the read of recent rows. Scoped to
-    /// `channel='product_qa'` rows (both sides of a product-QA exchange
-    /// carry the marker). Feeds the judge's `[最近产品咨询]` block and the
-    /// executor's follow-up context.
-    pub async fn recent_product_qa_pairs(
-        &self,
-        session_id: Uuid,
-        message_id: Uuid,
-        limit: u8,
-    ) -> Result<Vec<(String, String)>, sqlx::Error> {
-        let fetch_n: i64 = (limit as i64) * 2 + 2;
-        let rows: Vec<(String, String)> = sqlx::query_as(
-            "SELECT role, content \
-             FROM engine.chat_messages \
-             WHERE session_id = $1 \
-               AND sent_at < (SELECT sent_at FROM engine.chat_messages WHERE id = $2) \
-               AND truncated = FALSE \
-               AND channel = 'product_qa' \
-               AND role IN ('user', 'assistant') \
-             ORDER BY sent_at DESC \
-             LIMIT $3",
-        )
-        .bind(session_id)
-        .bind(message_id)
-        .bind(fetch_n)
-        .fetch_all(self.pool)
-        .await?;
-
-        let mut chrono = rows;
-        chrono.reverse();
-        let mut pairs: Vec<(String, String)> = Vec::new();
-        let mut i = 0;
-        while i + 1 < chrono.len() {
-            let (role_a, content_a) = &chrono[i];
-            let (role_b, content_b) = &chrono[i + 1];
-            if role_a == "user" && role_b == "assistant" {
-                pairs.push((content_a.clone(), content_b.clone()));
-                i += 2;
-            } else {
-                i += 1;
-            }
-        }
-        let want = limit as usize;
-        if pairs.len() > want {
-            let drop = pairs.len() - want;
-            pairs.drain(..drop);
-        }
-        Ok(pairs)
-    }
 }
 
 /// Audit metadata for a filtered-success assistant row. Threaded through
@@ -1787,28 +1733,6 @@ impl<'a> ChatRepo<'a> {
         Ok(())
     }
 
-    /// Stamp the current turn's user row as a product-QA question
-    /// (`channel = 'product_qa'`), with every row merged into its turn.
-    /// Idempotent — re-marking is a no-op. Only an
-    /// unmarked (`channel IS NULL`) text row is eligible; voice rows can never
-    /// reach the PDE, so the guard is belt-and-suspenders.
-    pub async fn mark_user_message_product_qa(
-        &self,
-        user_message_id: Uuid,
-    ) -> Result<(), sqlx::Error> {
-        sqlx::query(
-            "UPDATE engine.chat_messages SET channel = 'product_qa' \
-             WHERE (id = $1 OR id IN (SELECT q.user_message_id FROM engine.chat_turn_queue q \
-                                       JOIN engine.chat_turn_queue d ON d.id = q.merged_into \
-                                      WHERE d.user_message_id = $1)) \
-               AND role = 'user' AND channel IS NULL",
-        )
-        .bind(user_message_id)
-        .execute(self.pool)
-        .await?;
-        Ok(())
-    }
-
     /// Stamp every message in the session that the user did not author as read
     /// (migration 0053). Returns the number of rows this call actually changed,
     /// so a caller can tell a real transition from a repeat.
@@ -1834,12 +1758,9 @@ impl<'a> ChatRepo<'a> {
     }
 
     /// Stamp the turn's `role='user'` row, and every row merged into its turn,
-    /// as read (migration 0053). Under the
-    /// PDE's `legacy` mode the text pipeline stamps it at the instant it is
-    /// handed to the PDE judge, the first generative model it is sent to; under
-    /// `decisions`, once the offline rule has let the turn through, with or
-    /// without a model call. A goodwill ghost stamps it under either. Voice
-    /// never stamps its user rows.
+    /// as read (migration 0053). The text pipeline stamps it once the offline
+    /// rule has let the turn through, with or without a model call, and a
+    /// goodwill ghost stamps it too. Voice never stamps its user rows.
     ///
     /// Dispatch, not confirmed receipt. A model call that fails on transport
     /// afterwards leaves the stamp standing: what is recorded is that the
@@ -2507,42 +2428,6 @@ impl<'a> ChatRepo<'a> {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
-        Ok(())
-    }
-
-    /// Persist an out-of-character product answer: `role='assistant'`,
-    /// `assistant_action_type='reply'`, `channel='product_qa'`. No filter
-    /// audit, no continues_from — product answers are single, whole messages.
-    /// The channel marker keeps the row out of companion context while replay
-    /// and client history serve it normally.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn insert_product_qa_assistant_message(
-        &self,
-        session_id: Uuid,
-        user_message_id: Uuid,
-        id: Uuid,
-        content: &str,
-        generation_id: Option<&str>,
-        truncated: bool,
-        llm_attempts: Option<&serde_json::Value>,
-        gateway_errors: Option<&serde_json::Value>,
-    ) -> Result<(), sqlx::Error> {
-        sqlx::query(
-            "INSERT INTO engine.chat_messages \
-             (id, session_id, role, content, user_message_id, truncated, \
-              generation_id, assistant_action_type, channel, llm_attempts, gateway_errors) \
-             VALUES ($1, $2, 'assistant', $3, $4, $5, $6, 'reply', 'product_qa', $7, $8)",
-        )
-        .bind(id)
-        .bind(session_id)
-        .bind(content)
-        .bind(user_message_id)
-        .bind(truncated)
-        .bind(generation_id)
-        .bind(llm_attempts)
-        .bind(gateway_errors)
-        .execute(self.pool)
-        .await?;
         Ok(())
     }
 
@@ -6427,136 +6312,6 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "./migrations")]
-    async fn mark_user_message_product_qa_stamps_channel_idempotently(pool: PgPool) {
-        let repo = ChatRepo { pool: &pool };
-        let session_id = throwaway_session(&pool).await.id;
-        let user_id: Uuid = sqlx::query_scalar(
-            "INSERT INTO engine.chat_messages (session_id, role, content) \
-             VALUES ($1, 'user', '介绍下这个产品') RETURNING id",
-        )
-        .bind(session_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-
-        repo.mark_user_message_product_qa(user_id).await.unwrap();
-        repo.mark_user_message_product_qa(user_id).await.unwrap(); // re-mark = no-op
-
-        let ch: Option<String> =
-            sqlx::query_scalar("SELECT channel FROM engine.chat_messages WHERE id = $1")
-                .bind(user_id)
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(ch.as_deref(), Some("product_qa"));
-    }
-
-    #[sqlx::test(migrations = "./migrations")]
-    async fn insert_product_qa_assistant_message_round_trips(pool: PgPool) {
-        // generation_id is FK-referenced since 0060.
-        crate::testutil::seed_generation(&pool, "gen_pq_1").await;
-        let repo = ChatRepo { pool: &pool };
-        let session_id = throwaway_session(&pool).await.id;
-        let user_id: Uuid = sqlx::query_scalar(
-            "INSERT INTO engine.chat_messages (session_id, role, content) \
-             VALUES ($1, 'user', 'q') RETURNING id",
-        )
-        .bind(session_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        let aid = Uuid::new_v4();
-        repo.insert_product_qa_assistant_message(
-            session_id,
-            user_id,
-            aid,
-            "产品介绍……",
-            Some("gen_pq_1"),
-            false,
-            Some(&serde_json::json!([{
-                "task": "chat_product_qa", "model": "down/m",
-                "http_status": 507, "message": "insufficient storage"
-            }])),
-            None,
-        )
-        .await
-        .unwrap();
-
-        let row: ChatMessage = sqlx::query_as("SELECT * FROM engine.chat_messages WHERE id = $1")
-            .bind(aid)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert_eq!(row.role, "assistant");
-        assert_eq!(row.channel.as_deref(), Some("product_qa"));
-        assert_eq!(row.assistant_action_type.as_deref(), Some("reply"));
-        assert_eq!(row.user_message_id, Some(user_id));
-        assert_eq!(row.generation_id.as_deref(), Some("gen_pq_1"));
-
-        // The two audit columns are write-only (not on `ChatMessage`), so read
-        // them directly: the upstream side round-trips, the empty side is NULL.
-        let (attempts, gateways): (Option<serde_json::Value>, Option<serde_json::Value>) =
-            sqlx::query_as(
-                "SELECT llm_attempts, gateway_errors FROM engine.chat_messages WHERE id = $1",
-            )
-            .bind(aid)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert_eq!(attempts.unwrap()[0]["http_status"], 507);
-        assert!(gateways.is_none(), "an empty side stays NULL, never []");
-    }
-
-    #[sqlx::test(migrations = "./migrations")]
-    async fn recent_product_qa_pairs_returns_only_marked_pairs_before_cutoff(pool: PgPool) {
-        let repo = ChatRepo { pool: &pool };
-        let session_id = throwaway_session(&pool).await.id;
-        // normal pair (must NOT appear)
-        for (role, content) in [("user", "嗨"), ("assistant", "嗨呀")] {
-            sqlx::query(
-                "INSERT INTO engine.chat_messages (session_id, role, content) VALUES ($1,$2,$3)",
-            )
-            .bind(session_id)
-            .bind(role)
-            .bind(content)
-            .execute(&pool)
-            .await
-            .unwrap();
-        }
-        // product_qa pair (must appear)
-        for (role, content) in [("user", "这产品是什么"), ("assistant", "这是……")] {
-            sqlx::query(
-                "INSERT INTO engine.chat_messages (session_id, role, content, channel) \
-                 VALUES ($1,$2,$3,'product_qa')",
-            )
-            .bind(session_id)
-            .bind(role)
-            .bind(content)
-            .execute(&pool)
-            .await
-            .unwrap();
-        }
-        // current-turn user row = cutoff
-        let cur: Uuid = sqlx::query_scalar(
-            "INSERT INTO engine.chat_messages (session_id, role, content) \
-             VALUES ($1, 'user', '那多少钱') RETURNING id",
-        )
-        .bind(session_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-
-        let pairs = repo
-            .recent_product_qa_pairs(session_id, cur, 3)
-            .await
-            .unwrap();
-        assert_eq!(
-            pairs,
-            vec![("这产品是什么".to_string(), "这是……".to_string())]
-        );
-    }
-
-    #[sqlx::test(migrations = "./migrations")]
     async fn latest_sibling_voice_session_excludes_current_and_text_channel(pool: PgPool) {
         let repo = ChatRepo { pool: &pool };
         let user_id = Uuid::new_v4();
@@ -9495,10 +9250,9 @@ mod tests {
         s.merge(&[a, b]).await;
         let repo = ChatRepo { pool: &s.pool };
         repo.mark_user_message_consumed(b).await.unwrap();
-        repo.mark_user_message_product_qa(b).await.unwrap();
         let marked: Vec<Uuid> = sqlx::query_scalar(
             "SELECT id FROM engine.chat_messages \
-             WHERE read_at IS NOT NULL AND channel = 'product_qa' ORDER BY sent_at",
+             WHERE read_at IS NOT NULL ORDER BY sent_at",
         )
         .fetch_all(&s.pool)
         .await

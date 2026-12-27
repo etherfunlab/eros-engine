@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Persona Decision Engine — produces an ActionPlan per event.
+//! Persona Decision Engine — turns a decided action into an ActionPlan.
 //!
-//! Strategy: deterministic rules first, LLM fallback only when rules cannot
-//! decide. Ghost / energy mappings are all rule-based.
+//! Which action a turn takes is settled by the server (the ghost roll, the
+//! judge's ruling); the deltas and energy of each action are fixed here.
 
 use crate::affinity::AffinityDeltas;
 use crate::effects::is_valuable;
-use crate::ghost::{self, GhostDecision, GhostSignals};
 use crate::relationship::{RelationshipStatus, StatusAsk};
 use crate::types::{
     ActionPlan, ActionResponse, ActionType, DateDuration, DecisionInput, Event, ImageRef,
@@ -21,9 +20,7 @@ const INTRIGUE_LONG_BUMP: f64 = 0.02;
 const TENSION_STALE_BUMP: f64 = 0.03;
 
 const ENERGY_COST_REPLY: f64 = 0.05;
-const ENERGY_COST_PROACTIVE: f64 = 0.10;
 const ENERGY_COST_GHOST: f64 = 0.0;
-const ENERGY_COST_APP_OPEN: f64 = 0.0;
 
 const GHOST_DELTA_TENSION: f64 = 0.05;
 
@@ -555,113 +552,6 @@ fn named_outfit(event: &Event) -> Option<String> {
     }
 }
 
-/// Core decision function.
-///
-/// Phase 2: rules only. Phase 6 adds the LLM fallback path.
-pub fn decide(input: &DecisionInput) -> ActionPlan {
-    // 0. A user action — always reply, never ghost: the persona answers an
-    //     action, and with no judge to decide, it accepts (spec 2026-10-05 §4.3–4.4).
-    if let Event::UserMessage {
-        action: Some(_), ..
-    } = &input.event
-    {
-        return ActionPlan {
-            action_type: ActionType::ReplyText,
-            reply_style: ReplyStyle::Neutral,
-            affinity_deltas: predict_reply_deltas(input),
-            energy_cost: ENERGY_COST_REPLY,
-            context_hints: vec![],
-            reply_mode: None,
-            nudges: TurnNudges::default(),
-            clothing: named_outfit(&input.event),
-            image_caption: None,
-            image_ref: ImageRef::Face,
-            aspect_ratio: None,
-            action_response: Some(ActionResponse::Accept),
-            refusal_free: false,
-        };
-    }
-
-    // 1. Ghost judgement (via existing ghost module)
-    let ghost_signals = GhostSignals {
-        message_count: input.signals.message_count,
-        hours_since_last_ghost: input.signals.hours_since_last_ghost,
-    };
-    if ghost::decide(&input.affinity, ghost_signals) == GhostDecision::Ghost {
-        return ActionPlan {
-            action_type: ActionType::Ghost,
-            reply_style: ReplyStyle::Cold,
-            affinity_deltas: ghost_affinity_deltas(),
-            energy_cost: ENERGY_COST_GHOST,
-            context_hints: vec![],
-            reply_mode: None,
-            nudges: TurnNudges::default(),
-            clothing: None,
-            image_caption: None,
-            image_ref: ImageRef::Face,
-            aspect_ratio: None,
-            action_response: None,
-            refusal_free: false,
-        };
-    }
-
-    // 2. Proactive trigger is passed through — Phase 6 defines full behaviour
-    if matches!(input.event, Event::ProactiveTrigger) {
-        return ActionPlan {
-            action_type: ActionType::Proactive,
-            reply_style: ReplyStyle::Neutral,
-            affinity_deltas: AffinityDeltas::default(),
-            energy_cost: ENERGY_COST_PROACTIVE,
-            context_hints: vec![],
-            reply_mode: None,
-            nudges: TurnNudges::default(),
-            clothing: None,
-            image_caption: None,
-            image_ref: ImageRef::Face,
-            aspect_ratio: None,
-            action_response: None,
-            refusal_free: false,
-        };
-    }
-
-    // 3. AppOpen: user just opened the app — route to Proactive path with no cost.
-    // Handler / post-process decide whether to actually send anything.
-    if matches!(input.event, Event::AppOpen) {
-        return ActionPlan {
-            action_type: ActionType::Proactive,
-            reply_style: ReplyStyle::Neutral,
-            affinity_deltas: AffinityDeltas::default(),
-            energy_cost: ENERGY_COST_APP_OPEN,
-            context_hints: vec![],
-            reply_mode: None,
-            nudges: TurnNudges::default(),
-            clothing: None,
-            image_caption: None,
-            image_ref: ImageRef::Face,
-            aspect_ratio: None,
-            action_response: None,
-            refusal_free: false,
-        };
-    }
-
-    // 4. Regular reply
-    ActionPlan {
-        action_type: ActionType::ReplyText,
-        reply_style: ReplyStyle::Neutral,
-        affinity_deltas: predict_reply_deltas(input),
-        energy_cost: ENERGY_COST_REPLY,
-        context_hints: vec![],
-        reply_mode: None,
-        nudges: TurnNudges::default(),
-        clothing: named_outfit(&input.event),
-        image_caption: None,
-        image_ref: ImageRef::Face,
-        aspect_ratio: None,
-        action_response: None,
-        refusal_free: false,
-    }
-}
-
 /// Build the `ActionPlan` for an LLM-chosen action, reusing the rule heuristic
 /// and energy constants internally. Per action:
 ///   ReplyText / ReplyImage / ReplyTextImage → Neutral, predict_reply_deltas,
@@ -669,10 +559,7 @@ pub fn decide(input: &DecisionInput) -> ActionPlan {
 ///                                              reply_mode kept (ReplyImage drops it); clothing kept, a named outfit wins
 ///   Ghost                                   → Cold, ghost_affinity_deltas,
 ///                                              ENERGY_COST_GHOST, hints discarded, mode discarded
-///   ProductQa                               → Neutral, all-zero deltas, zero energy,
-///                                              hints/mode dropped (out-of-character aside)
-///   action_response is settled on the reply arms (settle_action_response) and None on Ghost / ProductQa
-///   Proactive                               → unreachable! (comes only from decide)
+///   action_response is settled on the reply arms (settle_action_response) and None on Ghost
 #[allow(clippy::too_many_arguments)]
 pub fn plan_for(
     input: &DecisionInput,
@@ -723,27 +610,6 @@ pub fn plan_for(
             action_response: None,
             refusal_free: false,
         },
-        ActionType::ProductQa => ActionPlan {
-            action_type: ActionType::ProductQa,
-            reply_style: ReplyStyle::Neutral,
-            // Out-of-character aside: no relationship movement, no energy,
-            // no persona-prompt inputs (hints/mode are dropped — there is no
-            // companion prompt to fold them into).
-            affinity_deltas: AffinityDeltas::default(),
-            energy_cost: 0.0,
-            context_hints: vec![],
-            reply_mode: None,
-            nudges: TurnNudges::default(),
-            clothing: None,
-            image_caption: None,
-            image_ref: ImageRef::Face,
-            aspect_ratio: None,
-            action_response: None,
-            refusal_free: false,
-        },
-        ActionType::Proactive => {
-            unreachable!("plan_for is never called with Proactive; it comes only from pde::decide")
-        }
     }
 }
 
@@ -863,41 +729,17 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_ghost_threshold_triggers_ghost_action() {
-        let mut affinity = base_affinity();
-        affinity.intrigue = 0.05;
-        affinity.patience = 0.05;
-        affinity.tension = 0.5;
-
-        let input = DecisionInput {
-            event: user_msg("."),
-            affinity,
-            persona: base_persona(),
-            signals: base_signals(),
-        };
-        let plan = decide(&input);
-        assert_eq!(plan.action_type, ActionType::Ghost);
-    }
-
-    #[test]
-    fn test_new_relationship_never_ghosts() {
-        let mut affinity = base_affinity();
-        affinity.intrigue = 0.05;
-        affinity.patience = 0.05;
-        affinity.tension = 0.5;
-
-        let mut signals = base_signals();
-        signals.message_count = 3; // within protection window
-
-        let input = DecisionInput {
-            event: user_msg("hello"),
-            affinity,
-            persona: base_persona(),
-            signals,
-        };
-        let plan = decide(&input);
-        assert_eq!(plan.action_type, ActionType::ReplyText);
+    fn reply_plan(input: &DecisionInput) -> ActionPlan {
+        plan_for(
+            input,
+            ActionType::ReplyText,
+            vec![],
+            None,
+            None,
+            ImageRef::Face,
+            None,
+            None,
+        )
     }
 
     #[test]
@@ -908,7 +750,7 @@ mod tests {
             persona: base_persona(),
             signals: base_signals(),
         };
-        let plan = decide(&input);
+        let plan = reply_plan(&input);
         assert!(plan.affinity_deltas.intrigue > 0.0);
     }
 
@@ -925,22 +767,9 @@ mod tests {
             persona: base_persona(),
             signals,
         };
-        let plan = decide(&input);
+        let plan = reply_plan(&input);
         assert!(plan.affinity_deltas.tension > 0.0);
         assert_eq!(plan.affinity_deltas.patience, 0.0);
-    }
-
-    #[test]
-    fn test_app_open_does_not_reply_and_has_zero_cost() {
-        let input = DecisionInput {
-            event: Event::AppOpen,
-            affinity: base_affinity(),
-            persona: base_persona(),
-            signals: base_signals(),
-        };
-        let plan = decide(&input);
-        assert_eq!(plan.action_type, ActionType::Proactive);
-        assert_eq!(plan.energy_cost, 0.0);
     }
 
     #[test]
@@ -955,7 +784,7 @@ mod tests {
             persona: base_persona(),
             signals,
         };
-        let plan = decide(&input);
+        let plan = reply_plan(&input);
         assert_eq!(plan.affinity_deltas.patience, 0.0);
     }
 
@@ -1124,18 +953,6 @@ mod tests {
             None,
         );
         assert_eq!(ghost.reply_mode, None, "ghost carries no mode");
-
-        let qa = plan_for(
-            &input,
-            ActionType::ProductQa,
-            vec![],
-            mode,
-            None,
-            ImageRef::Face,
-            None,
-            None,
-        );
-        assert_eq!(qa.reply_mode, None, "product_qa carries no mode");
     }
 
     #[test]
@@ -1156,8 +973,6 @@ mod tests {
             TurnNudges::default(),
             "roll happens in the stream, not here"
         );
-        assert_eq!(decide(&input).nudges, TurnNudges::default());
-        assert_eq!(decide(&input).reply_mode, None);
     }
 
     #[test]
@@ -1216,49 +1031,6 @@ mod tests {
             None,
         );
         assert_eq!(ghost.clothing, None, "ghost discards clothing like tone");
-
-        let qa = plan_for(
-            &input,
-            ActionType::ProductQa,
-            vec![],
-            None,
-            clothing,
-            ImageRef::Face,
-            None,
-            None,
-        );
-        assert_eq!(qa.clothing, None, "product_qa is an out-of-character aside");
-
-        // Rule engine never dresses the character.
-        assert_eq!(decide(&input).clothing, None);
-    }
-
-    #[test]
-    fn plan_for_product_qa_is_inert_out_of_character_plan() {
-        let input = test_decision_input(); // the module's existing DecisionInput helper
-        let plan = plan_for(
-            &input,
-            ActionType::ProductQa,
-            vec!["ignored".into()],
-            None,
-            None,
-            ImageRef::Face,
-            None,
-            None,
-        );
-        assert_eq!(plan.action_type, ActionType::ProductQa);
-        assert_eq!(plan.reply_style, ReplyStyle::Neutral);
-        // zero deltas — a product answer moves no relationship axis
-        assert_eq!(plan.affinity_deltas.warmth, 0.0);
-        assert_eq!(plan.affinity_deltas.trust, 0.0);
-        assert_eq!(plan.affinity_deltas.intrigue, 0.0);
-        assert_eq!(plan.affinity_deltas.intimacy, 0.0);
-        assert_eq!(plan.affinity_deltas.patience, 0.0);
-        assert_eq!(plan.affinity_deltas.tension, 0.0);
-        assert_eq!(plan.energy_cost, 0.0);
-        assert!(plan.context_hints.is_empty()); // hints/mode dropped — no persona prompt
-        assert!(plan.reply_mode.is_none());
-        assert!(!ActionType::ProductQa.is_text_reply());
     }
 
     fn action_msg(action: crate::types::UserAction) -> Event {
@@ -1293,7 +1065,7 @@ mod tests {
     }
 
     #[test]
-    fn a_named_outfit_wins_over_the_judge_on_every_reply_plan() {
+    fn a_named_outfit_wins_on_every_reply_plan() {
         let input = DecisionInput {
             event: with_outfit(user_msg("hi"), "红色旗袍"),
             affinity: base_affinity(),
@@ -1328,22 +1100,6 @@ mod tests {
             None,
         );
         assert_eq!(ghost.clothing, None, "a ghost has nobody to dress");
-        assert_eq!(
-            decide(&input).clothing.as_deref(),
-            Some("红色旗袍"),
-            "the rule PDE wears it too"
-        );
-    }
-
-    #[test]
-    fn decide_dresses_an_action_turn_in_the_named_outfit() {
-        let input = DecisionInput {
-            event: with_outfit(action_msg(crate::types::UserAction::Hug), "红色旗袍"),
-            affinity: base_affinity(),
-            persona: base_persona(),
-            signals: base_signals(),
-        };
-        assert_eq!(decide(&input).clothing.as_deref(), Some("红色旗袍"));
     }
 
     #[test]
@@ -1361,36 +1117,6 @@ mod tests {
         );
         assert_eq!(plan.clothing.as_deref(), Some("运动服"));
         assert_eq!(plan.reply_mode, None);
-    }
-
-    #[test]
-    fn decide_on_an_action_turn_replies_and_accepts_even_when_ghost_signals_present() {
-        use crate::types::{ActionResponse, UserAction};
-        // Same affinity that drives test_ghost_threshold_triggers_ghost_action.
-        let mut affinity = base_affinity();
-        affinity.intrigue = 0.05;
-        affinity.patience = 0.05;
-        affinity.tension = 0.5;
-        let input = DecisionInput {
-            event: action_msg(UserAction::Kiss),
-            affinity,
-            persona: base_persona(),
-            signals: base_signals(),
-        };
-        let plan = decide(&input);
-        assert_eq!(plan.action_type, ActionType::ReplyText);
-        assert_eq!(plan.action_response, Some(ActionResponse::Accept));
-    }
-
-    #[test]
-    fn decide_without_an_action_carries_no_response() {
-        let input = DecisionInput {
-            event: user_msg("hi"),
-            affinity: base_affinity(),
-            persona: base_persona(),
-            signals: base_signals(),
-        };
-        assert_eq!(decide(&input).action_response, None);
     }
 
     #[test]

@@ -466,14 +466,13 @@ pub enum FilterTiming {
     BeforeExtract,
 }
 
-/// How the judge before a chat reply is run
-/// (`[tasks.pde_decision].mode`, [`ModelConfig::pde_mode`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
+/// `[tasks.pde_decision].mode`. One contract is left, so the key can be
+/// omitted; it is still read so that a config asking for the removed `legacy`
+/// one is refused instead of running its judge prompt on the wrong contract.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PdeMode {
-    #[default]
     Decisions,
-    Legacy,
 }
 
 /// One tier's overrides for a task. Every field is optional; an absent
@@ -1037,8 +1036,7 @@ pub struct TaskConfig {
     /// (other tasks ignore it), like `input_filter`.
     #[serde(default)]
     pub ghosting: Option<bool>,
-    /// PDE-only: how the judge is run. Read only on `[tasks.pde_decision]`;
-    /// see [`ModelConfig::pde_mode`].
+    /// PDE-only: the judge's contract; see [`PdeMode`].
     #[serde(default)]
     pub mode: Option<PdeMode>,
     /// PDE-only: a probability in `[0.0, 1.0]`. Read only on
@@ -1793,23 +1791,6 @@ pub struct ResolvedGroupDirector {
     pub max_tokens: u32,
     pub director_prompt: String,
     pub structured_output: bool,
-    pub sampling: Sampling,
-}
-
-/// Resolved product-QA executor task (`chat_product_qa`). Mirrors
-/// `ResolvedVision`: the configured `filter_prompt` (product docs + answering
-/// rules) is the executor's system instruction; the engine builds the user
-/// payload (recent product-QA pairs + the current question). `fallback_model`
-/// is already truncated to `retry_depth`.
-#[derive(Debug, Clone)]
-pub struct ResolvedProductQa {
-    pub model: String,
-    pub fallback_model: Vec<String>,
-    pub temperature: f64,
-    pub max_tokens: u32,
-    pub answer_prompt: String,
-    pub retry_depth: u32,
-    /// Optional sampling knobs from the task block (issue #246).
     pub sampling: Sampling,
 }
 
@@ -2735,7 +2716,7 @@ impl ModelConfig {
         }
     }
 
-    /// Resolve the PDE decision task. `None` (feature off → rule engine) when
+    /// Resolve the PDE decision task. `None` (feature off: no judge) when
     /// `[tasks.pde_decision]` is absent OR its `filter_prompt` is blank. Reuses
     /// the generic `resolve()` machinery; task-level only (no tier override),
     /// like `chat_vision`.
@@ -2822,7 +2803,6 @@ impl ModelConfig {
             "chat_companion"
             | "chat_voice"
             | "chat_speech"
-            | "chat_product_qa"
             | "group_director"
             | DREAMING_SCAN_TASK
             | ARC_REWRITE_TASK
@@ -2922,50 +2902,9 @@ impl ModelConfig {
         Ok(())
     }
 
-    /// Resolve the product-QA executor task. `None` (feature off) when
-    /// `[tasks.chat_product_qa]` is absent OR its `filter_prompt` is blank.
-    /// Task-level only (no tier override), like `chat_vision` / `pde_decision`.
-    /// NOTE: `None`-when-blank is what `validate_product_qa_prompt` turns into
-    /// a boot refusal — a present-but-blank section must never silently no-op.
-    pub fn resolve_product_qa(&self) -> Option<ResolvedProductQa> {
-        const PRODUCT_QA_TASK: &str = "chat_product_qa";
-        let task_cfg = self.tasks.get(PRODUCT_QA_TASK)?;
-        let answer_prompt = plain_or_empty(task_cfg.filter_prompt.as_ref());
-        if answer_prompt.trim().is_empty() {
-            return None;
-        }
-        let retry_depth = task_cfg.retry_depth.unwrap_or(1);
-        let m = self.resolve(PRODUCT_QA_TASK, None);
-        let mut fallback_model = m.fallback_model;
-        fallback_model.truncate(retry_depth as usize);
-        Some(ResolvedProductQa {
-            model: m.model,
-            fallback_model,
-            temperature: m.temperature,
-            max_tokens: m.max_tokens,
-            answer_prompt,
-            retry_depth,
-            sampling: m.sampling,
-        })
-    }
-
-    /// Side-effect-free availability check for the product-QA task: true iff
-    /// `[tasks.chat_product_qa]` is present with a non-blank `filter_prompt`.
-    /// The judge/guard wiring runs this every turn — unlike
-    /// `resolve_product_qa()` it never touches `resolve()`, so it advances no
-    /// round-robin cursor. Resolve the executor only when the action is
-    /// actually taken (the ProductQa arm).
-    pub fn product_qa_enabled(&self) -> bool {
-        self.tasks
-            .get("chat_product_qa")
-            .and_then(|t| t.filter_prompt.as_ref())
-            .and_then(PromptSpec::as_plain)
-            .is_some_and(|p| !p.trim().is_empty())
-    }
-
     /// Side-effect-free LLM-PDE availability check: true iff
     /// `[tasks.pde_decision]` is present with a non-blank `filter_prompt`.
-    /// Mirrors `product_qa_enabled` — boot-time checks must not call
+    /// Boot-time checks must not call
     /// `resolve_pde()`, which advances the task's round-robin cursor.
     pub fn pde_enabled(&self) -> bool {
         self.tasks
@@ -3234,10 +3173,10 @@ impl ModelConfig {
     }
 
     /// Side-effect-free: true iff `[tasks.turn_signal]` is present with a
-    /// non-blank plain `filter_prompt` and [`Self::pde_mode`] is `Decisions`.
+    /// non-blank plain `filter_prompt`.
     /// It never calls `resolve()`, which advances the round-robin cursor.
     pub fn turn_signal_enabled(&self) -> bool {
-        self.pde_mode() == PdeMode::Decisions && self.scene_prompt_set(TURN_SIGNAL_TASK)
+        self.scene_prompt_set(TURN_SIGNAL_TASK)
     }
 
     /// Resolve the turn signal task. `None` unless `turn_signal_enabled()`.
@@ -3260,26 +3199,6 @@ impl ModelConfig {
             prompt,
             sampling: m.sampling,
         })
-    }
-
-    /// The config a [`PdeMode`] leaves unread, one line each, for boot to log.
-    pub fn pde_notices(&self) -> Vec<&'static str> {
-        let mode = self.pde_mode();
-        let mut notices = Vec::new();
-        if mode == PdeMode::Decisions && self.product_qa_enabled() {
-            notices.push(
-                "[tasks.chat_product_qa] is configured but [tasks.pde_decision] mode is \
-                 \"decisions\": the judge no longer routes product questions and the task is \
-                 inert; set mode = \"legacy\" to keep it",
-            );
-        }
-        if mode == PdeMode::Legacy && self.scene_prompt_set(TURN_SIGNAL_TASK) {
-            notices.push(
-                "[tasks.turn_signal] is configured but [tasks.pde_decision] mode is \"legacy\": \
-                 the judge labels the message under that mode and the section is ignored",
-            );
-        }
-        notices
     }
 
     /// `[tasks.pde_decision].ghost_chance` outside `[0.0, 1.0]` is refused
@@ -3349,24 +3268,6 @@ impl ModelConfig {
             retry_depth,
             sampling: m.sampling,
         })
-    }
-
-    /// Boot-time validation for the product-QA task: a present section must
-    /// carry a usable `filter_prompt` (else `Err`); an absent section means the
-    /// feature is simply off (`Ok`). Same contract as
-    /// `validate_extraction_prompts`. Side-effect-free: built on
-    /// `product_qa_enabled()`, never calls `resolve_product_qa()`, so booting
-    /// (even repeatedly) advances no round-robin/weighted model cursor.
-    pub fn validate_product_qa_prompt(&self) -> Result<(), String> {
-        const PRODUCT_QA_TASK: &str = "chat_product_qa";
-        if self.tasks.contains_key(PRODUCT_QA_TASK) && !self.product_qa_enabled() {
-            return Err(format!(
-                "[tasks.{PRODUCT_QA_TASK}] is present but its filter_prompt is unset — eros-engine \
-                 refuses to boot. Set a filter_prompt (product docs + answering rules), or remove \
-                 the [tasks.{PRODUCT_QA_TASK}] section to disable product_qa."
-            ));
-        }
-        Ok(())
     }
 
     /// Whether a `[tasks.<name>]` section exists at all, independent of its
@@ -3587,21 +3488,12 @@ fn compose_variant_log_event(
 impl ModelConfig {
     /// PDE ghost kill-switch. `true` (default) ⇒ ghost honoured; `false` ⇒ the
     /// whole PDE path never produces a Ghost. Read INDEPENDENTLY of
-    /// `filter_prompt`, so it also governs the pure rule engine (LLM PDE off).
+    /// `filter_prompt`, so it also governs a deployment without a judge.
     pub fn pde_ghosting_enabled(&self) -> bool {
         self.tasks
             .get("pde_decision")
             .and_then(|t| t.ghosting)
             .unwrap_or(true)
-    }
-
-    /// `[tasks.pde_decision].mode`, `Decisions` when the section or the key is
-    /// absent. Read independently of `filter_prompt`.
-    pub fn pde_mode(&self) -> PdeMode {
-        self.tasks
-            .get("pde_decision")
-            .and_then(|t| t.mode)
-            .unwrap_or_default()
     }
 
     /// `[tasks.pde_decision].ghost_chance`, `0.0` when absent. Read
@@ -4487,6 +4379,10 @@ const RETIRED_TASKS: &[(&str, &str)] = &[
         "character_insight_structuring",
         "[tasks.character_insight_structuring] is retired and ignored; remove the section",
     ),
+    (
+        "chat_product_qa",
+        "[tasks.chat_product_qa] is retired and ignored; remove the section",
+    ),
 ];
 
 /// Every task name the chat/completions pipeline can present to the
@@ -4504,7 +4400,6 @@ pub const KNOWN_CHAT_TASKS: &[&str] = &[
     "chat_speech",
     "chat_image_prompt_compose",
     "chat_image_edit_compose",
-    "chat_product_qa",
     "pde_decision",
     TURN_SIGNAL_TASK,
     WARDROBE_TASK,
@@ -5650,7 +5545,7 @@ filter_prompt = "Answer product questions from the docs."
         assert!(cfg.resolve_pde().is_some());
         assert!(!cfg.pde_ghosting_enabled());
 
-        // chat_product_qa — executor for the PDE product_qa action.
+        // chat_product_qa — retired; a config that still carries it parses.
         let pq = cfg.tasks.get("chat_product_qa").unwrap();
         assert_eq!(pq.model.as_fixed(), Some("x-ai/grok-4-mini"));
         assert_eq!(pq.retry_depth, Some(1));
@@ -5658,10 +5553,6 @@ filter_prompt = "Answer product questions from the docs."
             pq.filter_prompt.as_ref().and_then(PromptSpec::as_plain),
             Some("Answer product questions from the docs.")
         );
-        let rpq = cfg
-            .resolve_product_qa()
-            .expect("fixture product_qa resolves");
-        assert_eq!(rpq.answer_prompt, "Answer product questions from the docs.");
 
         // embedding — active. `dimensions` was removed from `TaskConfig`
         // (spec 2026-08-01-embedding-providers §0: dims are fixed at 512);
@@ -7254,9 +7145,9 @@ retry_depth = 0
         assert!(KNOWN_CHAT_TASKS.contains(&ARC_REWRITE_TASK));
     }
 
-    /// The six retired extraction and profile tasks, with each one's notice, in
+    /// The retired tasks from `insight_extraction` on, with each one's notice, in
     /// the order `retired_notices` reports them.
-    const RETIRED_EXTRACTION_SECTIONS: [(&str, &str); 6] = [
+    const RETIRED_SECTIONS: [(&str, &str); 7] = [
         (
             "insight_extraction",
             "[tasks.insight_extraction] is retired and ignored; the fact ledger is gone, see \
@@ -7282,6 +7173,10 @@ retry_depth = 0
             "character_insight_structuring",
             "[tasks.character_insight_structuring] is retired and ignored; remove the section",
         ),
+        (
+            "chat_product_qa",
+            "[tasks.chat_product_qa] is retired and ignored; remove the section",
+        ),
     ];
 
     fn assert_every_boot_gate_passes(cfg: &ModelConfig) {
@@ -7296,8 +7191,8 @@ retry_depth = 0
     }
 
     #[test]
-    fn a_v3_2_section_of_a_retired_task_boots_with_one_notice() {
-        for (name, notice) in RETIRED_EXTRACTION_SECTIONS {
+    fn an_old_section_of_a_retired_task_boots_with_one_notice() {
+        for (name, notice) in RETIRED_SECTIONS {
             let cfg = ModelConfig::from_toml_str(&format!(
                 "[tasks.{name}]\nmodel = \"m\"\nfallback = [\"f\"]\ntemperature = 0.2\n\
                  max_tokens = 800\nfilter_prompt = \"old\"\ntimeout_secs = 30\n"
@@ -7313,18 +7208,18 @@ retry_depth = 0
             );
         }
 
-        let six: String = RETIRED_EXTRACTION_SECTIONS
+        let every: String = RETIRED_SECTIONS
             .iter()
             .map(|(name, _)| format!("[tasks.{name}]\nmodel = \"m\"\n"))
             .collect();
-        let notices: Vec<&str> = RETIRED_EXTRACTION_SECTIONS.map(|(_, n)| n).to_vec();
-        let cfg = ModelConfig::from_toml_str(&six).unwrap();
+        let notices: Vec<&str> = RETIRED_SECTIONS.map(|(_, n)| n).to_vec();
+        let cfg = ModelConfig::from_toml_str(&every).unwrap();
         assert_every_boot_gate_passes(&cfg);
         assert_eq!(cfg.retired_notices(), notices);
 
         let floors = floors_config(SPLIT, "voyage-4-lite", "voyage-4-large", "0.5");
         let cfg = ModelConfig::from_toml_str(&format!(
-            "[tasks.memory_extraction]\nmodel = \"m\"\n{six}{floors}profile_raw = 0.6\n"
+            "[tasks.memory_extraction]\nmodel = \"m\"\n{every}{floors}profile_raw = 0.6\n"
         ))
         .unwrap();
         let mut all = vec![
@@ -7349,7 +7244,7 @@ retry_depth = 0
     fn the_committed_example_has_no_retired_section() {
         let text = include_str!("../../../examples/model_config.toml");
         let cfg = ModelConfig::from_toml_str(text).expect("examples/model_config.toml must parse");
-        for (name, _) in RETIRED_EXTRACTION_SECTIONS {
+        for (name, _) in RETIRED_SECTIONS {
             assert!(!cfg.has_task(name), "{name}");
         }
         assert!(cfg.retired_notices().is_empty());
@@ -7575,7 +7470,6 @@ filter_prompt = "   "
             ("chat_companion", 120),
             ("chat_voice", 120),
             ("chat_speech", 120),
-            ("chat_product_qa", 120),
             ("group_director", 120),
             ("dreaming_scan", 120),
             ("arc_rewrite", 120),
@@ -7775,112 +7669,6 @@ filter_prompt = "   "
             }),
             "example declares a group_director body rule carrying a reasoning object"
         );
-    }
-
-    #[test]
-    fn resolve_product_qa_absent_is_none() {
-        let cfg = ModelConfig::from_toml_str(SAMPLE).unwrap();
-        assert!(cfg.resolve_product_qa().is_none());
-        assert!(cfg.validate_product_qa_prompt().is_ok()); // absent = feature off, boots fine
-    }
-
-    #[test]
-    fn resolve_product_qa_blank_prompt_is_none_and_fails_validation() {
-        let toml = r#"
-[tasks.chat_product_qa]
-model = "x-ai/grok-4-mini"
-temperature = 0.3
-max_tokens = 800
-        "#;
-        let cfg = ModelConfig::from_toml_str(toml).unwrap();
-        assert!(cfg.resolve_product_qa().is_none());
-        let err = cfg.validate_product_qa_prompt().unwrap_err();
-        assert!(err.contains("chat_product_qa"));
-        assert!(err.contains("refuses to boot"));
-    }
-
-    #[test]
-    fn resolve_product_qa_resolves_full_shape() {
-        let toml = r#"
-[tasks.chat_product_qa]
-model        = "x-ai/grok-4-mini"
-fallback     = ["deepseek/deepseek-chat-v3.2", "b", "c"]
-retry_depth  = 1
-temperature  = 0.3
-max_tokens   = 800
-filter_prompt = "只根据产品资料作答。"
-        "#;
-        let cfg = ModelConfig::from_toml_str(toml).unwrap();
-        let p = cfg.resolve_product_qa().expect("resolves");
-        assert_eq!(p.model, "x-ai/grok-4-mini");
-        assert_eq!(
-            p.fallback_model,
-            vec!["deepseek/deepseek-chat-v3.2".to_string()]
-        ); // truncated to retry_depth=1
-        assert_eq!(p.answer_prompt, "只根据产品资料作答。");
-        assert_eq!(p.max_tokens, 800);
-        assert!(cfg.validate_product_qa_prompt().is_ok());
-    }
-
-    #[test]
-    fn product_qa_enabled_truth_table() {
-        // absent → false
-        let cfg = ModelConfig::from_toml_str(SAMPLE).unwrap();
-        assert!(!cfg.product_qa_enabled());
-        // present, blank filter_prompt → false
-        let cfg =
-            ModelConfig::from_toml_str("[tasks.chat_product_qa]\nmodel = \"x-ai/grok-4-mini\"\n")
-                .unwrap();
-        assert!(!cfg.product_qa_enabled());
-        let cfg = ModelConfig::from_toml_str(
-            "[tasks.chat_product_qa]\nmodel = \"x-ai/grok-4-mini\"\nfilter_prompt = \"   \"\n",
-        )
-        .unwrap();
-        assert!(!cfg.product_qa_enabled());
-        // present, non-blank filter_prompt → true
-        let cfg = ModelConfig::from_toml_str(
-            "[tasks.chat_product_qa]\nmodel = \"x-ai/grok-4-mini\"\nfilter_prompt = \"只根据产品资料作答。\"\n",
-        )
-        .unwrap();
-        assert!(cfg.product_qa_enabled());
-    }
-
-    #[test]
-    fn product_qa_enabled_advances_no_round_robin_cursor() {
-        let toml = r#"
-[tasks.chat_product_qa]
-model = ["model-a", "model-b"]
-filter_prompt = "只根据产品资料作答。"
-        "#;
-        let cfg = ModelConfig::from_toml_str(toml).unwrap();
-        // Call the side-effect-free check several times — the round-robin
-        // cursor must not move.
-        assert!(cfg.product_qa_enabled());
-        assert!(cfg.product_qa_enabled());
-        assert!(cfg.product_qa_enabled());
-        // The first real resolve() must still land on the first round-robin
-        // pick — proving enabled() advanced nothing.
-        let p = cfg.resolve_product_qa().expect("resolves");
-        assert_eq!(p.model, "model-a");
-    }
-
-    #[test]
-    fn validate_product_qa_prompt_advances_no_round_robin_cursor() {
-        let toml = r#"
-[tasks.chat_product_qa]
-model = ["model-a", "model-b"]
-filter_prompt = "只根据产品资料作答。"
-        "#;
-        let cfg = ModelConfig::from_toml_str(toml).unwrap();
-        // Call the boot-time validator several times — it must not resolve
-        // (and therefore not advance) the round-robin cursor.
-        assert!(cfg.validate_product_qa_prompt().is_ok());
-        assert!(cfg.validate_product_qa_prompt().is_ok());
-        assert!(cfg.validate_product_qa_prompt().is_ok());
-        // The first real resolve() must still land on the first round-robin
-        // pick — proving validation drew nothing.
-        let p = cfg.resolve_product_qa().expect("resolves");
-        assert_eq!(p.model, "model-a");
     }
 
     const VIEWS: &str = r#"
@@ -8435,7 +8223,6 @@ prompt_chars = 600
         }
         let cfg = ModelConfig::from_toml_str(&block).expect("the uncommented prompt parses");
         let prompt = cfg.resolve_pde().expect("it resolves").decision_prompt;
-        assert_eq!(cfg.pde_mode(), PdeMode::Decisions);
         assert!(cfg.validate_pde().is_ok());
         for wanted in [
             "[本轮问题]",
@@ -9647,11 +9434,6 @@ model = "m"
 filter_prompt = "judge"
 top_p = 0.66
 
-[tasks.chat_product_qa]
-model = "m"
-filter_prompt = "answer"
-top_p = 0.67
-
 [tasks.insight_extraction]
 model = "m"
 filter_prompt = "extract"
@@ -9706,7 +9488,6 @@ top_p = 0.73
             Some(0.65)
         );
         assert_eq!(cfg.resolve_pde().unwrap().sampling.top_p, Some(0.66));
-        assert_eq!(cfg.resolve_product_qa().unwrap().sampling.top_p, Some(0.67));
         assert_eq!(
             cfg.resolve_dreaming_scan().unwrap().sampling.top_p,
             Some(0.69)
@@ -12458,26 +12239,21 @@ output_regex = [ { models = ["x/y"], pattern = '[' } ]
     // ── the judge's mode, ghost_chance and turn_signal ──
 
     #[test]
-    fn pde_mode_defaults_to_decisions() {
-        let mode = |toml: &str| ModelConfig::from_toml_str(toml).unwrap().pde_mode();
-        assert_eq!(mode(""), PdeMode::Decisions);
-        assert_eq!(
-            mode("[tasks.pde_decision]\nmodel = \"m\"\n"),
-            PdeMode::Decisions
-        );
-        assert_eq!(
-            mode("[tasks.pde_decision]\nmode = \"decisions\"\n"),
-            PdeMode::Decisions
-        );
-        assert_eq!(
-            mode("[tasks.pde_decision]\nmode = \"legacy\"\n"),
-            PdeMode::Legacy
-        );
-        assert_eq!(
-            mode("[tasks.pde_decision]\nmode = \"legacy\"\nfilter_prompt = \"p\"\n"),
-            PdeMode::Legacy
-        );
-        assert!(ModelConfig::from_toml_str("[tasks.pde_decision]\nmode = \"other\"\n").is_err());
+    fn decisions_is_the_only_mode_and_legacy_is_refused() {
+        let with = |line: &str| {
+            ModelConfig::from_toml_str(&format!(
+                "[tasks.pde_decision]\nmodel = \"m\"\nfilter_prompt = \"p\"\n{line}"
+            ))
+        };
+        for line in ["", "mode = \"decisions\"\n"] {
+            assert!(with(line).unwrap().resolve_pde().is_some(), "{line}");
+        }
+        for mode in ["legacy", "other"] {
+            let err = with(&format!("mode = \"{mode}\"\n"))
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains(mode) && err.contains("decisions"), "{err}");
+        }
     }
 
     #[test]
@@ -12503,10 +12279,9 @@ output_regex = [ { models = ["x/y"], pattern = '[' } ]
 
     const TURN_SIGNAL: &str = "[tasks.turn_signal]\nmodel = \"s\"\nfallback = [\"s2\", \"s3\"]\n\
                                filter_prompt = \"label it\"\n";
-    const LEGACY_PDE: &str = "[tasks.pde_decision]\nmode = \"legacy\"\n";
 
     #[test]
-    fn turn_signal_exists_only_with_its_section_under_decisions() {
+    fn turn_signal_exists_only_with_its_section() {
         let cfg = |toml: &str| ModelConfig::from_toml_str(toml).unwrap();
         for toml in [
             "",
@@ -12522,10 +12297,6 @@ output_regex = [ { models = ["x/y"], pattern = '[' } ]
         assert_eq!(r.fallback_model, vec!["s2".to_string()], "retry_depth 1");
         assert_eq!(r.prompt, "label it");
 
-        let legacy = cfg(&format!("{TURN_SIGNAL}{LEGACY_PDE}"));
-        assert!(!legacy.turn_signal_enabled());
-        assert!(legacy.resolve_turn_signal().is_none());
-
         assert_eq!(
             on.deadline(TURN_SIGNAL_TASK),
             std::time::Duration::from_secs(120)
@@ -12539,25 +12310,5 @@ output_regex = [ { models = ["x/y"], pattern = '[' } ]
     #[test]
     fn turn_signal_is_a_known_chat_task() {
         assert_eq!(body_rule_task_warning("turn_signal"), None);
-    }
-
-    #[test]
-    fn pde_notices_name_what_the_mode_ignores() {
-        const QA: &str = "[tasks.chat_product_qa]\nmodel = \"q\"\nfilter_prompt = \"answer\"\n";
-        const QA_NOTICE: &str = "[tasks.chat_product_qa] is configured but [tasks.pde_decision] \
-            mode is \"decisions\": the judge no longer routes product questions and the task is \
-            inert; set mode = \"legacy\" to keep it";
-        const SIGNAL_NOTICE: &str = "[tasks.turn_signal] is configured but [tasks.pde_decision] \
-            mode is \"legacy\": the judge labels the message under that mode and the section is \
-            ignored";
-        let notices = |toml: &str| ModelConfig::from_toml_str(toml).unwrap().pde_notices();
-        assert_eq!(notices(QA), vec![QA_NOTICE]);
-        assert!(notices(&format!("{QA}{LEGACY_PDE}")).is_empty());
-        assert_eq!(
-            notices(&format!("{TURN_SIGNAL}{LEGACY_PDE}")),
-            vec![SIGNAL_NOTICE]
-        );
-        assert!(notices(TURN_SIGNAL).is_empty());
-        assert!(notices("").is_empty());
     }
 }

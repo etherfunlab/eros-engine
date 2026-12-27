@@ -55,6 +55,7 @@ pub enum FrameActionType {
     Ghost,
     ReplyImage,
     ReplyTextImage,
+    /// Only on the replay of a turn answered before v3.4.
     ProductQa,
     /// A message she sends unprompted: a greeting, an event's narration, her
     /// reply to a life-choice answer.
@@ -282,7 +283,6 @@ pub(crate) fn frame_action_for(a: eros_engine_core::types::ActionType) -> FrameA
         eros_engine_core::types::ActionType::ReplyImage => FrameActionType::ReplyImage,
         eros_engine_core::types::ActionType::ReplyTextImage => FrameActionType::ReplyTextImage,
         eros_engine_core::types::ActionType::Ghost => FrameActionType::Ghost,
-        eros_engine_core::types::ActionType::ProductQa => FrameActionType::ProductQa,
         _ => FrameActionType::Reply,
     }
 }
@@ -499,7 +499,6 @@ use uuid::Uuid;
 
 use eros_engine_core::pde;
 use eros_engine_core::types::{ActionType, DecisionInput, Event};
-use eros_engine_llm::model_config::PdeMode;
 use eros_engine_store::affinity::AffinityRepo;
 use eros_engine_store::chat::ChatRepo;
 use eros_engine_store::error_handling::ErrorHandlingRepo;
@@ -541,8 +540,8 @@ pub struct BurstOutcome {
 /// Called before the reply for a reply model that cannot see, and from
 /// post-process for one handed the picture itself (spec 2026-12-20-no-
 /// earlier-scene-on-a-together-start-reply-model-vision-and-inline-
-/// softening-design.md §6.4). A turn that reaches neither (ghosted, routed
-/// to product_qa, an image-only reply) writes no row: the table's
+/// softening-design.md §6.4). A turn that reaches neither (ghosted, or an
+/// image-only reply) writes no row: the table's
 /// denominator is "image-carrying turns that reach the text-reply path".
 pub(crate) async fn describe_user_image(
     state: &AppState,
@@ -2488,11 +2487,6 @@ fn filter_output_invalidity(text: &str, finish_reason: Option<&str>) -> Option<&
 
 // ── run_output_filter ────────────────────────────────────────────────────────
 
-/// `[tasks.*]` key the out-of-character product-answer executor serves. Stamped
-/// on every failure that executor records, so one `chat_messages` row says which
-/// chain broke without the reader inferring it from `channel`.
-const PRODUCT_QA_TASK: &str = "chat_product_qa";
-
 /// The attempt's terminal disposition, for `stream_metrics`. Transport-shaped
 /// labels are gone: `open_error` covered status, transport, decode and config
 /// alike, which told a dashboard nothing. What survives here are the content
@@ -2907,86 +2901,8 @@ fn parse_input_filter_verdict(text: &str) -> Option<InputFilterVerdict> {
 
 // ── PDE judge primitives ──────────────────────────────────────────────────────
 
-/// Judge verdict action. serde `snake_case` matches the JSON contract
-/// (`reply_text` / `ghost` / `reply_image` / `reply_text_image` / `product_qa`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum PdeAction {
-    ReplyText,
-    Ghost,
-    ReplyImage,
-    ReplyTextImage,
-    ProductQa,
-}
-
-impl PdeAction {
-    fn as_str(self) -> &'static str {
-        match self {
-            PdeAction::ReplyText => "reply_text",
-            PdeAction::Ghost => "ghost",
-            PdeAction::ReplyImage => "reply_image",
-            PdeAction::ReplyTextImage => "reply_text_image",
-            PdeAction::ProductQa => "product_qa",
-        }
-    }
-}
-
-/// Parsed judge verdict. `inner_state` is sanitized (`sanitize_inner_state`)
-/// before it reaches the prompt; `reason` is never injected. The judge writes
-/// no image prompt — composition belongs to `chat_image_prompt_compose` (#212).
-#[derive(Debug, Clone, serde::Deserialize)]
-pub(crate) struct PdeVerdict {
-    action: PdeAction,
-    #[serde(default)]
-    inner_state: String,
-    /// Judge-decided reply mode (spec 2026-09-13 §3.1). `None` = unsure →
-    /// the engine's dice take over. Old filter_prompts never emit it.
-    #[serde(default)]
-    reply_mode: Option<eros_engine_core::types::ReplyMode>,
-    #[serde(default)]
-    reason: Option<String>,
-    #[serde(default)]
-    image_ref: eros_engine_core::types::ImageRef,
-    #[serde(default)]
-    aspect_ratio: Option<String>,
-    /// Judge-decided outfit for this turn (free text; sanitized like
-    /// inner_state before injection). `None` on old prompts / null verdicts.
-    /// Kept out of the plan while the wardrobe steward is on (spec
-    /// 2026-11-28-wardrobe-steward-design.md §8); the audit keeps it.
-    #[serde(default)]
-    clothing: Option<String>,
-    /// Judge-decided response to this turn's user action (spec 2026-10-05
-    /// §4.2). `None` = no action, or the judge abstained → accept.
-    #[serde(default)]
-    action_response: Option<eros_engine_core::types::ActionResponse>,
-    /// What the judge reads the user's message as this turn (spec
-    /// 2026-12-20-need-system-2-0-design.md §7.1). `None` = the judge gave
-    /// none; a value outside the list also reads as `None` and never fails
-    /// the verdict. A `needs` object from a judge on an older prompt is
-    /// ignored.
-    #[serde(default, deserialize_with = "lenient_signal")]
-    signal: Option<eros_engine_core::drives::Label>,
-}
-
-/// `signal` as `Some` only when it is one of the labels; anything else is
-/// `None`.
-fn lenient_signal<'de, D>(d: D) -> Result<Option<eros_engine_core::drives::Label>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    use serde::Deserialize as _;
-    let v = serde_json::Value::deserialize(d)?;
-    Ok(serde_json::from_value(v).ok())
-}
-
-/// Parse the judge reply: direct JSON first, then a balanced JSON block in prose
-/// (mirrors `parse_input_filter_verdict`).
-fn parse_pde_verdict(text: &str) -> Option<PdeVerdict> {
-    super::parse_llm_json(text)
-}
-
-/// The judge's answer under `mode = "decisions"` (spec 2026-12-24-pde-2-0-and-
-/// reasoning-readiness-design.md §4.3): one of the two keys, the one its
+/// The judge's answer (spec
+/// 2026-12-24-pde-2-0-and-reasoning-readiness-design.md §4.3): one of the two keys, the one its
 /// question asked for. A key it does not know is ignored.
 #[derive(Debug, Clone, PartialEq, serde::Deserialize)]
 pub(crate) struct PdeRuling {
@@ -3009,17 +2925,18 @@ pub(crate) struct RulingPicture {
     aspect_ratio: Option<String>,
 }
 
-/// Parse the judge's answer as [`parse_pde_verdict`] does a verdict.
+/// Parse the judge's answer: direct JSON first, then a balanced JSON block in
+/// prose (mirrors `parse_input_filter_verdict`).
 fn parse_ruling(text: &str) -> Option<PdeRuling> {
     super::parse_llm_json(text)
 }
 
 const INNER_STATE_MAX_CHARS: usize = 200;
 
-/// Sanitize judge-authored prose (`inner_state` / `clothing`) before folding it
+/// Sanitize director-authored prose (`inner_state` / `clothing`) before folding it
 /// into the system prompt's `[inner_state]` / `[character_state]` sections.
-/// Drops lines that look like prompt section
-/// headers / structural markers, strips `[`/`]` tokens and control characters,
+/// Drops lines that look like prompt section headers / structural markers,
+/// strips `[`/`]` tokens and control characters,
 /// collapses whitespace, and caps length. Returns plain single-line prose
 /// (`""` ⇒ caller treats as no hint).
 pub(crate) fn sanitize_inner_state(raw: &str) -> String {
@@ -3084,80 +3001,9 @@ impl PdeStatus {
 
 /// A PDE judge run (`verdict` is `Some` only on `Ok`; `raw` holds the last
 /// unparseable content; `reasoning` every attempt's reasoning).
-pub(crate) type PdeDecisionRun = crate::pipeline::reasoning_call::JudgeRun<PdeVerdict>;
-
-/// OpenRouter `response_format` for the PDE verdict (json_schema, strict). The
-/// optional verdict fields are nullable so a strict provider returns `null`,
-/// which deserializes to `PdeVerdict`'s `Option` fields as `None`.
-fn pde_response_format() -> serde_json::Value {
-    serde_json::json!({
-        "type": "json_schema",
-        "json_schema": {
-            "name": "pde_verdict",
-            "strict": true,
-            "schema": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["action", "inner_state", "reply_mode", "reason", "image_ref", "aspect_ratio", "clothing", "action_response", "signal"],
-                "properties": {
-                    "action": { "type": "string",
-                        "enum": ["reply_text", "ghost", "reply_image", "reply_text_image", "product_qa"] },
-                    "inner_state": { "type": "string" },
-                    "reply_mode": { "type": ["string", "null"],
-                        "enum": ["listen", "follow", "ask", "judge", null] },
-                    "reason": { "type": ["string", "null"] },
-                    "image_ref": { "type": "string", "enum": ["face", "previous"] },
-                    "aspect_ratio": { "type": ["string", "null"],
-                        "enum": ["1:1", "3:4", "4:3", "9:16", "16:9", null] },
-                    "clothing": { "type": ["string", "null"] },
-                    "action_response": { "type": ["string", "null"],
-                        "enum": ["accept", "refuse", null] },
-                    "signal": { "type": ["string", "null"],
-                        "enum": ["affectionate", "playful", "vulnerable", "reassuring", "cold",
-                            "conflict", "distant", "struggling", "hostile", "fear_separation",
-                            "fear_death", "fear_concern", "fear_general", "neutral", null] }
-                }
-            }
-        }
-    })
-}
-
-/// Run the PDE judge over the assembled context on the shared streamed judge
-/// call: `[model] + fallback`, one `timeout` per attempt, the model's
-/// reasoning yielded as it arrives, exactly one `Finished` at the end.
-/// Fail-open: any non-`Ok` status → the caller uses the rule fallback.
-fn run_pde_decision(
-    state: Arc<AppState>,
-    session_id: Uuid,
-    p: eros_engine_llm::model_config::ResolvedPde,
-    ctx: String,
-) -> impl futures_util::Stream<Item = crate::pipeline::reasoning_call::JudgeStep<PdeVerdict>>
-       + Send
-       + 'static {
-    let chain: Vec<String> = std::iter::once(p.model.clone())
-        .chain(p.fallback_model.iter().cloned())
-        .collect();
-    let call = crate::pipeline::reasoning_call::JudgeCall {
-        task: "pde_decision",
-        session_id: Some(session_id),
-        chain,
-        system: p.decision_prompt.clone(),
-        user: ctx,
-        temperature: p.temperature as f32,
-        max_tokens: p.max_tokens,
-        sampling: p.sampling,
-        response_format: p.structured_output.then(pde_response_format),
-        open_cap: p.timeout,
-        attempt_budget: p.timeout,
-    };
-    crate::pipeline::reasoning_call::reasoning_call(state, call, parse_pde_verdict)
-}
-
-/// A judge run under `mode = "decisions"`; its fields read as a
-/// [`PdeDecisionRun`]'s.
 pub(crate) type RulingRun = crate::pipeline::reasoning_call::JudgeRun<PdeRuling>;
 
-/// `response_format` for the judge's answer under `mode = "decisions"`.
+/// OpenRouter `response_format` for the judge's answer (json_schema, strict).
 fn ruling_response_format() -> serde_json::Value {
     serde_json::json!({
         "type": "json_schema",
@@ -3187,9 +3033,10 @@ fn ruling_response_format() -> serde_json::Value {
     })
 }
 
-/// Ask the judge the one question `ctx` ends with, over the chain, prompt,
-/// sampling and timeouts of [`run_pde_decision`]. A run without a verdict is
-/// the caller's to read as no answer.
+/// Ask the judge the one question `ctx` ends with, on the shared streamed judge
+/// call: `[model] + fallback`, one `timeout` per attempt, the model's
+/// reasoning yielded as it arrives, exactly one `Finished` at the end. A run
+/// without a verdict is the caller's to read as no answer.
 fn run_ruling(
     state: Arc<AppState>,
     session_id: Uuid,
@@ -3215,7 +3062,7 @@ fn run_ruling(
     crate::pipeline::reasoning_call::reasoning_call(state, call, parse_ruling)
 }
 
-/// What the judge is asked on a turn of `mode = "decisions"`.
+/// What the judge is asked on a turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum JudgeAsk {
     /// Accept or refuse the turn's action.
@@ -3256,10 +3103,8 @@ fn ruling_question(ask: JudgeAsk) -> &'static str {
     }
 }
 
-/// The judge's user payload under `mode = "decisions"`: `base`
-/// ([`build_pde_ctx_decided`] with no product-QA lines and no outcome on the
-/// action line), the relationship's `history` where there is some, and the
-/// question.
+/// The judge's user payload: `base` ([`build_pde_ctx`]), the relationship's
+/// `history` where there is some, and the question.
 fn build_ruling_ctx(base: &str, history: Option<&str>, ask: JudgeAsk) -> String {
     let history = history
         .filter(|h| !h.trim().is_empty())
@@ -3268,8 +3113,8 @@ fn build_ruling_ctx(base: &str, history: Option<&str>, ask: JudgeAsk) -> String 
     format!("{base}{history}\n\n{}", ruling_question(ask))
 }
 
-/// What a turn of `mode = "decisions"` acts on: the action and its picture
-/// parameters, and the judge's own answer to the turn's action.
+/// What a turn acts on: the action and its picture parameters, and the judge's
+/// own answer to the turn's action.
 #[derive(Debug, PartialEq)]
 struct Ruled {
     action: ActionType,
@@ -3346,73 +3191,6 @@ pub(crate) fn withheld(metadata: Option<&serde_json::Value>) -> bool {
         .unwrap_or(false)
 }
 
-/// Map the judge's proposed action to the acted `ActionType`, applying the
-/// hard-safety ghost guardrail (`ghost::ghost_permitted`) and the image-degrade.
-/// Does NOT apply the `ghosting` kill-switch (that is a path-wide final gate).
-/// Pure.
-fn guard_action(
-    proposed: PdeAction,
-    affinity: &eros_engine_core::affinity::Affinity,
-    signals: &eros_engine_core::types::ConversationSignals,
-    image_possible: bool,
-    product_qa_available: bool,
-    // An action turn always gets an in-character answer (spec 2026-10-05 §4.4):
-    // a refusal is played in the reply, never by going silent or stepping out
-    // of character.
-    action_turn: bool,
-) -> ActionType {
-    match proposed {
-        PdeAction::Ghost | PdeAction::ProductQa if action_turn => ActionType::ReplyText,
-        PdeAction::Ghost => {
-            let gs = eros_engine_core::ghost::GhostSignals {
-                message_count: signals.message_count,
-                hours_since_last_ghost: signals.hours_since_last_ghost,
-            };
-            if eros_engine_core::ghost::ghost_permitted(affinity, gs) {
-                ActionType::Ghost
-            } else {
-                ActionType::ReplyText
-            }
-        }
-        // Keep the image action where a picture is possible, else degrade to
-        // text. One the request did not ask for is withheld later
-        // (`withholds_picture`).
-        PdeAction::ReplyImage if image_possible => ActionType::ReplyImage,
-        PdeAction::ReplyTextImage if image_possible => ActionType::ReplyTextImage,
-        PdeAction::ReplyImage | PdeAction::ReplyTextImage => ActionType::ReplyText,
-        PdeAction::ProductQa if product_qa_available => ActionType::ProductQa,
-        // Hallucinated / stale-prompt proposal with the task unconfigured (or
-        // the PDE-off deployment's schema echo): degrade like the image actions.
-        PdeAction::ProductQa => ActionType::ReplyText,
-        PdeAction::ReplyText => ActionType::ReplyText,
-    }
-}
-
-/// Path-wide `ghosting` kill-switch: if ghosting is disabled and the plan is a
-/// Ghost, rebuild it as a ReplyText plan carrying `hints` (so a forced reply
-/// keeps the judge's mood). Pure.
-fn apply_ghosting_killswitch(
-    plan: eros_engine_core::types::ActionPlan,
-    ghosting_enabled: bool,
-    input: &eros_engine_core::types::DecisionInput,
-    hints: Vec<String>,
-) -> eros_engine_core::types::ActionPlan {
-    if !ghosting_enabled && plan.action_type == ActionType::Ghost {
-        eros_engine_core::pde::plan_for(
-            input,
-            ActionType::ReplyText,
-            hints,
-            None,
-            None,
-            eros_engine_core::types::ImageRef::Face,
-            None,
-            None,
-        )
-    } else {
-        plan
-    }
-}
-
 /// Build a compact persona disposition block for the PDE judge from EXISTING
 /// genome fields. Blank fields are omitted; an all-empty persona yields "".
 /// Deliberately excludes `system_prompt` (long; would re-import the chat prompt's
@@ -3470,16 +3248,6 @@ pub(crate) fn build_persona_brief(persona: &eros_engine_core::persona::Companion
         lines.push(format!("打赏人格：{tp}"));
     }
     lines.join("\n")
-}
-
-/// Render recent product-QA pairs for the judge's `[最近产品咨询]` block and
-/// the executor's follow-up context. Plain 用户/回答 lines, chronological.
-fn render_product_qa_pairs(pairs: &[(String, String)]) -> String {
-    pairs
-        .iter()
-        .map(|(q, a)| format!("用户: {q}\n回答: {a}"))
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 /// Whether an accepted `action` shows her picture: a `photo`, a `strip`, an
@@ -3554,8 +3322,7 @@ fn picture_action(
 
 /// An action refused before the judge (a give the habit roll refused, a strip
 /// an incompatible pair cannot have, a machine's toilet together, a date the
-/// gate turns down) is refused, whatever the judge or the rule engine settled
-/// on.
+/// gate turns down) is refused, whatever the judge settled on.
 fn apply_forced_refusal(plan: &mut eros_engine_core::types::ActionPlan, refused: bool) {
     if refused && plan.action_response.is_some() {
         plan.action_response = Some(eros_engine_core::types::ActionResponse::Refuse);
@@ -3723,32 +3490,6 @@ async fn store_action_response(
     }
 }
 
-/// Build the judge's user payload from the shared transcript + the decision input.
-/// `refused_before_judge` is [`build_pde_ctx_decided`]'s `decided` of a refusal.
-#[cfg(test)]
-#[allow(clippy::too_many_arguments)]
-fn build_pde_ctx(
-    t: &JudgeTranscript,
-    input: &eros_engine_core::types::DecisionInput,
-    image_available: bool,
-    product_qa_recent: Option<&str>,
-    body_state: Option<&str>,
-    needs: Option<&eros_engine_core::needs::Levels>,
-    event: Option<&str>,
-    refused_before_judge: bool,
-) -> String {
-    build_pde_ctx_decided(
-        t,
-        input,
-        image_available,
-        product_qa_recent,
-        body_state,
-        needs,
-        event,
-        refused_before_judge.then_some(eros_engine_core::types::ActionResponse::Refuse),
-    )
-}
-
 /// The body of the judge's `[用户动作]` line, which the scene director reads
 /// verbatim too (spec 2026-12-03-scene-director-and-secretary-design.md
 /// §4.3); `None` on a turn with no action. Pure.
@@ -3831,20 +3572,15 @@ pub(crate) fn action_text(
     ))
 }
 
-/// [`build_pde_ctx`] with the response a rule decided before the judge, if
-/// any: the `[用户动作]` line ends with the outcome, so the judge writes for
-/// it (spec 2026-10-28 §3.1; a dance a lover takes, spec
-/// 2026-11-28-dance-styles-design.md §7).
-#[allow(clippy::too_many_arguments)]
-fn build_pde_ctx_decided(
+/// Build the judge's user payload from the shared transcript + the decision
+/// input. An action that gets here is open, so its line names no outcome.
+fn build_pde_ctx(
     t: &JudgeTranscript,
     input: &eros_engine_core::types::DecisionInput,
     image_available: bool,
-    product_qa_recent: Option<&str>,
     body_state: Option<&str>,
     needs: Option<&eros_engine_core::needs::Levels>,
     event: Option<&str>,
-    decided: Option<eros_engine_core::types::ActionResponse>,
 ) -> String {
     let a = &input.affinity;
     let s = &input.signals;
@@ -3905,16 +3641,6 @@ fn build_pde_ctx_decided(
     } else {
         "否"
     };
-    // Product-QA lines render ONLY when the task is enabled this deployment —
-    // old judge prompts see zero drift and pay zero tokens (unlike 图片能力,
-    // whose negative is itself a signal). `Some("")` = enabled, no history yet.
-    let product_qa_section = match product_qa_recent {
-        None => String::new(),
-        Some("") => "[产品咨询] 本轮可答产品问题=是\n".to_string(),
-        Some(recent) => {
-            format!("[产品咨询] 本轮可答产品问题=是\n[最近产品咨询]\n{recent}\n")
-        }
-    };
     // Her state before this turn, folded to it (spec
     // 2026-12-20-need-system-2-0-design.md §9.1): the needs she reads as,
     // and each feeling that is at `mid` or above. Always present on a judged
@@ -3966,11 +3692,10 @@ fn build_pde_ctx_decided(
         .map(|s| format!("[身体状态] {s}\n"))
         .unwrap_or_default();
     // The action the judge decides on (spec 2026-10-05 §4.2); absent otherwise.
-    let action_line = action_text(input, decided)
+    let action_line = action_text(input, None)
         .map(|t| format!("[用户动作] {t}\n"))
         .unwrap_or_default();
-    // The outfit the caller named (spec 2026-10-12 §5.3); the plan wears it
-    // whatever the judge writes in `clothing`.
+    // The outfit the caller named (spec 2026-10-12 §5.3); the plan wears it.
     let outfit_line = match &input.event {
         eros_engine_core::types::Event::UserMessage {
             outfit: Some(o), ..
@@ -4003,7 +3728,7 @@ fn build_pde_ctx_decided(
          [信号] message_count={} hours_since_last_message={:.1} ghost_streak={} hours_since_last_ghost={}\n\
          [图片能力] 本轮可发图={image_flag}\n\
          [近期图片] 最近{INPUT_FILTER_CONTEXT_TURNS}条消息内已发图={img_count} 张；上一条 AI 消息是图片={last_img}（以本行计数为准，对话记录里的图片标记仅供参考）\n\
-         {product_qa_section}{needs_line}{event_line}{body_line}{action_line}{outfit_line}\n\
+         {needs_line}{event_line}{body_line}{action_line}{outfit_line}\n\
          [用户最新消息]\n{latest}",
         s.message_count,
         s.hours_since_last_message,
@@ -4122,12 +3847,11 @@ fn goodwill_ghost(
         && eros_engine_core::goodwill::ghosts(goodwill, roll)
 }
 
-/// Whether a turn whose score ghosts stays unanswered under `mode =
-/// "decisions"` (spec 2026-12-24-pde-2-0-and-reasoning-readiness-design.md
-/// §4.2): `None` when no roll is made, since the turn is not a text turn,
-/// ghosting is off, she owes a reply, goodwill just carried her past her
-/// offline ghost, or `decision` (the hard-safety protections and the score)
-/// is to reply; otherwise whether `roll` lands under `chance`, `true` meaning
+/// Whether a turn whose score ghosts stays unanswered (spec
+/// 2026-12-24-pde-2-0-and-reasoning-readiness-design.md §4.2): `None` when no
+/// roll is made, since the turn is not a text turn, ghosting is off, she owes
+/// a reply, goodwill just carried her past her offline ghost, or `decision`
+/// (the hard-safety protections and the score) is to reply; otherwise whether `roll` lands under `chance`, `true` meaning
 /// she stays silent.
 fn score_ghost(
     decision: eros_engine_core::ghost::GhostDecision,
@@ -4193,88 +3917,11 @@ async fn record_goodwill_ghost(
     }
 }
 
-/// Serializable view of a verdict for the audit `payload` column.
-#[derive(serde::Serialize)]
-struct VerdictAudit<'a> {
-    action: &'a str,
-    inner_state: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    reply_mode: Option<&'static str>,
-    /// Always serialised: `null` = the dice were not rolled this turn
-    /// (definite mode, or a non-text action); an object = rolled, as shown.
-    nudges: Option<eros_engine_core::types::TurnNudges>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    reason: Option<&'a str>,
-    image_ref: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    aspect_ratio: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    clothing: Option<&'a str>,
-    /// The judge's own answer; absent when it gave none. On an action turn
-    /// the response in effect lives on the user row.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    action_response: Option<&'static str>,
-    /// What the judge read the user's message as; absent when it gave none.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    signal: Option<eros_engine_core::drives::Label>,
-}
-
-impl<'a> VerdictAudit<'a> {
-    /// `reply_mode` / `nudges` come from the FINALISED plan — the values in
-    /// effect after carriage and the roll — while the free-text fields come
-    /// from the verdict (what the judge said, even where the plan drops it).
-    fn new(
-        v: &'a PdeVerdict,
-        reply_mode: Option<eros_engine_core::types::ReplyMode>,
-        nudges: Option<eros_engine_core::types::TurnNudges>,
-    ) -> Self {
-        VerdictAudit {
-            action: v.action.as_str(),
-            inner_state: &v.inner_state,
-            reply_mode: reply_mode.map(|m| m.as_str()),
-            nudges,
-            reason: v.reason.as_deref(),
-            image_ref: match v.image_ref {
-                eros_engine_core::types::ImageRef::Face => "face",
-                eros_engine_core::types::ImageRef::Previous => "previous",
-            },
-            aspect_ratio: v.aspect_ratio.as_deref(),
-            clothing: v.clothing.as_deref(),
-            action_response: v.action_response.map(|r| r.as_str()),
-            signal: v.signal,
-        }
-    }
-}
-
-/// `companion_decision_events.payload` for a judge run (spec §6): the verdict
-/// object with a `reasoning` key; the raw string when nothing parsed and
-/// nothing was reasoned, else `{raw, reasoning}`; `{reasoning}` alone when the
-/// run produced reasoning but no content; NULL when it produced neither.
-fn pde_audit_payload(
-    run: &PdeDecisionRun,
-    mode: Option<eros_engine_core::types::ReplyMode>,
-    nudges: Option<eros_engine_core::types::TurnNudges>,
-) -> Option<serde_json::Value> {
-    let reasoning = (!run.reasoning.is_empty()).then(|| run.reasoning.clone());
-    match (&run.verdict, &run.raw, reasoning) {
-        (Some(v), _, r) => {
-            let mut p = serde_json::to_value(VerdictAudit::new(v, mode, nudges)).ok()?;
-            p["reasoning"] = r
-                .map(serde_json::Value::String)
-                .unwrap_or(serde_json::Value::Null);
-            Some(p)
-        }
-        (None, Some(raw), None) => Some(serde_json::Value::String(raw.clone())),
-        (None, Some(raw), Some(r)) => Some(serde_json::json!({ "raw": raw, "reasoning": r })),
-        (None, None, Some(r)) => Some(serde_json::json!({ "reasoning": r })),
-        (None, None, None) => None,
-    }
-}
-
-/// `companion_decision_events.payload` of a turn the judge was asked under
-/// `mode = "decisions"`: its short answer with the per-turn roll and the
-/// reasoning, or, without one, what [`pde_audit_payload`] keeps of a run that
-/// did not parse.
+/// `companion_decision_events.payload` of a turn the judge was asked: its short
+/// answer with the per-turn roll and the reasoning; the raw string when nothing
+/// parsed and nothing was reasoned, else `{raw, reasoning}`; `{reasoning}` alone
+/// when the run produced reasoning but no content; NULL when it produced
+/// neither.
 fn ruling_audit_payload(
     run: &RulingRun,
     nudges: Option<eros_engine_core::types::TurnNudges>,
@@ -4305,8 +3952,6 @@ fn action_type_audit_str(a: ActionType) -> &'static str {
         ActionType::Ghost => "ghost",
         ActionType::ReplyImage => "reply_image",
         ActionType::ReplyTextImage => "reply_text_image",
-        ActionType::Proactive => "proactive",
-        ActionType::ProductQa => "product_qa",
     }
 }
 
@@ -5104,7 +4749,7 @@ struct ComposeReply {
 /// Parse a composer reply into `(prompt, caption)`.
 ///
 /// Direct JSON first, then a balanced JSON block in prose (same ladder as
-/// `parse_pde_verdict`). **A reply that is neither becomes the prompt with no
+/// `parse_ruling`). **A reply that is neither becomes the prompt with no
 /// caption** — deliberate, and load-bearing for migration: a deployment that
 /// ships this version without rewriting its EXPAND-era composer `filter_prompt`
 /// still gets working images (degraded, since that prompt aims at a seed that
@@ -7149,10 +6794,8 @@ pub(crate) fn run_stream_with(
         // A deployment with the ghosting switch off never goes silent, and
         // neither does she on a date: she is with the user.
         let ghosting = state.model_config.pde_ghosting_enabled() && !on_date;
-        // The turn's contract (spec 2026-12-24-pde-2-0-and-reasoning-
-        // readiness-design.md §4), with or without a judge prompt, and
-        // whether there is one.
-        let mode = state.model_config.pde_mode();
+        // Whether there is a judge prompt: without one an open action is
+        // accepted and no picture is attached to an ordinary turn.
         let judge_on = state.model_config.pde_enabled();
         // What a goodwill roll decided this turn, for the decision audit
         // (spec 2026-12-13-water-group-and-goodwill-design.md §5).
@@ -7201,12 +6844,11 @@ pub(crate) fn run_stream_with(
             yield build_final_frame(false, None, user_msg.tier.clone(), 0, 0, attempts, gateways);
             return;
         }
-        // The read receipt of a `decisions` turn (spec 2026-12-24-pde-2-0-and-
-        // reasoning-readiness-design.md §4.3): she has the message in hand from
-        // here on, whether or not a judge is asked and whether or not she
-        // answers. Spawned, never awaited: a failure costs only the timestamp.
-        // A `legacy` turn's is stamped as its judge starts.
-        if mode == PdeMode::Decisions {
+        // The read receipt (spec 2026-12-24-pde-2-0-and-reasoning-readiness-
+        // design.md §4.3): she has the message in hand from here on, whether
+        // or not a judge is asked and whether or not she answers. Spawned,
+        // never awaited: a failure costs only the timestamp.
+        {
             let pool = state.pool.clone();
             let id = user_msg.user_message_id;
             tokio::spawn(async move {
@@ -7307,22 +6949,17 @@ pub(crate) fn run_stream_with(
             yield build_final_frame(false, None, user_msg.tier.clone(), 0, 0, attempts, gateways);
             return;
         }
-        // Under `decisions` a turn whose score ghosts is rolled against
-        // `ghost_chance` (spec 2026-12-24-pde-2-0-and-reasoning-readiness-
-        // design.md §4.2); under `legacy` the judge or the rule engine
-        // decides silence.
-        let ghost_roll = match mode {
-            PdeMode::Decisions => score_ghost(
-                eros_engine_core::ghost::decide(&affinity, ghost_signals),
-                state.model_config.pde_ghost_chance(),
-                rand::thread_rng().gen(),
-                !action_turn && !force_image,
-                ghosting,
-                owed,
-                offline_reply,
-            ),
-            PdeMode::Legacy => None,
-        };
+        // A turn whose score ghosts is rolled against `ghost_chance` (spec
+        // 2026-12-24-pde-2-0-and-reasoning-readiness-design.md §4.2).
+        let ghost_roll = score_ghost(
+            eros_engine_core::ghost::decide(&affinity, ghost_signals),
+            state.model_config.pde_ghost_chance(),
+            rand::thread_rng().gen(),
+            !action_turn && !force_image,
+            ghosting,
+            owed,
+            offline_reply,
+        );
         let score_ghosted = ghost_roll == Some(true);
         let event_judge = crate::prompt::events_judge_text(
             &current,
@@ -7355,13 +6992,11 @@ pub(crate) fn run_stream_with(
             ..Default::default()
         };
         // ── PDE decision (judge-first) ────────────────────────────────────────
-        // The judge runs before vision/input-filter/chat so a `ghost` verdict
-        // short-circuits all of them. Under `legacy`, feature-off skips the
-        // judge (rule engine) and, fail-open, any non-Ok status falls back to
-        // pde::decide. Under `decisions` the judge is asked one question, when
-        // there is one, and a run with no verdict accepts an open action and
-        // attaches no picture of the judge's choosing; a picture an accepted
-        // action carries is decided after the plan, as for every turn.
+        // Settled before vision/input-filter/chat, so silence short-circuits
+        // all of them. The judge is asked one question, when there is one, and
+        // a run with no verdict accepts an open action and attaches no picture
+        // of the judge's choosing; a picture an accepted action carries is
+        // decided after the plan, as for every turn.
         // Delegate-only: the chat stream never draws. A picture can be ruled
         // on whenever a composer is configured to write its prompt (#212);
         // the request's `image` block says whether the consumer takes it, and
@@ -7369,53 +7004,20 @@ pub(crate) fn run_stream_with(
         // picture-flag-design.md §1, §2).
         let req_image = user_msg.image.as_ref();
         let image_possible = pictures_possible(&state.model_config);
-        // The `legacy` judge, asked on every turn of that mode. Resolving
-        // advances the round-robin model cursor, so under `decisions` the
-        // judge step resolves it, on a turn that asks something.
-        let resolved_pde = match mode {
-            PdeMode::Legacy => state.model_config.resolve_pde(),
-            PdeMode::Decisions => None,
-        };
         // The scene director, on a turn outside a date's session (spec
         // 2026-12-03-scene-director-and-secretary-design.md §4.2).
         let scene_director = (!on_date)
             .then(|| state.model_config.resolve_scene_director())
             .flatten();
-        // product_qa executor: hard-gated on the judge being live (spec §1.1).
-        // `resolve_product_qa()` advances the chat_product_qa round-robin model
-        // cursor as a side effect (like `resolve_pde()` above) — every judged
-        // turn would consume a cursor position even when the action taken is
-        // ordinary chat, skewing the model sequence actual product-QA
-        // executions see. Use the side-effect-free `product_qa_enabled()` here
-        // for availability; the executor itself is resolved only in the
-        // ProductQa arm below, where the action is actually taken.
-        let product_qa_available = resolved_pde.is_some() && state.model_config.product_qa_enabled();
-        // One fetch per enabled turn, reused by judge ctx AND the executor arm.
-        let product_qa_pairs: Vec<(String, String)> = if product_qa_available {
-            chat_repo
-                .recent_product_qa_pairs(user_msg.session_id, user_msg.user_message_id, 3)
-                .await
-                .unwrap_or_else(|e| {
-                    tracing::warn!("stream: recent_product_qa_pairs failed: {e}");
-                    Vec::new()
-                })
-        } else {
-            Vec::new()
-        };
-        let product_qa_recent: Option<String> =
-            product_qa_available.then(|| render_product_qa_pairs(&product_qa_pairs));
         // Shared history transcript: built once, reused by the judge here, the
         // input filter below (which previously fetched its own), the scene
         // director's `[最近对话]` AND the image composer's `[最近场景]`.
-        // Fetched whenever any of them can need it this turn: a judge turn
-        // (`resolved_pde` — already None on tips; under `decisions`, one with
-        // a judge configured), a forced image turn, or a
-        // turn the scene director runs (spec 2026-12-03-scene-director-and-
-        // secretary-design.md §4.2). The composer generates from the recent
+        // Fetched whenever any of them can need it this turn: a judge is
+        // configured, a forced image turn, or a turn the scene director runs
+        // (spec 2026-12-03-scene-director-and-secretary-design.md §4.2). The composer generates from the recent
         // scene now that no seed exists, so a forced image with the judge
-        // disabled must not lose that context; rule-based `pde::decide` never
-        // picks image actions, so `force_image` and the picture of a photo,
-        // strip, ask_dancing or together action turn (spec 2026-11-08 §2.3)
+        // disabled must not lose that context: `force_image` and the picture
+        // of a photo, strip, ask_dancing or together action turn (spec 2026-11-08 §2.3)
         // are the judge-less image paths.
         let picture_turn = image_possible
             && req_image.is_some()
@@ -7426,11 +7028,10 @@ pub(crate) fn run_stream_with(
                     ..
                 } if is_picture_action(a)
             );
-        let pde_transcript: JudgeTranscript = if resolved_pde.is_some()
+        let pde_transcript: JudgeTranscript = if judge_on
             || force_image
             || picture_turn
             || scene_director.is_some()
-            || (mode == PdeMode::Decisions && judge_on)
         {
             build_input_filter_transcript(
                 &chat_repo,
@@ -7442,13 +7043,11 @@ pub(crate) fn run_stream_with(
         } else {
             JudgeTranscript::default()
         };
-        let mut killswitch_hints: Vec<String> = Vec::new();
-        // A give of something she does not use is rolled before the judge,
-        // so the judge writes for the outcome (spec 2026-10-28 §3.1).
+        // A give of something she does not use is rolled before the judge (spec
+        // 2026-10-28 §3.1).
         let give_refused = pde::refuses_give(&input.event, &traits, rand::thread_rng().gen());
         // A strip an incompatible pair cannot have (spec 2026-11-08-strip-and-
-        // world-setting-design.md §2.1): decided here too, so the judge writes
-        // for the outcome.
+        // world-setting-design.md §2.1): decided here too.
         // A passion gesture is gated the same way (spec 2026-11-28-dance-
         // massage-and-passion-actions-design.md §6.1).
         let strip_refused = pde::romance_ruled_out(&input.event, input.affinity.chemistry_score());
@@ -7638,9 +7237,9 @@ pub(crate) fn run_stream_with(
         // The scene director, started once the rule-decided outcomes are
         // known and run while the judge runs, the whole chain under one
         // `pde_scene` deadline (spec 2026-12-03-scene-director-and-secretary-
-        // design.md §4.2, §4.3). Joined in the reply arm; a turn that ends
-        // before it drops the guard, which aborts the call, and a turn the
-        // score roll leaves unanswered starts none.
+        // design.md §4.2, §4.3). Joined in the reply arm, unless the stream is
+        // dropped first, which aborts the call; a turn the score roll leaves
+        // unanswered starts none.
         let mut director_call: AbortOnDrop<crate::pipeline::scene::Directed> =
             match scene_director.clone().filter(|_| !score_ghosted) {
                 Some(c) => {
@@ -7676,212 +7275,91 @@ pub(crate) fn run_stream_with(
                 }
                 None => AbortOnDrop(None),
             };
-        // Under `decisions`: the judge's run, on a turn that asked it, and its
-        // own answer to the turn's action.
+        // The judge's run, on a turn that asked it: one question, and only
+        // when there is one (spec 2026-12-24-pde-2-0-and-reasoning-readiness-
+        // design.md §4.3).
         let mut ruling_run: Option<RulingRun> = None;
-        let mut ruling_answer: Option<eros_engine_core::types::ActionResponse> = None;
-        let (mut plan, pde_run): (eros_engine_core::types::ActionPlan, Option<PdeDecisionRun>) = match mode {
-            PdeMode::Legacy => match resolved_pde.as_ref() {
-                Some(p) => {
-                    let ctx = build_pde_ctx_decided(
-                        &pde_transcript,
-                        &input,
-                        image_possible,
-                        product_qa_recent.as_deref(),
-                        body_state.as_deref(),
-                        prior_needs.as_ref(),
-                        event_judge.as_deref(),
-                        decided_before_judge,
-                    );
-                    // Read receipt (migration 0053): the judge is the first
-                    // generative model to see this message, so this is the
-                    // instant the user's row was read. Spawned, never awaited —
-                    // it runs while the turn is already blocked on the judge, so
-                    // it costs nothing and a failure costs only the timestamp.
-                    // A turn that skips the judge (no [tasks.pde_decision]
-                    // configured) leaves read_at NULL by design (design §5.1);
-                    // the one other read receipt is a goodwill ghost's
-                    // (`record_goodwill_ghost`), which is her choice too.
-                    {
-                        let pool = state.pool.clone();
-                        let id = user_msg.user_message_id;
-                        tokio::spawn(async move {
-                            let repo = ChatRepo { pool: &pool };
-                            if let Err(e) = repo.mark_user_message_consumed(id).await {
-                                tracing::warn!("stream: read receipt for {id} failed: {e}");
-                            }
-                        });
-                    }
-                    let run = {
-                        use futures_util::StreamExt as _;
-                        let steps = run_pde_decision(state.clone(), user_msg.session_id, p.clone(), ctx);
-                        futures_util::pin_mut!(steps);
-                        let mut finished = None;
-                        while let Some(step) = steps.next().await {
-                            match step {
-                                crate::pipeline::reasoning_call::JudgeStep::Reasoning(content) => {
-                                    yield ProtocolFrame::Reasoning { message_id: None, content };
-                                }
-                                crate::pipeline::reasoning_call::JudgeStep::Finished(r) => finished = Some(r),
-                            }
-                        }
-                        finished.expect("the judge call always finishes")
-                    };
-                    let plan = match (&run.status, &run.verdict) {
-                        (PdeStatus::Ok, Some(v)) => {
-                            let action = guard_action(
-                                v.action,
-                                &input.affinity,
-                                &input.signals,
-                                image_possible,
-                                product_qa_available,
-                                action_turn,
-                            );
-                            let hints = {
-                                let s = sanitize_inner_state(&v.inner_state);
-                                if s.is_empty() { Vec::new() } else { vec![s] }
-                            };
-                            killswitch_hints = hints.clone();
-                            // With the wardrobe steward on, the verdict's
-                            // clothing stays out of the plan (spec
-                            // 2026-11-28-wardrobe-steward-design.md §8).
-                            let clothing = v
-                                .clothing
-                                .as_deref()
-                                .filter(|_| !state.model_config.wardrobe_enabled())
-                                .map(sanitize_inner_state)
-                                .filter(|s| !s.is_empty());
-                            // Only image actions carry the judge's image_ref /
-                            // aspect_ratio; `v` is still borrowed here (the
-                            // run/verdict is moved into the audit task below).
-                            let is_image = matches!(
-                                action,
-                                ActionType::ReplyImage | ActionType::ReplyTextImage
-                            );
-                            let img_ref = if is_image {
-                                v.image_ref
-                            } else {
-                                eros_engine_core::types::ImageRef::Face
-                            };
-                            let img_aspect = if is_image { v.aspect_ratio.clone() } else { None };
-                            pde::plan_for(&input, action, hints, v.reply_mode, clothing, img_ref, img_aspect, v.action_response)
-                        }
-                        _ => pde::decide(&input), // fail-open
-                    };
-                    (plan, Some(run))
-                }
-                None => (pde::decide(&input), None), // feature off
-            },
-            // The judge is asked one question, and only when there is one (spec
-            // 2026-12-24-pde-2-0-and-reasoning-readiness-design.md §4.3).
-            PdeMode::Decisions => {
-                let ask = judge_ask(
-                    score_ghosted,
-                    action_turn,
-                    decided_before_judge.is_some(),
-                    image_possible,
-                    force_image,
-                );
-                let asked = ask
-                    .filter(|_| judge_on)
-                    .and_then(|a| state.model_config.resolve_pde().map(|p| (a, p)));
-                let asked_for = asked.as_ref().map(|(a, _)| *a);
-                if let Some((ask, p)) = asked {
-                    // A proposal or a break-up is answered on what the two have
-                    // been through: the arc and the latest episodes.
-                    let on_status = user_msg
-                        .action
-                        .as_ref()
-                        .is_some_and(|a| a.status_ask().is_some());
-                    let history = if on_status {
-                        crate::relationship_context::load_relationship_context(
-                            &state,
-                            user_msg.instance_id,
-                            None,
-                            user_msg.memory_scope.resolve().2,
-                        )
-                        .await
-                        .and_then(|ctx| {
-                            crate::relationship_context::render_relationship_memories(
-                                &[],
-                                Some(&ctx),
-                                &[],
-                                user_msg.user_locale.timezone.unwrap_or(chrono_tz::UTC),
-                                crate::relationship_context::RELATIONSHIP_MEMORIES_BUDGET_CHARS,
-                            )
-                        })
-                    } else {
-                        None
-                    };
-                    // No outcome on the action line: an action that gets here
-                    // is open.
-                    let base = build_pde_ctx_decided(
-                        &pde_transcript,
-                        &input,
-                        image_possible,
-                        None,
-                        body_state.as_deref(),
-                        prior_needs.as_ref(),
-                        event_judge.as_deref(),
-                        None,
-                    );
-                    let ctx = build_ruling_ctx(&base, history.as_deref(), ask);
-                    use futures_util::StreamExt as _;
-                    let steps = run_ruling(state.clone(), user_msg.session_id, p, ctx);
-                    futures_util::pin_mut!(steps);
-                    while let Some(step) = steps.next().await {
-                        match step {
-                            crate::pipeline::reasoning_call::JudgeStep::Reasoning(content) => {
-                                yield ProtocolFrame::Reasoning { message_id: None, content };
-                            }
-                            crate::pipeline::reasoning_call::JudgeStep::Finished(r) => ruling_run = Some(r),
-                        }
-                    }
-                }
-                let r = ruled(
-                    score_ghosted,
-                    asked_for,
-                    ruling_run.as_ref().and_then(|run| run.verdict.as_ref()),
-                );
-                ruling_answer = r.answer;
-                let plan = pde::plan_for(
-                    &input,
-                    r.action,
-                    vec![],
+        let ask = judge_ask(
+            score_ghosted,
+            action_turn,
+            decided_before_judge.is_some(),
+            image_possible,
+            force_image,
+        );
+        let asked = ask
+            .filter(|_| judge_on)
+            .and_then(|a| state.model_config.resolve_pde().map(|p| (a, p)));
+        let asked_for = asked.as_ref().map(|(a, _)| *a);
+        if let Some((ask, p)) = asked {
+            // A proposal or a break-up is answered on what the two have
+            // been through: the arc and the latest episodes.
+            let on_status = user_msg
+                .action
+                .as_ref()
+                .is_some_and(|a| a.status_ask().is_some());
+            let history = if on_status {
+                crate::relationship_context::load_relationship_context(
+                    &state,
+                    user_msg.instance_id,
                     None,
-                    None,
-                    r.image_ref,
-                    r.aspect_ratio,
-                    decided_before_judge.or(r.answer),
-                );
-                (plan, None)
+                    user_msg.memory_scope.resolve().2,
+                )
+                .await
+                .and_then(|ctx| {
+                    crate::relationship_context::render_relationship_memories(
+                        &[],
+                        Some(&ctx),
+                        &[],
+                        user_msg.user_locale.timezone.unwrap_or(chrono_tz::UTC),
+                        crate::relationship_context::RELATIONSHIP_MEMORIES_BUDGET_CHARS,
+                    )
+                })
+            } else {
+                None
+            };
+            let base = build_pde_ctx(
+                &pde_transcript,
+                &input,
+                image_possible,
+                body_state.as_deref(),
+                prior_needs.as_ref(),
+                event_judge.as_deref(),
+            );
+            let ctx = build_ruling_ctx(&base, history.as_deref(), ask);
+            use futures_util::StreamExt as _;
+            let steps = run_ruling(state.clone(), user_msg.session_id, p, ctx);
+            futures_util::pin_mut!(steps);
+            while let Some(step) = steps.next().await {
+                match step {
+                    crate::pipeline::reasoning_call::JudgeStep::Reasoning(content) => {
+                        yield ProtocolFrame::Reasoning { message_id: None, content };
+                    }
+                    crate::pipeline::reasoning_call::JudgeStep::Finished(r) => ruling_run = Some(r),
+                }
             }
-        };
-        // What the judge read the user's message as.
-        let signal = pde_run
-            .as_ref()
-            .and_then(|r| r.verdict.as_ref())
-            .and_then(|v| v.signal);
-
-        // Ghosting kill-switch (§4.1) — path-wide final gate (LLM / fallback /
-        // pure-rule / tip). Uses the in-scope sanitized hints, not plan.context_hints.
-        // On a date a ghost verdict becomes a reply here too.
-        plan = apply_ghosting_killswitch(
-            plan,
-            ghosting,
+        }
+        let r = ruled(
+            score_ghosted,
+            asked_for,
+            ruling_run.as_ref().and_then(|run| run.verdict.as_ref()),
+        );
+        // The judge's own answer to the turn's action.
+        let ruling_answer = r.answer;
+        let mut plan = pde::plan_for(
             &input,
-            std::mem::take(&mut killswitch_hints),
+            r.action,
+            vec![],
+            None,
+            None,
+            r.image_ref,
+            r.aspect_ratio,
+            decided_before_judge.or(r.answer),
         );
 
         // An action refused before the judge is refused before anything reads
         // the response.
         apply_forced_refusal(&mut plan, refused_before_judge);
         apply_forced_accept(&mut plan, accepted_before_judge);
-        let judge_answered = pde_run
-            .as_ref()
-            .and_then(|r| r.verdict.as_ref())
-            .is_some_and(|v| v.action_response.is_some())
-            || ruling_answer.is_some();
         let turn_decided_by = decided_by(
             strip_refused
                 || together_refused
@@ -7893,7 +7371,7 @@ pub(crate) fn run_stream_with(
             give_refused,
             taste_roll.is_some(),
             goodwill_action.is_some(),
-            judge_answered,
+            ruling_answer.is_some(),
         );
 
         // A photo she let the user take, a strip she let happen, a dance or a
@@ -7939,8 +7417,8 @@ pub(crate) fn run_stream_with(
             );
         }
 
-        // Forced-image override — wins over the PDE/ghost result. Applied AFTER
-        // the kill-switch so a client-forced image is never suppressed to ghost.
+        // Forced-image override — wins over the judge's picture and a withheld
+        // one; a turn that forces its image is never left unanswered.
         // Always ReplyImage: image only, no text reply (spec 2026-08-03 §1) —
         // the ReplyImage/ReplyTextImage split belongs to the judge, which the
         // consumer has overridden by forcing. There is no subject to carry
@@ -7999,10 +7477,10 @@ pub(crate) fn run_stream_with(
 
         // Her state after this turn's message, stored on its row (spec
         // 2026-12-20-need-system-2-0-design.md §8.2, §8.3): the folded state
-        // with the message itself, the judge's label and what she accepted
-        // applied. It describes her, not the reply, so it is written
-        // whatever the turn's outcome, before any frame; a turn whose judge
-        // failed or gave no label still writes one.
+        // with the message itself and what she accepted applied; the message's
+        // label follows the reply (`pipeline::signal`). It describes her, not
+        // the reply, so it is written whatever the turn's outcome, before any
+        // frame.
         let turn_state = if state.model_config.pde_enabled() {
             let timing = chat_repo
                 .turn_timing(user_msg.user_message_id)
@@ -8029,7 +7507,7 @@ pub(crate) fn run_stream_with(
                 since,
                 &eros_engine_core::drives::Turn {
                     at,
-                    label: signal,
+                    label: None,
                     quick_reply: timing.is_some_and(|t| {
                         t.previous_reply_at.is_some_and(|reply| {
                             at - reply <= chrono::Duration::seconds(QUICK_REPLY_SECONDS)
@@ -8102,9 +7580,8 @@ pub(crate) fn run_stream_with(
             )
         });
 
-        // Dice roll at plan finalisation (spec 2026-09-13 §3.2): a definite
-        // judge mode owns [this_turn], so the dice stay in the cup; a bare
-        // image / ghost / product_qa turn has no text for them to steer.
+        // Dice roll at plan finalisation (spec 2026-09-13 §3.2): a bare image
+        // or ghost turn has no text for them to steer.
         // Rolled here — not in build_reply_request — so the audit row below
         // records what the engine decided.
         let affinity_scope = match &input.event {
@@ -8242,8 +7719,7 @@ pub(crate) fn run_stream_with(
         // is about (spec 2026-10-05 §5.2). Neither does an emotional turn: its
         // prompt carries no `[this_turn]`. A focused turn's `[this_turn]`
         // holds its one line instead.
-        let roll = plan.reply_mode.is_none()
-            && plan.action_type.bears_text()
+        let roll = plan.action_type.bears_text()
             && !action_turn
             && !emotional
             && !focused;
@@ -8260,122 +7736,60 @@ pub(crate) fn run_stream_with(
         // reach this turn's `final` frame as well as its own audit row. Hoisted
         // here because the audit write below moves `run` into a spawned task.
         let mut pde_failures: Vec<eros_engine_llm::failure::AttemptFailure> = Vec::new();
-        match mode {
-            PdeMode::Legacy => {
-                // Best-effort audit — only when the judge ran; logs the FINAL acted action.
-                if let Some(run) = pde_run {
-                    pde_failures = run.failures.clone();
-                    let (pde_llm_attempts, pde_gateway_errors) = split_failures(&run.failures);
-                    let pool = state.pool.clone();
-                    let run_id = uuid::Uuid::new_v4(); // fresh per-run id (spec §8.2)
-                    let ev_user = user_msg.user_id;
-                    let ev_session = user_msg.session_id;
-                    let ev_msg = user_msg.user_message_id;
-                    let status = run.status.as_str();
-                    let acted = plan.action_type;
-                    let audited_mode = plan.reply_mode;
-                    // Snapshot of the affinity state the judge's payload was built
-                    // from (issue #254). The prompt carries only the buckets; this row
-                    // keeps the numbers, and the fame an action turn read (spec
-                    // 2026-12-19-fame-design.md §7).
-                    let inputs = Some(pde_inputs_snapshot(
-                        &input.affinity,
-                        prior_needs.as_ref(),
-                        fame,
-                        goodwill_roll,
-                        accept_chance,
-                        refuse_chance,
-                    ));
-                    tokio::spawn(async move {
-                        let proposed = run.verdict.as_ref().map(|v| v.action.as_str());
-                        let payload = pde_audit_payload(&run, audited_mode, audited_nudges);
-                        let action_str = action_type_audit_str(acted);
-                        let repo = eros_engine_store::decision::DecisionEventRepo { pool: &pool };
-                        if let Err(e) = repo
-                            .record(eros_engine_store::decision::DecisionEventInsert {
-                                llm_attempts: pde_llm_attempts,
-                                gateway_errors: pde_gateway_errors,
-                                run_id,
-                                user_id: ev_user,
-                                session_id: Some(ev_session),
-                                message_id: Some(ev_msg),
-                                status,
-                                action: Some(action_str),
-                                proposed_action: proposed,
-                                payload,
-                                inputs,
-                                generation_id: run.generation_id.as_deref(),
-                            })
-                            .await
-                        {
-                            tracing::warn!("pde: decision-event audit write failed: {e}");
-                        }
-                    });
+        // Every turn that gets here writes one row (spec 2026-12-24-pde-2-0-
+        // and-reasoning-readiness-design.md §4.6): what she did, the state
+        // and the rolls it came from, and the judge's short answer when it
+        // was asked.
+        {
+            let (status, payload, generation_id) = match ruling_run {
+                Some(run) => {
+                    let payload = ruling_audit_payload(&run, audited_nudges);
+                    pde_failures = run.failures;
+                    (run.status.as_str(), payload, run.generation_id)
                 }
-            }
-            // Every turn that gets here writes one row (spec 2026-12-24-pde-2-0-
-            // and-reasoning-readiness-design.md §4.6): what she did, the state
-            // and the rolls it came from, and the judge's short answer when it
-            // was asked.
-            PdeMode::Decisions => {
-                let (status, payload, generation_id) = match ruling_run {
-                    Some(run) => {
-                        let payload = ruling_audit_payload(&run, audited_nudges);
-                        pde_failures = run.failures;
-                        (run.status.as_str(), payload, run.generation_id)
-                    }
-                    None => (NOT_ASKED, Some(not_asked_payload(audited_nudges)), None),
-                };
-                let (pde_llm_attempts, pde_gateway_errors) = split_failures(&pde_failures);
-                let pool = state.pool.clone();
-                let run_id = uuid::Uuid::new_v4();
-                let ev_user = user_msg.user_id;
-                let ev_session = user_msg.session_id;
-                let ev_msg = user_msg.user_message_id;
-                let acted = plan.action_type;
-                let inputs = with_ghost_roll(
-                    pde_inputs_snapshot(
-                        &input.affinity,
-                        prior_needs.as_ref(),
-                        fame,
-                        goodwill_roll,
-                        accept_chance,
-                        refuse_chance,
-                    ),
-                    state.model_config.pde_ghost_chance(),
-                    ghost_roll,
-                );
-                tokio::spawn(async move {
-                    let repo = eros_engine_store::decision::DecisionEventRepo { pool: &pool };
-                    if let Err(e) = repo
-                        .record(eros_engine_store::decision::DecisionEventInsert {
-                            llm_attempts: pde_llm_attempts,
-                            gateway_errors: pde_gateway_errors,
-                            run_id,
-                            user_id: ev_user,
-                            session_id: Some(ev_session),
-                            message_id: Some(ev_msg),
-                            status,
-                            action: Some(action_type_audit_str(acted)),
-                            proposed_action: None,
-                            payload,
-                            inputs: Some(inputs),
-                            generation_id: generation_id.as_deref(),
-                        })
-                        .await
-                    {
-                        tracing::warn!("pde: decision-event audit write failed: {e}");
-                    }
-                });
-            }
-        }
-
-        // Only a reply joins the scene director; any other plan drops the
-        // guard here, before the turn's first frame, which aborts the call,
-        // and no row is written for it (spec
-        // 2026-12-03-scene-director-and-secretary-design.md §4.2).
-        if !plan.action_type.is_text_reply() {
-            director_call = AbortOnDrop(None);
+                None => (NOT_ASKED, Some(not_asked_payload(audited_nudges)), None),
+            };
+            let (pde_llm_attempts, pde_gateway_errors) = split_failures(&pde_failures);
+            let pool = state.pool.clone();
+            let run_id = uuid::Uuid::new_v4();
+            let ev_user = user_msg.user_id;
+            let ev_session = user_msg.session_id;
+            let ev_msg = user_msg.user_message_id;
+            let acted = plan.action_type;
+            let inputs = with_ghost_roll(
+                pde_inputs_snapshot(
+                    &input.affinity,
+                    prior_needs.as_ref(),
+                    fame,
+                    goodwill_roll,
+                    accept_chance,
+                    refuse_chance,
+                ),
+                state.model_config.pde_ghost_chance(),
+                ghost_roll,
+            );
+            tokio::spawn(async move {
+                let repo = eros_engine_store::decision::DecisionEventRepo { pool: &pool };
+                if let Err(e) = repo
+                    .record(eros_engine_store::decision::DecisionEventInsert {
+                        llm_attempts: pde_llm_attempts,
+                        gateway_errors: pde_gateway_errors,
+                        run_id,
+                        user_id: ev_user,
+                        session_id: Some(ev_session),
+                        message_id: Some(ev_msg),
+                        status,
+                        action: Some(action_type_audit_str(acted)),
+                        proposed_action: None,
+                        payload,
+                        inputs: Some(inputs),
+                        generation_id: generation_id.as_deref(),
+                    })
+                    .await
+                {
+                    tracing::warn!("pde: decision-event audit write failed: {e}");
+                }
+            });
         }
 
         // The response in effect for this turn's action (spec 2026-10-05
@@ -8422,411 +7836,15 @@ pub(crate) fn run_stream_with(
                     generation_id: None,
                     ghost_fallback: false,
                 };
-                // The judge is the only chain a ghost turn runs — nothing else
-                // fired, so its failed hops are the whole list.
-                let (ghost_attempts, ghost_gateways) = split_failures_typed(&pde_failures);
+                // A ghost turn runs no chain, so it has no failed hop to report.
                 let final_frame = build_final_frame(
                     false,
                     None,
                     user_msg.tier.clone(),
                     0,
                     0,
-                    ghost_attempts,
-                    ghost_gateways,
-                );
-                yield final_frame;
-            }
-            ActionType::ProductQa => {
-                // Out-of-character product answer (spec §1.4): mark the user row,
-                // run the dedicated executor, persist with channel='product_qa'.
-                // Skips the entire companion chain — no vision, no input filter, no
-                // persona prompt, no output filter, no post_process.
-                let p = state
-                    .model_config
-                    .resolve_product_qa()
-                    .expect("guard passed ⇒ chat_product_qa resolvable");
-                if let Err(e) = chat_repo
-                    .mark_user_message_product_qa(user_msg.user_message_id)
-                    .await
-                {
-                    tracing::warn!("stream: product_qa mark failed: {e}");
-                }
-
-                let mid = Ulid::new();
-                let message_id = ulid_string(mid);
-                let assistant_uuid: Uuid = mid.into();
-                yield ProtocolFrame::Meta {
-                    message_id: message_id.clone(),
-                    action_type: FrameActionType::ProductQa,
-                    model: None,
-                    continues_from: None,
-                    speaker_session_id: None,
-                    image_withheld: false,
-                };
-
-                // Executor payload: recent product-QA pairs (shared fetch) + question.
-                let question = match &input.event {
-                    eros_engine_core::types::Event::UserMessage { content, .. } => content.clone(),
-                    _ => String::new(),
-                };
-                let recent = product_qa_recent.as_deref().unwrap_or("");
-                let user_payload = if recent.is_empty() {
-                    format!("[用户提问]\n{question}")
-                } else {
-                    format!("[最近产品咨询]\n{recent}\n\n[用户提问]\n{question}")
-                };
-                let messages = vec![
-                    eros_engine_llm::openrouter::ChatMessage {
-                        role: "system".into(),
-                        content: p.answer_prompt.clone(),
-                    },
-                    eros_engine_llm::openrouter::ChatMessage {
-                        role: "user".into(),
-                        content: user_payload,
-                    },
-                ];
-
-                // Candidate chain walk + streaming — mirrors voice.rs:137-206.
-                let mut candidates = Vec::with_capacity(1 + p.fallback_model.len());
-                candidates.push(p.model.clone());
-                candidates.extend(p.fallback_model.iter().cloned());
-                let mut acc = String::new();
-                let mut last_usage: Option<eros_engine_llm::openrouter::UsageBlock> = None;
-                let mut last_gen_id: Option<String> = None;
-                let mut served_model: Option<String> = None;
-                let mut truncated = false;
-                // Same contract as the companion chain's two loops: genuine
-                // transport/status failures and local timeouts accumulate; a
-                // candidate that returned 200 and merely produced unusable
-                // content (length / content_filter cut, or nothing at all)
-                // pushes nothing, because that call succeeded and was billed.
-                let mut chain_failures: Vec<eros_engine_llm::failure::AttemptFailure> = Vec::new();
-                // Built once; only the served model differs per candidate, so
-                // execute_stream_as borrows it (no per-candidate prompt clone).
-                let qa_req = eros_engine_llm::openrouter::ChatRequest {
-                    messages,
-                    temperature: p.temperature as f32,
-                    max_tokens: p.max_tokens,
-                    sampling: p.sampling,
-                    task: Some(PRODUCT_QA_TASK.into()),
-                    ..Default::default()
-                };
-                // `candidates` is moved by the loop below; keep its length for
-                // the chain-exhausted record.
-                let candidate_count = candidates.len();
-                let mut attempt_started = std::time::Instant::now();
-                let mut first_token_ms: Option<u64> = None;
-                'candidates: for model_id in candidates {
-                    // The PREVIOUS candidate answered and was billed before the
-                    // chain moved on. Record it before the reset below erases
-                    // it: no child row will ever point at it, but the spend is
-                    // real and this table is its only trace (design spec §4.5).
-                    // No-op on the first iteration.
-                    if let Some(id) = last_gen_id.take() {
-                        let abandoned_usage =
-                            last_usage.as_ref().and_then(|u| serde_json::to_value(u).ok());
-                        let _ = super::record_generation(
-                            &state.pool,
-                            super::GenerationRecord {
-                                task: PRODUCT_QA_TASK,
-                                session_id: Some(user_msg.session_id),
-                                generation_id: Some(&id),
-                                model: served_model.as_deref(),
-                                served_model: served_model.as_deref(),
-                                usage: abandoned_usage.as_ref(),
-                                first_token_ms,
-                                duration_ms: Some(super::elapsed_ms(attempt_started)),
-                            },
-                        )
-                        .await;
-                    }
-                    last_usage = None;
-                    last_gen_id = None;
-                    served_model = None;
-                    truncated = false;
-                    first_token_ms = None;
-                    attempt_started = std::time::Instant::now();
-                    let stream = match tokio::time::timeout(
-                        state.model_config.open_timeout(),
-                        state.openrouter.execute_stream_as(&qa_req, &model_id),
-                    )
-                    .await
-                    {
-                        Ok(Ok(s)) => s,
-                        Ok(Err(e)) => {
-                            tracing::warn!(model = %model_id, error = %e, "product_qa: open stream failed");
-                            chain_failures.push(
-                                eros_engine_llm::failure::AttemptFailure::from_llm_error(
-                                    PRODUCT_QA_TASK, &model_id, &e,
-                                ),
-                            );
-                            if acc.is_empty() { continue 'candidates; }
-                            truncated = true;
-                            break 'candidates;
-                        }
-                        Err(_) => {
-                            tracing::warn!(model = %model_id, "product_qa: open timeout");
-                            chain_failures.push(eros_engine_llm::failure::AttemptFailure::Gateway(
-                                eros_engine_llm::failure::GatewayError {
-                                    task: PRODUCT_QA_TASK.to_string(),
-                                    model: Some(model_id.clone()),
-                                    kind: eros_engine_llm::failure::GatewayKind::OpenTimeout,
-                                    message: format!(
-                                        "stream open timeout after {}s",
-                                        state.model_config.open_timeout().as_secs()
-                                    ),
-                                },
-                            ));
-                            if acc.is_empty() { continue 'candidates; }
-                            truncated = true;
-                            break 'candidates;
-                        }
-                    };
-                    futures_util::pin_mut!(stream);
-                    let total_cap = state.model_config.deadline(PRODUCT_QA_TASK);
-                    let deadline = tokio::time::Instant::now() + total_cap;
-                    loop {
-                        let item = match tokio::time::timeout_at(
-                            deadline,
-                            futures_util::StreamExt::next(&mut stream),
-                        )
-                        .await
-                        {
-                            Ok(item) => item,
-                            Err(_) => {
-                                tracing::warn!(model = %model_id, "product_qa: total timeout");
-                                chain_failures.push(eros_engine_llm::failure::AttemptFailure::Gateway(
-                                    eros_engine_llm::failure::GatewayError {
-                                        task: PRODUCT_QA_TASK.to_string(),
-                                        model: Some(model_id.clone()),
-                                        kind: eros_engine_llm::failure::GatewayKind::TotalTimeout,
-                                        message: format!(
-                                            "stream total timeout after {}s",
-                                            total_cap.as_secs()
-                                        ),
-                                    },
-                                ));
-                                if acc.is_empty() { continue 'candidates; }
-                                truncated = true;
-                                break 'candidates;
-                            }
-                        };
-                        match item {
-                            Some(Ok(chunk)) => {
-                                if chunk.usage.is_some() { last_usage = chunk.usage.clone(); }
-                                if chunk.generation_id.is_some() { last_gen_id = chunk.generation_id.clone(); }
-                                if chunk.model.is_some() { served_model = chunk.model.clone(); }
-                                if let Some(text) = chunk.content {
-                                    first_token_ms.get_or_insert_with(|| {
-                                        super::elapsed_ms(attempt_started)
-                                    });
-                                    acc.push_str(&text);
-                                    yield ProtocolFrame::Delta {
-                                        message_id: message_id.clone(),
-                                        content: text,
-                                    };
-                                }
-                                if matches!(chunk.finish_reason.as_deref(), Some("length") | Some("content_filter")) { truncated = true; }
-                            }
-                            Some(Err(e)) => {
-                                tracing::warn!(model = %model_id, error = %e, "product_qa: mid-stream error");
-                                chain_failures.push(
-                                    eros_engine_llm::failure::AttemptFailure::from_llm_error(
-                                        PRODUCT_QA_TASK, &model_id, &e,
-                                    ),
-                                );
-                                if acc.is_empty() { continue 'candidates; }
-                                truncated = true;
-                                break 'candidates;
-                            }
-                            None => {
-                                if acc.is_empty() { continue 'candidates; }
-                                break 'candidates;
-                            }
-                        }
-                    }
-                }
-
-                // Parent row BEFORE the chain-exhausted handling below rather
-                // than after it: that block has a branch which returns without
-                // ever reaching the old call site, and a last candidate that
-                // streamed metadata and then produced nothing was billed just
-                // like a superseded one (design spec §4.5).
-                //
-                // `audit_usage` is deliberately its own value and NOT the
-                // `usage_full` the persist uses further down. The canned-phrase
-                // branch below clears `last_usage` on purpose so the row whose
-                // content is a canned phrase carries no real usage; reusing one
-                // hoisted value here would plant it right back. The audit row
-                // wants the billed truth, the message row wants the reset — two
-                // questions, two values.
-                //
-                // Guarded on `is_some()`, and the guard is not an optimisation:
-                // `record_generation` emits `openrouter: call completed` BEFORE
-                // it short-circuits on a missing id. The old position was only
-                // reachable once a candidate had answered; this one is reachable
-                // when the whole chain failed without any provider ever
-                // responding, and an unguarded call would log a completed call
-                // that never happened. The assignment is a no-op in that case
-                // anyway — `record_generation(None)` returns `None`.
-                if last_gen_id.is_some() {
-                    let audit_usage =
-                        last_usage.as_ref().and_then(|u| serde_json::to_value(u).ok());
-                    last_gen_id = super::record_generation(
-                        &state.pool,
-                        super::GenerationRecord {
-                            task: PRODUCT_QA_TASK,
-                            session_id: Some(user_msg.session_id),
-                            generation_id: last_gen_id.as_deref(),
-                            model: served_model.as_deref(),
-                            served_model: served_model.as_deref(),
-                            usage: audit_usage.as_ref(),
-                            first_token_ms,
-                            duration_ms: Some(super::elapsed_ms(attempt_started)),
-                        },
-                    )
-                    .await;
-                }
-
-                // Chain exhausted with nothing streamed: error_handling fallback
-                // phrase, persisted WITH the channel marker so replay/idempotency
-                // hold (spec §4). Never degrade to the companion reply path — the
-                // companion doesn't know the product facts.
-                if acc.is_empty() {
-                    // `acc` can only still be empty when every candidate hit a
-                    // `continue 'candidates` — i.e. the whole chain is spent.
-                    let phrase = ErrorHandlingRepo { pool: &state.pool }
-                        .pick_chat_stream_fallback_phrase()
-                        .await
-                        .ok()
-                        .flatten();
-                    match phrase {
-                        Some(text) => {
-                            // The chain-scoped verdict is appended HERE, on the
-                            // arm that persists a row — never before the Error
-                            // frame below reads `.last()`, which is why the
-                            // companion path appends it inside
-                            // `build_stream_failure_pseudo_ghost`. Order is the
-                            // whole fix: a marker in front of the real failure
-                            // erases the provider's status from the frame.
-                            chain_failures.push(
-                                eros_engine_llm::failure::AttemptFailure::Gateway(
-                                    eros_engine_llm::failure::GatewayError {
-                                        task: PRODUCT_QA_TASK.to_string(),
-                                        model: None,
-                                        kind:
-                                            eros_engine_llm::failure::GatewayKind::ChainExhausted,
-                                        message: format!(
-                                            "all {candidate_count} candidates failed"
-                                        ),
-                                    },
-                                ),
-                            );
-                            acc = text.clone();
-                            truncated = false;
-                            // A final candidate can reach here having streamed
-                            // metadata (usage/model/generation_id) with zero
-                            // content — e.g. a terminal SSE chunk that reports
-                            // usage but no delta. That id belongs to a call
-                            // that produced nothing; leaving it set would plant
-                            // a real generation_id on a row whose content is
-                            // actually this canned phrase, poisoning
-                            // OpenRouter-log reconciliation (audit attribution
-                            // noise). Reset before persistence — this is the
-                            // ONLY branch reached with `acc` non-empty despite
-                            // no candidate having produced it.
-                            //
-                            // `last_usage` still resets even though the row no
-                            // longer stores usage: it feeds the wire `Done`
-                            // frame, which must not report a phantom spend.
-                            // `served_model` does NOT need resetting and no
-                            // longer is: its last read is the
-                            // `record_generation` call above this block, and
-                            // the `Done` frame carries no model. Resetting it
-                            // here would be dead.
-                            last_usage = None;
-                            last_gen_id = None;
-                            yield ProtocolFrame::Delta {
-                                message_id: message_id.clone(),
-                                content: text,
-                            };
-                        }
-                        None => {
-                            // No phrase configured: same terminal shape as the voice
-                            // path's all-candidates failure. (Parity note: like a
-                            // normal chat failure, retry of this client_msg_id will
-                            // 409 until a row exists.) No row means nowhere to write
-                            // the accumulated failures — they stay in the logs, as
-                            // they did before. Manufacturing a row here just to hold
-                            // them would change replay/idempotency semantics. This
-                            // Error frame is now the ONLY place those codes can
-                            // surface, so derive rather than hardcode.
-                            let (code, retryable, upstream_status, provider_code) =
-                                error_frame_fields_from_last(&chain_failures);
-                            yield ProtocolFrame::Error {
-                                code,
-                                retryable,
-                                message: "product_qa generation failed on all candidates".into(),
-                                user_message: "服务暂时不可用，请稍后再试".into(),
-                                upstream_status,
-                                provider_code,
-                            };
-                            return;
-                        }
-                    }
-                }
-
-                // Read AFTER the chain-exhausted block, not before: that block's
-                // canned-phrase branch clears `last_usage` (and `last_gen_id` /
-                // `served_model` with it) so the persisted row carries no
-                // attribution for content no candidate produced. The audit row
-                // was already written above, off the pre-reset values.
-                let usage_full = last_usage.as_ref().and_then(|u| serde_json::to_value(u).ok());
-                // This executor persists exactly ONE row per turn — it has no
-                // superseded-bubble concept — so this row is always the
-                // concluding row and always owns the whole list.
-                let (qa_attempts, qa_gateways) = split_failures(&chain_failures);
-                if let Err(e) = chat_repo
-                    .insert_product_qa_assistant_message(
-                        user_msg.session_id,
-                        user_msg.user_message_id,
-                        assistant_uuid,
-                        &acc,
-                        last_gen_id.as_deref(),
-                        truncated,
-                        qa_attempts.as_ref(),
-                        qa_gateways.as_ref(),
-                    )
-                    .await
-                {
-                    tracing::warn!("stream: product_qa persist failed: {e}");
-                }
-
-                let mut usage_wire = usage_full;
-                filter_usage_keys(&mut usage_wire, &state.config.openrouter_usage_hidden_keys);
-                yield ProtocolFrame::Done {
-                    message_id,
-                    truncated,
-                    usage: usage_wire,
-                    generation_id: last_gen_id,
-                    ghost_fallback: false,
-                };
-                // product_qa is part of the chat model chain (spec §3, same
-                // `chat_messages` table, distinguished only by `task`) — a
-                // served answer still reports what an earlier candidate said.
-                // The judge ran first, so its hops lead the frame's list; they
-                // stay out of the persisted row, which is call-site scoped.
-                let mut pqa_failures = pde_failures.clone();
-                pqa_failures.extend(chain_failures.iter().cloned());
-                let (pqa_attempts, pqa_gateways) = split_failures_typed(&pqa_failures);
-                let final_frame = build_final_frame(
-                    false,
-                    None,
-                    user_msg.tier.clone(),
-                    0,
-                    0,
-                    pqa_attempts,
-                    pqa_gateways,
+                    Vec::new(),
+                    Vec::new(),
                 );
                 yield final_frame;
             }
@@ -9707,17 +8725,15 @@ pub(crate) fn run_stream_with(
                         return;
                     }
                 };
-                // A `decisions` judge writes no mood, so the reply reads the
-                // rung and the picture ruling itself.
-                if mode == PdeMode::Decisions {
-                    req.messages[0]
-                        .content
-                        .push_str(&crate::prompt::ruling_context(
-                            &input.affinity,
-                            affinity_scope,
-                            matches!(plan.action_type, ActionType::ReplyTextImage),
-                        ));
-                }
+                // Nobody writes her a mood, so the reply reads the rung and the
+                // picture ruling itself.
+                req.messages[0]
+                    .content
+                    .push_str(&crate::prompt::ruling_context(
+                        &input.affinity,
+                        affinity_scope,
+                        matches!(plan.action_type, ActionType::ReplyTextImage),
+                    ));
                 // The picture a first hop that sees was handed rides on the
                 // request; each hop sends it or not by its own model
                 // (`shape_for_hop`).
@@ -10060,21 +9076,6 @@ pub(crate) fn run_stream_with(
                     )
                     .await;
                 });
-            }
-            _ => {
-                // Proactive and any future variants: Final-only, no chain ran
-                // beyond the judge that picked this action.
-                let (other_attempts, other_gateways) = split_failures_typed(&pde_failures);
-                let final_frame = build_final_frame(
-                    false,
-                    None,
-                    user_msg.tier.clone(),
-                    0,
-                    0,
-                    other_attempts,
-                    other_gateways,
-                );
-                yield final_frame;
             }
         }
     }
@@ -11005,143 +10006,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_pde_verdict_all_actions() {
-        for (s, want) in [
-            ("reply_text", PdeAction::ReplyText),
-            ("ghost", PdeAction::Ghost),
-            ("reply_image", PdeAction::ReplyImage),
-            ("reply_text_image", PdeAction::ReplyTextImage),
-        ] {
-            let j = format!("{{\"action\":\"{s}\",\"inner_state\":\"ok\"}}");
-            assert_eq!(parse_pde_verdict(&j).unwrap().action, want);
-        }
-        // embedded in prose
-        let v =
-            parse_pde_verdict("noise {\"action\":\"ghost\",\"inner_state\":\"x\"} tail").unwrap();
-        assert_eq!(v.action, PdeAction::Ghost);
-        // junk → None
-        assert!(parse_pde_verdict("not json").is_none());
-        // unknown action → None
-        assert!(parse_pde_verdict("{\"action\":\"frobnicate\"}").is_none());
-    }
-
-    #[test]
-    fn parse_pde_verdict_product_qa_action() {
-        let v =
-            parse_pde_verdict(r#"{"action":"product_qa","inner_state":"想介绍"}"#).expect("parses");
-        assert_eq!(v.action, PdeAction::ProductQa);
-        assert_eq!(PdeAction::ProductQa.as_str(), "product_qa");
-    }
-
-    #[test]
-    fn parse_pde_verdict_image_ref_and_aspect() {
-        // defaults when omitted (backward compat)
-        let v = parse_pde_verdict("{\"action\":\"reply_image\",\"inner_state\":\"ok\"}").unwrap();
-        assert_eq!(v.image_ref, eros_engine_core::types::ImageRef::Face);
-        assert_eq!(v.aspect_ratio, None);
-
-        // explicit values
-        let j = "{\"action\":\"reply_image\",\"inner_state\":\"x\",\"image_ref\":\"previous\",\"aspect_ratio\":\"9:16\"}";
-        let v = parse_pde_verdict(j).unwrap();
-        assert_eq!(v.image_ref, eros_engine_core::types::ImageRef::Previous);
-        assert_eq!(v.aspect_ratio.as_deref(), Some("9:16"));
-    }
-
-    #[test]
-    fn parse_pde_verdict_reply_mode_roundtrip() {
-        let v =
-            parse_pde_verdict(r#"{"action":"reply_text","inner_state":"ok","reply_mode":"judge"}"#)
-                .unwrap();
-        assert_eq!(
-            v.reply_mode,
-            Some(eros_engine_core::types::ReplyMode::Judge)
-        );
-        let v = parse_pde_verdict(r#"{"action":"reply_text","inner_state":"ok"}"#).unwrap();
-        assert_eq!(v.reply_mode, None, "old prompts never emit the field");
-        let v =
-            parse_pde_verdict(r#"{"action":"reply_text","inner_state":"ok","reply_mode":null}"#)
-                .unwrap();
-        assert_eq!(v.reply_mode, None, "strict providers send explicit null");
-    }
-
-    #[test]
-    fn verdict_audit_nudges_null_when_not_rolled_object_when_rolled() {
-        let v: PdeVerdict =
-            serde_json::from_str(r#"{"action":"reply_text","inner_state":"ok"}"#).unwrap();
-        let j = serde_json::to_value(VerdictAudit::new(
-            &v,
-            Some(eros_engine_core::types::ReplyMode::Listen),
-            None,
-        ))
-        .unwrap();
-        assert_eq!(j["reply_mode"], "listen");
-        assert!(
-            j["nudges"].is_null(),
-            "definite mode ⇒ dice not rolled: {j}"
-        );
-        assert!(j.get("tone").is_none(), "tone retired from the audit: {j}");
-
-        let rolled = eros_engine_core::types::TurnNudges {
-            affirm: true,
-            share_slice: false,
-            open_question: false,
-        };
-        let j = serde_json::to_value(VerdictAudit::new(&v, None, Some(rolled))).unwrap();
-        assert!(
-            j.get("reply_mode").is_none(),
-            "no mode ⇒ field omitted: {j}"
-        );
-        assert_eq!(j["nudges"]["affirm"], true);
-        assert_eq!(j["nudges"]["share_slice"], false);
-        assert_eq!(j["nudges"]["open_question"], false);
-    }
-
-    #[test]
-    fn parse_pde_verdict_clothing_roundtrip() {
-        // With clothing.
-        let v = parse_pde_verdict(
-            r#"{"action":"reply_text","inner_state":"ok","clothing":"米色开衫"}"#,
-        )
-        .unwrap();
-        assert_eq!(v.clothing.as_deref(), Some("米色开衫"));
-        // Without clothing (old prompts) and explicit null (strict providers).
-        let v = parse_pde_verdict(r#"{"action":"reply_text","inner_state":"ok"}"#).unwrap();
-        assert_eq!(v.clothing, None);
-        let v = parse_pde_verdict(r#"{"action":"reply_text","inner_state":"ok","clothing":null}"#)
-            .unwrap();
-        assert_eq!(v.clothing, None);
-    }
-
-    #[test]
-    fn verdict_audit_serializes_clothing_when_present() {
-        let with: PdeVerdict = serde_json::from_str(
-            r#"{"action":"reply_image","inner_state":"想拍照","clothing":"运动背心"}"#,
-        )
-        .unwrap();
-        let j = serde_json::to_value(VerdictAudit::new(&with, None, None)).unwrap();
-        assert_eq!(
-            j["clothing"], "运动背心",
-            "audit records what the judge said even when the plan drops it (reply_image)"
-        );
-        let without: PdeVerdict =
-            serde_json::from_str(r#"{"action":"reply_text","inner_state":"ok"}"#).unwrap();
-        let j = serde_json::to_value(VerdictAudit::new(&without, None, None)).unwrap();
-        assert!(
-            j.get("clothing").is_none(),
-            "absent clothing is omitted from audit: {j}"
-        );
-    }
-
-    #[test]
-    fn verdict_audit_includes_image_ref_and_aspect() {
-        let j = "{\"action\":\"reply_image\",\"inner_state\":\"x\",\"image_ref\":\"previous\",\"aspect_ratio\":\"3:4\"}";
-        let v = parse_pde_verdict(j).unwrap();
-        let payload = serde_json::to_value(VerdictAudit::new(&v, None, None)).unwrap();
-        assert_eq!(payload["image_ref"], "previous");
-        assert_eq!(payload["aspect_ratio"], "3:4");
-    }
-
-    #[test]
     fn assistant_transcript_line_marks_image_turns() {
         // image turn with a caption: the CAPTION surfaces, never the prompt
         let meta = serde_json::json!({"image":{
@@ -11524,7 +10388,7 @@ mod tests {
             images_in_window: 2,
             last_assistant_is_image: true,
         };
-        let ctx = build_pde_ctx(&t, &input, true, None, None, None, None, false);
+        let ctx = build_pde_ctx(&t, &input, true, None, None, None);
         assert!(
             ctx.contains("[近期图片] 最近8条消息内已发图=2 张；上一条 AI 消息是图片=是"),
             "facts line must render with a message-based unit: {ctx}"
@@ -11546,7 +10410,7 @@ mod tests {
             images_in_window: 0,
             last_assistant_is_image: false,
         };
-        let ctx = build_pde_ctx(&t, &input, false, None, None, None, None, false);
+        let ctx = build_pde_ctx(&t, &input, false, None, None, None);
         assert!(
             ctx.contains("[近期图片] 最近8条消息内已发图=0 张；上一条 AI 消息是图片=否"),
             "the negative case is a signal too and must always render: {ctx}"
@@ -11625,128 +10489,6 @@ mod tests {
         }
     }
 
-    fn pde_test_input() -> eros_engine_core::types::DecisionInput {
-        use eros_engine_core::types::{ConversationSignals, DecisionInput, Event};
-        DecisionInput {
-            event: Event::UserMessage {
-                content: "hi".into(),
-                message_id: uuid::Uuid::new_v4(),
-                prompt_traits: vec![],
-                audit: None,
-                tier: None,
-                memory_scope: Default::default(),
-                affinity_scope: Default::default(),
-                quote: Default::default(),
-                action: None,
-                outfit: None,
-                fkk: false,
-            },
-            affinity: pde_test_affinity(),
-            persona: pde_test_persona(),
-            signals: ConversationSignals {
-                message_count: 50,
-                hours_since_last_message: 1.0,
-                ghost_streak: 0,
-                hours_since_last_ghost: Some(5.0),
-            },
-        }
-    }
-
-    fn sigs(
-        message_count: i64,
-        hours_since_last_ghost: Option<f64>,
-    ) -> eros_engine_core::types::ConversationSignals {
-        eros_engine_core::types::ConversationSignals {
-            message_count,
-            hours_since_last_message: 1.0,
-            ghost_streak: 0,
-            hours_since_last_ghost,
-        }
-    }
-
-    #[test]
-    fn guard_action_degrades_and_honours() {
-        use eros_engine_core::affinity::Affinity;
-        let a = Affinity {
-            ghost_streak: 0,
-            ..pde_test_affinity()
-        };
-        // ghost honoured when permitted
-        assert_eq!(
-            guard_action(
-                PdeAction::Ghost,
-                &a,
-                &sigs(50, Some(5.0)),
-                false,
-                false,
-                false
-            ),
-            ActionType::Ghost
-        );
-        // ghost vetoed by new-relationship floor
-        assert_eq!(
-            guard_action(PdeAction::Ghost, &a, &sigs(3, None), false, false, false),
-            ActionType::ReplyText
-        );
-        // image actions degrade to text when no executor chain
-        assert_eq!(
-            guard_action(
-                PdeAction::ReplyImage,
-                &a,
-                &sigs(50, None),
-                false,
-                false,
-                false
-            ),
-            ActionType::ReplyText
-        );
-        assert_eq!(
-            guard_action(
-                PdeAction::ReplyTextImage,
-                &a,
-                &sigs(50, None),
-                false,
-                false,
-                false
-            ),
-            ActionType::ReplyText
-        );
-        assert_eq!(
-            guard_action(
-                PdeAction::ReplyText,
-                &a,
-                &sigs(50, None),
-                false,
-                false,
-                false
-            ),
-            ActionType::ReplyText
-        );
-    }
-
-    #[test]
-    fn guard_action_keeps_image_when_executor_available() {
-        let aff = test_affinity();
-        let sig = test_signals();
-        assert_eq!(
-            guard_action(PdeAction::ReplyImage, &aff, &sig, true, false, false),
-            ActionType::ReplyImage
-        );
-        assert_eq!(
-            guard_action(PdeAction::ReplyTextImage, &aff, &sig, true, false, false),
-            ActionType::ReplyTextImage
-        );
-        // executor unavailable → degrade (today's behaviour)
-        assert_eq!(
-            guard_action(PdeAction::ReplyImage, &aff, &sig, false, false, false),
-            ActionType::ReplyText
-        );
-        assert_eq!(
-            guard_action(PdeAction::ReplyTextImage, &aff, &sig, false, false, false),
-            ActionType::ReplyText
-        );
-    }
-
     #[test]
     fn a_picture_is_possible_with_a_configured_composer() {
         use eros_engine_llm::model_config::ModelConfig;
@@ -11766,75 +10508,6 @@ mod tests {
         )
         .expect("parses");
         assert!(pictures_possible(&variants));
-    }
-
-    #[test]
-    fn guard_product_qa_available_passes_unavailable_degrades() {
-        let a = pde_test_affinity();
-        let s = sigs(50, None);
-        assert_eq!(
-            guard_action(PdeAction::ProductQa, &a, &s, false, true, false),
-            ActionType::ProductQa
-        );
-        assert_eq!(
-            guard_action(PdeAction::ProductQa, &a, &s, false, false, false),
-            ActionType::ReplyText
-        );
-    }
-
-    #[test]
-    fn killswitch_downgrades_ghost_keeping_hints() {
-        let input = pde_test_input();
-        let ghost_plan = eros_engine_core::pde::plan_for(
-            &input,
-            ActionType::Ghost,
-            vec![],
-            None,
-            None,
-            eros_engine_core::types::ImageRef::Face,
-            None,
-            None,
-        );
-        // ghosting enabled → unchanged
-        let kept = apply_ghosting_killswitch(ghost_plan.clone(), true, &input, vec!["想躲".into()]);
-        assert_eq!(kept.action_type, ActionType::Ghost);
-        // ghosting disabled → downgraded to ReplyText carrying the hints
-        let down = apply_ghosting_killswitch(ghost_plan, false, &input, vec!["想躲".into()]);
-        assert_eq!(down.action_type, ActionType::ReplyText);
-        assert_eq!(down.context_hints, vec!["想躲".to_string()]);
-    }
-
-    #[test]
-    fn ghost_then_killswitch_yields_reply_with_hints() {
-        let input = pde_test_input(); // msg_count=50, cooldown clear → ghost permitted
-        let acted = guard_action(
-            PdeAction::Ghost,
-            &input.affinity,
-            &input.signals,
-            false,
-            false,
-            false,
-        );
-        assert_eq!(acted, ActionType::Ghost); // permitted
-
-        let hints = vec![sanitize_inner_state("有点想躲")];
-        let plan = pde::plan_for(
-            &input,
-            acted,
-            hints.clone(),
-            None,
-            None,
-            eros_engine_core::types::ImageRef::Face,
-            None,
-            None,
-        );
-        // ghosting disabled → suppressed to reply, hints preserved
-        let final_plan = apply_ghosting_killswitch(plan, false, &input, hints.clone());
-        assert_eq!(final_plan.action_type, ActionType::ReplyText);
-        assert_eq!(final_plan.context_hints, hints);
-        // audit would log proposed=ghost, action=reply_text:
-        assert_eq!(PdeAction::Ghost.as_str(), "ghost");
-        assert_eq!(action_type_audit_str(final_plan.action_type), "reply_text");
     }
 
     use sqlx::PgPool;
@@ -14917,7 +13590,7 @@ data: [DONE]\n\n";
             .expect("meta present")
     }
 
-    /// The rule engine accepts the photo, so her words come first and one
+    /// With no judge the photo is accepted, so her words come first and one
     /// `image_request` follows, composed from the scene (spec 2026-11-08 §2.3).
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn an_accepted_photo_without_the_judge_shows_her_picture(pool: PgPool) {
@@ -15077,7 +13750,7 @@ data: [DONE]\n\n";
     /// One together action in a fresh main chat with `events` under way, on
     /// scopes that are romance-compatible when `compatible`. The judge
     /// answers `response` with a text reply; `None` configures no judge, so
-    /// the rule engine accepts. With `image` pictures are available: a
+    /// the action is accepted. With `image` pictures are available: a
     /// composer is configured and fails. Returns the frames, every body sent
     /// to the composer, and the user row.
     async fn run_together_turn(
@@ -15101,17 +13774,8 @@ data: [DONE]\n\n";
         image: bool,
         art: Option<serde_json::Value>,
     ) -> (Vec<ProtocolFrame>, String, Uuid) {
-        let (frames, mock, umid) = run_together_turn_mock(
-            pool,
-            action,
-            response,
-            "reply_text",
-            compatible,
-            events,
-            image,
-            art,
-        )
-        .await;
+        let (frames, mock, umid) =
+            run_together_turn_mock(pool, action, response, compatible, events, image, art).await;
         let composer = mock
             .received_requests()
             .await
@@ -15125,14 +13789,12 @@ data: [DONE]\n\n";
     }
 
     /// [`run_together_turn_in`] returning the mock, for request inspection,
-    /// in place of the composer bodies, with the judge answering the action
-    /// `judge_action`.
+    /// in place of the composer bodies.
     #[allow(clippy::too_many_arguments)]
     async fn run_together_turn_mock(
         pool: &PgPool,
         action: eros_engine_core::types::UserAction,
         response: Option<&str>,
-        judge_action: &str,
         compatible: bool,
         events: &[EventSeed],
         image: bool,
@@ -15142,7 +13804,6 @@ data: [DONE]\n\n";
             pool,
             action,
             response,
-            judge_action,
             compatible,
             events,
             image,
@@ -15160,7 +13821,6 @@ data: [DONE]\n\n";
         pool: &PgPool,
         action: eros_engine_core::types::UserAction,
         response: Option<&str>,
-        judge_action: &str,
         compatible: bool,
         events: &[EventSeed],
         image: bool,
@@ -15169,17 +13829,7 @@ data: [DONE]\n\n";
         tweak: impl FnOnce(&mut PersistedUserMessage),
     ) -> (Vec<ProtocolFrame>, wiremock::MockServer, Uuid) {
         run_together_turn_toned(
-            pool,
-            action,
-            response,
-            judge_action,
-            compatible,
-            events,
-            image,
-            art,
-            chemistry,
-            "",
-            tweak,
+            pool, action, response, compatible, events, image, art, chemistry, "", tweak,
         )
         .await
     }
@@ -15192,7 +13842,6 @@ data: [DONE]\n\n";
         pool: &PgPool,
         action: eros_engine_core::types::UserAction,
         response: Option<&str>,
-        judge_action: &str,
         compatible: bool,
         events: &[EventSeed],
         image: bool,
@@ -15218,9 +13867,7 @@ data: [DONE]\n\n";
             .mount(&mock)
             .await;
         if let Some(response) = response {
-            let verdict = serde_json::json!({
-                "action": judge_action, "inner_state": "", "action_response": response
-            });
+            let verdict = serde_json::json!({"action_response": response, "picture": null});
             let judge_body = serde_json::json!({
                 "id": "gj", "model": "pde/judge",
                 "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
@@ -15260,7 +13907,7 @@ data: [DONE]\n\n";
             eros_engine_llm::model_config::ModelConfig::from_toml_str(&format!(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n{tones}\n{}{}",
                 if response.is_some() {
-                    "[tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n"
+                    "[tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n"
                 } else {
                     ""
                 },
@@ -15391,7 +14038,6 @@ data: [DONE]\n\n";
             pool,
             action,
             Some(response),
-            "reply_text",
             compatible,
             events,
             true,
@@ -15479,7 +14125,6 @@ data: [DONE]\n\n";
             &pool,
             eros_engine_core::types::UserAction::HotSpringTogether,
             Some("accept"),
-            "reply_text",
             false,
             &[],
             true,
@@ -15514,7 +14159,6 @@ data: [DONE]\n\n";
                 &pool,
                 eros_engine_core::types::UserAction::WalkTogether,
                 Some("accept"),
-                "reply_text",
                 compatible,
                 &[],
                 false,
@@ -15545,7 +14189,6 @@ data: [DONE]\n\n";
             &pool,
             eros_engine_core::types::UserAction::HotSpringTogether,
             Some("accept"),
-            "reply_text",
             false,
             &[],
             true,
@@ -15855,9 +14498,7 @@ data: [DONE]\n\n";
             kept_sex(),
             &[],
             false,
-            Some(serde_json::json!({
-                "action": "reply_text", "inner_state": "", "action_response": "accept"
-            })),
+            Some(serde_json::json!({"action_response": "accept", "picture": null})),
             |m| {
                 m.action = Some(eros_engine_core::types::UserAction::Strip);
                 m.memory_scope = eros_engine_core::scope::MemoryScope::Full;
@@ -17725,7 +16366,7 @@ data: [DONE]\n\n";
                 &pool,
                 "",
                 vec![("primary", primary_replies())],
-                Some(serde_json::json!({"action": "reply_text_image", "inner_state": ""})),
+                Some(serde_json::json!({"action_response": null, "picture": {"alone": false, "image_ref": "face", "aspect_ratio": null}})),
                 None,
                 &[],
                 &[(
@@ -17801,7 +16442,7 @@ data: [DONE]\n\n";
                 &pool,
                 "",
                 vec![("primary", primary_replies())],
-                Some(serde_json::json!({"action": "reply_text_image", "inner_state": ""})),
+                Some(serde_json::json!({"action_response": null, "picture": {"alone": false, "image_ref": "face", "aspect_ratio": null}})),
                 None,
                 &[],
                 &[("changing_clothes", 10, None)],
@@ -17838,7 +16479,7 @@ data: [DONE]\n\n";
                 &pool,
                 "",
                 vec![("primary", primary_replies())],
-                Some(serde_json::json!({"action": "reply_text_image", "inner_state": ""})),
+                Some(serde_json::json!({"action_response": null, "picture": {"alone": false, "image_ref": "face", "aspect_ratio": null}})),
                 Some(serde_json::json!({ "decorum": decorum })),
                 &[],
                 &[("doing_makeup", 10, None)],
@@ -18813,7 +17454,7 @@ data: [DONE]\n\n";
 
     /// Spec 2026-11-27-together-action-groups-design.md §5.1: an
     /// incompatible pair's shower is no longer refused before the judge;
-    /// with no judge the rule engine accepts it and the kind is placed.
+    /// with no judge it is accepted and the kind is placed.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn an_incompatible_pairs_shower_reaches_the_judge(pool: PgPool) {
         let (frames, _, umid) = run_together_turn(
@@ -18878,7 +17519,6 @@ data: [DONE]\n\n";
             pool,
             action,
             Some("accept"),
-            "reply_text",
             true,
             &[ev("working_out", 10, 50)],
             true,
@@ -18922,9 +17562,8 @@ data: [DONE]\n\n";
         accepted_soak(&pool, 1).await;
     }
 
-    /// §3: on bond-only scopes at chemistry tier 4 the ask is refused over a
-    /// judge that accepts, told the outcome, and costs chemistry one tier and
-    /// bond none. At tier 5 the same pair reads as compatible, and the
+    /// §3: on bond-only scopes at chemistry tier 4 the ask is refused with
+    /// no judge call, and costs chemistry one tier and bond none. At tier 5 the same pair reads as compatible, and the
     /// judge's accept stands.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_body_wash_from_a_pair_that_is_not_compatible_is_refused_and_costs_chemistry(
@@ -18937,7 +17576,6 @@ data: [DONE]\n\n";
                     &pool,
                     action.clone(),
                     Some("accept"),
-                    "reply_text",
                     false,
                     &[],
                     false,
@@ -18952,8 +17590,8 @@ data: [DONE]\n\n";
                     if gated { "refuse" } else { "accept" },
                     "{what}"
                 );
-                let judge = judge_request(&mock.received_requests().await.unwrap());
-                assert_eq!(judge.contains("这次你不会答应"), gated, "{what}: {judge}");
+                let asked = judge_calls(&mock.received_requests().await.unwrap());
+                assert_eq!(asked, usize::from(!gated), "{what}");
                 let key = format!("action:{umid}:{kind}");
                 let placed = events_of_kind(&pool, kind).await;
                 assert_eq!(placed.iter().any(|(k, ..)| *k == key), !gated, "{what}");
@@ -18985,7 +17623,6 @@ data: [DONE]\n\n";
                         &pool,
                         action.clone(),
                         Some("accept"),
-                        "reply_text",
                         true,
                         events,
                         false,
@@ -19012,8 +17649,8 @@ data: [DONE]\n\n";
         }
     }
 
-    /// §6: a fantasy world has no hot tub, so that ask is refused over a
-    /// judge that accepts, at no cost; a body wash there is the judge's to
+    /// §6: a fantasy world has no hot tub, so that ask is refused with
+    /// no judge call, at no cost; a body wash there is the judge's to
     /// decide.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_hot_tub_outside_a_modern_world_is_refused_at_no_cost(pool: PgPool) {
@@ -19023,7 +17660,6 @@ data: [DONE]\n\n";
                 &pool,
                 action,
                 Some("accept"),
-                "reply_text",
                 true,
                 &[],
                 false,
@@ -19037,8 +17673,8 @@ data: [DONE]\n\n";
                 if refused { "refuse" } else { "accept" },
                 "{kind}"
             );
-            let judge = judge_request(&mock.received_requests().await.unwrap());
-            assert_eq!(judge.contains("这次你不会答应"), refused, "{kind}: {judge}");
+            let asked = judge_calls(&mock.received_requests().await.unwrap());
+            assert_eq!(asked, usize::from(!refused), "{kind}");
             assert_eq!(
                 events_of_kind(&pool, kind).await.len(),
                 usize::from(!refused),
@@ -19051,8 +17687,8 @@ data: [DONE]\n\n";
     }
 
     /// Spec 2026-11-27-passion-group-design.md §4: an incompatible pair's
-    /// sex is refused before the judge again: with no judge the rule engine
-    /// would accept it. It places nothing and drops chemistry.
+    /// sex is refused before the judge again: with no judge an open
+    /// action would be accepted. It places nothing and drops chemistry.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn an_incompatible_pairs_sex_is_refused_before_the_judge(pool: PgPool) {
         let (frames, _, umid) = run_together_turn(
@@ -19073,7 +17709,7 @@ data: [DONE]\n\n";
     }
 
     /// §5.4: `ignore_orientation` takes the same ask past the gate to the
-    /// judge (here the rule engine, which accepts).
+    /// judge (here there is none, so it is accepted).
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn ignore_orientation_takes_sex_past_the_gate(pool: PgPool) {
         let (frames, _, _) = run_together_turn(
@@ -19097,7 +17733,7 @@ data: [DONE]\n\n";
 
     /// Spec 2026-11-24-focused-tone-four-together-actions-and-user-gender-
     /// design.md §6: a cycle is refused before the judge in a fantasy
-    /// persona's world: with no judge the rule engine would accept it. It
+    /// persona's world: with no judge an open action would be accepted. It
     /// shows no picture, places nothing and drops nothing.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_fantasy_persona_never_cycles_together(pool: PgPool) {
@@ -19234,11 +17870,10 @@ data: [DONE]\n\n";
 
     /// One `sex_together` turn of a female human with `events` seeded, on
     /// romance-compatible scopes, the judge answering `judge` (`None`: no
-    /// judge, so the rule engine accepts). With `picture` pictures are
-    /// available and the judge proposes one (`reply_text_image`). Returns
+    /// judge, so she accepts). With `picture` pictures are available. Returns
     /// whether the turn was refused, once it has checked that the judge was
-    /// told 「这次你不会答应」 exactly then, that an accept placed the event and
-    /// a refusal did not, and that neither dropped a line.
+    /// not asked exactly then, that an accept placed the event and a refusal
+    /// did not, and that neither dropped a line.
     async fn period_sex_turn(
         pool: &PgPool,
         events: &[EventSeed],
@@ -19249,11 +17884,6 @@ data: [DONE]\n\n";
             pool,
             eros_engine_core::types::UserAction::sex_together(),
             judge,
-            if picture {
-                "reply_text_image"
-            } else {
-                "reply_text"
-            },
             true,
             events,
             picture,
@@ -19264,9 +17894,9 @@ data: [DONE]\n\n";
         if judge.is_some() {
             let reqs = mock.received_requests().await.unwrap();
             assert_eq!(
-                judge_request(&reqs).contains("这次你不会答应"),
-                refused,
-                "the judge is told exactly when the turn refuses"
+                judge_calls(&reqs),
+                usize::from(!refused),
+                "the judge is asked exactly when no roll refused"
             );
         }
         let key = format!("action:{umid}:having_sex_together");
@@ -19342,7 +17972,7 @@ data: [DONE]\n\n";
         use wiremock::matchers::{body_string_contains, path as wm_path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
-        // The judge picks reply_text_image — `force` can only produce
+        // The judge attaches a picture to the reply — `force` can only produce
         // reply_image now (spec 2026-08-03 §1), so the judge is the only road
         // to the text+image action. The text reply streams from the chat mock
         // (≥ MIN_FILTERED_OUTPUT_CHARS so it is not degraded as too-short).
@@ -19370,7 +18000,7 @@ data: [DONE]\n\n";
             .respond_with(
                 crate::pipeline::reasoning_call::test_support::sse_completion(serde_json::json!({
                     "choices": [{"message": {"content":
-                        "{\"action\":\"reply_text_image\",\"inner_state\":\"想给你看\"}"}}],
+                        "{\"action_response\":null,\"picture\":{\"alone\":false,\"image_ref\":\"face\",\"aspect_ratio\":null}}"}}],
                 })),
             )
             .mount(&mock)
@@ -19392,7 +18022,7 @@ data: [DONE]\n\n";
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel = \"primary\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
+                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n\
                  [tasks.chat_image_prompt_compose]\nmodel = \"composer\"\n",
             )
             .unwrap(),
@@ -19436,7 +18066,7 @@ data: [DONE]\n\n";
                 image_url: None,
                 // Presence of the image block signals "consumer handles images
                 // this turn"; with the composer task configured, guard_action
-                // keeps the judge's reply_text_image. NOT forced — force now
+                // keeps the judge's picture beside the reply. NOT forced — force now
                 // means reply_image (spec 2026-08-03 §1).
                 image: Some(crate::routes::companion_stream::ImageReplyParams::default()),
                 quote: Default::default(),
@@ -19567,7 +18197,7 @@ data: [DONE]\n\n";
             .respond_with(
                 crate::pipeline::reasoning_call::test_support::sse_completion(serde_json::json!({
                     "choices": [{"message": {"content":
-                        "{\"action\":\"reply_text_image\",\"inner_state\":\"想给你看\"}"}}],
+                        "{\"action_response\":null,\"picture\":{\"alone\":false,\"image_ref\":\"face\",\"aspect_ratio\":null}}"}}],
                 })),
             )
             .mount(&mock)
@@ -19601,7 +18231,7 @@ data: [DONE]\n\n";
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel = \"primary\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
+                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n\
                  [tasks.chat_image_prompt_compose]\nmodel = \"composer\"\n",
             )
             .unwrap(),
@@ -19732,7 +18362,7 @@ data: [DONE]\n\n";
             .respond_with(
                 crate::pipeline::reasoning_call::test_support::sse_completion(serde_json::json!({
                     "choices": [{"message": {"content":
-                        "{\"action\":\"reply_text_image\",\"inner_state\":\"想给你看\"}"}}],
+                        "{\"action_response\":null,\"picture\":{\"alone\":false,\"image_ref\":\"face\",\"aspect_ratio\":null}}"}}],
                 })),
             )
             .mount(&mock)
@@ -19750,7 +18380,7 @@ data: [DONE]\n\n";
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel = \"primary\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
+                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n\
                  [tasks.chat_image_prompt_compose]\nmodel = \"composer\"\n",
             )
             .unwrap(),
@@ -19900,7 +18530,7 @@ data: [DONE]\n\n";
             .respond_with(
                 crate::pipeline::reasoning_call::test_support::sse_completion(serde_json::json!({
                     "choices": [{"message": {"content":
-                        "{\"action\":\"reply_text_image\",\"inner_state\":\"想给你看\"}"}}],
+                        "{\"action_response\":null,\"picture\":{\"alone\":false,\"image_ref\":\"face\",\"aspect_ratio\":null}}"}}],
                 })),
             )
             .mount(&mock)
@@ -19920,7 +18550,7 @@ data: [DONE]\n\n";
         // this crate's direct deps (mirrors the sibling regex tests).
         let regex_cfg = eros_engine_llm::model_config::ModelConfig::from_toml_str(
             "[tasks.chat_companion]\nmodel = \"primary\"\n\
-             [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
+             [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n\
              [tasks.chat_image_prompt_compose]\nmodel = \"composer\"\n\
              [[tasks.chat_companion.output_regex]]\nmodels = [\"primary\"]\npattern = '^\\s*\\[[^\\]]*\\]\\s*$'\n",
         )
@@ -20092,14 +18722,14 @@ data: [DONE]\n\n";
             )
             .mount(&mock)
             .await;
-        // Judge: instant reply_text_image verdict — the only road to the
+        // Judge: an instant picture beside the reply — the only road to the
         // text+image action now that `force` always means reply_image.
         Mock::given(wm_path("/api/v1/chat/completions"))
             .and(body_string_contains("\"model\":\"pde/judge\""))
             .respond_with(
                 crate::pipeline::reasoning_call::test_support::sse_completion(serde_json::json!({
                     "choices": [{"message": {"content":
-                        "{\"action\":\"reply_text_image\",\"inner_state\":\"想给你看\"}"}}],
+                        "{\"action_response\":null,\"picture\":{\"alone\":false,\"image_ref\":\"face\",\"aspect_ratio\":null}}"}}],
                 })),
             )
             .mount(&mock)
@@ -20112,7 +18742,7 @@ data: [DONE]\n\n";
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel = \"primary\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
+                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n\
                  [tasks.chat_image_prompt_compose]\nmodel = \"composer\"\n",
             )
             .unwrap(),
@@ -20156,7 +18786,7 @@ data: [DONE]\n\n";
                 image_url: None,
                 // Presence of the image block signals "consumer handles images
                 // this turn"; with the composer task configured, guard_action
-                // keeps the judge's reply_text_image. NOT forced — force now
+                // keeps the judge's picture beside the reply. NOT forced — force now
                 // means reply_image (spec 2026-08-03 §1).
                 image: Some(crate::routes::companion_stream::ImageReplyParams::default()),
                 quote: Default::default(),
@@ -24821,185 +23451,34 @@ data: [DONE]\n\n";
     // NOT asserted here — doing so would be racy/flaky.
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn run_stream_pde_judge_ghost_short_circuits(pool: PgPool) {
-        use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
-        use futures_util::StreamExt;
-        use wiremock::matchers::{body_string_contains, path as wm_path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let mock = MockServer::start().await;
-
-        // Judge ("pde/judge"): a completion, replayed as SSE, whose content is
-        // the verdict. A `ghost` verdict, with a fresh affinity (ghost_streak=0,
-        // last_ghost_at=None) and message_count >= 10, satisfies
-        // `ghost::ghost_permitted`, so the guard keeps it a Ghost.
-        let verdict =
-            serde_json::json!({ "action": "ghost", "inner_state": "想一个人静静" }).to_string();
-        let judge_body = serde_json::json!({
-            "id": "gj", "model": "pde/judge",
-            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
-            "choices": [{"message": {"content": verdict}}],
-        });
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("pde/judge"))
-            .respond_with(crate::pipeline::reasoning_call::test_support::sse_completion(judge_body))
-            .mount(&mock)
-            .await;
-
-        // Chat ("deepseek/x"): MUST NOT be called — a ghost short-circuits the
-        // chat generation entirely. `.expect(0)` makes the test fail on any hit.
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("deepseek/x"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .insert_header("content-type", "text/event-stream")
-                    .set_body_raw(
-                        "data: {\"choices\":[{\"delta\":{\"content\":\"SHOULD_NOT_RUN\"}}]}\n\ndata: [DONE]\n\n",
-                        "text/event-stream",
-                    ),
-            )
-            .expect(0)
-            .mount(&mock)
-            .await;
-
-        let user_id = Uuid::new_v4();
-        let (_g, instance_id, session_id) = seed_persona_and_session(&pool, user_id).await;
-
-        // Seed >= 10 prior user rows so message_count clears the ghost floor (the
-        // hard-safety veto in `ghost::ghost_permitted` requires message_count >= 10).
-        for i in 0..12 {
-            sqlx::query(
-                "INSERT INTO engine.chat_messages (session_id, role, content) VALUES ($1, 'user', $2)",
-            )
-            .bind(session_id)
-            .bind(format!("prior {i}"))
-            .execute(&pool)
-            .await
-            .unwrap();
-        }
-
-        let mut state = crate::routes::companion::test_state(pool.clone());
-        // PDE ON: a non-blank filter_prompt on [tasks.pde_decision] flips
-        // `resolve_pde()` to Some; `model = "pde/judge"` routes the judge call to
-        // the mock. Ghosting is left at default (enabled).
-        state.model_config = std::sync::Arc::new(
-            eros_engine_llm::model_config::ModelConfig::from_toml_str(
-                "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n",
-            )
-            .unwrap(),
-        );
-        state.openrouter = std::sync::Arc::new(
-            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
-                "k".into(),
-                format!("{}/api/v1/chat/completions", mock.uri()),
-            ),
-        );
-
-        let chat_repo = ChatRepo { pool: &pool };
-        let umid = match chat_repo
-            .upsert_user_message_idempotent(
-                session_id,
-                "在吗",
-                "01JPDEGHOST00000000000000A",
-                "user",
-                None,
-            )
-            .await
-            .unwrap()
-        {
-            UpsertUserOutcome::Inserted { message_id } => message_id,
-            _ => unreachable!(),
-        };
-
-        let frames: Vec<ProtocolFrame> = run_stream(
-            std::sync::Arc::new(state),
-            PersistedUserMessage {
-                user_message_id: umid,
-                session_id,
-                user_id,
-                instance_id,
-                content: "在吗".into(),
-                prompt_traits: vec![],
-                audit: None,
-                tier: None,
-                memory_scope: Default::default(),
-                affinity_scope: Default::default(),
-                image_url: None,
-                image: None,
-                quote: Default::default(),
-                user_locale: Default::default(),
-                user_gender: None,
-                action: None,
-                outfit: None,
-                fkk: false,
-                web_search: false,
+    async fn a_ghosted_turn_makes_no_call_and_names_its_message(pool: PgPool) {
+        let t = run_decisions_turn(
+            &pool,
+            DecisionsCase {
+                ruling: Some(serde_json::json!({"picture": null})),
+                ..score_ghost_case()
             },
-            None,
         )
-        .collect()
         .await;
-
-        // Judge → ghost: a Meta{action_type: Ghost} + a Done, and NO Delta
-        // content frame (the chat generation never ran).
-        assert!(
-            !frames
-                .iter()
-                .any(|f| matches!(f, ProtocolFrame::Error { .. })),
-            "no error frame expected, got {frames:?}",
-        );
-        assert!(
-            frames.iter().any(|f| matches!(
-                f,
-                ProtocolFrame::Meta {
-                    action_type: FrameActionType::Ghost,
-                    ..
-                }
-            )),
-            "must emit a Meta with action_type=Ghost, got {frames:?}",
-        );
-        assert!(
-            frames
-                .iter()
-                .any(|f| matches!(f, ProtocolFrame::Done { .. })),
-            "must emit a Done, got {frames:?}",
-        );
-        assert!(
-            !frames
-                .iter()
-                .any(|f| matches!(f, ProtocolFrame::Delta { .. })),
-            "ghost short-circuit must emit NO Delta content frame, got {frames:?}",
-        );
-
-        // The chat mock's `.expect(0)` already proves the chat call never fired;
-        // belt-and-suspenders: the only request the mock saw was the judge call.
-        let reqs = mock.received_requests().await.unwrap();
-        assert_eq!(
-            reqs.len(),
-            1,
-            "exactly one upstream call (the judge) — chat must be skipped; got {} calls",
-            reqs.len(),
-        );
-        let judge_sent = String::from_utf8_lossy(&reqs[0].body);
-        assert!(
-            judge_sent.contains("pde/judge") && judge_sent.contains("[亲密度]"),
-            "the single call must be the PDE judge (carries build_pde_ctx); got {judge_sent}",
-        );
-
-        // The ghost event points at the user row that drove the turn. The
-        // ghost arm writes it inline (not spawned), so it is committed by
-        // the time the stream has been collected.
-        let ghost_umid: Option<Uuid> = sqlx::query_scalar(
-            "SELECT e.user_message_id \
-             FROM engine.companion_affinity_events e \
-             JOIN engine.companion_affinity a ON a.id = e.affinity_id \
-             WHERE a.session_id = $1 AND e.event_type = 'ghost'",
+        assert_eq!(meta_action(&t.frames), FrameActionType::Ghost);
+        let shape = frame_shape(&t.frames);
+        assert!(shape.contains(&"done"), "{shape:?}");
+        for absent in ["delta", "error"] {
+            assert!(!shape.contains(&absent), "{shape:?}");
+        }
+        assert!(t.mock.received_requests().await.unwrap().is_empty());
+        // Written before the stream ends, not by a spawned task.
+        let ghosted: Option<Uuid> = sqlx::query_scalar(
+            "SELECT e.user_message_id FROM engine.companion_affinity_events e \
+               JOIN engine.companion_affinity a ON a.id = e.affinity_id \
+              WHERE a.session_id = $1 AND e.event_type = 'ghost'",
         )
-        .bind(session_id)
+        .bind(t.session_id)
         .fetch_one(&pool)
         .await
         .unwrap();
-        assert_eq!(ghost_umid, Some(umid));
+        assert_eq!(ghosted, Some(t.umid));
+        assert!(!stored_state(&pool, t.umid).await.replied);
     }
 
     /// The judge's `[信号]` line counts the user rows before the one driving
@@ -25014,8 +23493,7 @@ data: [DONE]\n\n";
         use wiremock::{Mock, MockServer};
 
         let mock = MockServer::start().await;
-        let verdict =
-            serde_json::json!({ "action": "ghost", "inner_state": "想一个人静静" }).to_string();
+        let verdict = serde_json::json!({"action_response": null, "picture": null}).to_string();
         let judge_body = serde_json::json!({
             "id": "gj", "model": "pde/judge",
             "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
@@ -25045,7 +23523,8 @@ data: [DONE]\n\n";
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n",
+                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n\
+                 [tasks.chat_image_prompt_compose]\nmodel=\"composer\"\n",
             )
             .unwrap(),
         );
@@ -25085,7 +23564,7 @@ data: [DONE]\n\n";
                 memory_scope: Default::default(),
                 affinity_scope: Default::default(),
                 image_url: None,
-                image: None,
+                image: Some(Default::default()),
                 quote: Default::default(),
                 user_locale: Default::default(),
                 user_gender: None,
@@ -25111,142 +23590,6 @@ data: [DONE]\n\n";
         );
     }
 
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn run_stream_pde_judge_reply_injects_inner_state(pool: PgPool) {
-        use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
-        use futures_util::StreamExt;
-        use wiremock::matchers::{body_string_contains, path as wm_path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let mock = MockServer::start().await;
-
-        // Judge ("pde/judge"): a `reply_text` verdict carrying an inner_state.
-        // `有点开心` is plain prose (no headers/brackets) so it survives
-        // `sanitize_inner_state` unchanged and lands in the prompt's
-        // `[inner_state]` section via `pde::plan_for` → `build_prompt`.
-        let verdict =
-            serde_json::json!({ "action": "reply_text", "inner_state": "有点开心" }).to_string();
-        let judge_body = serde_json::json!({
-            "id": "gj", "model": "pde/judge",
-            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
-            "choices": [{"message": {"content": verdict}}],
-        });
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("pde/judge"))
-            .respond_with(crate::pipeline::reasoning_call::test_support::sse_completion(judge_body))
-            .mount(&mock)
-            .await;
-
-        // Chat ("deepseek/x"): normal SSE reply. The mock matches the chat call;
-        // we capture its request body afterward to assert the injected inner_state.
-        let chat_body = "data: {\"choices\":[{\"delta\":{\"content\":\"REPLY\"}}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2},\"id\":\"g\",\"model\":\"deepseek/x\"}\n\ndata: [DONE]\n\n";
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("deepseek/x"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .insert_header("content-type", "text/event-stream")
-                    .set_body_raw(chat_body, "text/event-stream"),
-            )
-            .mount(&mock)
-            .await;
-
-        let user_id = Uuid::new_v4();
-        let (_g, instance_id, session_id) = seed_persona_and_session(&pool, user_id).await;
-
-        let mut state = crate::routes::companion::test_state(pool.clone());
-        state.model_config = std::sync::Arc::new(
-            eros_engine_llm::model_config::ModelConfig::from_toml_str(
-                "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n",
-            )
-            .unwrap(),
-        );
-        state.openrouter = std::sync::Arc::new(
-            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
-                "k".into(),
-                format!("{}/api/v1/chat/completions", mock.uri()),
-            ),
-        );
-
-        let chat_repo = ChatRepo { pool: &pool };
-        let umid = match chat_repo
-            .upsert_user_message_idempotent(
-                session_id,
-                "你今天怎么样",
-                "01JPDEREPLY00000000000000A",
-                "user",
-                None,
-            )
-            .await
-            .unwrap()
-        {
-            UpsertUserOutcome::Inserted { message_id } => message_id,
-            _ => unreachable!(),
-        };
-
-        let frames: Vec<ProtocolFrame> = run_stream(
-            std::sync::Arc::new(state),
-            PersistedUserMessage {
-                user_message_id: umid,
-                session_id,
-                user_id,
-                instance_id,
-                content: "你今天怎么样".into(),
-                prompt_traits: vec![],
-                audit: None,
-                tier: None,
-                memory_scope: Default::default(),
-                affinity_scope: Default::default(),
-                image_url: None,
-                image: None,
-                quote: Default::default(),
-                user_locale: Default::default(),
-                user_gender: None,
-                action: None,
-                outfit: None,
-                fkk: false,
-                web_search: false,
-            },
-            None,
-        )
-        .collect()
-        .await;
-
-        let deltas: String = frames
-            .iter()
-            .filter_map(|f| match f {
-                ProtocolFrame::Delta { content, .. } => Some(content.clone()),
-                _ => None,
-            })
-            .collect();
-        assert!(
-            deltas.contains("REPLY"),
-            "a reply_text verdict must produce a normal reply; got {frames:?}",
-        );
-
-        // The chat call's system prompt must carry the injected inner_state.
-        let reqs = mock.received_requests().await.unwrap();
-        let chat_req = reqs
-            .iter()
-            .find(|r| {
-                let b = String::from_utf8_lossy(&r.body);
-                b.contains("deepseek/x")
-            })
-            .expect("the chat call must have fired");
-        let chat_sent = String::from_utf8_lossy(&chat_req.body);
-        // The body is a serialized ChatRequest; `[inner_state]` lives in the system
-        // message. JSON-escaping never alters the bare CJK run, so a substring
-        // check on the raw body is sufficient.
-        assert!(
-            chat_sent.contains("[inner_state]") && chat_sent.contains("有点开心"),
-            "the judge's inner_state must be injected into the chat system prompt; got {chat_sent}",
-        );
-        assert!(
-            !chat_sent.contains("[reply_tone]"),
-            "the retired [reply_tone] section must never render; got {chat_sent}",
-        );
-    }
-
     /// The chat reply's generation lands in the parent table with the session
     /// it belongs to, and `chat_messages.generation_id` points at that same
     /// row. The `session_id` half is the point: it is what lets a chat turn's
@@ -25259,20 +23602,6 @@ data: [DONE]\n\n";
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
         let mock = MockServer::start().await;
-
-        // Judge ("pde/judge"): a plain `reply_text` verdict so the turn takes
-        // the normal live-mode chat path.
-        let verdict = serde_json::json!({ "action": "reply_text" }).to_string();
-        let judge_body = serde_json::json!({
-            "id": "gen-judge-1", "model": "pde/judge",
-            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
-            "choices": [{"message": {"content": verdict}}],
-        });
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("pde/judge"))
-            .respond_with(crate::pipeline::reasoning_call::test_support::sse_completion(judge_body))
-            .mount(&mock)
-            .await;
 
         // Chat ("deepseek/x"): the terminal SSE chunk carries the generation id
         // and a usage block — without an `id` there is nothing to record and the
@@ -25294,8 +23623,7 @@ data: [DONE]\n\n";
         let mut state = crate::routes::companion::test_state(pool.clone());
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
-                "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action.\"\n",
+                "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n",
             )
             .unwrap(),
         );
@@ -25390,1564 +23718,6 @@ data: [DONE]\n\n";
         assert_eq!(stored.as_deref(), Some("gen-chat-1"));
     }
 
-    /// A judge call that failed is audited twice over: `status` becomes the
-    /// pointer value (`error` / `timeout` are retired), the provider's own
-    /// status lands in `llm_attempts`, and — because the judge is one of spec
-    /// §6.1's five chains — the same failure rides the turn's `final` frame,
-    /// where a consumer can see the turn fell back to the rule engine.
-    ///
-    /// `509` is used by no other test here, so a mis-pasted assertion fails.
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn failed_pde_judge_writes_pointer_status_and_the_upstream_code(pool: PgPool) {
-        use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
-        use futures_util::StreamExt;
-        use wiremock::matchers::{body_string_contains, path as wm_path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let mock = MockServer::start().await;
-
-        // Judge ("pde/judge"): a provider status, so the turn fails open to
-        // `pde::decide` and still serves a normal reply.
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("pde/judge"))
-            .respond_with(
-                ResponseTemplate::new(509)
-                    .set_body_string(r#"{"error":{"code":509,"message":"slow down"}}"#),
-            )
-            .mount(&mock)
-            .await;
-
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("deepseek/x"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .insert_header("content-type", "text/event-stream")
-                    .set_body_raw(
-                        "data: {\"choices\":[{\"delta\":{\"content\":\"REPLY\"}}],\"id\":\"g\",\"model\":\"deepseek/x\"}\n\ndata: [DONE]\n\n",
-                        "text/event-stream",
-                    ),
-            )
-            .mount(&mock)
-            .await;
-
-        let user_id = Uuid::new_v4();
-        let (_g, instance_id, session_id) = seed_persona_and_session(&pool, user_id).await;
-
-        let mut state = crate::routes::companion::test_state(pool.clone());
-        state.model_config = std::sync::Arc::new(
-            eros_engine_llm::model_config::ModelConfig::from_toml_str(
-                "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n",
-            )
-            .unwrap(),
-        );
-        state.openrouter = std::sync::Arc::new(
-            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
-                "k".into(),
-                format!("{}/api/v1/chat/completions", mock.uri()),
-            ),
-        );
-
-        let chat_repo = ChatRepo { pool: &pool };
-        let umid = match chat_repo
-            .upsert_user_message_idempotent(
-                session_id,
-                "今天过得怎么样",
-                "01JPDEFAIL0000000000000000",
-                "user",
-                None,
-            )
-            .await
-            .unwrap()
-        {
-            UpsertUserOutcome::Inserted { message_id } => message_id,
-            _ => unreachable!(),
-        };
-
-        let frames: Vec<ProtocolFrame> = run_stream(
-            std::sync::Arc::new(state),
-            PersistedUserMessage {
-                user_message_id: umid,
-                session_id,
-                user_id,
-                instance_id,
-                content: "今天过得怎么样".into(),
-                prompt_traits: vec![],
-                audit: None,
-                tier: None,
-                memory_scope: Default::default(),
-                affinity_scope: Default::default(),
-                image_url: None,
-                image: None,
-                quote: Default::default(),
-                user_locale: Default::default(),
-                user_gender: None,
-                action: None,
-                outfit: None,
-                fkk: false,
-                web_search: false,
-            },
-            None,
-        )
-        .collect()
-        .await;
-
-        // Spec §6.1: the judge is a chain the `final` frame carries. The chat
-        // model answered, so the judge's 509 is the ONLY entry there.
-        let final_attempts = frames
-            .iter()
-            .find_map(|f| match f {
-                ProtocolFrame::Final { llm_attempts, .. } => Some(llm_attempts.clone()),
-                _ => None,
-            })
-            .expect("a final frame");
-        assert_eq!(
-            final_attempts.len(),
-            1,
-            "only the judge failed this turn: {final_attempts:?}"
-        );
-        assert_eq!(final_attempts[0].http_status, 509);
-        assert_eq!(final_attempts[0].task, "pde_decision");
-
-        // The decision-event write is fire-and-forget (`tokio::spawn`), so poll
-        // for it rather than asserting immediately.
-        let mut row: Option<(String, Option<serde_json::Value>, Option<String>)> = None;
-        for _ in 0..50 {
-            if let Ok(r) = sqlx::query_as::<_, (String, Option<serde_json::Value>, Option<String>)>(
-                "SELECT status, llm_attempts, generation_id \
-                     FROM engine.companion_decision_events \
-                     WHERE session_id = $1 ORDER BY created_at DESC LIMIT 1",
-            )
-            .bind(session_id)
-            .fetch_one(&pool)
-            .await
-            {
-                row = Some(r);
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-        let (status, attempts, generation_id) =
-            row.expect("companion_decision_events row must land within timeout");
-
-        assert_eq!(status, "upstream_error", "`error` is retired");
-        assert_eq!(
-            attempts.expect("the 509 explains the NULL trio")[0]["http_status"],
-            509
-        );
-        assert!(generation_id.is_none(), "no call ever answered");
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn run_stream_pde_judge_product_qa_routes_to_dedicated_executor(pool: PgPool) {
-        use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
-        use futures_util::StreamExt;
-        use wiremock::matchers::{body_string_contains, path as wm_path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let mock = MockServer::start().await;
-
-        // Judge ("pde/judge"): a `product_qa` verdict, empty inner_state.
-        let verdict = serde_json::json!({ "action": "product_qa", "inner_state": "" }).to_string();
-        let judge_body = serde_json::json!({
-            "id": "gj", "model": "pde/judge",
-            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
-            "choices": [{"message": {"content": verdict}}],
-        });
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("pde/judge"))
-            .respond_with(crate::pipeline::reasoning_call::test_support::sse_completion(judge_body))
-            .mount(&mock)
-            .await;
-
-        // Product-QA executor ("qa/exec"): streams the out-of-character answer.
-        let qa_body = "data: {\"choices\":[{\"delta\":{\"content\":\"这是产品说明\"}}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":5,\"total_tokens\":8},\"id\":\"gen-qa\",\"model\":\"qa/exec\"}\n\ndata: [DONE]\n\n";
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("qa/exec"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .insert_header("content-type", "text/event-stream")
-                    .set_body_raw(qa_body, "text/event-stream"),
-            )
-            .mount(&mock)
-            .await;
-
-        // Companion chat ("deepseek/x"): MUST NOT be called — a product_qa verdict
-        // skips the entire companion chain. `.expect(0)` fails the test on any hit.
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("deepseek/x"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .insert_header("content-type", "text/event-stream")
-                    .set_body_raw(
-                        "data: {\"choices\":[{\"delta\":{\"content\":\"SHOULD_NOT_RUN\"}}]}\n\ndata: [DONE]\n\n",
-                        "text/event-stream",
-                    ),
-            )
-            .expect(0)
-            .mount(&mock)
-            .await;
-
-        let user_id = Uuid::new_v4();
-        let (_g, instance_id, session_id) = seed_persona_and_session(&pool, user_id).await;
-
-        let mut state = crate::routes::companion::test_state(pool.clone());
-        // PDE ON (routes the judge) + chat_product_qa ON (routes the executor).
-        // Both need a non-blank filter_prompt to resolve to `Some`.
-        state.model_config = std::sync::Arc::new(
-            eros_engine_llm::model_config::ModelConfig::from_toml_str(
-                "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
-                 [tasks.chat_product_qa]\nmodel=\"qa/exec\"\nfilter_prompt=\"Answer using the product docs below.\"\n",
-            )
-            .unwrap(),
-        );
-        state.openrouter = std::sync::Arc::new(
-            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
-                "k".into(),
-                format!("{}/api/v1/chat/completions", mock.uri()),
-            ),
-        );
-
-        let chat_repo = ChatRepo { pool: &pool };
-        let user_message_id = match chat_repo
-            .upsert_user_message_idempotent(
-                session_id,
-                "这个产品支持退货吗",
-                "01JPDEQA0000000000000000A",
-                "user",
-                None,
-            )
-            .await
-            .unwrap()
-        {
-            UpsertUserOutcome::Inserted { message_id } => message_id,
-            _ => unreachable!(),
-        };
-
-        let frames: Vec<ProtocolFrame> = run_stream(
-            std::sync::Arc::new(state),
-            PersistedUserMessage {
-                user_message_id,
-                session_id,
-                user_id,
-                instance_id,
-                content: "这个产品支持退货吗".into(),
-                prompt_traits: vec![],
-                audit: None,
-                tier: None,
-                memory_scope: Default::default(),
-                affinity_scope: Default::default(),
-                image_url: None,
-                image: None,
-                quote: Default::default(),
-                user_locale: Default::default(),
-                user_gender: None,
-                action: None,
-                outfit: None,
-                fkk: false,
-                web_search: false,
-            },
-            None,
-        )
-        .collect()
-        .await;
-
-        // frame order: meta(product_qa) → delta+ → done → final
-        assert!(
-            matches!(
-                // With a judge the turn opens with `body_state`.
-                frames
-                    .iter()
-                    .find(|f| !matches!(f, ProtocolFrame::BodyState { .. }))
-                    .expect("a frame"),
-                ProtocolFrame::Meta {
-                    action_type: FrameActionType::ProductQa,
-                    ..
-                }
-            ),
-            "first frame must be Meta{{action_type: ProductQa}}, got {frames:?}",
-        );
-        let types: Vec<String> = frames
-            .iter()
-            .map(|f| {
-                serde_json::to_value(f).unwrap()["type"]
-                    .as_str()
-                    .unwrap()
-                    .to_string()
-            })
-            .collect();
-        assert_eq!(
-            types,
-            ["body_state", "meta", "delta", "done", "final"],
-            "product_qa sequence, got {frames:?}"
-        );
-
-        // The companion chat mock's `.expect(0)` already proves the companion call
-        // never fired; belt-and-suspenders: only the judge + executor calls landed.
-        let reqs = mock.received_requests().await.unwrap();
-        assert_eq!(
-            reqs.len(),
-            2,
-            "exactly two upstream calls (judge + product_qa executor); got {} calls",
-            reqs.len(),
-        );
-
-        // rows: user row marked, assistant row marked + linked.
-        let user_ch: Option<String> =
-            sqlx::query_scalar("SELECT channel FROM engine.chat_messages WHERE id = $1")
-                .bind(user_message_id)
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(user_ch.as_deref(), Some("product_qa"));
-
-        let (a_ch, a_action): (Option<String>, Option<String>) = sqlx::query_as(
-            "SELECT channel, assistant_action_type FROM engine.chat_messages \
-             WHERE user_message_id = $1 AND role = 'assistant'",
-        )
-        .bind(user_message_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(a_ch.as_deref(), Some("product_qa"));
-        assert_eq!(a_action.as_deref(), Some("reply"));
-
-        // post_process did not run: no affinity event rows for this turn. The
-        // events table has no session_id column, so join through the affinity
-        // row (mirrors post_process.rs's own test query).
-        let n: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM engine.companion_affinity_events e \
-             JOIN engine.companion_affinity a ON a.id = e.affinity_id \
-             WHERE a.session_id = $1",
-        )
-        .bind(session_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(n, 0, "product_qa must skip post_process / affinity events");
-
-        // Decision audit recorded the action. The write is `tokio::spawn`ed
-        // fire-and-forget (see the ghost/reply tests above), so poll briefly
-        // for it to land rather than asserting immediately.
-        let mut decision_row: Option<(Option<String>, Option<String>)> = None;
-        for _ in 0..50 {
-            if let Ok(row) = sqlx::query_as::<_, (Option<String>, Option<String>)>(
-                "SELECT proposed_action, action FROM engine.companion_decision_events \
-                 WHERE message_id = $1",
-            )
-            .bind(user_message_id)
-            .fetch_one(&pool)
-            .await
-            {
-                decision_row = Some(row);
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-        let (proposed, acted) =
-            decision_row.expect("companion_decision_events row must land within timeout");
-        assert_eq!(proposed.as_deref(), Some("product_qa"));
-        assert_eq!(acted.as_deref(), Some("product_qa"));
-    }
-
-    /// The product_qa reply's generation lands in the parent table under the
-    /// turn's session, and `chat_messages.generation_id` points at the same
-    /// row. product_qa rebinds `last_gen_id` after its candidate loop, like
-    /// voice and unlike the two main chat arms (the bespoke-arm pattern spec
-    /// §4.3 calls out), so this checks the rebind actually wires up both
-    /// halves of the link — same guarantee as the chat-companion arm's
-    /// `chat_companion_generation_is_recorded_and_linked`.
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn chat_product_qa_generation_is_recorded_and_linked(pool: PgPool) {
-        use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
-        use futures_util::StreamExt;
-        use wiremock::matchers::{body_string_contains, path as wm_path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let mock = MockServer::start().await;
-
-        // Judge ("pde/judge"): a `product_qa` verdict, empty inner_state.
-        let verdict = serde_json::json!({ "action": "product_qa", "inner_state": "" }).to_string();
-        let judge_body = serde_json::json!({
-            "id": "gj", "model": "pde/judge",
-            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
-            "choices": [{"message": {"content": verdict}}],
-        });
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("pde/judge"))
-            .respond_with(crate::pipeline::reasoning_call::test_support::sse_completion(judge_body))
-            .mount(&mock)
-            .await;
-
-        // Product-QA executor ("qa/exec"): the terminal SSE chunk carries the
-        // generation id — without one, record_generation short-circuits on
-        // `generation_id: None` and there is nothing to assert.
-        let qa_body = "data: {\"choices\":[{\"delta\":{\"content\":\"这是产品说明\"}}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":5,\"total_tokens\":8},\"id\":\"gen-qa-1\",\"model\":\"qa/exec\"}\n\ndata: [DONE]\n\n";
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("qa/exec"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .insert_header("content-type", "text/event-stream")
-                    .set_body_raw(qa_body, "text/event-stream"),
-            )
-            .mount(&mock)
-            .await;
-
-        let user_id = Uuid::new_v4();
-        let (_g, instance_id, session_id) = seed_persona_and_session(&pool, user_id).await;
-
-        let mut state = crate::routes::companion::test_state(pool.clone());
-        state.model_config = std::sync::Arc::new(
-            eros_engine_llm::model_config::ModelConfig::from_toml_str(
-                "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
-                 [tasks.chat_product_qa]\nmodel=\"qa/exec\"\nfilter_prompt=\"Answer using the product docs below.\"\n",
-            )
-            .unwrap(),
-        );
-        state.openrouter = std::sync::Arc::new(
-            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
-                "k".into(),
-                format!("{}/api/v1/chat/completions", mock.uri()),
-            ),
-        );
-
-        let chat_repo = ChatRepo { pool: &pool };
-        let user_message_id = match chat_repo
-            .upsert_user_message_idempotent(
-                session_id,
-                "这个产品支持退货吗",
-                "01JPDEQALINK000000000000A",
-                "user",
-                None,
-            )
-            .await
-            .unwrap()
-        {
-            UpsertUserOutcome::Inserted { message_id } => message_id,
-            _ => unreachable!(),
-        };
-
-        let frames: Vec<ProtocolFrame> = run_stream(
-            std::sync::Arc::new(state),
-            PersistedUserMessage {
-                user_message_id,
-                session_id,
-                user_id,
-                instance_id,
-                content: "这个产品支持退货吗".into(),
-                prompt_traits: vec![],
-                audit: None,
-                tier: None,
-                memory_scope: Default::default(),
-                affinity_scope: Default::default(),
-                image_url: None,
-                image: None,
-                quote: Default::default(),
-                user_locale: Default::default(),
-                user_gender: None,
-                action: None,
-                outfit: None,
-                fkk: false,
-                web_search: false,
-            },
-            None,
-        )
-        .collect()
-        .await;
-
-        assert!(
-            !frames
-                .iter()
-                .any(|f| matches!(f, ProtocolFrame::Error { .. })),
-            "unexpected error frame: {frames:?}"
-        );
-
-        let (task, sid): (String, Option<Uuid>) = sqlx::query_as(
-            "SELECT task, session_id FROM engine.llm_generations \
-             WHERE generation_id = 'gen-qa-1'",
-        )
-        .fetch_one(&pool)
-        .await
-        .expect("the product_qa reply must record its generation");
-        assert_eq!(task, "chat_product_qa");
-        assert_eq!(
-            sid,
-            Some(session_id),
-            "the product_qa turn's session, not NULL"
-        );
-
-        let stored: Option<String> = sqlx::query_scalar(
-            "SELECT generation_id FROM engine.chat_messages \
-             WHERE user_message_id = $1 AND role = 'assistant'",
-        )
-        .bind(user_message_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(stored.as_deref(), Some("gen-qa-1"));
-    }
-
-    /// Design spec §4.5, Loss 1. The primary product-QA candidate streams a
-    /// metadata chunk carrying an id and usage but no content, so the chain
-    /// moves on and the fallback serves the answer. Both calls were billed;
-    /// before the drain at the top of the candidate loop, only the fallback's
-    /// left a row and the primary's spend was invisible to every table.
-    ///
-    /// The `chat_messages` assertion is the other half: recording the abandoned
-    /// candidate must not attribute it to the reply the user actually got.
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn product_qa_abandoned_candidate_records_its_own_generation(pool: PgPool) {
-        use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
-        use futures_util::StreamExt;
-        use wiremock::matchers::{body_string_contains, path as wm_path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let mock = MockServer::start().await;
-
-        let verdict = serde_json::json!({ "action": "product_qa", "inner_state": "" }).to_string();
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("pde/judge"))
-            .respond_with(
-                crate::pipeline::reasoning_call::test_support::sse_completion(serde_json::json!({
-                    "id": "gj", "model": "pde/judge",
-                    "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
-                    "choices": [{"message": {"content": verdict}}],
-                })),
-            )
-            .mount(&mock)
-            .await;
-
-        // Primary: opens 200, streams ONE metadata-only chunk (id + usage, empty
-        // delta) and ends. `acc` stays empty ⇒ `continue 'candidates`, and the
-        // loop-top reset on the next iteration is what used to erase this.
-        let abandoned = "data: {\"choices\":[{\"delta\":{}}],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":0,\"total_tokens\":7},\"id\":\"gen-qa-abandoned\",\"model\":\"qa/exec-a\"}\n\ndata: [DONE]\n\n";
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("qa/exec-a"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .insert_header("content-type", "text/event-stream")
-                    .set_body_raw(abandoned, "text/event-stream"),
-            )
-            .mount(&mock)
-            .await;
-
-        // Fallback: real content, its own id. This is the served answer.
-        let served = "data: {\"choices\":[{\"delta\":{\"content\":\"可以用五年\"}}],\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":6,\"total_tokens\":10},\"id\":\"gen-qa-served\",\"model\":\"qa/exec-b\"}\n\ndata: [DONE]\n\n";
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("qa/exec-b"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .insert_header("content-type", "text/event-stream")
-                    .set_body_raw(served, "text/event-stream"),
-            )
-            .mount(&mock)
-            .await;
-
-        let user_id = Uuid::new_v4();
-        let (_g, instance_id, session_id) = seed_persona_and_session(&pool, user_id).await;
-
-        let mut state = crate::routes::companion::test_state(pool.clone());
-        state.model_config = std::sync::Arc::new(
-            eros_engine_llm::model_config::ModelConfig::from_toml_str(
-                "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
-                 [tasks.chat_product_qa]\nmodel=\"qa/exec-a\"\nfallback=[\"qa/exec-b\"]\nretry_depth=1\n\
-                 filter_prompt=\"Answer using the product docs below.\"\n",
-            )
-            .unwrap(),
-        );
-        state.openrouter = std::sync::Arc::new(
-            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
-                "k".into(),
-                format!("{}/api/v1/chat/completions", mock.uri()),
-            ),
-        );
-
-        let chat_repo = ChatRepo { pool: &pool };
-        let user_message_id = match chat_repo
-            .upsert_user_message_idempotent(
-                session_id,
-                "这个产品能用几年",
-                "01JPDEQAABANDONED00000001",
-                "user",
-                None,
-            )
-            .await
-            .unwrap()
-        {
-            UpsertUserOutcome::Inserted { message_id } => message_id,
-            _ => unreachable!(),
-        };
-
-        let frames: Vec<ProtocolFrame> = run_stream(
-            std::sync::Arc::new(state),
-            PersistedUserMessage {
-                user_message_id,
-                session_id,
-                user_id,
-                instance_id,
-                content: "这个产品能用几年".into(),
-                prompt_traits: vec![],
-                audit: None,
-                tier: None,
-                memory_scope: Default::default(),
-                affinity_scope: Default::default(),
-                image_url: None,
-                image: None,
-                quote: Default::default(),
-                user_locale: Default::default(),
-                user_gender: None,
-                action: None,
-                outfit: None,
-                fkk: false,
-                web_search: false,
-            },
-            None,
-        )
-        .collect()
-        .await;
-
-        let text: String = frames
-            .iter()
-            .filter_map(|f| match f {
-                ProtocolFrame::Delta { content, .. } => Some(content.clone()),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            text, "可以用五年",
-            "the fallback's answer is what is served"
-        );
-
-        // BOTH generations have a row: two provider responses, two bills.
-        let rows: Vec<(String, String, Option<Uuid>)> = sqlx::query_as(
-            "SELECT generation_id, task, session_id FROM engine.llm_generations \
-             WHERE generation_id IN ('gen-qa-abandoned', 'gen-qa-served') \
-             ORDER BY generation_id",
-        )
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert_eq!(
-            rows.len(),
-            2,
-            "the abandoned candidate was billed too and needs its own row: {rows:?}"
-        );
-        for (_, task, sid) in &rows {
-            assert_eq!(task, "chat_product_qa");
-            assert_eq!(*sid, Some(session_id));
-        }
-
-        // The persisted reply points at the SERVED generation, never the one
-        // the chain walked away from.
-        let stored: Option<String> = sqlx::query_scalar(
-            "SELECT generation_id FROM engine.chat_messages \
-             WHERE user_message_id = $1 AND role = 'assistant'",
-        )
-        .bind(user_message_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(stored.as_deref(), Some("gen-qa-served"));
-    }
-
-    /// Design spec §4.5, Loss 2. Every product-QA candidate is spent AND no
-    /// fallback phrase is configured, so the arm emits an Error frame and
-    /// returns — the branch that used to leave the last candidate's billed
-    /// generation unrecorded, because the old call site sat below it.
-    ///
-    /// Asserting on `usage` rather than mere existence is deliberate: the fix
-    /// moves a `let` as well as a call, and a move that leaves the usage value
-    /// behind still compiles and still writes a row — just an empty one.
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn product_qa_records_its_generation_before_the_no_phrase_return(pool: PgPool) {
-        use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
-        use futures_util::StreamExt;
-        use wiremock::matchers::{body_string_contains, path as wm_path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let mock = MockServer::start().await;
-
-        let verdict = serde_json::json!({ "action": "product_qa", "inner_state": "" }).to_string();
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("pde/judge"))
-            .respond_with(
-                crate::pipeline::reasoning_call::test_support::sse_completion(serde_json::json!({
-                    "id": "gj", "model": "pde/judge",
-                    "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
-                    "choices": [{"message": {"content": verdict}}],
-                })),
-            )
-            .mount(&mock)
-            .await;
-
-        // The only candidate: metadata-only, so `acc` stays empty and the chain
-        // is spent with real usage still in hand.
-        let spent = "data: {\"choices\":[{\"delta\":{}}],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":0,\"total_tokens\":11},\"id\":\"gen-qa-nophrase\",\"model\":\"qa/exec\"}\n\ndata: [DONE]\n\n";
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("qa/exec"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .insert_header("content-type", "text/event-stream")
-                    .set_body_raw(spent, "text/event-stream"),
-            )
-            .mount(&mock)
-            .await;
-
-        let user_id = Uuid::new_v4();
-        let (_g, instance_id, session_id) = seed_persona_and_session(&pool, user_id).await;
-
-        // Empty the seeded phrase list so `pick_chat_stream_fallback_phrase`
-        // yields None and the arm takes its Error-frame return.
-        sqlx::query(
-            "UPDATE engine.error_handling_config \
-             SET payload = '[]'::jsonb \
-             WHERE kind = 'chat_stream_failure_fallback_phrases'",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-
-        let mut state = crate::routes::companion::test_state(pool.clone());
-        state.model_config = std::sync::Arc::new(
-            eros_engine_llm::model_config::ModelConfig::from_toml_str(
-                "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
-                 [tasks.chat_product_qa]\nmodel=\"qa/exec\"\nfilter_prompt=\"Answer using the product docs below.\"\n",
-            )
-            .unwrap(),
-        );
-        state.openrouter = std::sync::Arc::new(
-            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
-                "k".into(),
-                format!("{}/api/v1/chat/completions", mock.uri()),
-            ),
-        );
-
-        let chat_repo = ChatRepo { pool: &pool };
-        let user_message_id = match chat_repo
-            .upsert_user_message_idempotent(
-                session_id,
-                "还有货吗",
-                "01JPDEQANOPHRASE000000001",
-                "user",
-                None,
-            )
-            .await
-            .unwrap()
-        {
-            UpsertUserOutcome::Inserted { message_id } => message_id,
-            _ => unreachable!(),
-        };
-
-        let frames: Vec<ProtocolFrame> = run_stream(
-            std::sync::Arc::new(state),
-            PersistedUserMessage {
-                user_message_id,
-                session_id,
-                user_id,
-                instance_id,
-                content: "还有货吗".into(),
-                prompt_traits: vec![],
-                audit: None,
-                tier: None,
-                memory_scope: Default::default(),
-                affinity_scope: Default::default(),
-                image_url: None,
-                image: None,
-                quote: Default::default(),
-                user_locale: Default::default(),
-                user_gender: None,
-                action: None,
-                outfit: None,
-                fkk: false,
-                web_search: false,
-            },
-            None,
-        )
-        .collect()
-        .await;
-
-        assert!(
-            frames
-                .iter()
-                .any(|f| matches!(f, ProtocolFrame::Error { .. })),
-            "no phrase configured ⇒ Error frame, got {frames:?}"
-        );
-
-        let (task, sid, usage): (String, Option<Uuid>, Option<serde_json::Value>) = sqlx::query_as(
-            "SELECT task, session_id, usage FROM engine.llm_generations \
-             WHERE generation_id = 'gen-qa-nophrase'",
-        )
-        .fetch_one(&pool)
-        .await
-        .expect("the spent candidate answered and was billed; the return must not skip its row");
-        assert_eq!(task, "chat_product_qa");
-        assert_eq!(sid, Some(session_id));
-        assert_eq!(
-            usage
-                .as_ref()
-                .and_then(|u| u.get("prompt_tokens"))
-                .and_then(|v| v.as_u64()),
-            Some(11),
-            "the usage must travel with the call, not be left behind by the move"
-        );
-    }
-
-    /// Spec §6 failure path: "executor exhausted → fallback text emitted AND
-    /// persisted with the channel marker." Both product_qa candidates fail to
-    /// produce usable content — the primary 500s outright, the fallback opens
-    /// a 200 stream but only ever emits a metadata chunk (usage/model/id) with
-    /// an EMPTY delta before `[DONE]`, mirroring a real OpenRouter completion
-    /// that reports usage without content. That second shape is deliberate:
-    /// it's exactly the "final candidate streamed metadata but zero content"
-    /// case the stale-audit-trio bug (Fix 2) was about — `last_usage`/
-    /// `last_gen_id`/`served_model` get set from that chunk even though `acc`
-    /// stays empty, so a naive persist would leak a real
-    /// generation_id/model/usage onto a row whose content is actually the
-    /// canned error_handling phrase. The fallback phrase itself is pinned to
-    /// a single deterministic entry (migration 0020 seeds 10 and picks at
-    /// random) so the test can assert on exact content.
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn run_stream_product_qa_executor_exhausted_persists_fallback_phrase(pool: PgPool) {
-        use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
-        use futures_util::StreamExt;
-        use wiremock::matchers::{body_string_contains, path as wm_path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        const FALLBACK_PHRASE: &str = "稍后再答你";
-
-        let mock = MockServer::start().await;
-
-        // Judge ("pde/judge"): a `product_qa` verdict, empty inner_state — same
-        // routing setup as the happy-path E2E above.
-        let verdict = serde_json::json!({ "action": "product_qa", "inner_state": "" }).to_string();
-        let judge_body = serde_json::json!({
-            "id": "gj", "model": "pde/judge",
-            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
-            "choices": [{"message": {"content": verdict}}],
-        });
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("pde/judge"))
-            .respond_with(crate::pipeline::reasoning_call::test_support::sse_completion(judge_body))
-            .mount(&mock)
-            .await;
-
-        // Primary product-QA executor ("qa/exec-a"): hard failure, HTTP 500.
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("qa/exec-a"))
-            .respond_with(ResponseTemplate::new(500))
-            .mount(&mock)
-            .await;
-
-        // Fallback product-QA executor ("qa/exec-b"), last in the chain: opens
-        // fine (200) but the only SSE frame is metadata-only — usage/model/id
-        // set, `delta` empty — before `[DONE]`. `acc` stays empty ⇒ chain
-        // exhausted, but `last_usage`/`last_gen_id`/`served_model` are left
-        // holding real values from this candidate.
-        let exhausted_body = "data: {\"choices\":[{\"delta\":{}}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":0,\"total_tokens\":3},\"id\":\"gen-exhausted\",\"model\":\"qa/exec-b\"}\n\ndata: [DONE]\n\n";
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("qa/exec-b"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .insert_header("content-type", "text/event-stream")
-                    .set_body_raw(exhausted_body, "text/event-stream"),
-            )
-            .mount(&mock)
-            .await;
-
-        // Companion chat ("deepseek/x"): MUST NOT be called — product_qa never
-        // degrades to the companion chain, even on total executor failure.
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("deepseek/x"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .insert_header("content-type", "text/event-stream")
-                    .set_body_raw(
-                        "data: {\"choices\":[{\"delta\":{\"content\":\"SHOULD_NOT_RUN\"}}]}\n\ndata: [DONE]\n\n",
-                        "text/event-stream",
-                    ),
-            )
-            .expect(0)
-            .mount(&mock)
-            .await;
-
-        let user_id = Uuid::new_v4();
-        let (_g, instance_id, session_id) = seed_persona_and_session(&pool, user_id).await;
-
-        // Pin the error_handling fallback phrase to a single deterministic
-        // entry (the seeded migration row has 10, picked at random) so the
-        // Delta content / row content assertions below are exact-match.
-        sqlx::query(
-            "UPDATE engine.error_handling_config \
-             SET payload = $1 \
-             WHERE kind = 'chat_stream_failure_fallback_phrases'",
-        )
-        .bind(serde_json::json!([FALLBACK_PHRASE]))
-        .execute(&pool)
-        .await
-        .unwrap();
-
-        let mut state = crate::routes::companion::test_state(pool.clone());
-        // PDE ON (routes the judge) + chat_product_qa ON (routes the executor)
-        // with a two-candidate chain (primary + one fallback), both of which
-        // must fail before the pseudo-ghost path fires.
-        state.model_config = std::sync::Arc::new(
-            eros_engine_llm::model_config::ModelConfig::from_toml_str(
-                "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
-                 [tasks.chat_product_qa]\nmodel=\"qa/exec-a\"\nfallback=[\"qa/exec-b\"]\nretry_depth=1\n\
-                 filter_prompt=\"Answer using the product docs below.\"\n",
-            )
-            .unwrap(),
-        );
-        state.openrouter = std::sync::Arc::new(
-            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
-                "k".into(),
-                format!("{}/api/v1/chat/completions", mock.uri()),
-            ),
-        );
-
-        let chat_repo = ChatRepo { pool: &pool };
-        let user_message_id = match chat_repo
-            .upsert_user_message_idempotent(
-                session_id,
-                "这个产品能用几年",
-                "01JPDEQAEXHAUSTED000000001",
-                "user",
-                None,
-            )
-            .await
-            .unwrap()
-        {
-            UpsertUserOutcome::Inserted { message_id } => message_id,
-            _ => unreachable!(),
-        };
-
-        let frames: Vec<ProtocolFrame> = run_stream(
-            std::sync::Arc::new(state),
-            PersistedUserMessage {
-                user_message_id,
-                session_id,
-                user_id,
-                instance_id,
-                content: "这个产品能用几年".into(),
-                prompt_traits: vec![],
-                audit: None,
-                tier: None,
-                memory_scope: Default::default(),
-                affinity_scope: Default::default(),
-                image_url: None,
-                image: None,
-                quote: Default::default(),
-                user_locale: Default::default(),
-                user_gender: None,
-                action: None,
-                outfit: None,
-                fkk: false,
-                web_search: false,
-            },
-            None,
-        )
-        .collect()
-        .await;
-
-        // frame order: meta(product_qa) → delta(phrase) → done → final.
-        assert!(
-            matches!(
-                // With a judge the turn opens with `body_state`.
-                frames
-                    .iter()
-                    .find(|f| !matches!(f, ProtocolFrame::BodyState { .. }))
-                    .expect("a frame"),
-                ProtocolFrame::Meta {
-                    action_type: FrameActionType::ProductQa,
-                    ..
-                }
-            ),
-            "first frame must be Meta{{action_type: ProductQa}}, got {frames:?}",
-        );
-        let types: Vec<String> = frames
-            .iter()
-            .map(|f| {
-                serde_json::to_value(f).unwrap()["type"]
-                    .as_str()
-                    .unwrap()
-                    .to_string()
-            })
-            .collect();
-        assert_eq!(
-            types,
-            ["body_state", "meta", "delta", "done", "final"],
-            "exhausted-chain product_qa sequence, got {frames:?}"
-        );
-
-        let delta_text: String = frames
-            .iter()
-            .filter_map(|f| match f {
-                ProtocolFrame::Delta { content, .. } => Some(content.clone()),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            delta_text, FALLBACK_PHRASE,
-            "the Delta frame must carry the seeded error_handling phrase verbatim"
-        );
-
-        // Done frame: the audit trio must be None — no leaked generation_id/
-        // model/usage from the exhausted fallback candidate's metadata-only
-        // chunk (Fix 2).
-        let done = frames
-            .iter()
-            .find_map(|f| match f {
-                ProtocolFrame::Done {
-                    usage,
-                    generation_id,
-                    ..
-                } => Some((usage.clone(), generation_id.clone())),
-                _ => None,
-            })
-            .expect("a Done frame");
-        assert_eq!(
-            done,
-            (None, None),
-            "Done frame must carry usage:None, generation_id:None on chain exhaustion, got {done:?}"
-        );
-
-        // Assistant row: channel marker + phrase content + null audit trio.
-        let (content, channel, model, usage, generation_id): (
-            String,
-            Option<String>,
-            Option<String>,
-            Option<serde_json::Value>,
-            Option<String>,
-        ) = sqlx::query_as(
-            "SELECT e.content, e.channel, g.model, g.usage, e.generation_id FROM engine.chat_messages e \
-             LEFT JOIN engine.llm_generations g \
-               ON g.generation_id = e.generation_id \
-             WHERE e.user_message_id = $1 AND e.role = 'assistant'",
-        )
-        .bind(user_message_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(content, FALLBACK_PHRASE);
-        assert_eq!(channel.as_deref(), Some("product_qa"));
-        assert_eq!(
-            model, None,
-            "the fallback row must not carry the exhausted candidate's model"
-        );
-        assert_eq!(
-            usage, None,
-            "the fallback row must not carry the exhausted candidate's usage"
-        );
-        assert_eq!(
-            generation_id, None,
-            "the fallback row must not carry the exhausted candidate's generation_id"
-        );
-
-        // Design spec §4.5: the two halves of the canned-phrase invariant pull
-        // in opposite directions and BOTH must hold. The message row above
-        // carries no attribution, because its content is a canned phrase no
-        // candidate produced. This row must exist anyway, with the real usage,
-        // because that candidate answered and was billed. Recording the
-        // generation above the exhausted block buys the second without
-        // spending the first — the branch's own reset still runs afterwards.
-        let (task, sid, usage): (String, Option<Uuid>, Option<serde_json::Value>) = sqlx::query_as(
-            "SELECT task, session_id, usage FROM engine.llm_generations \
-             WHERE generation_id = 'gen-exhausted'",
-        )
-        .fetch_one(&pool)
-        .await
-        .expect("the exhausted candidate answered and was billed; it must record a row");
-        assert_eq!(task, "chat_product_qa");
-        assert_eq!(sid, Some(session_id));
-        assert_eq!(
-            usage
-                .as_ref()
-                .and_then(|u| u.get("prompt_tokens"))
-                .and_then(|v| v.as_u64()),
-            Some(3),
-            "the audit row keeps the billed usage the message row deliberately drops"
-        );
-    }
-
-    /// The product_qa path with NO `error_handling_config` phrase configured
-    /// writes no row at all — the Error frame is the only place the codes that
-    /// killed the turn can surface. It therefore has to carry them: the frame
-    /// is derived from the chain's real last failure, never from the
-    /// chain-scoped `chain_exhausted` marker, which knows no status and would
-    /// flatten every death to `upstream_unavailable`.
-    ///
-    /// `429` is the sharpest probe available: only a real upstream failure can
-    /// produce `rate_limited`, so a marker-derived frame fails this loudly.
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn product_qa_error_frame_carries_the_providers_status(pool: PgPool) {
-        use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
-        use futures_util::StreamExt;
-        use wiremock::matchers::{body_string_contains, path as wm_path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let mock = MockServer::start().await;
-
-        let verdict = serde_json::json!({ "action": "product_qa", "inner_state": "" }).to_string();
-        let judge_body = serde_json::json!({
-            "id": "gj", "model": "pde/judge",
-            "choices": [{"message": {"content": verdict}}],
-        });
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("pde/judge"))
-            .respond_with(crate::pipeline::reasoning_call::test_support::sse_completion(judge_body))
-            .mount(&mock)
-            .await;
-
-        // Primary executor: a plain 5xx.
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("qa/exec-a"))
-            .respond_with(ResponseTemplate::new(500))
-            .mount(&mock)
-            .await;
-        // Last executor: the failure the frame must describe.
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("qa/exec-b"))
-            .respond_with(
-                ResponseTemplate::new(429)
-                    .set_body_string(r#"{"error":{"code":429,"message":"rate limited"}}"#),
-            )
-            .mount(&mock)
-            .await;
-
-        let user_id = Uuid::new_v4();
-        let (_g, instance_id, session_id) = seed_persona_and_session(&pool, user_id).await;
-
-        // No phrase ⇒ the fatal Error-frame arm, the one path that persists
-        // nothing and so is the only record of the failure.
-        sqlx::query(
-            "UPDATE engine.error_handling_config \
-             SET payload = '[]'::jsonb \
-             WHERE kind = 'chat_stream_failure_fallback_phrases'",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-
-        let mut state = crate::routes::companion::test_state(pool.clone());
-        state.model_config = std::sync::Arc::new(
-            eros_engine_llm::model_config::ModelConfig::from_toml_str(
-                "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
-                 [tasks.chat_product_qa]\nmodel=\"qa/exec-a\"\nfallback=[\"qa/exec-b\"]\nretry_depth=1\n\
-                 filter_prompt=\"Answer using the product docs below.\"\n",
-            )
-            .unwrap(),
-        );
-        state.openrouter = std::sync::Arc::new(
-            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
-                "k".into(),
-                format!("{}/api/v1/chat/completions", mock.uri()),
-            ),
-        );
-
-        let chat_repo = ChatRepo { pool: &pool };
-        let user_message_id = match chat_repo
-            .upsert_user_message_idempotent(
-                session_id,
-                "这个产品能用几年",
-                "01JPDEQAERRORFRAME00000001",
-                "user",
-                None,
-            )
-            .await
-            .unwrap()
-        {
-            UpsertUserOutcome::Inserted { message_id } => message_id,
-            _ => unreachable!(),
-        };
-
-        let frames: Vec<ProtocolFrame> = run_stream(
-            std::sync::Arc::new(state),
-            PersistedUserMessage {
-                user_message_id,
-                session_id,
-                user_id,
-                instance_id,
-                content: "这个产品能用几年".into(),
-                prompt_traits: vec![],
-                audit: None,
-                tier: None,
-                memory_scope: Default::default(),
-                affinity_scope: Default::default(),
-                image_url: None,
-                image: None,
-                quote: Default::default(),
-                user_locale: Default::default(),
-                user_gender: None,
-                action: None,
-                outfit: None,
-                fkk: false,
-                web_search: false,
-            },
-            None,
-        )
-        .collect()
-        .await;
-
-        let (code, retryable, upstream_status, provider_code) = frames
-            .iter()
-            .find_map(|f| match f {
-                ProtocolFrame::Error {
-                    code,
-                    retryable,
-                    upstream_status,
-                    provider_code,
-                    ..
-                } => Some((*code, *retryable, *upstream_status, provider_code.clone())),
-                _ => None,
-            })
-            .expect("no phrase configured ⇒ an Error frame");
-
-        assert_eq!(
-            upstream_status,
-            Some(429),
-            "the provider's own status, not the chain_exhausted marker's silence"
-        );
-        assert_eq!(provider_code.as_deref(), Some("429"));
-        assert_eq!(
-            code,
-            StreamErrorCode::RateLimited,
-            "derived from the real failure; the marker would flatten this to \
-             upstream_unavailable"
-        );
-        assert!(retryable);
-
-        // The compensation the controller accepted this path on: no row is
-        // written, so the frame has to be the whole record.
-        let rows: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM engine.chat_messages \
-             WHERE user_message_id = $1 AND role = 'assistant'",
-        )
-        .bind(user_message_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(rows, 0, "the no-phrase arm persists nothing");
-    }
-
-    /// `chat_product_qa` is the third `chat_messages` call site in the spec's §3
-    /// table, and it walks its own hand-rolled candidate loop rather than
-    /// `drive_chat_burst`. Same shape as the companion recovered-chain test, but
-    /// a 507 so a copy-paste onto the wrong path fails loudly.
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn recovered_product_qa_chain_persists_the_507_on_the_answer_row(pool: PgPool) {
-        use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
-        use futures_util::StreamExt;
-        use wiremock::matchers::{body_string_contains, path as wm_path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let mock = MockServer::start().await;
-
-        // Judge routes the turn to the product-QA executor.
-        let verdict = serde_json::json!({ "action": "product_qa", "inner_state": "" }).to_string();
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("pde/judge"))
-            .respond_with(
-                crate::pipeline::reasoning_call::test_support::sse_completion(serde_json::json!({
-                    "id": "gj", "model": "pde/judge",
-                    "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
-                    "choices": [{"message": {"content": verdict}}],
-                })),
-            )
-            .mount(&mock)
-            .await;
-
-        // Primary executor is out of storage; the fallback answers normally.
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("qa/exec-a"))
-            .respond_with(
-                ResponseTemplate::new(507)
-                    .set_body_string(r#"{"error":{"code":507,"message":"Insufficient Storage"}}"#),
-            )
-            .mount(&mock)
-            .await;
-        let answer = concat!(
-            "data: {\"choices\":[{\"delta\":{\"content\":\"ANSWER\"}}],",
-            "\"id\":\"gen-qa\",\"model\":\"qa/exec-b\"}\n\n",
-            "data: [DONE]\n\n"
-        );
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("qa/exec-b"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .insert_header("content-type", "text/event-stream")
-                    .set_body_raw(answer, "text/event-stream"),
-            )
-            .mount(&mock)
-            .await;
-
-        let user_id = Uuid::new_v4();
-        let (_g, instance_id, session_id) = seed_persona_and_session(&pool, user_id).await;
-        let mut state = crate::routes::companion::test_state(pool.clone());
-        state.model_config = std::sync::Arc::new(
-            eros_engine_llm::model_config::ModelConfig::from_toml_str(
-                "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
-                 [tasks.chat_product_qa]\nmodel=\"qa/exec-a\"\nfallback=[\"qa/exec-b\"]\nretry_depth=1\n\
-                 filter_prompt=\"Answer using the product docs below.\"\n",
-            )
-            .unwrap(),
-        );
-        state.openrouter = std::sync::Arc::new(
-            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
-                "k".into(),
-                format!("{}/api/v1/chat/completions", mock.uri()),
-            ),
-        );
-
-        let chat_repo = ChatRepo { pool: &pool };
-        let user_message_id = match chat_repo
-            .upsert_user_message_idempotent(
-                session_id,
-                "这个产品能用几年",
-                "01JPQARECOVERED507000001",
-                "user",
-                None,
-            )
-            .await
-            .unwrap()
-        {
-            UpsertUserOutcome::Inserted { message_id } => message_id,
-            _ => unreachable!(),
-        };
-
-        let _frames: Vec<ProtocolFrame> = run_stream(
-            std::sync::Arc::new(state),
-            PersistedUserMessage {
-                user_message_id,
-                session_id,
-                user_id,
-                instance_id,
-                content: "这个产品能用几年".into(),
-                prompt_traits: vec![],
-                audit: None,
-                tier: None,
-                memory_scope: Default::default(),
-                affinity_scope: Default::default(),
-                image_url: None,
-                image: None,
-                quote: Default::default(),
-                user_locale: Default::default(),
-                user_gender: None,
-                action: None,
-                outfit: None,
-                fkk: false,
-                web_search: false,
-            },
-            None,
-        )
-        .collect()
-        .await;
-
-        #[allow(clippy::type_complexity)]
-        let (content, channel, attempts, gateways): (
-            String,
-            Option<String>,
-            Option<serde_json::Value>,
-            Option<serde_json::Value>,
-        ) = sqlx::query_as(
-            "SELECT content, channel, llm_attempts, gateway_errors \
-             FROM engine.chat_messages WHERE user_message_id = $1 AND role = 'assistant'",
-        )
-        .bind(user_message_id)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-
-        assert_eq!(content, "ANSWER", "the fallback executor served the answer");
-        assert_eq!(channel.as_deref(), Some("product_qa"));
-        let attempts = attempts.expect("the failed executor hop must be recorded");
-        assert_eq!(attempts[0]["http_status"], 507);
-        assert_eq!(attempts[0]["model"], "qa/exec-a");
-        assert_eq!(
-            attempts[0]["task"], "chat_product_qa",
-            "the task must name the executor's chain, not chat_companion",
-        );
-        assert!(
-            gateways.is_none(),
-            "the chain recovered, so no chain_exhausted and no gateway fact: {gateways:?}",
-        );
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn run_stream_pde_judge_reply_injects_reply_mode(pool: PgPool) {
-        use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
-        use futures_util::StreamExt;
-        use wiremock::matchers::{body_string_contains, path as wm_path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let mock = MockServer::start().await;
-
-        // Judge ("pde/judge"): a `reply_text` verdict carrying BOTH an
-        // inner_state and a reply_mode. inner_state is plain prose (no
-        // headers/brackets) so it survives `sanitize_inner_state` unchanged
-        // and lands in the prompt's `[inner_state]` section; reply_mode
-        // carries through `pde::plan_for` → `build_prompt` into iron rule ①
-        // (spec 2026-09-13 §3.4) — there is no separate `[reply_tone]`
-        // section any more.
-        let verdict = serde_json::json!({
-            "action": "reply_text",
-            "inner_state": "有点开心",
-            "reply_mode": "judge"
-        })
-        .to_string();
-        let judge_body = serde_json::json!({
-            "id": "gj", "model": "pde/judge",
-            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
-            "choices": [{"message": {"content": verdict}}],
-        });
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("pde/judge"))
-            .respond_with(crate::pipeline::reasoning_call::test_support::sse_completion(judge_body))
-            .mount(&mock)
-            .await;
-
-        // Chat ("deepseek/x"): normal SSE reply. The mock matches the chat call;
-        // we capture its request body afterward to assert the injected mode.
-        let chat_body = "data: {\"choices\":[{\"delta\":{\"content\":\"REPLY\"}}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2},\"id\":\"g\",\"model\":\"deepseek/x\"}\n\ndata: [DONE]\n\n";
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("deepseek/x"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .insert_header("content-type", "text/event-stream")
-                    .set_body_raw(chat_body, "text/event-stream"),
-            )
-            .mount(&mock)
-            .await;
-
-        let user_id = Uuid::new_v4();
-        let (_g, instance_id, session_id) = seed_persona_and_session(&pool, user_id).await;
-
-        let mut state = crate::routes::companion::test_state(pool.clone());
-        state.model_config = std::sync::Arc::new(
-            eros_engine_llm::model_config::ModelConfig::from_toml_str(
-                "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n",
-            )
-            .unwrap(),
-        );
-        state.openrouter = std::sync::Arc::new(
-            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
-                "k".into(),
-                format!("{}/api/v1/chat/completions", mock.uri()),
-            ),
-        );
-
-        let chat_repo = ChatRepo { pool: &pool };
-        let umid = match chat_repo
-            .upsert_user_message_idempotent(
-                session_id,
-                "你今天怎么样",
-                "01JPDETONE0000000000000000",
-                "user",
-                None,
-            )
-            .await
-            .unwrap()
-        {
-            UpsertUserOutcome::Inserted { message_id } => message_id,
-            _ => unreachable!(),
-        };
-
-        let frames: Vec<ProtocolFrame> = run_stream(
-            std::sync::Arc::new(state),
-            PersistedUserMessage {
-                user_message_id: umid,
-                session_id,
-                user_id,
-                instance_id,
-                content: "你今天怎么样".into(),
-                prompt_traits: vec![],
-                audit: None,
-                tier: None,
-                memory_scope: Default::default(),
-                affinity_scope: Default::default(),
-                image_url: None,
-                image: None,
-                quote: Default::default(),
-                user_locale: Default::default(),
-                user_gender: None,
-                action: None,
-                outfit: None,
-                fkk: false,
-                web_search: false,
-            },
-            None,
-        )
-        .collect()
-        .await;
-
-        let deltas: String = frames
-            .iter()
-            .filter_map(|f| match f {
-                ProtocolFrame::Delta { content, .. } => Some(content.clone()),
-                _ => None,
-            })
-            .collect();
-        assert!(
-            deltas.contains("REPLY"),
-            "a reply_text verdict must produce a normal reply; got {frames:?}",
-        );
-
-        // The chat call's system prompt must carry the injected inner_state.
-        let reqs = mock.received_requests().await.unwrap();
-        let chat_req = reqs
-            .iter()
-            .find(|r| {
-                let b = String::from_utf8_lossy(&r.body);
-                b.contains("deepseek/x")
-            })
-            .expect("the chat call must have fired");
-        let chat_sent = String::from_utf8_lossy(&chat_req.body);
-        assert!(
-            chat_sent.contains("对方刚说的话你不全买账：挑出你不认同的那一点，反问回去"),
-            "the judge's reply_mode=judge must drive iron rule ① in the chat system prompt; got {chat_sent}",
-        );
-        assert!(
-            chat_sent.contains("[inner_state]") && chat_sent.contains("有点开心"),
-            "inner_state still injected alongside reply_mode; got {chat_sent}",
-        );
-
-        // The decision-event write is fire-and-forget (`tokio::spawn`), so poll
-        // for it rather than asserting immediately.
-        let mut payload: Option<Option<serde_json::Value>> = None;
-        for _ in 0..50 {
-            if let Ok(r) = sqlx::query_as::<_, (Option<serde_json::Value>,)>(
-                "SELECT payload FROM engine.companion_decision_events \
-                     WHERE session_id = $1 ORDER BY created_at DESC LIMIT 1",
-            )
-            .bind(session_id)
-            .fetch_one(&pool)
-            .await
-            {
-                payload = Some(r.0);
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-        let payload = payload
-            .expect("companion_decision_events row must land within timeout")
-            .expect("payload must be recorded for a reply_text verdict");
-        assert_eq!(
-            payload["reply_mode"], "judge",
-            "the audit must record the in-effect mode; got {payload}",
-        );
-        assert!(
-            payload["nudges"].is_null(),
-            "the verdict carried a definite reply_mode, so the dice must not roll; got {payload}",
-        );
-    }
-
     /// Quoting an old line adds the `[quote]` block and changes nothing else.
     /// The rewind this endpoint used to do (history truncated at the anchor)
     /// is gone: replying to something from last week must not cost the model
@@ -26963,7 +23733,7 @@ data: [DONE]\n\n";
         let judge_body = serde_json::json!({
             "id": "gj", "model": "pde/judge",
             "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
-            "choices": [{"message": {"content": r#"{"action":"reply_text"}"#}}],
+            "choices": [{"message": {"content": r#"{"action_response": null, "picture": null}"#}}],
         });
         Mock::given(wm_path("/api/v1/chat/completions"))
             .and(body_string_contains("pde/judge"))
@@ -26987,7 +23757,7 @@ data: [DONE]\n\n";
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n",
+                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n",
             )
             .unwrap(),
         );
@@ -27090,132 +23860,6 @@ data: [DONE]\n\n";
             chat_sent.contains("AFTERWARDS-ONE") && chat_sent.contains("AFTERWARDS-TWO"),
             "a quote must NOT rewind history — turns after the anchor stay in the \
              window; got {chat_sent}",
-        );
-    }
-
-    // Optional (spec §12): a junk (non-JSON) judge reply must fail OPEN — the turn
-    // falls back to the pure rule engine and still produces a normal reply.
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn run_stream_pde_judge_unparseable_falls_back(pool: PgPool) {
-        use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
-        use futures_util::StreamExt;
-        use wiremock::matchers::{body_string_contains, path as wm_path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let mock = MockServer::start().await;
-
-        // Judge ("pde/judge"): unparseable prose — no JSON verdict at all.
-        let judge_body = serde_json::json!({
-            "id": "gj", "model": "pde/judge",
-            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
-            "choices": [{"message": {"content": "I think we should keep chatting, it's nice."}}],
-        });
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("pde/judge"))
-            .respond_with(crate::pipeline::reasoning_call::test_support::sse_completion(judge_body))
-            .mount(&mock)
-            .await;
-
-        // Chat ("deepseek/x"): normal SSE reply — fail-open keeps the turn going.
-        let chat_body = "data: {\"choices\":[{\"delta\":{\"content\":\"REPLY\"}}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2},\"id\":\"g\",\"model\":\"deepseek/x\"}\n\ndata: [DONE]\n\n";
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(body_string_contains("deepseek/x"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .insert_header("content-type", "text/event-stream")
-                    .set_body_raw(chat_body, "text/event-stream"),
-            )
-            .mount(&mock)
-            .await;
-
-        let user_id = Uuid::new_v4();
-        let (_g, instance_id, session_id) = seed_persona_and_session(&pool, user_id).await;
-
-        let mut state = crate::routes::companion::test_state(pool.clone());
-        state.model_config = std::sync::Arc::new(
-            eros_engine_llm::model_config::ModelConfig::from_toml_str(
-                "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n",
-            )
-            .unwrap(),
-        );
-        state.openrouter = std::sync::Arc::new(
-            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
-                "k".into(),
-                format!("{}/api/v1/chat/completions", mock.uri()),
-            ),
-        );
-
-        let chat_repo = ChatRepo { pool: &pool };
-        let umid = match chat_repo
-            .upsert_user_message_idempotent(
-                session_id,
-                "随便聊聊",
-                "01JPDEJUNK000000000000000A",
-                "user",
-                None,
-            )
-            .await
-            .unwrap()
-        {
-            UpsertUserOutcome::Inserted { message_id } => message_id,
-            _ => unreachable!(),
-        };
-
-        let frames: Vec<ProtocolFrame> = run_stream(
-            std::sync::Arc::new(state),
-            PersistedUserMessage {
-                user_message_id: umid,
-                session_id,
-                user_id,
-                instance_id,
-                content: "随便聊聊".into(),
-                prompt_traits: vec![],
-                audit: None,
-                tier: None,
-                memory_scope: Default::default(),
-                affinity_scope: Default::default(),
-                image_url: None,
-                image: None,
-                quote: Default::default(),
-                user_locale: Default::default(),
-                user_gender: None,
-                action: None,
-                outfit: None,
-                fkk: false,
-                web_search: false,
-            },
-            None,
-        )
-        .collect()
-        .await;
-
-        // Fail-open: a normal reply still reaches the client (no Error frame).
-        let deltas: String = frames
-            .iter()
-            .filter_map(|f| match f {
-                ProtocolFrame::Delta { content, .. } => Some(content.clone()),
-                _ => None,
-            })
-            .collect();
-        assert!(
-            !frames
-                .iter()
-                .any(|f| matches!(f, ProtocolFrame::Error { .. })),
-            "unparseable judge verdict must fail open (no error frame); got {frames:?}",
-        );
-        assert!(
-            deltas.contains("REPLY"),
-            "unparseable judge verdict must fall back to a normal reply; got {frames:?}",
-        );
-
-        // Prove the judge was actually called (not silently skipped by resolve_pde
-        // returning None). At least one upstream request body must carry "pde/judge".
-        let reqs = mock.received_requests().await.unwrap();
-        assert!(
-            reqs.iter()
-                .any(|r| String::from_utf8_lossy(&r.body).contains("pde/judge")),
-            "the PDE judge must have been called before failing open; no request body contained 'pde/judge'",
         );
     }
 
@@ -28856,7 +25500,7 @@ data: [DONE]\n\n";
         use eros_engine_core::types::ItemKind;
         let t = JudgeTranscript::default();
         let mut input = fixture_decision_input();
-        let bare = build_pde_ctx(&t, &input, false, None, None, None, None, false);
+        let bare = build_pde_ctx(&t, &input, false, None, None, None);
         assert!(
             !bare.contains("[你的物品]") && !bare.contains("[你的衣柜]"),
             "{bare}"
@@ -28867,7 +25511,7 @@ data: [DONE]\n\n";
             name: "红色旗袍".into(),
             gifted: true,
         }];
-        let ctx = build_pde_ctx(&t, &input, false, None, None, None, None, false);
+        let ctx = build_pde_ctx(&t, &input, false, None, None, None);
         assert!(!ctx.contains("[你的物品]"), "{ctx}");
         assert!(
             ctx.contains("[你的衣柜] 「红色旗袍」（对方送的）\n"),
@@ -28906,7 +25550,7 @@ data: [DONE]\n\n";
             transcript: "用户：hi\nMia：hey".into(),
             ..Default::default()
         };
-        let ctx = build_pde_ctx(&t, &input, true, None, None, None, None, false);
+        let ctx = build_pde_ctx(&t, &input, true, None, None, None);
         let persona_at = ctx.find("[角色人格]").expect("persona block present");
         let rel_at = ctx.find("[亲密度]").expect("relationship bucket present");
         assert!(
@@ -28949,16 +25593,7 @@ data: [DONE]\n\n";
         input.affinity.intimacy = 0.0;
         input.affinity.tension = 0.0; // bond 0.90, chemistry 0.30
         input.affinity.patience = 0.8;
-        let ctx = build_pde_ctx(
-            &JudgeTranscript::default(),
-            &input,
-            true,
-            None,
-            None,
-            None,
-            None,
-            false,
-        );
+        let ctx = build_pde_ctx(&JudgeTranscript::default(), &input, true, None, None, None);
         assert!(
             ctx.contains("[亲密度] 当前档位=第 3 档\n"),
             "intimacy line carries the rung and nothing else: {ctx}"
@@ -28987,16 +25622,7 @@ data: [DONE]\n\n";
         input.affinity.relationship.status = RelationshipStatus::Dating;
         input.affinity.relationship.cold_war_since = Some(chrono::Utc::now());
         let ctx = |input: &eros_engine_core::types::DecisionInput| {
-            build_pde_ctx(
-                &JudgeTranscript::default(),
-                input,
-                true,
-                None,
-                None,
-                None,
-                None,
-                false,
-            )
+            build_pde_ctx(&JudgeTranscript::default(), input, true, None, None, None)
         };
         let cold = ctx(&input);
         assert!(cold.contains("[关系] 状态=伴侣；冷战中=是\n"), "{cold}");
@@ -29018,16 +25644,7 @@ data: [DONE]\n\n";
         let mut input = fixture_decision_input();
         input.affinity.relationship.status = status;
         input.affinity.relationship.cold_war_since = cold_war.then(chrono::Utc::now);
-        build_pde_ctx(
-            &JudgeTranscript::default(),
-            &input,
-            true,
-            None,
-            None,
-            None,
-            None,
-            false,
-        )
+        build_pde_ctx(&JudgeTranscript::default(), &input, true, None, None, None)
     }
 
     /// A status other than `none` is named with its cold-war flag.
@@ -29206,16 +25823,7 @@ data: [DONE]\n\n";
             input.affinity.intrigue = score;
             input.affinity.intimacy = 0.0;
             input.affinity.tension = 0.0;
-            let ctx = build_pde_ctx(
-                &JudgeTranscript::default(),
-                &input,
-                true,
-                None,
-                None,
-                None,
-                None,
-                false,
-            );
+            let ctx = build_pde_ctx(&JudgeTranscript::default(), &input, true, None, None, None);
             assert!(
                 ctx.contains(&format!("当前档位=第 {want} 档")),
                 "S={score} renders rung {want}: {ctx}"
@@ -29223,16 +25831,7 @@ data: [DONE]\n\n";
         }
         for (patience, want) in [(0.349, "低"), (0.35, "中"), (0.649, "中"), (0.65, "高")] {
             input.affinity.patience = patience;
-            let ctx = build_pde_ctx(
-                &JudgeTranscript::default(),
-                &input,
-                true,
-                None,
-                None,
-                None,
-                None,
-                false,
-            );
+            let ctx = build_pde_ctx(&JudgeTranscript::default(), &input, true, None, None, None);
             assert!(
                 ctx.contains(&format!("[耐心] 当前档位={want}")),
                 "patience={patience} renders {want}: {ctx}"
@@ -29252,16 +25851,7 @@ data: [DONE]\n\n";
         input.affinity.intimacy = 0.033;
         input.affinity.tension = 0.033;
         input.affinity.patience = 0.5;
-        let ctx = build_pde_ctx(
-            &JudgeTranscript::default(),
-            &input,
-            false,
-            None,
-            None,
-            None,
-            None,
-            false,
-        );
+        let ctx = build_pde_ctx(&JudgeTranscript::default(), &input, false, None, None, None);
         assert!(
             ctx.contains("[亲密度] 当前档位=第 1 档"),
             "fresh session renders the bottom rung: {ctx}"
@@ -29297,16 +25887,7 @@ data: [DONE]\n\n";
             persona: p,
             signals: test_signals(),
         };
-        let ctx = build_pde_ctx(
-            &JudgeTranscript::default(),
-            &input,
-            false,
-            None,
-            None,
-            None,
-            None,
-            false,
-        );
+        let ctx = build_pde_ctx(&JudgeTranscript::default(), &input, false, None, None, None);
         assert!(!ctx.contains("[角色人格]"), "no persona block: {ctx}");
         assert!(
             ctx.starts_with("[最近对话]"),
@@ -29323,92 +25904,7 @@ data: [DONE]\n\n";
         );
     }
 
-    #[test]
-    fn pde_ctx_renders_product_qa_blocks_only_when_enabled() {
-        let input = pde_test_input();
-        let t = JudgeTranscript {
-            transcript: "t".into(),
-            ..Default::default()
-        };
-        // feature off → no lines at all
-        let off = build_pde_ctx(&t, &input, true, None, None, None, None, false);
-        assert!(!off.contains("[产品咨询]"));
-        assert!(!off.contains("[最近产品咨询]"));
-        // on, no history → availability line only
-        let on_empty = build_pde_ctx(&t, &input, true, Some(""), None, None, None, false);
-        assert!(on_empty.contains("[产品咨询] 本轮可答产品问题=是"));
-        assert!(!on_empty.contains("[最近产品咨询]"));
-        // on, with history → both blocks, before [用户最新消息]
-        let recent = render_product_qa_pairs(&[("这是什么".into(), "这是……".into())]);
-        let on_recent = build_pde_ctx(&t, &input, true, Some(&recent), None, None, None, false);
-        assert!(on_recent.contains("[最近产品咨询]\n用户: 这是什么\n回答: 这是……"));
-        assert!(on_recent.find("[产品咨询]").unwrap() < on_recent.find("[用户最新消息]").unwrap());
-    }
-
     // ── Task-4 PDE schema + chain-walk tests ─────────────────────────────────
-
-    #[test]
-    fn pde_verdict_parses_with_and_without_action_response() {
-        let v = parse_pde_verdict(
-            r#"{"action":"reply_text","inner_state":"x","action_response":"refuse"}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            v.action_response,
-            Some(eros_engine_core::types::ActionResponse::Refuse)
-        );
-        let old = parse_pde_verdict(r#"{"action":"reply_text","inner_state":"x"}"#).unwrap();
-        assert_eq!(old.action_response, None);
-        let null = parse_pde_verdict(
-            r#"{"action":"reply_text","inner_state":"x","action_response":null}"#,
-        )
-        .unwrap();
-        assert_eq!(null.action_response, None);
-    }
-
-    #[test]
-    fn pde_response_format_requires_a_nullable_action_response() {
-        let f = pde_response_format();
-        let schema = &f["json_schema"]["schema"];
-        assert!(schema["required"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|k| k == "action_response"));
-        assert_eq!(
-            schema["properties"]["action_response"],
-            serde_json::json!({"type": ["string", "null"], "enum": ["accept", "refuse", null]})
-        );
-    }
-
-    #[test]
-    fn guard_action_on_an_action_turn_never_ghosts_or_answers_product_qa() {
-        // Same affinity and signals guard_action_degrades_and_honours uses to
-        // show a ghost being honoured.
-        let a = eros_engine_core::affinity::Affinity {
-            ghost_streak: 0,
-            ..pde_test_affinity()
-        };
-        let sig = sigs(50, Some(5.0));
-        assert_eq!(
-            guard_action(PdeAction::Ghost, &a, &sig, false, true, false),
-            ActionType::Ghost,
-            "control: the same signals do permit a ghost on a plain turn"
-        );
-        assert_eq!(
-            guard_action(PdeAction::Ghost, &a, &sig, false, true, true),
-            ActionType::ReplyText
-        );
-        assert_eq!(
-            guard_action(PdeAction::ProductQa, &a, &sig, false, true, true),
-            ActionType::ReplyText
-        );
-        assert_eq!(
-            guard_action(PdeAction::ReplyTextImage, &a, &sig, true, true, true),
-            ActionType::ReplyTextImage,
-            "images stay available on an action turn"
-        );
-    }
 
     fn fixture_persisted_user_message() -> PersistedUserMessage {
         PersistedUserMessage {
@@ -29460,7 +25956,7 @@ data: [DONE]\n\n";
     fn build_pde_ctx_states_the_body_state_before_the_action() {
         let t = JudgeTranscript::default();
         let mut input = fixture_decision_input();
-        let bare = build_pde_ctx(&t, &input, false, None, None, None, None, false);
+        let bare = build_pde_ctx(&t, &input, false, None, None, None);
         assert!(!bare.contains("[身体状态]"), "{bare}");
         if let Event::UserMessage { action, .. } = &mut input.event {
             *action = Some(eros_engine_core::types::UserAction::Kiss);
@@ -29469,11 +25965,9 @@ data: [DONE]\n\n";
             &t,
             &input,
             false,
-            None,
             Some("1 支烟，烟劲很足，正在劲头上"),
             None,
             None,
-            false,
         );
         let body = ctx
             .find("[身体状态] 1 支烟，烟劲很足，正在劲头上\n")
@@ -29482,9 +25976,19 @@ data: [DONE]\n\n";
         assert!(body < ctx.find("[用户动作]").unwrap(), "{ctx}");
     }
 
+    /// The turn's `[用户动作]` line with `decided` in effect.
+    fn action_line(
+        input: &eros_engine_core::types::DecisionInput,
+        decided: Option<eros_engine_core::types::ActionResponse>,
+    ) -> String {
+        format!(
+            "[用户动作] {}\n",
+            action_text(input, decided).expect("the turn has an action")
+        )
+    }
+
     #[test]
-    fn the_judge_hears_a_refused_give() {
-        let t = JudgeTranscript::default();
+    fn the_action_line_of_a_refused_give() {
         let mut input = fixture_decision_input();
         if let Event::UserMessage { action, .. } = &mut input.event {
             *action = Some(eros_engine_core::types::UserAction::Give {
@@ -29493,13 +25997,32 @@ data: [DONE]\n\n";
                 quantity: 1,
             });
         }
-        let refused = build_pde_ctx(&t, &input, false, None, None, None, None, true);
+        let refused = action_line(
+            &input,
+            Some(eros_engine_core::types::ActionResponse::Refuse),
+        );
         assert!(
             refused.contains("[用户动作] 对方递给你 1 支烟，这次你不会收下\n"),
             "{refused}"
         );
-        let open = build_pde_ctx(&t, &input, false, None, None, None, None, false);
+        let open = action_line(&input, None);
         assert!(open.contains("[用户动作] 对方递给你 1 支烟\n"), "{open}");
+    }
+
+    /// The plan of a text reply to `input`.
+    fn text_plan(
+        input: &eros_engine_core::types::DecisionInput,
+    ) -> eros_engine_core::types::ActionPlan {
+        pde::plan_for(
+            input,
+            ActionType::ReplyText,
+            vec![],
+            None,
+            None,
+            eros_engine_core::types::ImageRef::Face,
+            None,
+            None,
+        )
     }
 
     /// An accepted photo with an image executor shows her picture after her
@@ -29597,7 +26120,7 @@ data: [DONE]\n\n";
             if let Event::UserMessage { action, .. } = &mut input.event {
                 *action = Some(a.clone());
             }
-            let mut plan = pde::decide(&input);
+            let mut plan = text_plan(&input);
             plan.action_response = Some(response);
             plan.action_type = ty;
             assert_eq!(
@@ -29612,7 +26135,7 @@ data: [DONE]\n\n";
         if let Event::UserMessage { action, .. } = &mut input.event {
             *action = Some(Photo);
         }
-        let mut plan = pde::decide(&input);
+        let mut plan = text_plan(&input);
         plan.action_response = Some(Accept);
         plan.action_type = ReplyTextImage;
         plan.image_ref = eros_engine_core::types::ImageRef::Previous;
@@ -29675,7 +26198,7 @@ data: [DONE]\n\n";
             if let Event::UserMessage { action, .. } = &mut input.event {
                 *action = Some(a.clone());
             }
-            let mut plan = pde::decide(&input);
+            let mut plan = text_plan(&input);
             plan.action_response = Some(response);
             plan.action_type = ty;
             assert_eq!(
@@ -29717,7 +26240,7 @@ data: [DONE]\n\n";
             if let Event::UserMessage { action, .. } = &mut input.event {
                 *action = Some(a.clone());
             }
-            let mut plan = pde::decide(&input);
+            let mut plan = text_plan(&input);
             plan.action_response = Some(response);
             plan.action_type = ty;
             assert_eq!(
@@ -29764,7 +26287,7 @@ data: [DONE]\n\n";
             if let Event::UserMessage { action, .. } = &mut input.event {
                 *action = Some(a.clone());
             }
-            let mut plan = pde::decide(&input);
+            let mut plan = text_plan(&input);
             plan.action_response = Some(response);
             plan.action_type = ty;
             assert_eq!(
@@ -29778,7 +26301,7 @@ data: [DONE]\n\n";
     #[test]
     fn apply_forced_refusal_turns_only_an_accept() {
         use eros_engine_core::types::ActionResponse::{Accept, Refuse};
-        let mut plan = pde::decide(&fixture_decision_input());
+        let mut plan = text_plan(&fixture_decision_input());
         for (before, refused, after) in [
             (Some(Accept), true, Some(Refuse)),
             (Some(Accept), false, Some(Accept)),
@@ -29795,13 +26318,11 @@ data: [DONE]\n\n";
     fn build_pde_ctx_states_a_named_outfit() {
         let t = JudgeTranscript::default();
         let mut input = fixture_decision_input();
-        assert!(
-            !build_pde_ctx(&t, &input, false, None, None, None, None, false).contains("[指定穿着]")
-        );
+        assert!(!build_pde_ctx(&t, &input, false, None, None, None).contains("[指定穿着]"));
         if let Event::UserMessage { outfit, .. } = &mut input.event {
             *outfit = Some("红色旗袍".into());
         }
-        let ctx = build_pde_ctx(&t, &input, false, None, None, None, None, false);
+        let ctx = build_pde_ctx(&t, &input, false, None, None, None);
         assert!(ctx.contains("[指定穿着] 「红色旗袍」\n"), "{ctx}");
         assert!(
             ctx.find("[指定穿着]").unwrap() < ctx.find("[用户最新消息]").unwrap(),
@@ -29812,15 +26333,17 @@ data: [DONE]\n\n";
     /// A strip ruled out before the judge states the outcome with its own
     /// words; a refused give keeps its own (spec 2026-11-08 §2.1).
     #[test]
-    fn build_pde_ctx_states_a_strip_refusal() {
+    fn the_action_line_states_a_strip_refusal() {
         use eros_engine_core::types::{GivenItem, UserAction};
-        let t = JudgeTranscript::default();
         let mut input = fixture_decision_input();
         let mut ctx_for = |a: UserAction| {
             if let Event::UserMessage { action, .. } = &mut input.event {
                 *action = Some(a);
             }
-            build_pde_ctx(&t, &input, false, None, None, None, None, true)
+            action_line(
+                &input,
+                Some(eros_engine_core::types::ActionResponse::Refuse),
+            )
         };
         let strip = ctx_for(UserAction::Strip);
         assert!(
@@ -29853,9 +26376,8 @@ data: [DONE]\n\n";
     /// something she will not take (spec 2026-11-23-twelve-together-actions-
     /// and-propose-design.md §4.1, §5).
     #[test]
-    fn build_pde_ctx_states_a_together_refusal_as_not_agreeing() {
+    fn the_action_line_states_a_together_refusal_as_not_agreeing() {
         use eros_engine_core::types::UserAction;
-        let t = JudgeTranscript::default();
         let mut input = fixture_decision_input();
         for (a, marker) in [
             (UserAction::sex_together(), "想和你上床"),
@@ -29868,12 +26390,15 @@ data: [DONE]\n\n";
             if let Event::UserMessage { action, .. } = &mut input.event {
                 *action = Some(a.clone());
             }
-            let ctx = build_pde_ctx(&t, &input, false, None, None, None, None, true);
+            let ctx = action_line(
+                &input,
+                Some(eros_engine_core::types::ActionResponse::Refuse),
+            );
             assert!(
                 ctx.contains(&format!("[用户动作] 对方{marker}，这次你不会答应\n")),
                 "{a:?}: {ctx}"
             );
-            let open = build_pde_ctx(&t, &input, false, None, None, None, None, false);
+            let open = action_line(&input, None);
             assert!(
                 open.contains(&format!("[用户动作] 对方{marker}\n")),
                 "{a:?}: {open}"
@@ -29892,7 +26417,7 @@ data: [DONE]\n\n";
             if let Event::UserMessage { action, .. } = &mut input.event {
                 *action = Some(a);
             }
-            build_pde_ctx(&t, &input, false, None, None, None, None, false)
+            build_pde_ctx(&t, &input, false, None, None, None)
         };
         let threat = ctx_for(UserAction::Threaten);
         assert!(
@@ -29904,20 +26429,19 @@ data: [DONE]\n\n";
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn a_named_outfit_dresses_the_reply_over_the_judge(pool: PgPool) {
+    async fn a_named_outfit_dresses_the_reply_and_reaches_the_judge(pool: PgPool) {
         let (_frames, mock, _umid) = run_action_turn_full(
             &pool,
             eros_engine_core::types::UserAction::Hug,
             Some("红色旗袍".into()),
             &[],
-            serde_json::json!({"action": "reply_text", "inner_state": "", "clothing": "运动服"}),
+            serde_json::json!({"action_response": null, "picture": null}),
             200,
         )
         .await;
         let reqs = mock.received_requests().await.unwrap();
         let chat = chat_request_body(&reqs);
         assert!(chat.contains("- 此刻的穿着：红色旗袍"), "{chat}");
-        assert!(!chat.contains("运动服"), "{chat}");
         let judge = reqs
             .iter()
             .map(|r| String::from_utf8_lossy(&r.body).into_owned())
@@ -29930,90 +26454,17 @@ data: [DONE]\n\n";
     fn build_pde_ctx_states_the_action_line_only_on_action_turns() {
         let t = JudgeTranscript::default();
         let mut input = fixture_decision_input();
-        let plain = build_pde_ctx(&t, &input, false, None, None, None, None, false);
+        let plain = build_pde_ctx(&t, &input, false, None, None, None);
         assert!(!plain.contains("[用户动作]"), "{plain}");
         if let Event::UserMessage { action, .. } = &mut input.event {
             *action = Some(eros_engine_core::types::UserAction::Kiss);
         }
-        let ctx = build_pde_ctx(&t, &input, false, None, None, None, None, false);
+        let ctx = build_pde_ctx(&t, &input, false, None, None, None);
         assert!(ctx.contains("[用户动作] 对方凑过来想亲你\n"), "{ctx}");
         assert!(
             ctx.find("[用户动作]").unwrap() < ctx.find("[用户最新消息]").unwrap(),
             "the action line precedes the latest message: {ctx}"
         );
-    }
-
-    #[test]
-    fn verdict_audit_records_the_raw_action_response() {
-        let v = parse_pde_verdict(
-            r#"{"action":"reply_text","inner_state":"x","action_response":"refuse"}"#,
-        )
-        .unwrap();
-        let audit = serde_json::to_value(VerdictAudit::new(&v, None, None)).unwrap();
-        assert_eq!(audit["action_response"], "refuse");
-        let abstained = parse_pde_verdict(r#"{"action":"reply_text","inner_state":"x"}"#).unwrap();
-        let audit = serde_json::to_value(VerdictAudit::new(&abstained, None, None)).unwrap();
-        assert!(audit.get("action_response").is_none(), "{audit}");
-    }
-
-    #[test]
-    fn a_verdict_carries_its_signal() {
-        use eros_engine_core::drives::Label;
-        let v = parse_pde_verdict(
-            r#"{"action":"reply_text","inner_state":"x","signal":"fear_separation"}"#,
-        )
-        .unwrap();
-        assert_eq!(v.signal, Some(Label::FearSeparation));
-    }
-
-    #[test]
-    fn a_null_absent_or_unknown_signal_reads_as_none() {
-        for raw in [
-            r#"{"action":"ghost","inner_state":"x","signal":null}"#,
-            r#"{"action":"ghost","inner_state":"x"}"#,
-            r#"{"action":"ghost","inner_state":"x","signal":"apologetic"}"#,
-            r#"{"action":"ghost","inner_state":"x","signal":{"label":"cold"}}"#,
-            r#"{"action":"ghost","inner_state":"x","signal":3}"#,
-        ] {
-            let v = parse_pde_verdict(raw).expect(raw);
-            assert_eq!(v.action, PdeAction::Ghost, "{raw}");
-            assert!(v.signal.is_none(), "{raw}");
-        }
-    }
-
-    /// A judge on an older prompt still rates the needs and names no signal:
-    /// the verdict stands, and the rating is ignored.
-    #[test]
-    fn a_verdict_that_still_rates_needs_is_accepted() {
-        for raw in [
-            r#"{"action":"reply_text","inner_state":"x","needs":{"social":"low","emotional":"high"}}"#,
-            r#"{"action":"reply_text","inner_state":"x","needs":{"hunger":"high","social":"low","stamina":"mid","emotional":"mid"}}"#,
-            r#"{"action":"reply_text","inner_state":"x","needs":"hungry"}"#,
-        ] {
-            let v = parse_pde_verdict(raw).expect(raw);
-            assert_eq!(v.action, PdeAction::ReplyText, "{raw}");
-            assert!(v.signal.is_none(), "{raw}");
-        }
-    }
-
-    #[test]
-    fn pde_response_format_requires_a_nullable_signal() {
-        let f = pde_response_format();
-        let schema = &f["json_schema"]["schema"];
-        let required = schema["required"].as_array().unwrap();
-        assert!(required.iter().any(|k| k == "signal"));
-        assert!(!required.iter().any(|k| k == "needs"));
-        assert!(schema["properties"].get("needs").is_none());
-        let signal = &schema["properties"]["signal"];
-        assert_eq!(signal["type"], serde_json::json!(["string", "null"]));
-        let labels = signal["enum"].as_array().unwrap();
-        assert_eq!(labels.len(), 15, "fourteen labels and null");
-        assert!(labels.iter().any(|l| l.is_null()));
-        // Every word the schema lists is one the verdict reads.
-        for label in labels.iter().filter_map(|l| l.as_str()) {
-            let raw = format!(r#"{{"action":"reply_text","inner_state":"x","signal":"{label}"}}"#);
-            assert!(parse_pde_verdict(&raw).unwrap().signal.is_some(), "{label}");
-        }
     }
 
     fn shown(
@@ -30038,7 +26489,7 @@ data: [DONE]\n\n";
                 },
                 Feelings::default(),
             );
-            build_pde_ctx(&t, &input, false, None, None, Some(&l), None, false)
+            build_pde_ctx(&t, &input, false, None, Some(&l), None)
         };
         let high = line(NeedLevel::High);
         assert!(
@@ -30067,7 +26518,7 @@ data: [DONE]\n\n";
             indulgence: NeedLevel::High,
         };
         let calm = shown(needs, Feelings::default());
-        let ctx = build_pde_ctx(&t, &input, false, None, None, Some(&calm), None, false);
+        let ctx = build_pde_ctx(&t, &input, false, None, Some(&calm), None);
         assert!(
             ctx.contains("[需求] 社交欲=高 情感需求=中 外出=中 享受=高\n"),
             "{ctx}"
@@ -30083,7 +26534,7 @@ data: [DONE]\n\n";
                 play: NeedLevel::Mid,
             },
         );
-        let ctx = build_pde_ctx(&t, &input, false, None, None, Some(&stirred), None, false);
+        let ctx = build_pde_ctx(&t, &input, false, None, Some(&stirred), None);
         assert!(
             ctx.contains(
                 "[需求] 社交欲=高 情感需求=中 外出=中 享受=高 焦虑=中 低落=高 害怕=中 兴奋=高 玩心=中\n"
@@ -30102,11 +26553,9 @@ data: [DONE]\n\n";
             &t,
             &input,
             false,
-            None,
             Some("1 支烟，烟劲很足，正在劲头上"),
             None,
             None,
-            false,
         );
         assert!(none.contains("[需求] 尚未判定\n"), "{none}");
         let l = shown(
@@ -30122,11 +26571,9 @@ data: [DONE]\n\n";
             &t,
             &input,
             false,
-            None,
             Some("1 支烟，烟劲很足，正在劲头上"),
             Some(&l),
             None,
-            false,
         );
         let line = ctx
             .find("[需求] 社交欲=低 情感需求=高 外出=高\n")
@@ -30139,128 +26586,20 @@ data: [DONE]\n\n";
     fn build_pde_ctx_states_the_event_between_the_needs_and_the_body_state() {
         let input = fixture_decision_input();
         let t = JudgeTranscript::default();
-        assert!(
-            !build_pde_ctx(&t, &input, false, None, None, None, None, false).contains("[近期事件]")
-        );
+        assert!(!build_pde_ctx(&t, &input, false, None, None, None).contains("[近期事件]"));
         let ctx = build_pde_ctx(
             &t,
             &input,
             false,
-            None,
             Some("1 支烟，烟劲很足，正在劲头上"),
             None,
             Some("临时接到工作（1 小时前开始，约 3 小时后结束）"),
-            false,
         );
         let line = ctx
             .find("[近期事件] 临时接到工作（1 小时前开始，约 3 小时后结束）\n")
             .expect(&ctx);
         assert!(ctx.find("[需求]").unwrap() < line, "{ctx}");
         assert!(line < ctx.find("[身体状态]").unwrap(), "{ctx}");
-    }
-
-    #[test]
-    fn the_audit_keeps_the_signal_and_what_the_judge_was_shown() {
-        use eros_engine_core::needs::{Feelings, NeedLevel, Needs};
-        let v =
-            parse_pde_verdict(r#"{"action":"reply_text","inner_state":"x","signal":"reassuring"}"#)
-                .unwrap();
-        let audit = serde_json::to_value(VerdictAudit::new(&v, None, None)).unwrap();
-        assert_eq!(audit["signal"], "reassuring");
-        assert!(audit.get("needs").is_none(), "{audit}");
-        let bare = parse_pde_verdict(r#"{"action":"reply_text","inner_state":"x"}"#).unwrap();
-        let audit = serde_json::to_value(VerdictAudit::new(&bare, None, None)).unwrap();
-        assert!(audit.get("signal").is_none(), "{audit}");
-
-        let a = eros_engine_core::affinity::Affinity::unrecorded();
-        assert!(pde_inputs_snapshot(&a, None, None, None, None, None)["needs"].is_null());
-        let l = shown(
-            Needs {
-                social: NeedLevel::Mid,
-                emotional: NeedLevel::Low,
-                outing: NeedLevel::Mid,
-                indulgence: NeedLevel::Mid,
-            },
-            Feelings {
-                anxiety: NeedLevel::High,
-                ..Feelings::default()
-            },
-        );
-        let inputs = pde_inputs_snapshot(&a, Some(&l), None, None, None, None);
-        assert_eq!(inputs["needs"]["emotional"], "low");
-        assert_eq!(inputs["needs"]["anxiety"], "high");
-        assert_eq!(inputs["needs"]["play"], "low");
-    }
-
-    #[test]
-    fn pde_response_format_schema_shape() {
-        let v = pde_response_format();
-        assert_eq!(v["type"], "json_schema");
-        assert_eq!(v["json_schema"]["name"], "pde_verdict");
-        assert_eq!(v["json_schema"]["strict"], true);
-        let req = v["json_schema"]["schema"]["required"].as_array().unwrap();
-        assert_eq!(req.len(), 9, "all nine properties required: {v}");
-        assert!(
-            req.iter().any(|x| x == "image_ref"),
-            "image_ref required: {v}"
-        );
-        assert!(
-            req.iter().any(|x| x == "reply_mode"),
-            "reply_mode required: {v}"
-        );
-        assert!(
-            req.iter().any(|x| x == "clothing"),
-            "clothing required: {v}"
-        );
-        assert_eq!(
-            v["json_schema"]["schema"]["properties"]["clothing"]["type"],
-            serde_json::json!(["string", "null"]),
-            "clothing is nullable for strict providers: {v}"
-        );
-        assert_eq!(
-            v["json_schema"]["schema"]["properties"]["reply_mode"]["type"],
-            serde_json::json!(["string", "null"]),
-            "reply_mode is nullable for strict providers: {v}"
-        );
-        assert!(
-            req.iter().any(|x| x == "aspect_ratio"),
-            "aspect_ratio required: {v}"
-        );
-        let actions = v["json_schema"]["schema"]["properties"]["action"]["enum"]
-            .as_array()
-            .unwrap();
-        assert_eq!(actions.len(), 5, "five actions: {v}");
-        assert!(
-            actions.iter().any(|x| x == "product_qa"),
-            "product_qa in action enum: {v}"
-        );
-    }
-
-    #[test]
-    fn pde_response_format_has_no_image_prompt() {
-        let f = pde_response_format();
-        let schema = &f["json_schema"]["schema"];
-        let required = schema["required"].as_array().expect("required array");
-        assert!(
-            !required.iter().any(|v| v == "image_prompt"),
-            "the judge must not be asked for an image prompt: {required:?}"
-        );
-        assert!(
-            schema["properties"].get("image_prompt").is_none(),
-            "image_prompt must be gone from properties"
-        );
-        // The two enums the judge still owns stay.
-        assert!(schema["properties"].get("image_ref").is_some());
-        assert!(schema["properties"].get("aspect_ratio").is_some());
-    }
-
-    #[test]
-    fn parse_pde_verdict_ignores_stray_image_prompt() {
-        // A non-strict provider may still emit the old key; it must not break parsing.
-        let j = r#"{"action":"reply_image","inner_state":"x","image_prompt":"leftover","image_ref":"previous","aspect_ratio":"9:16"}"#;
-        let v = parse_pde_verdict(j).expect("verdict parses despite the stray key");
-        assert_eq!(v.action, PdeAction::ReplyImage);
-        assert_eq!(v.aspect_ratio.as_deref(), Some("9:16"));
     }
 
     fn test_resolved_pde(models: Vec<String>) -> eros_engine_llm::model_config::ResolvedPde {
@@ -30288,13 +26627,13 @@ data: [DONE]\n\n";
         pool: &PgPool,
         session_id: Uuid,
         p: &eros_engine_llm::model_config::ResolvedPde,
-    ) -> PdeDecisionRun {
+    ) -> RulingRun {
         use crate::pipeline::reasoning_call::JudgeStep;
         use futures_util::StreamExt as _;
         let mut st = crate::routes::companion::test_state(pool.clone());
         st.openrouter = Arc::new(client);
-        let steps: Vec<JudgeStep<PdeVerdict>> =
-            run_pde_decision(Arc::new(st), session_id, p.clone(), "ctx".into())
+        let steps: Vec<JudgeStep<PdeRuling>> =
+            run_ruling(Arc::new(st), session_id, p.clone(), "ctx".into())
                 .collect()
                 .await;
         match steps.into_iter().last() {
@@ -30323,7 +26662,7 @@ data: [DONE]\n\n";
         Mock::given(wm_path("/api/v1/chat/completions"))
             .and(body_string_contains("model-b"))
             .respond_with(sse_completion(serde_json::json!({
-                "choices": [{"message": {"content": "{\"action\":\"reply_text\",\"inner_state\":\"想接话\"}"}}],
+                "choices": [{"message": {"content": "{\"action_response\":\"refuse\",\"picture\":null}"}}],
                 "id": "gen-b", "model": "model-b"
             })))
             .mount(&mock).await;
@@ -30339,7 +26678,10 @@ data: [DONE]\n\n";
         let (_, _, session_id) = seed_persona_and_session(&pool, Uuid::new_v4()).await;
         let run = finished_pde_run(client, &pool, session_id, &p).await;
         assert_eq!(run.status, PdeStatus::Ok);
-        assert_eq!(run.verdict.unwrap().action, PdeAction::ReplyText);
+        assert_eq!(
+            run.verdict.unwrap().action_response,
+            Some(eros_engine_core::types::ActionResponse::Refuse)
+        );
         // Since B1 the winning model lives in the parent row, not on the run:
         // the fallback answered, so that is what engine.llm_generations holds
         // for this generation.
@@ -30369,7 +26711,7 @@ data: [DONE]\n\n";
         let mock = MockServer::start().await;
         Mock::given(wm_path("/api/v1/chat/completions"))
             .respond_with(sse_completion(serde_json::json!({
-                "choices": [{"message": {"content": "{\"action\":\"reply_text\",\"inner_state\":\"x\"}"}}],
+                "choices": [{"message": {"content": "{\"action_response\":null,\"picture\":null}"}}],
                 "id": "g", "model": "m"
             })))
             .mount(&mock)
@@ -30414,7 +26756,7 @@ data: [DONE]\n\n";
         let mock = MockServer::start().await;
         Mock::given(wm_path("/api/v1/chat/completions"))
             .respond_with(sse_completion(serde_json::json!({
-                "choices": [{"message": {"content": "{\"action\":\"reply_text\",\"inner_state\":\"x\"}"}}],
+                "choices": [{"message": {"content": "{\"action_response\":null,\"picture\":null}"}}],
                 "id": "g", "model": "m"
             })))
             .mount(&mock)
@@ -30499,58 +26841,6 @@ data: [DONE]\n\n";
         );
     }
 
-    fn run_with(verdict: Option<PdeVerdict>, raw: Option<&str>, reasoning: &str) -> PdeDecisionRun {
-        use crate::pipeline::reasoning_call::JudgeRun;
-        JudgeRun {
-            status: if verdict.is_some() {
-                PdeStatus::Ok
-            } else if raw.is_some() {
-                PdeStatus::ParseError
-            } else {
-                PdeStatus::Empty
-            },
-            verdict,
-            raw: raw.map(str::to_string),
-            reasoning: reasoning.to_string(),
-            generation_id: None,
-            failures: vec![],
-        }
-    }
-
-    #[test]
-    fn pde_audit_payload_adds_reasoning_to_a_verdict() {
-        let v = parse_pde_verdict(r#"{"action":"reply_text","inner_state":"x"}"#).unwrap();
-        let with = pde_audit_payload(&run_with(Some(v.clone()), None, "想过"), None, None).unwrap();
-        assert_eq!(with["reasoning"], "想过");
-        assert_eq!(with["action"], "reply_text");
-        let without = pde_audit_payload(&run_with(Some(v), None, ""), None, None).unwrap();
-        assert!(without["reasoning"].is_null());
-    }
-
-    #[test]
-    fn pde_audit_payload_keeps_the_raw_string_without_reasoning() {
-        assert_eq!(
-            pde_audit_payload(&run_with(None, Some("nope"), ""), None, None),
-            Some(serde_json::Value::String("nope".into()))
-        );
-        assert_eq!(
-            pde_audit_payload(&run_with(None, Some("nope"), "想"), None, None),
-            Some(serde_json::json!({"raw": "nope", "reasoning": "想"}))
-        );
-    }
-
-    #[test]
-    fn pde_audit_payload_reasoning_only_and_nothing() {
-        assert_eq!(
-            pde_audit_payload(&run_with(None, None, "想"), None, None),
-            Some(serde_json::json!({"reasoning": "想"}))
-        );
-        assert_eq!(
-            pde_audit_payload(&run_with(None, None, ""), None, None),
-            None
-        );
-    }
-
     // ── Task 5: output_regex widened gate ────────────────────────────────────
 
     /// A turn whose model chain is targeted by an `output_regex` rule must
@@ -30593,19 +26883,11 @@ data: [DONE]\n\n";
         // ── 3. Build AppState with output_regex targeting "mock/euryale" ───────
         //      Pattern \bNOPE\b will NOT match "hello world".
         //
-        //      `[tasks.pde_decision].ghosting = false` makes the turn
-        //      DETERMINISTICALLY produce a Reply: the pure rule engine
-        //      (`pde::decide`, since no filter_prompt ⇒ no judge LLM call) can
-        //      otherwise pick Ghost based on persona/affinity, which would make
-        //      the buffered-path assertions vacuous. `pde_ghosting_enabled()`
-        //      reads `ghosting` INDEPENDENTLY of `filter_prompt`, so the
-        //      path-wide kill-switch downgrades any Ghost plan to ReplyText
-        //      WITHOUT enabling the (mock-less) judge call.
+        //      No judge is configured, so the turn replies.
         let mut state = crate::routes::companion::test_state(pool.clone());
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
-                "[tasks.chat_companion]\nmodel=\"mock/euryale\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nghosting=false\n",
+                "[tasks.chat_companion]\nmodel=\"mock/euryale\"\n",
             )
             .unwrap(),
         );
@@ -30694,12 +26976,12 @@ data: [DONE]\n\n";
             })
             .collect();
 
-        // The turn is forced to Reply (ghosting=false), so a Delta MUST appear.
+        // The turn replies, so a Delta MUST appear.
         // Asserting this unconditionally means a regression to Ghost (or to no
         // bubble at all) fails LOUDLY rather than passing vacuously.
         assert!(
             !deltas.is_empty(),
-            "regex-targeted turn must produce a Reply bubble (ghosting disabled); got {frames:?}",
+            "regex-targeted turn must produce a Reply bubble; got {frames:?}",
         );
         // `\bNOPE\b` is Opaque (word boundaries), so the turn buffers: the two
         // upstream deltas must collapse to exactly ONE Delta bubble. A
@@ -32897,129 +29179,6 @@ data: [DONE]\n\n"
         assert_eq!(wrapper["current_state"], "");
     }
 
-    /// Design §5: a text turn stamps its driving user row at the judge
-    /// dispatch. `test_state` runs `ModelConfig::default()`, whose `tasks` map
-    /// is empty, so `resolve_pde()` returns None there and the judge never
-    /// runs — this test configures its own.
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn a_text_turn_stamps_its_user_row_when_the_judge_is_dispatched(pool: PgPool) {
-        use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
-        use futures_util::StreamExt;
-        use wiremock::matchers::path as wm_path;
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let mock = MockServer::start().await;
-        let body = "data: {\"choices\":[{\"delta\":{\"content\":\"hey\"}}],\"id\":\"gen-r\",\"model\":\"primary\"}\n\ndata: [DONE]\n\n";
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .insert_header("content-type", "text/event-stream")
-                    .set_body_raw(body, "text/event-stream"),
-            )
-            .mount(&mock)
-            .await;
-
-        let user_id = Uuid::new_v4();
-        let (_g, instance_id, session_id) = seed_persona_and_session(&pool, user_id).await;
-
-        let mut state = crate::routes::companion::test_state(pool.clone());
-        state.model_config = std::sync::Arc::new(
-            eros_engine_llm::model_config::ModelConfig::from_toml_str(
-                "[tasks.chat_companion]\nmodel = \"primary\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n",
-            )
-            .unwrap(),
-        );
-        state.openrouter = std::sync::Arc::new(
-            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
-                "test-key".into(),
-                format!("{}/api/v1/chat/completions", mock.uri()),
-            ),
-        );
-
-        let chat_repo = ChatRepo { pool: &pool };
-        let user_message_id = match chat_repo
-            .upsert_user_message_idempotent(
-                session_id,
-                "hi",
-                "01J4444444444444444444444A",
-                "user",
-                None,
-            )
-            .await
-            .unwrap()
-        {
-            UpsertUserOutcome::Inserted { message_id } => message_id,
-            _ => unreachable!(),
-        };
-        let sent_at: chrono::DateTime<chrono::Utc> =
-            sqlx::query_scalar("SELECT sent_at FROM engine.chat_messages WHERE id = $1")
-                .bind(user_message_id)
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-
-        let _frames: Vec<ProtocolFrame> = run_stream(
-            std::sync::Arc::new(state),
-            PersistedUserMessage {
-                user_message_id,
-                session_id,
-                user_id,
-                instance_id,
-                content: "hi".into(),
-                prompt_traits: vec![],
-                audit: None,
-                tier: None,
-                memory_scope: Default::default(),
-                affinity_scope: Default::default(),
-                image_url: None,
-                image: None,
-                quote: Default::default(),
-                user_locale: Default::default(),
-                user_gender: None,
-                action: None,
-                outfit: None,
-                fkk: false,
-                web_search: false,
-            },
-            None,
-        )
-        .collect()
-        .await;
-
-        // Without this the test would pass on merely entering the judge's match
-        // arm — the stamp fires there whether or not a request ever went out.
-        // Matched on the judge's own model, because the chat burst hits the
-        // same mocked endpoint and would otherwise satisfy a bare "any request
-        // arrived" check.
-        let judged = mock
-            .received_requests()
-            .await
-            .unwrap()
-            .iter()
-            .any(|r| String::from_utf8_lossy(&r.body).contains("pde/judge"));
-        assert!(
-            judged,
-            "the stamp must accompany an actual judge dispatch, not just the code path"
-        );
-
-        // The stamp is spawned, not awaited, so the turn can outrun the write.
-        let mut read_at: Option<chrono::DateTime<chrono::Utc>> = None;
-        for _ in 0..100 {
-            read_at = sqlx::query_scalar("SELECT read_at FROM engine.chat_messages WHERE id = $1")
-                .bind(user_message_id)
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-            if read_at.is_some() {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-        let read_at = read_at.expect("the turn handed the message to the judge, so it was read");
-        assert!(read_at >= sent_at, "read after the row was written");
-    }
-
     // ── Task 2: render_compose_payload / build_delegated_image_marker(edit_of) ──
 
     /// Build a `CompanionPersona` with `art_metadata.appearance` set, matching
@@ -33455,7 +29614,7 @@ data: [DONE]\n\n"
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n",
+                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n",
             )
             .unwrap(),
         );
@@ -33523,10 +29682,10 @@ data: [DONE]\n\n"
         (frames, mock, umid)
     }
 
-    // ── The turn under `mode = "decisions"` (spec 2026-12-24-pde-2-0-and-
+    // ── The turn and its judge (spec 2026-12-24-pde-2-0-and-
     // reasoning-readiness-design.md §4) ──
 
-    /// One turn under the default mode: what the judge answers, what the
+    /// One turn: what the judge answers, what the
     /// message carries, and what the persona and the session start from.
     struct DecisionsCase {
         /// The judge's answer; `None` configures no judge prompt.
@@ -33546,6 +29705,8 @@ data: [DONE]\n\n"
         art: Option<serde_json::Value>,
         events: Vec<EventSeed>,
         earlier_user_rows: usize,
+        /// `metadata` of each earlier user row.
+        earlier_metadata: serde_json::Value,
         /// `patience_grade` 1, `intrigue` 0 and `tension` 1 on the affinity
         /// row: a score that ghosts.
         low_affinity: bool,
@@ -33572,6 +29733,7 @@ data: [DONE]\n\n"
                 art: None,
                 events: vec![],
                 earlier_user_rows: 0,
+                earlier_metadata: serde_json::json!({}),
                 low_affinity: false,
                 status: None,
                 history: false,
@@ -33592,8 +29754,7 @@ data: [DONE]\n\n"
     }
 
     /// Run `case` against a mock judge (when it has a ruling) and a chat model
-    /// answering "REPLY". The config names no `mode`: a legacy case passes it
-    /// in `judge_keys`.
+    /// answering "REPLY".
     async fn run_decisions_turn(pool: &PgPool, case: DecisionsCase) -> DecisionsTurn {
         use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
         use futures_util::StreamExt;
@@ -33670,11 +29831,12 @@ data: [DONE]\n\n"
         seed_events(pool, user_id, instance_id, session_id, &case.events).await;
         for i in 0..case.earlier_user_rows {
             sqlx::query(
-                "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
-                 VALUES ($1, 'user', 'prior', now() - make_interval(mins => $2))",
+                "INSERT INTO engine.chat_messages (session_id, role, content, sent_at, metadata) \
+                 VALUES ($1, 'user', 'prior', now() - make_interval(mins => $2), $3)",
             )
             .bind(session_id)
             .bind((case.earlier_user_rows - i) as i32)
+            .bind(&case.earlier_metadata)
             .execute(pool)
             .await
             .unwrap();
@@ -33994,6 +30156,29 @@ data: [DONE]\n\n"
     }
 
     #[test]
+    fn the_inputs_keep_the_levels_the_judge_was_shown() {
+        use eros_engine_core::needs::{Feelings, NeedLevel, Needs};
+        let a = pde_test_affinity();
+        assert!(pde_inputs_snapshot(&a, None, None, None, None, None)["needs"].is_null());
+        let l = shown(
+            Needs {
+                social: NeedLevel::Mid,
+                emotional: NeedLevel::Low,
+                outing: NeedLevel::Mid,
+                indulgence: NeedLevel::Mid,
+            },
+            Feelings {
+                anxiety: NeedLevel::High,
+                ..Feelings::default()
+            },
+        );
+        let inputs = pde_inputs_snapshot(&a, Some(&l), None, None, None, None);
+        assert_eq!(inputs["needs"]["emotional"], "low");
+        assert_eq!(inputs["needs"]["anxiety"], "high");
+        assert_eq!(inputs["needs"]["play"], "low");
+    }
+
+    #[test]
     fn the_inputs_keep_the_score_roll() {
         let snapshot = pde_inputs_snapshot(&pde_test_affinity(), None, None, None, None, None);
         for (stays_silent, name) in [(true, "ghost"), (false, "reply")] {
@@ -34051,7 +30236,7 @@ data: [DONE]\n\n"
                 picture(false, ImageRef::Face, None),
             ),
             ("{}", None, None),
-            // An answer to the `legacy` contract.
+            // An answer with none of the keys asked for.
             (
                 r#"{"action":"ghost","inner_state":"想躲","reply_mode":"judge","clothing":"睡衣","signal":"cold"}"#,
                 None,
@@ -34144,12 +30329,10 @@ data: [DONE]\n\n"
             format!("BASE\n\n{action}")
         );
 
-        let base = build_pde_ctx_decided(
+        let base = build_pde_ctx(
             &JudgeTranscript::default(),
             &fixture_decision_input(),
             true,
-            None,
-            None,
             None,
             None,
             None,
@@ -34911,22 +31094,6 @@ data: [DONE]\n\n"
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn a_legacy_reply_reads_neither_line(pool: PgPool) {
-        let t = run_decisions_turn(
-            &pool,
-            DecisionsCase {
-                judge_keys: "mode = \"legacy\"\n",
-                ..picture_case(serde_json::json!({"action": "reply_text_image"}))
-            },
-        )
-        .await;
-        assert_eq!(requested_images(&t.frames).len(), 1);
-        let system = reply_system(&t.mock.received_requests().await.unwrap());
-        assert!(!system.contains("[亲密度]"), "{system}");
-        assert!(!system.contains("[本轮图片]"), "{system}");
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_failed_call_accepts_an_open_action_and_attaches_no_picture(pool: PgPool) {
         let picture = serde_json::json!({
             "action_response": "refuse",
@@ -35076,7 +31243,7 @@ data: [DONE]\n\n"
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn the_reply_gets_no_mood_and_no_mode_and_every_eligible_turn_rolls(pool: PgPool) {
-        // The judge answers the `legacy` contract.
+        // The judge answers with none of the keys asked for.
         let t = run_decisions_turn(
             &pool,
             picture_case(serde_json::json!({
@@ -35103,34 +31270,6 @@ data: [DONE]\n\n"
         assert_eq!(status, "ok");
         assert!(payload.unwrap()["nudges"].is_object());
         assert!(stored_state(&pool, t.umid).await.labels.is_empty());
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn product_questions_are_not_routed_under_decisions(pool: PgPool) {
-        let t = run_decisions_turn(
-            &pool,
-            DecisionsCase {
-                more_toml: "[tasks.chat_product_qa]\nmodel=\"qa/x\"\nfilter_prompt=\"Answer.\"\n\
-                            [tasks.chat_image_prompt_compose]\nmodel=\"composer\"\n",
-                content: "这个产品支持退货吗",
-                ..picture_case(serde_json::json!({"action": "product_qa"}))
-            },
-        )
-        .await;
-        assert_replied(&t.frames);
-        let reqs = t.mock.received_requests().await.unwrap();
-        assert_eq!(judge_calls(&reqs), 1);
-        assert!(!judge_payload(&reqs).contains("[产品咨询]"));
-        assert!(!reqs
-            .iter()
-            .any(|r| String::from_utf8_lossy(&r.body).contains("qa/x")));
-        let channel: Option<String> =
-            sqlx::query_scalar("SELECT channel FROM engine.chat_messages WHERE id = $1")
-                .bind(t.umid)
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert_eq!(channel, None);
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -35260,66 +31399,6 @@ data: [DONE]\n\n"
         assert!(state.replied);
     }
 
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn legacy_keeps_the_v3_2_contract(pool: PgPool) {
-        let t = run_decisions_turn(
-            &pool,
-            DecisionsCase {
-                ruling: Some(serde_json::json!({
-                    "action": "reply_text", "inner_state": "有点想躲",
-                    "reply_mode": "judge", "signal": "cold"
-                })),
-                judge_keys: "mode=\"legacy\"\n",
-                ..Default::default()
-            },
-        )
-        .await;
-        assert_replied(&t.frames);
-        let reqs = t.mock.received_requests().await.unwrap();
-        assert_eq!(judge_calls(&reqs), 1);
-        let judge: serde_json::Value = serde_json::from_str(&judge_request(&reqs)).unwrap();
-        assert_eq!(
-            judge["response_format"]["json_schema"]["name"],
-            "pde_verdict"
-        );
-        assert!(
-            !judge["messages"].to_string().contains("[本轮问题]"),
-            "{judge}"
-        );
-        let chat: serde_json::Value = serde_json::from_str(&chat_request_body(&reqs)).unwrap();
-        let system = system_prompt_of(&chat);
-        assert!(system.contains("[inner_state]\n- 有点想躲"), "{system}");
-        assert!(
-            system.contains(
-                "对方刚说的话你不全买账：挑出你不认同的那一点，反问回去；不解释自己为什么这样说"
-            ),
-            "{system}"
-        );
-        let state = stored_state(&pool, t.umid).await;
-        assert_eq!(
-            state.labels.first().map(|l| l.label),
-            Some(eros_engine_core::drives::Label::Cold)
-        );
-        let (status, _, payload, _, _) = decision_row(&pool, t.umid).await.unwrap();
-        assert_eq!(status, "ok");
-        assert_eq!(payload.unwrap()["inner_state"], "有点想躲");
-        assert!(read_at_of(&pool, t.umid, true).await.is_some());
-
-        // No judge prompt: the rule engine decides, and its silence neither
-        // reads the message nor writes a decision row.
-        let t = run_decisions_turn(
-            &pool,
-            DecisionsCase {
-                judge_keys: "mode=\"legacy\"\n",
-                ..score_ghost_case()
-            },
-        )
-        .await;
-        assert_eq!(meta_action(&t.frames), FrameActionType::Ghost);
-        assert_eq!(decision_row(&pool, t.umid).await, None);
-        assert_eq!(read_at_of(&pool, t.umid, false).await, None);
-    }
-
     fn chat_request_body(reqs: &[wiremock::Request]) -> String {
         let r = reqs
             .iter()
@@ -35344,7 +31423,7 @@ data: [DONE]\n\n"
             eros_engine_core::types::UserAction::Hug,
             None,
             &[accepted_give("alcohol", 3, Some("威士忌"))],
-            serde_json::json!({"action": "reply_text", "inner_state": "", "action_response": "accept"}),
+            serde_json::json!({"action_response": "accept", "picture": null}),
             200,
         )
         .await;
@@ -35392,9 +31471,9 @@ data: [DONE]\n\n"
         );
     }
 
-    /// The roll is random, so each turn checks that the judge's line and the
-    /// response in effect agree: told 「这次你不会收下」 exactly when the
-    /// turn refuses, whatever the judge answered.
+    /// The roll is random, so each turn checks that the judge call and the
+    /// response in effect agree: the judge, which accepts, is not asked
+    /// exactly when the turn refuses.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_give_she_does_not_use_is_rolled_before_the_judge(pool: PgPool) {
         let give = eros_engine_core::types::UserAction::Give {
@@ -35414,12 +31493,12 @@ data: [DONE]\n\n"
                     &[],
                     &[],
                     Some(art.clone()),
-                    serde_json::json!({"action": "reply_text", "inner_state": "", "action_response": "accept"}),
+                    serde_json::json!({"action_response": "accept", "picture": null}),
                     200,
                 )
                 .await;
                 let reqs = mock.received_requests().await.unwrap();
-                let told = judge_request(&reqs).contains("这次你不会收下");
+                let rolled = judge_calls(&reqs) == 0;
                 let sent = frames.iter().find_map(|f| match f {
                     ProtocolFrame::ActionResponse { response, .. } => Some(*response),
                     _ => None,
@@ -35431,14 +31510,18 @@ data: [DONE]\n\n"
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-                let want = if told {
+                let want = if rolled {
                     eros_engine_core::types::ActionResponse::Refuse
                 } else {
                     eros_engine_core::types::ActionResponse::Accept
                 };
-                assert!(can_refuse || !told, "{art}: a used substance never rolls");
-                assert_eq!(sent, Some(want), "{art} told={told}");
-                assert_eq!(stored.as_deref(), Some(want.as_str()), "{art} told={told}");
+                assert!(can_refuse || !rolled, "{art}: a used substance never rolls");
+                assert_eq!(sent, Some(want), "{art} rolled={rolled}");
+                assert_eq!(
+                    stored.as_deref(),
+                    Some(want.as_str()),
+                    "{art} rolled={rolled}"
+                );
             }
         }
     }
@@ -35470,7 +31553,7 @@ data: [DONE]\n\n"
     }
 
     fn accepting() -> serde_json::Value {
-        serde_json::json!({"action": "reply_text", "inner_state": "", "action_response": "accept"})
+        serde_json::json!({"action_response": "accept", "picture": null})
     }
 
     /// She craves a smoke and is handed one: the craving falls, she loosens
@@ -35540,7 +31623,7 @@ data: [DONE]\n\n"
             &[old_rating("mid", "mid", "high")],
             &[],
             Some(serde_json::json!({"alcoholic": true})),
-            serde_json::json!({"action": "reply_text", "inner_state": "", "action_response": "refuse"}),
+            serde_json::json!({"action_response": "refuse", "picture": null}),
             200,
         )
         .await;
@@ -35680,7 +31763,7 @@ data: [DONE]\n\n"
             eros_engine_core::types::UserAction::Hug,
             None,
             &[refused],
-            serde_json::json!({"action": "reply_text", "inner_state": "", "action_response": "accept"}),
+            serde_json::json!({"action_response": "accept", "picture": null}),
             200,
         )
         .await;
@@ -35703,7 +31786,7 @@ data: [DONE]\n\n"
             },
             None,
             &[],
-            serde_json::json!({"action": "reply_text", "inner_state": "", "action_response": "accept"}),
+            serde_json::json!({"action_response": "accept", "picture": null}),
             200,
         )
         .await;
@@ -35719,7 +31802,7 @@ data: [DONE]\n\n"
             eros_engine_core::types::UserAction::Hug,
             None,
             &[accepted_give("coffee", 1, None)],
-            serde_json::json!({"action": "reply_text", "inner_state": "", "action_response": "accept"}),
+            serde_json::json!({"action_response": "accept", "picture": null}),
             200,
         )
         .await;
@@ -35761,7 +31844,7 @@ data: [DONE]\n\n"
             eros_engine_core::types::UserAction::Hug,
             None,
             &[accepted_give("watch", 1, Some("劳力士"))],
-            serde_json::json!({"action": "reply_text", "inner_state": "", "action_response": "accept"}),
+            serde_json::json!({"action_response": "accept", "picture": null}),
             200,
         )
         .await;
@@ -35974,7 +32057,8 @@ data: [DONE]\n\n"
     }
 
     /// [`run_event_turn_with`] under a model config whose ghosting switch
-    /// (`[tasks.pde_decision].ghosting`) is `ghosting`, and, when given, with
+    /// (`[tasks.pde_decision].ghosting`) is `ghosting`, a judge asked whether
+    /// to attach a picture when it has a `verdict`, and, when given, with
     /// the genome's `art_metadata`.
     #[allow(clippy::too_many_arguments)]
     async fn run_event_turn_in(
@@ -36033,8 +32117,9 @@ data: [DONE]\n\n"
         let toml = if verdict.is_some() {
             format!(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n\
-                 ghosting={ghosting}\n"
+                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n\
+                 ghosting={ghosting}\n\
+                 [tasks.chat_image_prompt_compose]\nmodel=\"composer\"\n"
             )
         } else {
             "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n".to_string()
@@ -36167,7 +32252,7 @@ data: [DONE]\n\n"
     }
 
     fn replying() -> serde_json::Value {
-        serde_json::json!({"action": "reply_text", "inner_state": ""})
+        serde_json::json!({"action_response": null, "picture": null})
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -36235,16 +32320,23 @@ data: [DONE]\n\n"
         );
     }
 
-    /// Spec §9.3: a feeling the message raised is in this turn's `[mood]`,
-    /// and nowhere she would say it.
+    /// Spec §9.3: a feeling an earlier message raised is in this turn's
+    /// `[mood]`, and nowhere she would say it.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_feeling_reaches_the_reply_as_a_mood_line(pool: PgPool) {
+        use eros_engine_core::drives::{apply_label, Label, State};
+        let felt = apply_label(
+            &State::at_rest(0),
+            Label::Hostile,
+            chrono::Utc::now() - chrono::Duration::minutes(1),
+        );
         let t = run_needs_turn(
             &pool,
-            &[],
-            Some(
-                serde_json::json!({"action": "reply_text", "inner_state": "", "signal": "hostile"}),
-            ),
+            &[(
+                serde_json::json!({ "needs": eros_engine_core::needs::snapshot_json(&felt, &Default::default()) }),
+                1,
+            )],
+            Some(serde_json::json!({"action_response": null, "picture": null})),
         )
         .await;
         let chat = chat_request_body(&t.mock.received_requests().await.unwrap());
@@ -36266,24 +32358,6 @@ data: [DONE]\n\n"
             block.contains("不踏实") && block.contains("提不起劲"),
             "{block}"
         );
-    }
-
-    /// The judge's label moves her state before the reply is written.
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn the_signal_moves_her_state_on_the_turn(pool: PgPool) {
-        let cold = run_needs_turn(
-            &pool,
-            &[],
-            Some(
-                serde_json::json!({"action": "reply_text", "inner_state": "", "signal": "hostile"}),
-            ),
-        )
-        .await;
-        let s = stored_state(&pool, cold.umid).await;
-        assert!(s.base.dejection > 0.40, "{}", s.base.dejection);
-        assert!(s.base.anxiety > 0.40, "{}", s.base.anxiety);
-        assert_eq!(s.labels.len(), 1);
-        assert_eq!(s.labels[0].label, eros_engine_core::drives::Label::Hostile);
     }
 
     /// A judge on an older prompt rates the needs and names no signal: the
@@ -36336,7 +32410,7 @@ data: [DONE]\n\n"
         let t = run_needs_turn(
             &pool,
             &[(old_rating("low", "high", "mid"), 10)],
-            Some(serde_json::json!({"action": "reply_text", "inner_state": "", "signal": "reassuring"})),
+            Some(serde_json::json!({"action_response": null, "picture": null})),
         )
         .await;
         let instance: Uuid = sqlx::query_scalar(
@@ -36362,50 +32436,33 @@ data: [DONE]\n\n"
         let again = read().await.unwrap().expect("the earlier snapshot");
         assert_eq!(first.state, again.state);
         assert_eq!(first.stored_at, again.stored_at);
-        // The turn's own snapshot is another one: the label landed in it.
-        let own = stored_state(&pool, t.umid).await;
-        assert!(first.state.labels.is_empty());
-        assert_eq!(own.labels.len(), 1);
-        assert!(own.base.emotional < first.state.base.emotional);
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn a_ghost_turn_stores_replied_false(pool: PgPool) {
-        let prior: Vec<(serde_json::Value, i32)> =
-            (0..12).map(|i| (serde_json::json!({}), 60 - i)).collect();
-        let t = run_needs_turn(
-            &pool,
-            &prior,
-            Some(serde_json::json!({"action": "ghost", "inner_state": ""})),
-        )
-        .await;
+        let sent_at: chrono::DateTime<chrono::Utc> =
+            sqlx::query_scalar("SELECT sent_at FROM engine.chat_messages WHERE id = $1")
+                .bind(t.umid)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(first.stored_at < sent_at);
         assert!(
-            t.frames.iter().any(|f| matches!(
-                f,
-                ProtocolFrame::Meta {
-                    action_type: FrameActionType::Ghost,
-                    ..
-                }
-            )),
-            "{:?}",
-            t.frames
+            stored_needs(&pool, t.umid).await.is_some(),
+            "the turn wrote its own snapshot, which is not the one read"
         );
-        assert!(!stored_state(&pool, t.umid).await.replied);
     }
 
     /// A turn she is silent on says none of her needs, so the next reply
     /// still does.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_ghost_turn_counts_no_need_as_said(pool: PgPool) {
-        let mut prior: Vec<(serde_json::Value, i32)> =
-            (0..12).map(|i| (serde_json::json!({}), 60 - i)).collect();
-        prior[0].0 = old_rating("low", "high", "mid");
-        let t = run_needs_turn(
+        let t = run_decisions_turn(
             &pool,
-            &prior,
-            Some(serde_json::json!({"action": "ghost", "inner_state": ""})),
+            DecisionsCase {
+                ruling: Some(serde_json::json!({"picture": null})),
+                earlier_metadata: old_rating("low", "high", "mid"),
+                ..score_ghost_case()
+            },
         )
         .await;
+        assert_eq!(meta_action(&t.frames), FrameActionType::Ghost);
         let l = eros_engine_core::needs::levels(&stored_state(&pool, t.umid).await);
         assert_eq!(
             l.needs.emotional,
@@ -36655,11 +32712,11 @@ data: [DONE]\n\n"
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn the_decision_row_keeps_the_signal_and_what_the_judge_saw(pool: PgPool) {
+    async fn the_decision_row_keeps_what_the_judge_saw(pool: PgPool) {
         let t = run_needs_turn(
             &pool,
             &[(old_rating("low", "mid", "mid"), 10)],
-            Some(serde_json::json!({"action": "reply_text", "inner_state": "", "signal": "cold"})),
+            Some(serde_json::json!({"action_response": null, "picture": null})),
         )
         .await;
         let mut row: Option<(Option<serde_json::Value>, Option<serde_json::Value>)> = None;
@@ -36678,7 +32735,6 @@ data: [DONE]\n\n"
         }
         let (payload, inputs) = row.expect("the decision row lands");
         let payload = payload.unwrap();
-        assert_eq!(payload["signal"], "cold");
         assert!(payload.get("needs").is_none(), "{payload}");
         let inputs = inputs.unwrap();
         assert_eq!(inputs["needs"]["social"], "low");
@@ -36692,7 +32748,7 @@ data: [DONE]\n\n"
             &[],
             &[ev("temp_work", 120, 120)],
             &[],
-            Some(serde_json::json!({"action": "reply_text", "inner_state": ""})),
+            Some(serde_json::json!({"action_response": null, "picture": null})),
             0,
         )
         .await;
@@ -36712,7 +32768,7 @@ data: [DONE]\n\n"
             &[],
             &[ev("animal_encounter", 70, -10)],
             &[],
-            Some(serde_json::json!({"action": "reply_text", "inner_state": ""})),
+            Some(serde_json::json!({"action_response": null, "picture": null})),
             0,
         )
         .await;
@@ -36728,7 +32784,7 @@ data: [DONE]\n\n"
             &[],
             &[ev("temp_work", -5, 240)],
             &[],
-            Some(serde_json::json!({"action": "reply_text", "inner_state": ""})),
+            Some(serde_json::json!({"action_response": null, "picture": null})),
             0,
         )
         .await;
@@ -36748,7 +32804,7 @@ data: [DONE]\n\n"
             &[],
             &[ev("police_encounter", 60, -5), ev("temp_work", 10, 230)],
             &[],
-            Some(serde_json::json!({"action": "reply_text", "inner_state": ""})),
+            Some(serde_json::json!({"action_response": null, "picture": null})),
             30,
         )
         .await;
@@ -36780,7 +32836,7 @@ data: [DONE]\n\n"
                 ev("animal_encounter", 20, 40),
             ],
             &[],
-            Some(serde_json::json!({"action": "reply_text", "inner_state": ""})),
+            Some(serde_json::json!({"action_response": null, "picture": null})),
             0,
         )
         .await;
@@ -36822,7 +32878,7 @@ data: [DONE]\n\n"
             &[],
             &[ev("away_from_phone", 10, 50)],
             &[],
-            Some(serde_json::json!({"action": "reply_text", "inner_state": ""})),
+            Some(serde_json::json!({"action_response": null, "picture": null})),
             0,
         )
         .await;
@@ -36866,7 +32922,7 @@ data: [DONE]\n\n"
                 &[],
                 &[ev(kind, 10, 50)],
                 &[],
-                Some(serde_json::json!({"action": "reply_text", "inner_state": ""})),
+                Some(serde_json::json!({"action_response": null, "picture": null})),
                 0,
             )
             .await;
@@ -36900,7 +32956,7 @@ data: [DONE]\n\n"
             &[],
             &[ev("away_from_phone", 10, 50)],
             &[],
-            Some(serde_json::json!({"action": "reply_text", "inner_state": ""})),
+            Some(serde_json::json!({"action_response": null, "picture": null})),
             0,
             None,
             false,
@@ -36929,7 +32985,7 @@ data: [DONE]\n\n"
             &[],
             &[ev("away_from_phone", 70, -10)],
             &[30],
-            Some(serde_json::json!({"action": "reply_text", "inner_state": ""})),
+            Some(serde_json::json!({"action_response": null, "picture": null})),
             0,
         )
         .await;
@@ -36949,7 +33005,7 @@ data: [DONE]\n\n"
             &[],
             &[ev("napping", 70, -10)],
             &[30],
-            Some(serde_json::json!({"action": "reply_text", "inner_state": ""})),
+            Some(serde_json::json!({"action_response": null, "picture": null})),
             0,
         )
         .await;
@@ -36970,7 +33026,7 @@ data: [DONE]\n\n"
             &[],
             &[ev("out_shopping", 70, -10)],
             &[30],
-            Some(serde_json::json!({"action": "reply_text", "inner_state": ""})),
+            Some(serde_json::json!({"action_response": null, "picture": null})),
             0,
         )
         .await;
@@ -36988,7 +33044,7 @@ data: [DONE]\n\n"
             &[],
             &[ev_here("pregnancy_scare", 70, -10)],
             &[],
-            Some(serde_json::json!({"action": "reply_text", "inner_state": ""})),
+            Some(serde_json::json!({"action_response": null, "picture": null})),
             0,
         )
         .await;
@@ -37001,7 +33057,7 @@ data: [DONE]\n\n"
             &[],
             &[ev("pregnancy_scare", 70, -10)],
             &[],
-            Some(serde_json::json!({"action": "reply_text", "inner_state": ""})),
+            Some(serde_json::json!({"action_response": null, "picture": null})),
             0,
         )
         .await;
@@ -37026,7 +33082,7 @@ data: [DONE]\n\n"
                 ev_here("period_scare", 10, 2 * day),
             ],
             &[],
-            Some(serde_json::json!({"action": "reply_text", "inner_state": ""})),
+            Some(serde_json::json!({"action_response": null, "picture": null})),
             0,
             None,
             true,
@@ -37060,7 +33116,7 @@ data: [DONE]\n\n"
                 ev("long_trip", 30 * 60, 70 * 60),
             ],
             &[],
-            Some(serde_json::json!({"action": "reply_text", "inner_state": ""})),
+            Some(serde_json::json!({"action_response": null, "picture": null})),
             0,
             None,
             true,
@@ -37094,7 +33150,7 @@ data: [DONE]\n\n"
             &[replied],
             &[ev("away_from_phone", 70, -10)],
             &[30],
-            Some(serde_json::json!({"action": "reply_text", "inner_state": ""})),
+            Some(serde_json::json!({"action_response": null, "picture": null})),
             0,
         )
         .await;
@@ -37110,7 +33166,7 @@ data: [DONE]\n\n"
             &[],
             &[ev("away_from_phone", 70, -10)],
             &[],
-            Some(serde_json::json!({"action": "reply_text", "inner_state": ""})),
+            Some(serde_json::json!({"action_response": null, "picture": null})),
             0,
         )
         .await;
@@ -37120,7 +33176,7 @@ data: [DONE]\n\n"
     }
 
     fn routine_verdict() -> serde_json::Value {
-        serde_json::json!({"action": "reply_text", "inner_state": ""})
+        serde_json::json!({"action_response": null, "picture": null})
     }
 
     /// How many `刚才` lines the chat call carries.
@@ -37376,7 +33432,7 @@ data: [DONE]\n\n"
             &[],
             &[ev("away_from_phone", 5, 55)],
             None,
-            serde_json::json!({"action": "reply_text", "inner_state": ""}),
+            serde_json::json!({"action_response": null, "picture": null}),
             200,
         )
         .await;
@@ -37420,7 +33476,7 @@ data: [DONE]\n\n"
             &[],
             &[ev("napping", 5, 55)],
             None,
-            serde_json::json!({"action": "reply_text", "inner_state": ""}),
+            serde_json::json!({"action_response": null, "picture": null}),
             200,
         )
         .await;
@@ -37504,7 +33560,7 @@ data: [DONE]\n\n"
     async fn refused_action_frames_persists_and_prompts(pool: PgPool) {
         let (frames, mock, umid) = run_action_turn(
             &pool,
-            serde_json::json!({"action": "reply_text", "inner_state": "", "action_response": "refuse"}),
+            serde_json::json!({"action_response": "refuse", "picture": null}),
             200,
         )
         .await;
@@ -37593,7 +33649,7 @@ data: [DONE]\n\n"
         let (_frames, mock, umid) = run_action_turn_with(
             &pool,
             gift,
-            serde_json::json!({"action": "reply_text", "inner_state": "", "action_response": "accept"}),
+            serde_json::json!({"action_response": "accept", "picture": null}),
             200,
         )
         .await;
@@ -37624,31 +33680,11 @@ data: [DONE]\n\n"
         let (_frames, _mock, _umid) = run_action_turn_with(
             &pool,
             gift,
-            serde_json::json!({"action": "reply_text", "inner_state": "", "action_response": "refuse"}),
+            serde_json::json!({"action_response": "refuse", "picture": null}),
             200,
         )
         .await;
         assert!(instance_items(&pool).await.is_empty());
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn ghost_verdict_on_an_action_turn_still_replies_and_accepts(pool: PgPool) {
-        let (frames, _mock, umid) = run_action_turn(
-            &pool,
-            serde_json::json!({"action": "ghost", "inner_state": ""}),
-            200,
-        )
-        .await;
-        assert!(
-            frames.iter().any(
-                |f| matches!(f, ProtocolFrame::Delta { content, .. } if content.contains("REPLY"))
-            ),
-            "{frames:?}"
-        );
-        assert!(frames.iter().any(|f| matches!(
-            f,
-            ProtocolFrame::ActionResponse { response: eros_engine_core::types::ActionResponse::Accept, user_message_id } if *user_message_id == umid
-        )));
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -37670,7 +33706,7 @@ data: [DONE]\n\n"
         let (frames, mock, umid) = run_action_turn_with(
             &pool,
             eros_engine_core::types::UserAction::Tip { amount_usd: 20.0 },
-            serde_json::json!({"action": "reply_text", "inner_state": "", "action_response": "refuse"}),
+            serde_json::json!({"action_response": "refuse", "picture": null}),
             200,
         )
         .await;
@@ -38387,7 +34423,7 @@ data: [DONE]\n\n"
             );
         }
         if verdict.is_some() {
-            toml.push_str("[tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n");
+            toml.push_str("[tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n");
         }
         let mut state = crate::routes::companion::test_state(pool.clone());
         state.model_config = std::sync::Arc::new(
@@ -38816,9 +34852,7 @@ data: [DONE]\n\n"
         let (mock, session_id) = run_tone_turn(
             &pool,
             "tones = { emotional = 1.0 }",
-            Some(serde_json::json!({
-                "action": "reply_text", "inner_state": "有点开心", "reply_mode": "judge"
-            })),
+            Some(serde_json::json!({"action_response": null, "picture": null})),
             None,
             false,
         )
@@ -38828,7 +34862,7 @@ data: [DONE]\n\n"
         assert_eq!(messages[1]["role"], "user");
         assert_eq!(messages[1]["content"], "你今天怎么样");
         let system = messages[0]["content"].as_str().unwrap();
-        for gone in ["[inner_state]", "有点开心", "[user_profile]", "EARLIER-"] {
+        for gone in ["[inner_state]", "[user_profile]", "EARLIER-"] {
             assert!(!system.contains(gone), "{gone} must not render: {system}");
         }
         assert!(
@@ -38836,8 +34870,8 @@ data: [DONE]\n\n"
             "{system}"
         );
         assert!(
-            system.contains("对方刚说的话你不全买账：挑出你不认同的那一点，反问回去"),
-            "the judge's reply_mode still writes rule ①: {system}"
+            system.contains("先接住对方刚说的话：顺着它往下接"),
+            "{system}"
         );
         assert_eq!(
             tone_reply_metadata(&pool, session_id).await["tone"],
@@ -38850,9 +34884,7 @@ data: [DONE]\n\n"
         let (mock, session_id) = run_tone_turn(
             &pool,
             "tones = { emotional = 1.0 }",
-            Some(serde_json::json!({
-                "action": "reply_text", "inner_state": "", "reply_mode": null
-            })),
+            Some(serde_json::json!({"action_response": null, "picture": null})),
             None,
             false,
         )
@@ -38901,9 +34933,7 @@ data: [DONE]\n\n"
         let (mock, session_id) = run_tone_turn(
             &pool,
             "tones = { emotional = 1.0 }",
-            Some(serde_json::json!({
-                "action": "reply_text", "inner_state": "", "action_response": "accept"
-            })),
+            Some(serde_json::json!({"action_response": "accept", "picture": null})),
             Some(eros_engine_core::types::UserAction::Hug),
             false,
         )
@@ -38950,9 +34980,7 @@ data: [DONE]\n\n"
             let (mock, session_id) = run_tone_turn_at(
                 &pool,
                 "tones = { emotional = 1e-12 }",
-                Some(serde_json::json!({
-                    "action": "reply_text", "inner_state": "", "action_response": response
-                })),
+                Some(serde_json::json!({"action_response": response, "picture": null})),
                 Some(eros_engine_core::types::UserAction::Touch),
                 false,
                 ToneScene {
@@ -38983,9 +35011,7 @@ data: [DONE]\n\n"
         let (mock, session_id) = run_tone_turn(
             &pool,
             "",
-            Some(serde_json::json!({
-                "action": "reply_text", "inner_state": "", "action_response": "accept"
-            })),
+            Some(serde_json::json!({"action_response": "accept", "picture": null})),
             Some(eros_engine_core::types::UserAction::Touch),
             false,
         )
@@ -39001,7 +35027,7 @@ data: [DONE]\n\n"
 
     /// A plain text-reply verdict with no `reply_mode`.
     fn plain_verdict() -> serde_json::Value {
-        serde_json::json!({"action": "reply_text", "inner_state": "有点开心", "reply_mode": null})
+        serde_json::json!({"action_response": null, "picture": null})
     }
 
     fn at_temp_work() -> ToneScene {
@@ -39180,9 +35206,7 @@ data: [DONE]\n\n"
         let (mock, session_id) = run_tone_turn_at(
             &pool,
             "tones = { focused = 1.0 }",
-            Some(serde_json::json!({
-                "action": "reply_text", "inner_state": "", "action_response": "refuse"
-            })),
+            Some(serde_json::json!({"action_response": "refuse", "picture": null})),
             Some(eros_engine_core::types::UserAction::Strip),
             false,
             at_temp_work(),
@@ -39202,9 +35226,7 @@ data: [DONE]\n\n"
         let (mock, session_id) = run_tone_turn_at(
             &pool,
             "tones = { focused = 1.0 }",
-            Some(serde_json::json!({
-                "action": "reply_text", "inner_state": "", "action_response": "accept"
-            })),
+            Some(serde_json::json!({"action_response": "accept", "picture": null})),
             Some(eros_engine_core::types::UserAction::JogTogether),
             false,
             at_temp_work(),
@@ -39260,9 +35282,7 @@ data: [DONE]\n\n"
         events: &[EventSeed],
         response: &str,
     ) -> (Vec<ProtocolFrame>, wiremock::MockServer, Uuid) {
-        let verdict = serde_json::json!({
-            "action": "reply_text", "inner_state": "", "action_response": response
-        });
+        let verdict = serde_json::json!({"action_response": response, "picture": null});
         run_date_turn_with(pool, duration, content, gap_hours, events, verdict, None).await
     }
 
@@ -39317,7 +35337,7 @@ data: [DONE]\n\n"
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n\
+                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n\
                  [tasks.chat_image_prompt_compose]\nmodel=\"composer\"\n",
             )
             .unwrap(),
@@ -39454,13 +35474,7 @@ data: [DONE]\n\n"
         .await;
         assert_eq!(action_response_of(&frames), "refuse");
         let reqs = mock.received_requests().await.unwrap();
-        assert!(
-            judge_request(&reqs).contains(
-                "[用户动作] 对方邀请你去约会：地点「海边」，安排「看海」，大约 4 小时，这次你不会答应\\n"
-            ),
-            "{}",
-            judge_request(&reqs)
-        );
+        assert_eq!(judge_calls(&reqs), 0);
         assert_eq!(activities_for(&pool, umid).await, 0);
         let (context, _) = turn_affinity_row(&pool, umid).await;
         assert!(context.get("tier_drop").is_none(), "{context}");
@@ -39498,14 +35512,14 @@ data: [DONE]\n\n"
         )
         .await;
         assert_eq!(action_response_of(&frames), "refuse");
-        let judge = judge_request(&mock.received_requests().await.unwrap());
-        assert!(judge.contains("大约 1 小时，这次你不会答应"), "{judge}");
+        let asked = judge_calls(&mock.received_requests().await.unwrap());
+        assert_eq!(asked, 0);
         assert_eq!(activities_for(&pool, umid).await, 0);
     }
 
     /// An invitation that reaches the judge while another date of hers runs
     /// (queued, or sent while the one that opened it was generating) is
-    /// turned down before the judge, and judged as any refused one.
+    /// turned down with no judge call, and its reply is scored as any other.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_date_while_another_date_runs_is_refused(pool: PgPool) {
         let (frames, mock, umid) = run_date_turn(
@@ -39518,8 +35532,8 @@ data: [DONE]\n\n"
         )
         .await;
         assert_eq!(action_response_of(&frames), "refuse");
-        let judge = judge_request(&mock.received_requests().await.unwrap());
-        assert!(judge.contains("大约 1 小时，这次你不会答应"), "{judge}");
+        let asked = judge_calls(&mock.received_requests().await.unwrap());
+        assert_eq!(asked, 0);
         assert!(final_json(&frames).get("activity").is_none());
         let total: i64 = sqlx::query_scalar("SELECT count(*) FROM engine.activities")
             .fetch_one(&pool)
@@ -39626,7 +35640,7 @@ data: [DONE]\n\n"
     async fn no_activity_on_ordinary_final_frames(pool: PgPool) {
         let (frames, _, _) = run_action_turn(
             &pool,
-            serde_json::json!({"action": "reply_text", "inner_state": "", "action_response": "accept"}),
+            serde_json::json!({"action_response": "accept", "picture": null}),
             200,
         )
         .await;
@@ -39662,7 +35676,7 @@ data: [DONE]\n\n"
             "",
             None,
             &[],
-            serde_json::json!({"action": "reply_image", "inner_state": "", "action_response": "accept"}),
+            serde_json::json!({"action_response": "accept", "picture": {"alone": true, "image_ref": "face", "aspect_ratio": null}}),
             Some(Default::default()),
         )
         .await;
@@ -39679,7 +35693,7 @@ data: [DONE]\n\n"
             "",
             None,
             &[],
-            serde_json::json!({"action": "reply_text", "inner_state": "", "action_response": "accept"}),
+            serde_json::json!({"action_response": "accept", "picture": null}),
             Some(crate::routes::companion_stream::ImageReplyParams {
                 force: true,
                 ..Default::default()
@@ -39699,7 +35713,7 @@ data: [DONE]\n\n"
             "",
             None,
             &[],
-            serde_json::json!({"action": "reply_text", "inner_state": "", "action_response": "refuse"}),
+            serde_json::json!({"action_response": "refuse", "picture": null}),
             Some(crate::routes::companion_stream::ImageReplyParams {
                 force: true,
                 ..Default::default()
@@ -39736,7 +35750,7 @@ data: [DONE]\n\n"
     }
 
     fn reply_text_verdict() -> serde_json::Value {
-        serde_json::json!({"action": "reply_text", "inner_state": ""})
+        serde_json::json!({"action_response": null, "picture": null})
     }
 
     async fn date_scene(pool: &PgPool, verdict: serde_json::Value, tasks: &str) -> DateScene {
@@ -39774,7 +35788,7 @@ data: [DONE]\n\n"
         state.model_config = Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(&format!(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n{tasks}"
+                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n{tasks}"
             ))
             .unwrap(),
         );
@@ -40159,14 +36173,18 @@ data: [DONE]\n\n"
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_date_turn_is_never_ghosted(pool: PgPool) {
-        let s = date_scene(
+        let s = date_scene(&pool, reply_text_verdict(), "ghost_chance=1.0\n").await;
+        // Enough of the date said for the ghost guard to let a silence through,
+        // and a score that ghosts.
+        s.earlier_rows(10).await;
+        seed_ghosting_score(
             &pool,
-            serde_json::json!({"action": "ghost", "inner_state": ""}),
-            "",
+            s.parent,
+            s.user_id,
+            s.instance_id,
+            &s.state.config.affinity_tuning,
         )
         .await;
-        // Enough of the date said for the ghost guard to let a silence through.
-        s.earlier_rows(10).await;
 
         let (frames, umid) = s.send(1, serde_json::json!({"content": "在吗"})).await;
 
@@ -40364,7 +36382,7 @@ data: [DONE]\n\n"
     async fn a_refused_give_on_a_date_drops_the_parent_tier(pool: PgPool) {
         let s = date_scene(
             &pool,
-            serde_json::json!({"action": "reply_text", "inner_state": "", "action_response": "refuse"}),
+            serde_json::json!({"action_response": "refuse", "picture": null}),
             "",
         )
         .await;
@@ -40408,7 +36426,7 @@ data: [DONE]\n\n"
     async fn a_together_action_on_a_date_places_nothing(pool: PgPool) {
         let s = date_scene(
             &pool,
-            serde_json::json!({"action": "reply_text", "inner_state": "", "action_response": "accept"}),
+            serde_json::json!({"action_response": "accept", "picture": null}),
             "[tasks.chat_image_prompt_compose]\nmodel=\"composer\"\n",
         )
         .await;
@@ -40466,7 +36484,7 @@ data: [DONE]\n\n"
     async fn an_accepted_custom_together_on_a_date_shows_its_text(pool: PgPool) {
         let s = date_scene(
             &pool,
-            serde_json::json!({"action": "reply_text", "inner_state": "", "action_response": "accept"}),
+            serde_json::json!({"action_response": "accept", "picture": null}),
             "[tasks.chat_image_prompt_compose]\nmodel=\"composer\"\n",
         )
         .await;
@@ -40497,16 +36515,10 @@ data: [DONE]\n\n"
     /// A date scene's one turn: an accepted `sauna_together` with a picture,
     /// the body carrying `user_gender` when `gender` is given. The scene and
     /// the turn's user row.
-    async fn sauna_picture_turn(
-        pool: &PgPool,
-        verdict_action: &str,
-        gender: Option<&str>,
-    ) -> (DateScene, Uuid) {
+    async fn sauna_picture_turn(pool: &PgPool, gender: Option<&str>) -> (DateScene, Uuid) {
         let s = date_scene(
             pool,
-            serde_json::json!({
-                "action": verdict_action, "inner_state": "", "action_response": "accept",
-            }),
+            serde_json::json!({"action_response": "accept", "picture": null}),
             "[tasks.chat_image_prompt_compose]\nmodel=\"composer\"\n",
         )
         .await;
@@ -40554,7 +36566,7 @@ data: [DONE]\n\n"
     /// user, and stays in the turn's queue snapshot.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn an_accepted_together_action_tells_the_composer_the_users_gender(pool: PgPool) {
-        let (s, umid) = sauna_picture_turn(&pool, "reply_text", Some("male")).await;
+        let (s, umid) = sauna_picture_turn(&pool, Some("male")).await;
         let payload = the_composer_payload(&s.mock).await;
         assert!(
             crate::prompt::without_day_part(&payload)
@@ -40576,7 +36588,7 @@ data: [DONE]\n\n"
     /// as well.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_picture_only_turn_tells_the_composer_the_users_gender(pool: PgPool) {
-        let (s, _) = sauna_picture_turn(&pool, "reply_image", Some("female")).await;
+        let (s, _) = sauna_picture_turn(&pool, Some("female")).await;
         let payload = the_composer_payload(&s.mock).await;
         assert!(
             crate::prompt::without_day_part(&payload)
@@ -40588,7 +36600,7 @@ data: [DONE]\n\n"
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn without_a_gender_the_composer_request_is_as_before(pool: PgPool) {
-        let (s, umid) = sauna_picture_turn(&pool, "reply_text", None).await;
+        let (s, umid) = sauna_picture_turn(&pool, None).await;
         let payload = the_composer_payload(&s.mock).await;
         assert!(
             crate::prompt::without_day_part(&payload)
@@ -40609,7 +36621,7 @@ data: [DONE]\n\n"
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn the_users_gender_never_reaches_the_judge_or_the_chat_prompt(pool: PgPool) {
-        let (s, umid) = sauna_picture_turn(&pool, "reply_text", Some("female")).await;
+        let (s, umid) = sauna_picture_turn(&pool, Some("female")).await;
         assert!(the_composer_payload(&s.mock)
             .await
             .contains("[对方]\n女性\n"));
@@ -40655,7 +36667,7 @@ data: [DONE]\n\n"
 
         let s = date_scene(
             &pool,
-            serde_json::json!({"action": "reply_text", "inner_state": "", "action_response": "accept"}),
+            serde_json::json!({"action_response": "accept", "picture": null}),
             "",
         )
         .await;
@@ -40829,7 +36841,12 @@ data: [DONE]\n\n"
     /// when the date ended.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn the_main_chat_hears_they_are_back(pool: PgPool) {
-        let s = date_scene(&pool, reply_text_verdict(), "").await;
+        let s = date_scene(
+            &pool,
+            reply_text_verdict(),
+            "[tasks.chat_image_prompt_compose]\nmodel=\"composer\"\n",
+        )
+        .await;
         s.end().await;
 
         // The send settles the date before its turn runs.
@@ -40915,9 +36932,7 @@ data: [DONE]\n\n"
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
         let mock = MockServer::start().await;
-        let verdict = serde_json::json!({
-            "action": "reply_text", "inner_state": "", "action_response": response
-        });
+        let verdict = serde_json::json!({"action_response": response, "picture": null});
         let judge_body = serde_json::json!({
             "id": "gj", "model": "pde/judge",
             "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
@@ -41010,7 +37025,7 @@ data: [DONE]\n\n"
         state.model_config = Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n",
+                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n",
             )
             .unwrap(),
         );
@@ -41131,8 +37146,7 @@ data: [DONE]\n\n"
     }
 
     /// Outside `dating`, `fwb` and `situationship` a proposal is refused
-    /// before the judge, which writes for that outcome; nothing drops and
-    /// nothing moves.
+    /// before the judge, which is not asked; nothing drops and nothing moves.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_proposal_outside_a_couple_is_refused_before_the_judge(pool: PgPool) {
         let (frames, mock, umid, session) = run_status_turn(
@@ -41145,11 +37159,8 @@ data: [DONE]\n\n"
         )
         .await;
         assert_eq!(action_response_of(&frames), "refuse");
-        let judge = judge_request(&mock.received_requests().await.unwrap());
-        assert!(
-            judge.contains("[用户动作] 对方向你求婚，这次你不会答应\\n"),
-            "{judge}"
-        );
+        let asked = judge_calls(&mock.received_requests().await.unwrap());
+        assert_eq!(asked, 0);
         let context = judged_turn_context(&pool, umid).await;
         assert!(context.get("tier_drop").is_none(), "{context}");
         assert_eq!(status_row(&pool, session).await, ("none".into(), false));
@@ -41435,13 +37446,8 @@ data: [DONE]\n\n"
         )
         .await;
         assert_eq!(action_response_of(&frames), "refuse");
-        let judge = judge_request(&mock.received_requests().await.unwrap());
-        assert!(
-            judge.contains(
-                "[用户动作] 对方向你提出分手（accept：你同意分手；refuse：你不同意分手），这次你不会答应\\n"
-            ),
-            "{judge}"
-        );
+        let asked = judge_calls(&mock.received_requests().await.unwrap());
+        assert_eq!(asked, 0);
         assert_eq!(status_row(&pool, session).await, ("ex".into(), false));
         assert!(relationship_events(&pool, session).await.is_empty());
         let context = judged_turn_context(&pool, umid).await;
@@ -41485,8 +37491,8 @@ data: [DONE]\n\n"
         )
         .await;
         assert_eq!(action_response_of(&frames), "refuse");
-        let judge = judge_request(&mock.received_requests().await.unwrap());
-        assert!(judge.contains("，这次你不会答应\\n"), "{judge}");
+        let asked = judge_calls(&mock.received_requests().await.unwrap());
+        assert_eq!(asked, 0, "the gate refused it");
         assert_eq!(
             status_row(&pool, session).await,
             ("dating".into(), false),
@@ -41522,7 +37528,7 @@ data: [DONE]\n\n"
     async fn a_break_up_inside_a_date_moves_the_inviting_session(pool: PgPool) {
         let s = date_scene(
             &pool,
-            serde_json::json!({"action": "reply_text", "inner_state": "", "action_response": "accept"}),
+            serde_json::json!({"action_response": "accept", "picture": null}),
             "",
         )
         .await;
@@ -41569,7 +37575,7 @@ data: [DONE]\n\n"
     }
 
     fn action_verdict(response: &str) -> serde_json::Value {
-        serde_json::json!({"action": "reply_text", "inner_state": "", "action_response": response})
+        serde_json::json!({"action_response": response, "picture": null})
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -41743,7 +37749,6 @@ data: [DONE]\n\n"
                     &pool,
                     eros_engine_core::types::UserAction::sex_together(),
                     Some("accept"),
-                    "reply_text",
                     true,
                     &[],
                     true,
@@ -42313,7 +38318,7 @@ data: [DONE]\n\n"
         s.state.model_config = Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\ntones = { mean = 1.0 }\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n",
+                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n",
             )
             .unwrap(),
         );
@@ -42349,8 +38354,8 @@ data: [DONE]\n\n"
         ),
     ];
 
-    /// §6.1: an incompatible pair's passion gesture is refused whatever the
-    /// rule engine would have said, and drops chemistry.
+    /// §6.1: an incompatible pair's passion gesture is refused before the
+    /// judge, and drops chemistry.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn an_incompatible_pairs_passion_gesture_is_refused_before_the_judge(pool: PgPool) {
         for (a, _) in PASSION_GESTURES {
@@ -42363,7 +38368,7 @@ data: [DONE]\n\n"
     }
 
     /// A compatible pair's passion gesture, and an incompatible pair's
-    /// gesture without the attribute, reach the rule engine as before.
+    /// gesture without the attribute, are open: with no judge, accepted.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn the_gate_leaves_the_rest_alone(pool: PgPool) {
         use eros_engine_core::types::UserAction;
@@ -42381,14 +38386,16 @@ data: [DONE]\n\n"
     }
 
     #[test]
-    fn build_pde_ctx_states_a_passion_refusal_as_not_agreeing() {
-        let t = JudgeTranscript::default();
+    fn the_action_line_states_a_passion_refusal_as_not_agreeing() {
         let mut input = fixture_decision_input();
         for (a, marker) in PASSION_GESTURES {
             if let Event::UserMessage { action, .. } = &mut input.event {
                 *action = Some(a.clone());
             }
-            let ctx = build_pde_ctx(&t, &input, false, None, None, None, None, true);
+            let ctx = action_line(
+                &input,
+                Some(eros_engine_core::types::ActionResponse::Refuse),
+            );
             assert!(
                 ctx.contains(&format!("[用户动作] 对方{marker}，这次你不会答应\n")),
                 "{a:?}: {ctx}"
@@ -42397,7 +38404,10 @@ data: [DONE]\n\n"
         if let Event::UserMessage { action, .. } = &mut input.event {
             *action = Some(eros_engine_core::types::UserAction::Strip);
         }
-        let strip = build_pde_ctx(&t, &input, false, None, None, None, None, true);
+        let strip = action_line(
+            &input,
+            Some(eros_engine_core::types::ActionResponse::Refuse),
+        );
         assert!(strip.contains("，这次你不会让对方这样做\n"), "{strip}");
     }
 
@@ -42576,11 +38586,8 @@ data: [DONE]\n\n"
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn the_stored_answer_names_its_source(pool: PgPool) {
         use eros_engine_core::types::{GivenItem, UserAction};
-        let answering = |response: &str| {
-            serde_json::json!({
-                "action": "reply_text", "inner_state": "", "action_response": response
-            })
-        };
+        let answering =
+            |response: &str| serde_json::json!({"action_response": response, "picture": null});
         let owned = |(a, b): (&str, &str)| (a.to_string(), b.to_string());
 
         for (action, verdict, status, want) in [
@@ -42604,7 +38611,7 @@ data: [DONE]\n\n"
             ),
             (
                 UserAction::Kiss,
-                serde_json::json!({"action": "reply_text", "inner_state": ""}),
+                serde_json::json!({"action_response": null, "picture": null}),
                 200,
                 ("accept", "default"),
             ),
@@ -42637,7 +38644,6 @@ data: [DONE]\n\n"
                 &pool,
                 UserAction::sex_together(),
                 Some("accept"),
-                "reply_text",
                 true,
                 &period,
                 false,
@@ -42658,7 +38664,6 @@ data: [DONE]\n\n"
                 &pool,
                 UserAction::ask_dancing(),
                 Some("refuse"),
-                "reply_text",
                 true,
                 &[],
                 false,
@@ -42695,7 +38700,7 @@ data: [DONE]\n\n"
     #[test]
     fn apply_forced_accept_turns_only_a_refusal() {
         use eros_engine_core::types::ActionResponse::{Accept, Refuse};
-        let mut plan = pde::decide(&fixture_decision_input());
+        let mut plan = text_plan(&fixture_decision_input());
         for (before, accepted, after) in [
             (Some(Refuse), true, Some(Accept)),
             (Some(Refuse), false, Some(Refuse)),
@@ -42711,13 +38716,12 @@ data: [DONE]\n\n"
     #[test]
     fn the_judge_line_of_a_dance_decided_before_the_judge() {
         use eros_engine_core::types::{ActionResponse, DanceStyle, Event, UserAction};
-        let t = JudgeTranscript::default();
         let mut input = fixture_decision_input();
         let mut line = |a: UserAction, decided: Option<ActionResponse>| {
             if let Event::UserMessage { action, .. } = &mut input.event {
                 *action = Some(a);
             }
-            build_pde_ctx_decided(&t, &input, false, None, None, None, None, decided)
+            action_line(&input, decided)
         };
         let tango = UserAction::DanceTogether {
             style: Some(DanceStyle::Tango),
@@ -42742,33 +38746,14 @@ data: [DONE]\n\n"
     #[test]
     fn the_judge_line_of_a_bet_decided_before_the_judge() {
         use eros_engine_core::types::{ActionResponse, Event, UserAction};
-        let t = JudgeTranscript::default();
         let mut input = fixture_decision_input();
         if let Event::UserMessage { action, .. } = &mut input.event {
             *action = Some(UserAction::Bet);
         }
-        let no = build_pde_ctx_decided(
-            &t,
-            &input,
-            false,
-            None,
-            None,
-            None,
-            None,
-            Some(ActionResponse::Refuse),
-        );
+        let no = action_line(&input, Some(ActionResponse::Refuse));
         assert!(no.contains("，这次你不会答应\n"), "{no}");
         assert!(!no.contains("收下"), "{no}");
-        let yes = build_pde_ctx_decided(
-            &t,
-            &input,
-            false,
-            None,
-            None,
-            None,
-            None,
-            Some(ActionResponse::Accept),
-        );
+        let yes = action_line(&input, Some(ActionResponse::Accept));
         assert!(yes.contains("，这次你会答应\n"), "{yes}");
     }
 
@@ -42776,7 +38761,6 @@ data: [DONE]\n\n"
     #[test]
     fn the_judge_line_of_an_unprotected_ask() {
         use eros_engine_core::types::{ActionResponse, Event, UserAction};
-        let t = JudgeTranscript::default();
         let mut input = fixture_decision_input();
         if let Event::UserMessage { action, .. } = &mut input.event {
             *action = Some(UserAction::SexTogether {
@@ -42787,8 +38771,7 @@ data: [DONE]\n\n"
                 protection: false,
             });
         }
-        let line =
-            |decided| build_pde_ctx_decided(&t, &input, false, None, None, None, None, decided);
+        let line = |decided| action_line(&input, decided);
         let open = line(None);
         assert!(
             open.contains("[用户动作] 对方想和你上床，不戴套\n"),
@@ -42807,7 +38790,7 @@ data: [DONE]\n\n"
     }
 
     /// The roll is random: run the turn until both outcomes show, and check
-    /// that each outcome's line and response agree.
+    /// that the judge is asked exactly when the roll left the answer open.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_dance_lover_takes_a_dance_the_judge_refused(pool: PgPool) {
         let (mut forced, mut judged) = (0, 0);
@@ -42816,20 +38799,18 @@ data: [DONE]\n\n"
                 &pool,
                 eros_engine_core::types::UserAction::ask_dancing(),
                 Some("refuse"),
-                "reply_text",
                 true,
                 &[],
                 false,
                 Some(serde_json::json!({"dance": "love"})),
             )
             .await;
-            let judge = judge_request(&mock.received_requests().await.unwrap());
-            if judge.contains("对方想看你跳支舞，这次你会答应") {
+            let asked = judge_calls(&mock.received_requests().await.unwrap());
+            if asked == 0 {
                 forced += 1;
                 assert_eq!(action_response_of(&frames), "accept");
             } else {
                 judged += 1;
-                assert!(judge.contains("[用户动作] 对方想看你跳支舞\\n"), "{judge}");
                 assert_eq!(action_response_of(&frames), "refuse");
             }
             if forced > 0 && judged > 0 {
@@ -42847,14 +38828,13 @@ data: [DONE]\n\n"
                 &pool,
                 eros_engine_core::types::UserAction::dance_together(),
                 Some("accept"),
-                "reply_text",
                 true,
                 &[],
                 false,
                 Some(serde_json::json!({"dance": "dislike"})),
             )
             .await;
-            let judge = judge_request(&mock.received_requests().await.unwrap());
+            let asked = judge_calls(&mock.received_requests().await.unwrap());
             let placed: i64 = sqlx::query_scalar(
                 "SELECT count(*) FROM engine.persona_events \
                   WHERE message_id = $1 AND kind = 'dancing_together'",
@@ -42863,7 +38843,7 @@ data: [DONE]\n\n"
             .fetch_one(&pool)
             .await
             .unwrap();
-            if judge.contains("对方想和你一起跳舞，这次你不会答应") {
+            if asked == 0 {
                 forced += 1;
                 assert_eq!(action_response_of(&frames), "refuse");
                 assert_eq!(placed, 0, "a refusal places nothing");
@@ -42885,26 +38865,23 @@ data: [DONE]\n\n"
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn naturism_and_risky_decide_before_the_judge(pool: PgPool) {
         use eros_engine_core::types::UserAction;
-        for (action, judged, art, forced_line, forced) in [
+        for (action, judged, art, forced) in [
             (
                 UserAction::YogaNakedTogether,
                 "accept",
                 serde_json::json!({"naturism": "dislike"}),
-                "，这次你不会答应",
                 "refuse",
             ),
             (
                 UserAction::Bet,
                 "refuse",
                 serde_json::json!({"risky": "love"}),
-                "，这次你会答应",
                 "accept",
             ),
             (
                 UserAction::AdventureTogether,
                 "refuse",
                 serde_json::json!({"risky": "love"}),
-                "，这次你会答应",
                 "accept",
             ),
         ] {
@@ -42914,15 +38891,14 @@ data: [DONE]\n\n"
                     &pool,
                     action.clone(),
                     Some(judged),
-                    "reply_text",
                     true,
                     &[],
                     false,
                     Some(art.clone()),
                 )
                 .await;
-                let judge = judge_request(&mock.received_requests().await.unwrap());
-                if judge.contains(forced_line) {
+                let asked = judge_calls(&mock.received_requests().await.unwrap());
+                if asked == 0 {
                     seen_forced = true;
                     assert_eq!(action_response_of(&frames), forced, "{action:?}");
                 } else {
@@ -42955,8 +38931,6 @@ data: [DONE]\n\n"
     /// The judge's `[用户动作]` line of that ask as the request body carries
     /// it: left to the judge, and decided either way before it.
     const UNPROTECTED_OPEN: &str = "[用户动作] 对方想和你上床，不戴套\\n";
-    const UNPROTECTED_YES: &str = "[用户动作] 对方想和你上床，不戴套，这次你会答应\\n";
-    const UNPROTECTED_NO: &str = "[用户动作] 对方想和你上床，不戴套，这次你不会答应\\n";
 
     /// How many `having_sex_together` events the user's message `umid` placed.
     async fn sex_placed_by(pool: &PgPool, umid: Uuid) -> i64 {
@@ -42979,25 +38953,10 @@ data: [DONE]\n\n"
     /// rolled.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn an_unprotected_ask_is_rolled_on_risky_and_is_virgin(pool: PgPool) {
-        for (art, judged, forced_line, forced) in [
-            (
-                serde_json::json!({"risky": "love"}),
-                "refuse",
-                UNPROTECTED_YES,
-                "accept",
-            ),
-            (
-                serde_json::json!({"is_virgin": true}),
-                "accept",
-                UNPROTECTED_NO,
-                "refuse",
-            ),
-            (
-                serde_json::json!({"risky": "dislike"}),
-                "accept",
-                UNPROTECTED_NO,
-                "refuse",
-            ),
+        for (art, judged, forced) in [
+            (serde_json::json!({"risky": "love"}), "refuse", "accept"),
+            (serde_json::json!({"is_virgin": true}), "accept", "refuse"),
+            (serde_json::json!({"risky": "dislike"}), "accept", "refuse"),
         ] {
             let (mut seen_forced, mut seen_judged) = (false, false);
             for _ in 0..64 {
@@ -43005,15 +38964,14 @@ data: [DONE]\n\n"
                     &pool,
                     unprotected(false),
                     Some(judged),
-                    "reply_text",
                     true,
                     &[],
                     false,
                     Some(art.clone()),
                 )
                 .await;
-                let judge = judge_request(&mock.received_requests().await.unwrap());
-                if judge.contains(forced_line) {
+                let reqs = mock.received_requests().await.unwrap();
+                if judge_calls(&reqs) == 0 {
                     seen_forced = true;
                     assert_eq!(action_response_of(&frames), forced, "{art}");
                     if forced == "refuse" {
@@ -43025,6 +38983,7 @@ data: [DONE]\n\n"
                     }
                 } else {
                     seen_judged = true;
+                    let judge = judge_request(&reqs);
                     assert!(judge.contains(UNPROTECTED_OPEN), "{art}: {judge}");
                     assert_eq!(action_response_of(&frames), judged, "{art}");
                 }
@@ -43066,17 +39025,15 @@ data: [DONE]\n\n"
                 "[用户动作] 对方想和你打扑克（accept：你答应打扑克；refuse：你没答应）",
             ),
         ] {
-            for (art, judged, ending, forced) in [
+            for (art, judged, forced) in [
                 (
                     serde_json::json!({"bet": "love", "risky": "dislike"}),
                     "refuse",
-                    "，这次你会答应",
                     "accept",
                 ),
                 (
                     serde_json::json!({"bet": "dislike", "risky": "love"}),
                     "accept",
-                    "，这次你不会答应",
                     "refuse",
                 ),
             ] {
@@ -43086,19 +39043,19 @@ data: [DONE]\n\n"
                         &pool,
                         action.clone(),
                         Some(judged),
-                        "reply_text",
                         true,
                         &[],
                         false,
                         Some(art.clone()),
                     )
                     .await;
-                    let judge = judge_request(&mock.received_requests().await.unwrap());
-                    let answer = if judge.contains(&format!("{asked}{ending}\\n")) {
+                    let reqs = mock.received_requests().await.unwrap();
+                    let answer = if judge_calls(&reqs) == 0 {
                         seen_forced = true;
                         forced
                     } else {
                         seen_judged = true;
+                        let judge = judge_request(&reqs);
                         assert!(judge.contains(&format!("{asked}\\n")), "{judge}");
                         judged
                     };
@@ -43154,7 +39111,6 @@ data: [DONE]\n\n"
                     &pool,
                     action.clone(),
                     Some(judged),
-                    "reply_text",
                     true,
                     &[],
                     false,
@@ -43225,7 +39181,6 @@ data: [DONE]\n\n"
                     &pool,
                     action.clone(),
                     Some(judged),
-                    "reply_text",
                     true,
                     &[],
                     false,
@@ -43256,15 +39211,14 @@ data: [DONE]\n\n"
                 &pool,
                 unprotected(false),
                 Some("accept"),
-                "reply_text",
                 false,
                 &[],
                 false,
                 Some(loves_risk.clone()),
             )
             .await;
-            let judge = judge_request(&mock.received_requests().await.unwrap());
-            assert!(judge.contains(UNPROTECTED_NO), "{judge}");
+            let asked = judge_calls(&mock.received_requests().await.unwrap());
+            assert_eq!(asked, 0);
             assert_eq!(action_response_of(&frames), "refuse");
         }
         let (mut forced, mut judged) = (false, false);
@@ -43273,19 +39227,19 @@ data: [DONE]\n\n"
                 &pool,
                 unprotected(true),
                 Some("refuse"),
-                "reply_text",
                 false,
                 &[],
                 false,
                 Some(loves_risk.clone()),
             )
             .await;
-            let judge = judge_request(&mock.received_requests().await.unwrap());
-            if judge.contains(UNPROTECTED_YES) {
+            let reqs = mock.received_requests().await.unwrap();
+            if judge_calls(&reqs) == 0 {
                 forced = true;
                 assert_eq!(action_response_of(&frames), "accept");
             } else {
                 judged = true;
+                let judge = judge_request(&reqs);
                 assert!(judge.contains(UNPROTECTED_OPEN), "{judge}");
                 assert_eq!(action_response_of(&frames), "refuse");
             }
@@ -43308,26 +39262,26 @@ data: [DONE]\n\n"
                 &pool,
                 unprotected(false),
                 Some("refuse"),
-                "reply_text",
                 true,
                 &period,
                 false,
                 Some(on_period.clone()),
             )
             .await;
-            let judge = judge_request(&mock.received_requests().await.unwrap());
-            if judge.contains(UNPROTECTED_NO) {
+            let reqs = mock.received_requests().await.unwrap();
+            let decided_before = judge_calls(&reqs) == 0;
+            if decided_before && action_response_of(&frames) == "refuse" {
                 by_period = true;
-                assert_eq!(action_response_of(&frames), "refuse");
                 let (context, _) = turn_affinity_row(&pool, umid).await;
                 assert!(
                     context.get("tier_drop").is_none(),
                     "her period's refusal is free: {context}"
                 );
-            } else if judge.contains(UNPROTECTED_YES) {
+            } else if decided_before {
                 by_roll = true;
                 assert_eq!(action_response_of(&frames), "accept");
             } else {
+                let judge = judge_request(&reqs);
                 assert!(judge.contains(UNPROTECTED_OPEN), "{judge}");
                 assert_eq!(action_response_of(&frames), "refuse");
             }
@@ -43356,7 +39310,6 @@ data: [DONE]\n\n"
                     &pool,
                     action.clone(),
                     Some("refuse"),
-                    "reply_text",
                     true,
                     &[],
                     false,
@@ -43382,7 +39335,6 @@ data: [DONE]\n\n"
                 name: None,
             },
             Some("accept"),
-            "reply_text_image",
             true,
             &[],
             true,
@@ -43426,7 +39378,6 @@ data: [DONE]\n\n"
     #[test]
     fn the_judge_line_of_an_ask_strip_says_what_an_accept_means() {
         use eros_engine_core::types::{ActionResponse, Event, UserAction};
-        let t = JudgeTranscript::default();
         let mut input = fixture_decision_input();
         if let Event::UserMessage {
             action,
@@ -43444,7 +39395,7 @@ data: [DONE]\n\n"
             (0.95, "全脱了，不遮不掩"),
         ] {
             (input.affinity.intimacy, input.affinity.tension) = (chem, chem);
-            let open = build_pde_ctx_decided(&t, &input, false, None, None, None, None, None);
+            let open = action_line(&input, None);
             assert!(
                 open.contains(&format!(
                     "[用户动作] 对方想让你把衣服脱了（accept：{rung}；refuse：不脱）\n"
@@ -43452,16 +39403,7 @@ data: [DONE]\n\n"
                 "{chem}: {open}"
             );
         }
-        let refused = build_pde_ctx_decided(
-            &t,
-            &input,
-            false,
-            None,
-            None,
-            None,
-            None,
-            Some(ActionResponse::Refuse),
-        );
+        let refused = action_line(&input, Some(ActionResponse::Refuse));
         assert!(refused.contains("，这次你不会答应\n"), "{refused}");
         assert!(!refused.contains("这次你不会让对方这样做"), "{refused}");
         // A pair that is not compatible, at chemistry tier 5, reads tier 3's
@@ -43470,7 +39412,7 @@ data: [DONE]\n\n"
             *affinity_scope = eros_engine_core::scope::AffinityScope::bond();
         }
         (input.affinity.intimacy, input.affinity.tension) = (0.95, 0.95);
-        let open = build_pde_ctx_decided(&t, &input, false, None, None, None, None, None);
+        let open = action_line(&input, None);
         assert!(open.contains("（accept：脱到只剩内裤"), "{open}");
     }
 
@@ -43492,7 +39434,6 @@ data: [DONE]\n\n"
                 &pool,
                 UserAction::AskStrip,
                 Some("accept"),
-                "reply_text",
                 true,
                 &[],
                 false,
@@ -43509,7 +39450,6 @@ data: [DONE]\n\n"
             &pool,
             UserAction::AskStrip,
             Some("refuse"),
-            "reply_text",
             true,
             &[],
             false,
@@ -43522,12 +39462,11 @@ data: [DONE]\n\n"
         let system = companion_system(&mock.received_requests().await.unwrap());
         assert!(!system.contains("自己全脱了"), "{system}");
         // An incompatible pair below chemistry tier 5: refused before the
-        // judge, whatever it answers.
+        // judge.
         let (frames, mock, _) = run_together_turn_tweaked(
             &pool,
             UserAction::AskStrip,
             Some("accept"),
-            "reply_text",
             false,
             &[],
             false,
@@ -43537,9 +39476,8 @@ data: [DONE]\n\n"
         )
         .await;
         assert_eq!(action_response_of(&frames), "refuse");
-        let judge = judge_request(&mock.received_requests().await.unwrap());
-        assert!(judge.contains("对方想让你把衣服脱了"), "{judge}");
-        assert!(judge.contains("，这次你不会答应"), "{judge}");
+        let asked = judge_calls(&mock.received_requests().await.unwrap());
+        assert_eq!(asked, 0);
     }
 
     /// Spec 2026-12-05-sauna-ladder-and-ask-wear-fkk-design.md §5: at
@@ -43564,7 +39502,6 @@ data: [DONE]\n\n"
                     &pool,
                     action.clone(),
                     Some(answer),
-                    "reply_text",
                     false,
                     &[],
                     false,
@@ -43598,7 +39535,6 @@ data: [DONE]\n\n"
     #[test]
     fn the_judge_line_of_an_ask_wear_says_what_an_accept_means() {
         use eros_engine_core::types::{ActionResponse, Event, UserAction, WearStyle};
-        let t = JudgeTranscript::default();
         for (style, line) in [
             (
                 WearStyle::Maid,
@@ -43613,18 +39549,9 @@ data: [DONE]\n\n"
             if let Event::UserMessage { action, .. } = &mut input.event {
                 *action = Some(ask_wear_of(style));
             }
-            let open = build_pde_ctx_decided(&t, &input, false, None, None, None, None, None);
+            let open = action_line(&input, None);
             assert!(open.contains(line), "{style:?}: {open}");
-            let refused = build_pde_ctx_decided(
-                &t,
-                &input,
-                false,
-                None,
-                None,
-                None,
-                None,
-                Some(ActionResponse::Refuse),
-            );
+            let refused = action_line(&input, Some(ActionResponse::Refuse));
             assert!(refused.contains("，这次你不会答应\n"), "{refused}");
             assert!(!refused.contains("这次你不会收下"), "{refused}");
         }
@@ -43632,7 +39559,7 @@ data: [DONE]\n\n"
         if let Event::UserMessage { action, .. } = &mut input.event {
             *action = Some(UserAction::ask_wear());
         }
-        let open = build_pde_ctx_decided(&t, &input, false, None, None, None, None, None);
+        let open = action_line(&input, None);
         assert!(
             open.contains("[用户动作] 对方想让你换身衣服（accept：换上；refuse：不换）\n"),
             "{open}"
@@ -43645,28 +39572,18 @@ data: [DONE]\n\n"
     #[test]
     fn the_judge_line_of_an_accessory_says_what_an_accept_means() {
         use eros_engine_core::types::{Accessory, ActionResponse, Event, UserAction};
-        let t = JudgeTranscript::default();
         let mut input = fixture_decision_input();
         if let Event::UserMessage { action, .. } = &mut input.event {
             *action = Some(UserAction::AskWearAccessory {
                 accessory: Accessory::Lipstick,
             });
         }
-        let open = build_pde_ctx_decided(&t, &input, false, None, None, None, None, None);
+        let open = action_line(&input, None);
         assert!(
             open.contains("[用户动作] 对方想让你涂上口红（accept：涂上；refuse：不涂）\n"),
             "{open}"
         );
-        let refused = build_pde_ctx_decided(
-            &t,
-            &input,
-            false,
-            None,
-            None,
-            None,
-            None,
-            Some(ActionResponse::Refuse),
-        );
+        let refused = action_line(&input, Some(ActionResponse::Refuse));
         assert!(refused.contains("，这次你不会答应\n"), "{refused}");
     }
 
@@ -43910,7 +39827,7 @@ data: [DONE]\n\n"
                 )
                 .mount(&mock)
                 .await;
-            "[tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n"
+            "[tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n"
         } else {
             ""
         };
@@ -44166,7 +40083,6 @@ data: [DONE]\n\n"
             pool,
             action,
             Some(response),
-            "reply_text",
             compatible,
             &[],
             true,
@@ -44247,12 +40163,12 @@ data: [DONE]\n\n"
         assert_eq!(inputs["wardrobe"]["brief"], "只穿裙子", "{inputs}");
     }
 
-    /// One picture turn, the judge answering `action`, three minutes after
+    /// One picture turn, the judge ruling it `alone` or with text, three minutes after
     /// a picture of hers captioned 在沙滩看日落. Spec 2026-12-07-composer-
     /// scene-without-captions-design.md §4.1: the judge reads the caption;
     /// the composer, the steward and the picture row's `inputs.recent_scene`
     /// read that a picture was sent.
-    async fn only_the_judge_reads_an_earlier_caption(pool: &PgPool, action: &str) {
+    async fn only_the_judge_reads_an_earlier_caption(pool: &PgPool, alone: bool) {
         let (frames, mock, session) = steward_turn_after(
             pool,
             STEWARD_ON,
@@ -44260,7 +40176,9 @@ data: [DONE]\n\n"
                 ("steward", answers("gen_w", "米色开衫")),
                 ("primary", primary_replies()),
             ],
-            Some(serde_json::json!({ "action": action, "inner_state": "" })),
+            Some(serde_json::json!({"action_response": null, "picture": {
+                "alone": alone, "image_ref": "face", "aspect_ratio": null
+            }})),
             None,
             &[],
             &[],
@@ -44310,12 +40228,12 @@ data: [DONE]\n\n"
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_picture_turn_reads_earlier_pictures_without_captions(pool: PgPool) {
-        only_the_judge_reads_an_earlier_caption(&pool, "reply_image").await;
+        only_the_judge_reads_an_earlier_caption(&pool, true).await;
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_text_and_picture_turn_reads_earlier_pictures_without_captions(pool: PgPool) {
-        only_the_judge_reads_an_earlier_caption(&pool, "reply_text_image").await;
+        only_the_judge_reads_an_earlier_caption(&pool, false).await;
     }
 
     /// Spec 2026-12-09-unclothed-world-battle-maidens-and-four-wear-styles-
@@ -44602,7 +40520,6 @@ data: [DONE]\n\n"
                 protection: true,
             },
             Some("accept"),
-            "reply_text",
             true,
             &[],
             true,
@@ -44643,33 +40560,6 @@ data: [DONE]\n\n"
         assert_eq!(meta_action_type(&frames), FrameActionType::Reply);
         assert_eq!(steward, 0);
         assert!(inputs.is_none(), "{inputs:?}");
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn steward_off_keeps_the_judge_clothing(pool: PgPool) {
-        let (frames, mock, session) = steward_turn(
-            &pool,
-            "",
-            vec![("steward", answers("gen_w", "米色开衫"))],
-            Some(serde_json::json!({
-                "action": "reply_image", "inner_state": "", "clothing": "运动背心"
-            })),
-            None,
-            None,
-            |m| m.image = Some(Default::default()),
-        )
-        .await;
-        assert_eq!(meta_action_type(&frames), FrameActionType::ReplyImage);
-        assert!(payloads_to(&mock, "steward").await.is_empty());
-        let composer = payloads_to(&mock, "composer").await;
-        assert!(
-            composer[0].contains("[此刻穿着]\n运动背心\n"),
-            "{}",
-            composer[0]
-        );
-        let inputs = newest_inputs(&pool, session).await;
-        assert_eq!(inputs["clothing_source"], "plan", "{inputs}");
-        assert!(inputs.get("wardrobe").is_none(), "{inputs}");
     }
 
     /// The turn [`steward_dresses_a_forced_picture`] dresses, with the task
@@ -44890,9 +40780,7 @@ data: [DONE]\n\n"
                 ("steward", answers("gen_w", "米色开衫")),
                 ("primary", primary_replies()),
             ],
-            Some(serde_json::json!({
-                "action": "reply_text_image", "inner_state": "", "clothing": "运动背心"
-            })),
+            Some(serde_json::json!({"clothing": "运动背心", "action_response": null, "picture": {"alone": false, "image_ref": "face", "aspect_ratio": null}})),
             None,
             None,
             |m| m.image = Some(Default::default()),
@@ -44928,7 +40816,7 @@ data: [DONE]\n\n"
                 ("steward", answers("gen_w", "米色开衫")),
                 ("primary", primary_replies()),
             ],
-            Some(serde_json::json!({ "action": "reply_text_image", "inner_state": "" })),
+            Some(serde_json::json!({"action_response": null, "picture": {"alone": false, "image_ref": "face", "aspect_ratio": null}})),
             None,
             Some(("毛衣", Some("steward"))),
             |m| m.image = Some(Default::default()),
@@ -44946,7 +40834,7 @@ data: [DONE]\n\n"
 
     /// The judge choosing a picture, with a text reply.
     fn picture_chosen() -> serde_json::Value {
-        serde_json::json!({ "action": "reply_text_image", "inner_state": "" })
+        serde_json::json!({"action_response": null, "picture": {"alone": false, "image_ref": "face", "aspect_ratio": null}})
     }
 
     /// Spec 2026-12-19-steward-answer-in-the-reply-underwear-under-a-world-and-
@@ -45163,7 +41051,7 @@ data: [DONE]\n\n"
 
     /// The judge accepting the turn's action, with a text reply.
     fn ask_accepted() -> serde_json::Value {
-        serde_json::json!({"action": "reply_text", "inner_state": "", "action_response": "accept"})
+        serde_json::json!({"action_response": "accept", "picture": null})
     }
 
     /// The tweak of an `ask_wear` turn: pictures allowed, the action of
@@ -45422,7 +41310,7 @@ data: [DONE]\n\n"
                 ("steward", answers("gen_w", "运动背心和短裤")),
                 ("primary", primary_replies()),
             ],
-            Some(serde_json::json!({"action": "reply_text_image", "inner_state": ""})),
+            Some(serde_json::json!({"action_response": null, "picture": {"alone": false, "image_ref": "face", "aspect_ratio": null}})),
             None,
             &[],
             &[(
@@ -45662,28 +41550,11 @@ data: [DONE]\n\n"
         }
     }
 
-    /// With the steward off, `favorite` names no garment: the judge's
-    /// `clothing` dresses her, else nothing does.
+    /// With the steward off, `favorite` names no garment, so nothing
+    /// dresses her.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn steward_off_favorite_keeps_the_judge_clothing(pool: PgPool) {
+    async fn steward_off_favorite_names_no_garment(pool: PgPool) {
         use eros_engine_core::types::WearStyle::Favorite;
-        let mut verdict = ask_accepted();
-        verdict["clothing"] = "运动背心".into();
-        let (_, mock, session) = steward_turn_seeded(
-            &pool,
-            "",
-            vec![("primary", primary_replies())],
-            Some(verdict),
-            None,
-            &[],
-            asking(Some(Favorite), None),
-        )
-        .await;
-        assert_eq!(composer_slot(&mock).await, "运动背心");
-        let inputs = newest_inputs(&pool, session).await;
-        assert_eq!(inputs["clothing_source"], "plan", "{inputs}");
-        assert_eq!(inputs["wear"], "favorite", "{inputs}");
-
         let (_, mock, session) = steward_turn_seeded(
             &pool,
             "",
@@ -45702,7 +41573,7 @@ data: [DONE]\n\n"
     }
 
     /// A steward chain without an answer falls back to the steward-off
-    /// column, the judge's clothing not carried; a swimsuit the ladder does
+    /// column; a swimsuit the ladder does
     /// not dress is 泳衣 (Review Focus 4).
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_failed_steward_chain_falls_back_to_the_words(pool: PgPool) {
@@ -45716,12 +41587,6 @@ data: [DONE]\n\n"
                 "泳衣",
             ),
         ] {
-            // The judge names a garment for `favorite`; with the steward on
-            // it is not carried.
-            let mut verdict = ask_accepted();
-            if style == Favorite {
-                verdict["clothing"] = "运动背心".into();
-            }
             let (frames, mock, session) = steward_turn_seeded(
                 &pool,
                 STEWARD_WITH_FALLBACK,
@@ -45730,7 +41595,7 @@ data: [DONE]\n\n"
                     ("steward2", wiremock::ResponseTemplate::new(500)),
                     ("primary", primary_replies()),
                 ],
-                Some(verdict),
+                Some(ask_accepted()),
                 art,
                 &[],
                 asking(Some(style), None),
@@ -45743,9 +41608,6 @@ data: [DONE]\n\n"
             assert_eq!(inputs["wardrobe"]["status"], "exhausted", "{style:?}");
             assert_eq!(inputs["wear"], style.as_str(), "{style:?}: {inputs}");
             if style == Favorite {
-                for payload in payloads_to(&mock, "composer").await {
-                    assert!(!payload.contains("运动背心"), "{payload}");
-                }
                 assert!(inputs.get("clothing_source").is_none(), "{inputs}");
             } else {
                 assert_eq!(inputs["clothing_source"], "engine", "{style:?}: {inputs}");
@@ -45817,7 +41679,6 @@ data: [DONE]\n\n"
                 &pool,
                 ask_wear_of(eros_engine_core::types::WearStyle::Maid),
                 Some("accept"),
-                "reply_text",
                 true,
                 &[ev(kind, 10, 50)],
                 true,
@@ -45947,7 +41808,6 @@ data: [DONE]\n\n"
                 &pool,
                 action.clone(),
                 Some("accept"),
-                "reply_text",
                 true,
                 &[],
                 true,
@@ -46080,7 +41940,7 @@ data: [DONE]\n\n"
                 ("steward", answers("gen_w", "米色开衫")),
                 ("primary", primary_replies()),
             ],
-            Some(serde_json::json!({ "action": "reply_text_image", "inner_state": "" })),
+            Some(serde_json::json!({"action_response": null, "picture": {"alone": false, "image_ref": "face", "aspect_ratio": null}})),
             None,
             None,
             |m| m.image = Some(Default::default()),
@@ -46192,7 +42052,7 @@ data: [DONE]\n\n"
                 )
                 .mount(&mock)
                 .await;
-            "[tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n"
+            "[tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n"
         } else {
             ""
         };
@@ -46370,7 +42230,7 @@ data: [DONE]\n\n"
 
     /// The verdict of a judge answering `response` with a text reply.
     fn reply_verdict(response: &str) -> serde_json::Value {
-        serde_json::json!({"action": "reply_text", "inner_state": "", "action_response": response})
+        serde_json::json!({"action_response": response, "picture": null})
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -46572,64 +42432,6 @@ data: [DONE]\n\n"
         .await;
         let reply = system_sent_to(&mock, "deepseek/x").await;
         assert!(reply[0].contains("- 此刻所在："), "{}", reply[0]);
-    }
-
-    /// A turn that ends before the reply drops the director unjoined, which
-    /// aborts it (spec §4.2): the ghost is sent without waiting for the
-    /// director, and with the stream held at that frame past the director's
-    /// answer, the aborted call records no generation and no row.
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn a_ghost_waits_for_no_director(pool: PgPool) {
-        use futures_util::StreamExt;
-        let delay = std::time::Duration::from_secs(5);
-        let margin = std::time::Duration::from_secs(1);
-        let (state, msg, _mock, _, instance) = prepare_scene_turn(
-            &pool,
-            12,
-            "在吗",
-            None,
-            Some(serde_json::json!({"action": "ghost", "inner_state": ""})),
-            false,
-            DIRECTOR_ON,
-            vec![(
-                "director",
-                answers("gen_d", r#"{"now":"在公司加班"}"#).set_delay(delay),
-            )],
-            &[],
-            |_| {},
-        )
-        .await;
-        let session = msg.session_id;
-        let started = std::time::Instant::now();
-        let stream = run_stream(std::sync::Arc::new(state), msg, None);
-        futures_util::pin_mut!(stream);
-        loop {
-            match stream.next().await {
-                Some(ProtocolFrame::Meta { action_type, .. }) => {
-                    assert_eq!(action_type, FrameActionType::Ghost);
-                    break;
-                }
-                Some(_) => {}
-                None => panic!("the turn sent no meta frame"),
-            }
-        }
-        assert!(
-            started.elapsed() < delay - margin,
-            "{:?}",
-            started.elapsed()
-        );
-        tokio::time::sleep(delay + margin).await;
-        let _: Vec<ProtocolFrame> = stream.collect().await;
-        let generations: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM engine.llm_generations \
-             WHERE session_id = $1 AND task = 'pde_scene'",
-        )
-        .bind(session)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(generations, 0, "the director's call ran on");
-        assert_eq!(scene_rows(&pool, instance).await, 0);
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -47026,7 +42828,7 @@ data: [DONE]\n\n"
             0,
             "拍张照",
             None,
-            Some(serde_json::json!({"action": "reply_image", "inner_state": ""})),
+            Some(serde_json::json!({"action_response": null, "picture": {"alone": true, "image_ref": "face", "aspect_ratio": null}})),
             false,
             &format!("{PICTURE_ON}{DIRECTOR_ON}"),
             vec![
@@ -47106,21 +42908,31 @@ data: [DONE]\n\n"
         );
     }
 
-    /// A ghosted turn sends no message, so it stores no place.
+    /// A ghosted turn sends no message, so it starts no director (spec
+    /// 2026-12-03-scene-director-and-secretary-design.md §4.2) and stores no
+    /// place.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_ghosted_turn_stores_no_place(pool: PgPool) {
         use futures_util::StreamExt;
-        let (state, msg, _mock, _, instance) = prepare_scene_turn(
+        let (state, msg, mock, _, instance) = prepare_scene_turn(
             &pool,
             12,
             "在吗",
             None,
-            Some(serde_json::json!({"action": "ghost", "inner_state": ""})),
+            None,
             false,
-            DIRECTOR_ON,
+            &format!("{DIRECTOR_ON}\n[tasks.pde_decision]\nghost_chance=1.0\n"),
             vec![("director", answers("gen_d", r#"{"now":"在公司加班"}"#))],
             &[],
             |_| {},
+        )
+        .await;
+        seed_ghosting_score(
+            &pool,
+            msg.session_id,
+            msg.user_id,
+            msg.instance_id,
+            &state.config.affinity_tuning,
         )
         .await;
         let frames: Vec<ProtocolFrame> = run_stream(std::sync::Arc::new(state), msg, None)
@@ -47136,6 +42948,7 @@ data: [DONE]\n\n"
             )),
             "{frames:?}"
         );
+        assert!(mock.received_requests().await.unwrap().is_empty());
         let rows: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM engine.chat_scene_state WHERE instance_id = $1",
         )
@@ -47862,7 +43675,7 @@ data: [DONE]\n\n"
             pool,
             "看这个",
             None,
-            Some(serde_json::json!({"action": "reply_text_image", "inner_state": ""})),
+            Some(serde_json::json!({"action_response": null, "picture": {"alone": false, "image_ref": "face", "aspect_ratio": null}})),
             false,
             &format!(
                 "{PICTURE_ON}{SECRETARY_ON}\

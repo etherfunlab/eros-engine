@@ -1710,8 +1710,9 @@ pub(crate) fn build_user_row_metadata(
             `product_qa`. \
             Note the asymmetry: a plain-text `reply_text` turn is reported as `reply` (there is no \
             `reply_text` on the wire), while the text+image variant keeps its full \
-            `reply_text_image` name. `product_qa` marks an out-of-character product answer \
-            (excluded from companion context; also reported on replay). Clients must tolerate \
+            `reply_text_image` name. `product_qa` is sent only when a turn answered \
+            before v3.4 is replayed: an out-of-character product answer, excluded from \
+            companion context. Clients must tolerate \
             unknown `action_type` values. The `final` frame of a turn whose date invitation \
             she accepted carries `activity` (`id`, `sub_session_id`, `duration`, `place`, \
             `content`, `status`, `started_at`, `ends_at`): the date it opened, whose turns are \
@@ -2739,16 +2740,9 @@ data: [DONE]\n\n";
         use wiremock::matchers::path as wm_path;
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
-        // Zero-Done failure recipe, adapted from pipeline::chat_queue's
-        // `failing_turn_releases_then_goes_terminal_with_system_error` to
-        // enter through the HTTP router instead of `drain_once`. See that
-        // test's comment for why product_qa — not the plain chat_companion
-        // path — is the way to reach zero-Done+Error (Failure) through the
-        // real pipeline: chat_companion's per-attempt loop always persists
-        // and yields a Done frame (⇒ Success) before chain exhaustion runs,
-        // and a cleared phrase table only matters for that path anyway —
-        // product_qa's own hand-rolled exhaustion arm persists nothing and
-        // emits only an Error frame.
+        // The failing turn of pipeline::chat_queue's
+        // `failing_turn_releases_then_goes_terminal_with_system_error`, entered
+        // through the HTTP router instead of `drain_once`.
         sqlx::query(
             "UPDATE engine.error_handling_config \
              SET payload = '[]'::jsonb \
@@ -2759,24 +2753,7 @@ data: [DONE]\n\n";
         .unwrap();
 
         let mock = MockServer::start().await;
-        let verdict = serde_json::json!({ "action": "product_qa", "inner_state": "" }).to_string();
-        let judge_body = serde_json::json!({
-            "id": "gj", "model": "pde/judge",
-            "choices": [{"message": {"content": verdict}}],
-        });
         Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(wiremock::matchers::body_string_contains("pde/judge"))
-            .respond_with(crate::pipeline::reasoning_call::test_support::sse_completion(judge_body))
-            .mount(&mock)
-            .await;
-        // Both product_qa executor candidates fail — the chain exhausts.
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(wiremock::matchers::body_string_contains("qa/exec-a"))
-            .respond_with(ResponseTemplate::new(500))
-            .mount(&mock)
-            .await;
-        Mock::given(wm_path("/api/v1/chat/completions"))
-            .and(wiremock::matchers::body_string_contains("qa/exec-b"))
             .respond_with(ResponseTemplate::new(500))
             .mount(&mock)
             .await;
@@ -2793,10 +2770,8 @@ data: [DONE]\n\n";
         let mut state = crate::routes::companion::test_state(pool.clone());
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
-                "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide the action and inner_state.\"\n\
-                 [tasks.chat_product_qa]\nmodel=\"qa/exec-a\"\nfallback=[\"qa/exec-b\"]\nretry_depth=1\n\
-                 filter_prompt=\"Answer using the product docs below.\"\n",
+                "[tasks.chat_companion]\nmodel=\"deepseek/x\"\noutput_filter=true\n\
+                 [tasks.chat_output_filter]\nmodel=\"fast/m\"\nfilter_prompt=\"REWRITE\"\n",
             )
             .unwrap(),
         );
@@ -2810,7 +2785,7 @@ data: [DONE]\n\n";
         let mut app = build_router(state);
         let token = mint_jwt(user_id);
         let body = serde_json::to_vec(&json!({
-            "content": "这个产品能用几年",
+            "content": "在吗",
             "client_msg_id": "01J4444444444444444444444F"
         }))
         .unwrap();
@@ -2875,10 +2850,7 @@ data: [DONE]\n\n";
         .unwrap();
 
         let mock = MockServer::start().await;
-        let verdict = serde_json::json!({
-            "action": "reply_text", "inner_state": "", "action_response": "refuse"
-        })
-        .to_string();
+        let verdict = serde_json::json!({"action_response": "refuse", "picture": null}).to_string();
         Mock::given(wm_path("/api/v1/chat/completions"))
             .and(wiremock::matchers::body_string_contains("pde/judge"))
             .respond_with(
@@ -2907,7 +2879,7 @@ data: [DONE]\n\n";
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n",
+                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n",
             )
             .unwrap(),
         );
@@ -2968,7 +2940,7 @@ data: [DONE]\n\n";
         assert_eq!(user_row["action"], json!({"type": "kiss"}), "{user_row}");
     }
 
-    /// One stream turn with the judge configured: the chat model answers
+    /// One stream turn with a picture possible, so the judge is asked: the chat model answers
     /// "好", the judge answers `judge_body` (a one-shot completion replayed
     /// as SSE). Returns the whole SSE body and the session.
     async fn judged_stream_turn(pool: &PgPool, judge_body: Value) -> (String, Uuid) {
@@ -3004,7 +2976,8 @@ data: [DONE]\n\n";
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel=\"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n",
+                 [tasks.pde_decision]\nmodel=\"pde/judge\"\nfilter_prompt=\"Decide.\"\n\
+                 [tasks.chat_image_prompt_compose]\nmodel=\"composer\"\n",
             )
             .unwrap(),
         );
@@ -3059,7 +3032,7 @@ data: [DONE]\n\n";
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn judge_reasoning_streams_ahead_of_the_reply(pool: PgPool) {
-        let verdict = json!({ "action": "reply_text", "inner_state": "" }).to_string();
+        let verdict = json!({"action_response": null, "picture": null}).to_string();
         let (body_text, session_id) = judged_stream_turn(
             &pool,
             json!({
@@ -3092,7 +3065,7 @@ data: [DONE]\n\n";
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn no_reasoning_no_frame(pool: PgPool) {
-        let verdict = json!({ "action": "reply_text", "inner_state": "" }).to_string();
+        let verdict = json!({"action_response": null, "picture": null}).to_string();
         let (body_text, _session_id) = judged_stream_turn(
             &pool,
             json!({
@@ -3118,7 +3091,7 @@ data: [DONE]\n\n";
             }),
         )
         .await;
-        // The rule engine still answers the turn.
+        // The turn is still answered.
         assert!(body_text.contains(r#""type":"meta""#), "{body_text}");
         assert!(body_text.contains(r#""type":"done""#), "{body_text}");
         assert!(body_text.contains(r#""type":"final""#), "{body_text}");
@@ -3695,7 +3668,7 @@ data: [DONE]\n\n";
         let mut state = crate::routes::companion::test_state(pool);
         state.model_config = std::sync::Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
-                "[tasks.pde_decision]\nmode=\"legacy\"\nmodel=\"j\"\nfilter_prompt=\"Decide.\"\n",
+                "[tasks.pde_decision]\nmodel=\"j\"\nfilter_prompt=\"Decide.\"\n",
             )
             .unwrap(),
         );
