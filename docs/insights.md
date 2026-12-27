@@ -313,13 +313,29 @@ The frozen views do not follow later changes. A view revised or deleted during a
 
 `DELETE /v2/comp/user/{user_id}/views/{view_id}` deletes one view; see [below](#deleting-a-view-a-message-a-relationship). Both routes are in [api-reference.md](api-reference.md#get-v2compuseruser_idviews).
 
+## The bio
+
+One short paragraph per user says what kind of person they are, for readers that have never met them. It is off unless the configuration has a [`[tasks.auto_bio]`](model-config.md#tasksauto_bio--a-short-bio-of-the-user-opt-in) section.
+
+**What it is written from.** The newest 60 shared [memories](memory-layers.md), in the [recalled domains](memory-layers.md#recall) where the deployment lists them, and up to 40 views, the `high` ones before the `mid` ones. Limits, situation and health are never in it. Neither are `kink` views, unless the deployment names that category: a bio is one paragraph, and each of its readers gets all of it.
+
+**It is written whole every time**, from the rows as they are. The model is not shown the previous text, so nothing the user deleted can come back out of it.
+
+**When.** A sweeper looks at each user at most once a day, and asks the model only when the material or the prompt changed since the last one. A user with fewer than `min_sources` pieces (default 8) has no bio. A failed call keeps the old text and is tried again the next day.
+
+**A delete clears it.** When the user deletes a shared memory or a view, the bio goes in the same transaction, and the next sweep writes a new one, usually within minutes. A text that was being written at that moment is thrown away.
+
+**Who reads it.** The [world director](world-system.md#the-director-round), as background for choosing what would speak to this user, and a downstream service through [`GET /svc/v1/bios/changes`](api-reference.md#get-svcv1bioschanges). Chat replies do not read it.
+
+It is stored on the user's `engine.user_metadata` row: `bio`, `bio_sources` (a digest of what it was written from), `bio_changed_at` (when it was last written or cleared) and `bio_tried_at` (the last look, which is also the claim of a run). An [erasure](#erasure) removes it with the row.
+
 ## Exports and deletions
 
 `/svc/v1/*` is split into sub-trees, each with a secret and a header of its own:
 
 | Secret | Header | Routes |
 |--------|--------|--------|
-| `VIEWS_EXPORT_SECRET` | `x-views-export-secret` | `GET /svc/v1/views/changes`, `GET /svc/v1/views/deletions` |
+| `VIEWS_EXPORT_SECRET` | `x-views-export-secret` | `GET /svc/v1/views/changes`, `GET /svc/v1/views/deletions`, `GET /svc/v1/bios/changes` |
 | `INSIGHTS_EXPORT_SECRET` | `x-insights-export-secret` | `GET /svc/v1/memories/changes`, `GET /svc/v1/insights/deletions` |
 | either of the two above | its own header | `GET /svc/v1/rows/deletions` |
 | `USER_ERASE_SECRET` | `x-user-erase-secret` | `POST /svc/v1/users/{user_id}/erase` ([Erasure](#erasure)) |
@@ -327,12 +343,13 @@ The frozen views do not follow later changes. A view revised or deleted during a
 
 A secret is trimmed, blank counts as unset, and fewer than 32 bytes refuses to boot. A sub-tree without a key answers 404 like any unknown path. On a mounted one, a missing or wrong secret is 403.
 
-**`SUPER_SECRET` and `ADMIN_SECRET` open the views sub-tree as well.** A deployment that has either of them set serves both views routes with `VIEWS_EXPORT_SECRET` unset. The caller sends the master secret in the same header.
+**`SUPER_SECRET` and `ADMIN_SECRET` open the views sub-tree as well.** A deployment that has either of them set serves the views routes with `VIEWS_EXPORT_SECRET` unset. The caller sends the master secret in the same header.
 
 Views have a secret of their own because `world` holds political and religious positions. The export carries all seven categories and all four levels.
 
 - **Views export.** `GET /svc/v1/views/changes` walks `user_views` by `(updated_at, id)`. A row carries `id`, `user_id`, `category`, `statement`, `level` and `updated_at`. The scenes and `net` stay inside the engine. `level` is `null` without the `[tasks.view_extraction]` section.
 - **Memories export.** `GET /svc/v1/memories/changes` walks the extracted shared memories ([memory-layers.md](memory-layers.md)).
+- **Bio export.** `GET /svc/v1/bios/changes` walks the [bios](#the-bio) by `(bio_changed_at, user_id)`; `bio: null` is a cleared one.
 - **User erasures.** `GET /svc/v1/views/deletions` and `GET /svc/v1/insights/deletions` are one stream under two secrets: `{user_id, erased_at}` for every erased user. A mirror drops everything it holds for that user.
 - **Row deletions.** `GET /svc/v1/rows/deletions` carries tombstones `{kind, id, deleted_at}`. A `view` one is written when its owner deletes a view and when the reader evicts one or merges it into another. A `memory` one is written when its owner deletes a memory, and was written by migration `0105` for each extracted memory it moved to the private layer or deleted. An erase and the archiving of a relationship write none. The stream is not filtered by secret. A mirror skips a `kind` it does not hold. For a kind it does hold it keeps every `id` as deleted, also one it has no row for, so that a page of changes fetched earlier cannot bring the row back.
 
@@ -378,7 +395,7 @@ Neither a deleted message nor an archive moves `updated_at`, so an [exported lev
 
 | Table | Scope |
 |-------|-------|
-| `user_metadata` (the user's [fame](affinity-model.md#fame) and the views reader's state; first, because this delete waits for a views run that is writing), `user_views` (the evidence goes with its view) | `user_id` |
+| `user_metadata` (the user's [fame](affinity-model.md#fame), their [bio](#the-bio) and the views reader's state; first, because this delete waits for a views run that is writing), `user_views` (the evidence goes with its view) | `user_id` |
 | `companion_memories` | `user_id` (shared and private layers) |
 | `world_memories`, `world_states`, `world_enrollments`, `world_posts` (comments go with their post), `persona_story_insights`, `persona_story_memories`, `persona_story_events` | `owner_uid` |
 | `persona_philia_events`, `persona_philias`, `persona_friths` ([relations between her personas](world-system.md#relations-between-personas)) | the user's persona instances |

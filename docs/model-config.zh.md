@@ -844,7 +844,7 @@ history_rows = 3
 | `chat_companion` | 120 | 流式的一次尝试，从打开之后算起。不走流式的回复（不带流的主动消息、改图附带的文字）按整次调用算 |
 | `chat_voice`、`chat_speech`、`chat_product_qa` | 120 | 流式的一次尝试，从打开之后算起 |
 | `group_director` | 120 | 每次尝试，另加 `open_timeout_secs` |
-| `dreaming_scan`、`arc_rewrite`、`view_extraction`、`turn_signal` | 120 | 整次调用，含 fallback |
+| `dreaming_scan`、`arc_rewrite`、`view_extraction`、`auto_bio`、`turn_signal` | 120 | 整次调用，含 fallback |
 | `chat_video_prompt_compose` | 120 | 每次尝试 |
 | `world_director`、`world_stories_director` | 100 | 至多两次调用，每次各算 |
 | `world_comment`、`world_reply` | 无 | 设置了才有，管整次调用 |
@@ -899,6 +899,7 @@ dreaming 清扫器一次认领最多十段关系，轮到哪一段才刷新哪�
 | `affinity_summary` | `pipeline::post_process::summarize_feeling`（改写 `companion_affinity.feeling_clause`——即 `[feelings]` 块的第一人称叙述——依据档位标签与近期判官理由；仅在好感度写入之后、"移动回合"上运行（任意判官档位不为零、端点档位偏离基线，或动作被拒绝而降档；ghost 轮次不会进入 post-process），且仅当本次请求确实注入了好感度轴；按当轮请求计费给当前用户，不是 sweeper。**不接受 `filter_prompt`**——该 prompt 由引擎持有，与 `affinity_evaluation` 同样处理，设置该键会拒绝启动。块缺失 ⇒ `feeling_clause` 保持 `NULL`，`[feelings]` 永不渲染） | live（opt-in） |
 | `chat_reaction` | `pipeline::reaction::react`，由 `pipeline::post_process::run_with` 通过 `resolve_reaction()` 调用（她给用户消息按的表情：在她回复过的 1:1 聊天回合之后，引擎先掷骰（`probability`），掷中才调用一次，由模型挑一个 emoji 或不按，结果存在用户那一行上；群聊回合之后入座成员各掷一次、最多七位，由 `pipeline::post_process::run_group` 调 `pipeline::reaction::react_in_group`，每掷中一次调用一次，结果存在 `engine.chat_message_reactions` 里；任务块缺失或 `filter_prompt` 为空白时关闭。见[下文](#taskschat_reaction--她给用户消息按表情opt-in)） | live（opt-in） |
 | `activity_judge` | `pipeline::activity`，通过 `resolve_activity_judge()`（结算一场[约会](activities.zh.md)：约会结束后调用一次，返回对整场约会的结论（和逐轮评估器同样的 ordinal 形状）、约会的片段和其中的纪事时刻。**只配参数，不接受 `filter_prompt`**——prompt 由引擎持有，设置该键会拒绝启动，**任何写法都一样，显式留空也算**——与 `affinity_evaluation` 同样处理。块缺失 ⇒ 判官用 `affinity_evaluation` 的模型和预算（那个块也缺失时才落到全局默认值）；不论哪种情况，`max_tokens` 都至少抬到 1200。见[下文](#tasksactivity_judge--约会判官)） | live |
+| `auto_bio` | `pipeline::auto_bio`，通过通用的 `resolve()`（用共享记忆和观念写每个用户的[小传](insights.zh.md#小传)，由它自己的清扫器运行。持有 prompt；任务块缺失时不写小传。见[下文](#tasksauto_bio--用户小传opt-in)） | live（opt-in） |
 | `view_extraction` | `pipeline::view_extraction`，通过 `resolve_view_extraction()`（从用户自己打的行里抽取他的观念，每个用户同时只有一次运行：1:1 文字回合或群聊回合之后就地运行，清扫器处理闲置的用户，`backfill-views` 处理历史。持有 prompt，除 prompt 外，抽取用到的每个数值都必填。这个块是观念的总开关——任务块缺失时什么都不读，也没有观念进入 prompt。见[下文](#tasksview_extraction--观念opt-in)） | live（opt-in） |
 | `dreaming_scan` | `pipeline::dreaming::scan`，通过 `resolve_dreaming_scan()`（关系扫描：一段关系的一截对话一次调用，返回关于用户的记忆、片段摘要和纪事时刻；待扫轮数到 20 时就地运行，也由 dreaming 清扫器和 `backfill-dreaming` 运行。持有 prompt，`filter_prompt` 必填。这个块是扫描的总开关——任务块缺失即关闭。prompt 给每条记忆打的 `domain` 标签决定它写进哪一层、写不写。契约见[下文](#tasksdreaming_scan--关系扫描opt-in)） | live（opt-in） |
 | `arc_rewrite` | `pipeline::dreaming::scan`，通过 `resolve_arc_rewrite()`（每满四个片段折入一次关系弧线。**仅参数，不接受 `filter_prompt`**——prompt 由引擎持有，回复由弧线校验解析，所以设置该键会拒绝启动，**任何写法都算，包括显式留空**。块缺失 ⇒ 跳过弧线改写并警告一次，片段一直不折入。见[下文](#tasksarc_rewrite--关系弧线改写)） | live（opt-in） |
@@ -918,6 +919,7 @@ dreaming 清扫器一次认领最多十段关系，轮到哪一段才刷新哪�
 - `crates/eros-engine-server/src/pipeline/handlers.rs` → `chat_companion`
 - `crates/eros-engine-server/src/pipeline/post_process.rs` → `affinity_evaluation`、`affinity_summary`；`scene_extraction`，通过 `resolve_scene_secretary()`（场景秘书，opt-in，只在 1:1 聊天回合）；`chat_reaction`，通过 `resolve_reaction()`（她给用户消息按的表情，opt-in，1:1 聊天回合和群聊回合，并且只在这一轮按得上时才解析）；`turn_signal`，通过 `resolve_turn_signal()`（用户消息的标签，opt-in，只在 1:1 聊天回合）
 - `crates/eros-engine-server/src/pipeline/stream.rs` → `pde_decision`，通过 `resolve_pde()`（仅当设置了 `filter_prompt`；`mode = "decisions"` 下只在要问判官的回合解析）；`pde_scene`，通过 `resolve_scene_director()`（场景主管，opt-in，约会之外的每个 1:1 聊天回合都解析）；`chat_image_prompt_compose`，通过 `resolve_image_prompt_compose()`（出图 prompt 合成器，图片轮次必需，仅在图片轮次按需解析）；`pde_wardrobe`，通过 `build_delegated_image_prompt_for` 里的 `resolve_wardrobe()`（服装管家，opt-in，只为还没有别的来源定穿着的图解析）；`chat_vision`，通过 `resolve_vision()`（视觉预处理阶段，opt-in）；`chat_product_qa`，通过 `resolve_product_qa()`（产品问答执行器，opt-in）；`chat_input_filter`，通过 `resolve_input_filter()`（输入改写，opt-in）；`chat_output_filter`，通过 `resolve_output_filter()`
+- `crates/eros-engine-server/src/pipeline/auto_bio.rs` → `auto_bio`（用户小传，opt-in；由它自己的清扫器运行）
 - `crates/eros-engine-server/src/pipeline/view_extraction.rs` → `view_extraction`，通过 `resolve_view_extraction()`（观念的抽取，opt-in；入口有三个：post-process、观念清扫器、`backfill-views` 子命令）
 - `crates/eros-engine-server/src/routes/voice.rs` → `chat_voice`，通过 `resolve_voice()`
 - `crates/eros-engine-server/src/routes/speech.rs` → `chat_speech`，通过 `resolve_speech()`
@@ -1987,6 +1989,35 @@ filter_prompt = """…七个类别、四种操作、JSON 契约…"""
 - 前两个值之和可以超过 1：概率到 1 为止。
 - 值超出范围、缺键、写了表里没有的键，或把这张表写在别的任务下，都拒绝启动。只有这张表、没有 `[tasks.view_extraction]` 的其余内容，同样拒绝启动：要关掉观念，两者一起删。
 
+### `[tasks.auto_bio]` — 用户小传（opt-in）
+
+每个用户一小段文字，用共享记忆和观念写成。写什么、何时写、谁来读，见[洞察 → 小传](insights.zh.md#小传)。没有这一段就不写小传，世界导演也不读；已经存下的仍会导出。
+
+```toml
+[tasks.auto_bio]
+model_preset = "analysis"
+temperature = 0.4
+max_tokens = 1024
+filter_prompt = """
+…
+"""
+```
+
+| 键 | 必填 | 取值 | 作用 |
+|---|---|---|---|
+| `filter_prompt` | 是 | 文本 | 系统指令。材料另作一条用户消息，分列在【相处中记下的事】和【他怎样看待人和事】之下；回复是 `{"bio":"…"}` |
+| `min_sources` | 否，`8` | 至少 1 | 用户要有多少条记忆和观念才写小传 |
+| `view_categories` | 否，除 `kink` 外全部 | 类别名 | 小传可以用哪些类别的观念 |
+| `only_users` | 否 | 用户 id | 只为这些用户写。名单外的人已有的小传保持原样 |
+
+- 记忆遵守 `[tasks.embedding].recall_domains`；没有设置时取 `everyday`、`romance` 和 `other`。
+- 有 [`[tasks.view_extraction]`](#tasksview_extraction--观念opt-in) 段时观念才算数，因为档位由它的规则算出。
+- 要放开 `kink`，在 `view_categories` 里点名，并从 prompt 里去掉禁止它的那一行。之后小传的每个读者都会读到。
+- 改了 `filter_prompt`，所有小传会在一天之内重写。
+- **示例配置里这一段是开着的。** 第一天会为每个材料足够的用户调用一次。
+
+调用点：`crates/eros-engine-server/src/pipeline/auto_bio.rs`。
+
 ### `[tasks.dreaming_scan]` — 关系扫描（opt-in）
 
 一段关系的一截对话（最多 60 行）一次调用，返回关于用户的记忆、片段摘要和纪事时刻（[记忆层 → 关系记忆](memory-layers.zh.md#关系记忆)）。prompt 归部署所有；输出契约归引擎。`examples/model_config.toml`（以及 `examples/model_config.d/memory.toml`）里随附的块就是完整的参考 prompt。
@@ -2285,6 +2316,7 @@ key，引用 preset 的任务于是跑在 `defaults.fallback_model` 或编译时
 - `vision_models`（可选，位于 `[tasks.chat_companion]`）、`output_filter` 的
   `"inline"` 取值，以及 `inline_prompt`（可选，位于 `[tasks.chat_output_filter]`
   和 per-tier 中）：v3.1.5 新增。三者都不用的配置照旧加载，行为不变。
+- v3.4 新增：`[tasks.auto_bio]`（新任务）。没有这一段的配置行为不变。
 - v3.3 新增：`[tasks.view_extraction]` 与 `[tasks.turn_signal]`（新任务）；
   `[tasks.pde_decision]` 的 `mode` 与 `ghost_chance`；`[tasks.chat_companion]` 的
   `styles`、`history_rows` 与 `open_timeout_secs`；`[tasks.pde_wardrobe]` 的

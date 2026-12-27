@@ -313,13 +313,29 @@ min(1, base_max × i / 6 + lift_max × max(goodwill, 0))
 
 `DELETE /v2/comp/user/{user_id}/views/{view_id}` 删除一条观念，见[下文](#删除观念消息或关系)。两条路由见 [api-reference.zh.md](api-reference.zh.md#get-v2compuseruser_idviews)。
 
+## 小传
+
+每个用户一小段文字，说明这是个怎样的人，给没见过这位用户的读者看。配置里有 [`[tasks.auto_bio]`](model-config.zh.md#tasksauto_bio--用户小传opt-in) 段才会写。
+
+**材料。** 最新的 60 条共享[记忆](memory-layers.zh.md)（部署列出了[可召回的 domain](memory-layers.zh.md#召回) 时只取列出的），加上至多 40 条观念，`high` 排在 `mid` 前面。界限、处境和健康从不写进去。`kink` 类观念也不写，除非部署点名要这一类：小传是一整段，每个读者读到的都是全文。
+
+**每次都整段重写**，只看当时还在的行。模型看不到上一版，所以用户删掉的内容不会从旧文里带回来。
+
+**何时写。** 清扫器对每个用户每天最多看一次，材料或 prompt 相比上次有变化才调用模型。材料不到 `min_sources` 条（默认 8）的用户没有小传。调用失败时保留旧文，第二天再试。
+
+**删除即清空。** 用户删掉一条共享记忆或一条观念时，小传在同一个事务里清空，下一次清扫重写，通常在几分钟之内。那一刻正在写的那份会作废。
+
+**谁来读。** [世界导演](world-system.zh.md#导演回合)，用来挑选这位用户会感兴趣的际遇；以及通过 [`GET /svc/v1/bios/changes`](api-reference.zh.md#get-svcv1bioschanges) 读取的下游服务。聊天回复不读它。
+
+它存在用户的 `engine.user_metadata` 行上：`bio`、`bio_sources`（所用材料的摘要值）、`bio_changed_at`（上次写成或清空的时间）和 `bio_tried_at`（上次查看的时间，也是一次运行的认领）。[抹除](#抹除)会连同这一行一起删掉。
+
 ## 导出与删除
 
 `/svc/v1/*` 分成几棵子树，每棵有自己的 secret 和请求头：
 
 | Secret | 请求头 | 路由 |
 |--------|--------|------|
-| `VIEWS_EXPORT_SECRET` | `x-views-export-secret` | `GET /svc/v1/views/changes`、`GET /svc/v1/views/deletions` |
+| `VIEWS_EXPORT_SECRET` | `x-views-export-secret` | `GET /svc/v1/views/changes`、`GET /svc/v1/views/deletions`、`GET /svc/v1/bios/changes` |
 | `INSIGHTS_EXPORT_SECRET` | `x-insights-export-secret` | `GET /svc/v1/memories/changes`、`GET /svc/v1/insights/deletions` |
 | 以上两者任一 | 各自的请求头 | `GET /svc/v1/rows/deletions` |
 | `USER_ERASE_SECRET` | `x-user-erase-secret` | `POST /svc/v1/users/{user_id}/erase`（[抹除](#抹除)） |
@@ -327,12 +343,13 @@ min(1, base_max × i / 6 + lift_max × max(goodwill, 0))
 
 secret 会 trim，空白视为未设置，少于 32 字节拒绝启动。没有密钥的子树与任何未知路径一样返回 404。已挂载的子树，secret 缺失或错误返回 403。
 
-**`SUPER_SECRET` 与 `ADMIN_SECRET` 也能打开观念子树。** 设置了其中任何一个的部署，即使没有设置 `VIEWS_EXPORT_SECRET`，也会提供这两条观念路由。调用方把主密钥放在同一个请求头里。
+**`SUPER_SECRET` 与 `ADMIN_SECRET` 也能打开观念子树。** 设置了其中任何一个的部署，即使没有设置 `VIEWS_EXPORT_SECRET`，也会提供这些观念路由。调用方把主密钥放在同一个请求头里。
 
 观念有单独的 secret，是因为 `world` 包含政治与宗教立场。导出包含全部七个类别和全部四个档位。
 
 - **观念导出。** `GET /svc/v1/views/changes` 按 `(updated_at, id)` 遍历 `user_views`。一行包含 `id`、`user_id`、`category`、`statement`、`level` 和 `updated_at`。场景与 `net` 留在引擎内部。没有 `[tasks.view_extraction]` 段时，`level` 为 `null`。
 - **记忆导出。** `GET /svc/v1/memories/changes` 遍历抽取出的共享记忆（[memory-layers.zh.md](memory-layers.zh.md)）。
+- **小传导出。** `GET /svc/v1/bios/changes` 按 `(bio_changed_at, user_id)` 遍历[小传](#小传)；`bio: null` 表示已清空。
 - **用户抹除。** `GET /svc/v1/views/deletions` 与 `GET /svc/v1/insights/deletions` 是同一条流，分属两个 secret：每个被抹除的用户一条 `{user_id, erased_at}`。镜像要删掉为该用户保存的一切。
 - **行删除。** `GET /svc/v1/rows/deletions` 给出墓碑 `{kind, id, deleted_at}`。用户本人删除一条观念、抽取时淘汰或合并掉一条观念，会写一条 `view`。用户本人删除一条记忆，会写一条 `memory`；迁移 `0105` 移到私有层或删除的每条抽取记忆，也各写了一条。抹除和归档关系都不写。这条流不按 secret 过滤。镜像跳过自己不保存的 `kind`；对自己保存的 `kind`，每个 `id` 都要记为已删除，手里没有这一行也要记，这样更早取到的 changes 页就不会把它带回来。
 
@@ -378,7 +395,7 @@ secret 会 trim，空白视为未设置，少于 32 字节拒绝启动。没有�
 
 | 表 | 范围 |
 |----|------|
-| `user_metadata`（该用户的 [fame](affinity-model.zh.md#fame) 与观念抽取的状态；最先删，因为这一步会等待正在写入的观念抽取）、`user_views`（证据随观念一起删除） | `user_id` |
+| `user_metadata`（该用户的 [fame](affinity-model.zh.md#fame)、[小传](#小传)与观念抽取的状态；最先删，因为这一步会等待正在写入的观念抽取）、`user_views`（证据随观念一起删除） | `user_id` |
 | `companion_memories` | `user_id`（共享层与私有层） |
 | `world_memories`、`world_states`、`world_enrollments`、`world_posts`（评论随帖子一起走）、`persona_story_insights`、`persona_story_memories`、`persona_story_events` | `owner_uid` |
 | `persona_philia_events`、`persona_philias`、`persona_friths`（[角色之间的关系](world-system.zh.md#角色之间的关系)） | 该用户的角色实例 |
