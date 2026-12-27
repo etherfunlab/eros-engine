@@ -7,6 +7,8 @@
 
 A caller that does none of these has nothing to change.
 
+The other notes for this release: [several messages answered by one reply](v3-4-async-burst-merge.md), [groups of 64](v3-4-groups-of-64.md), [the time of day in pictures](v3-4-picture-time-of-day.md), [the withheld picture](v3-4-withheld-picture.md), [the old judge contract removed](v3-4-legacy-judge-removed.md), [the migration baseline](v3-4-migration-baseline.md).
+
 **Design:** [`2026-12-27-internet-cafe-weak-health-two-keys-avoidant-focus-design.md`](../superpowers/specs/2026-12-27-internet-cafe-weak-health-two-keys-avoidant-focus-design.md)
 
 ## What changes without touching anything

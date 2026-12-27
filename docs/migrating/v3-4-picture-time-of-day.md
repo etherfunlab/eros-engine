@@ -6,6 +6,8 @@
 
 A deployment on the built-in composer prompt has nothing to change.
 
+The other notes for this release: [several messages answered by one reply](v3-4-async-burst-merge.md), [groups of 64](v3-4-groups-of-64.md), [internet cafes and card 1.7.6](v3-4-internet-cafe-and-card-1-7-6.md), [the withheld picture](v3-4-withheld-picture.md), [the old judge contract removed](v3-4-legacy-judge-removed.md), [the migration baseline](v3-4-migration-baseline.md).
+
 **Design:** [`2026-12-27-picture-time-of-day-design.md`](../superpowers/specs/2026-12-27-picture-time-of-day-design.md)
 
 ## What changes without touching anything

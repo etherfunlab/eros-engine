@@ -38,7 +38,7 @@
 
 什么时候运行它，见 [v2.6.0 迁移指南](migrating/v2-6-0-memory.md#backfill-dreaming)。
 
-`backfill-views` 读取观念抽取还没读过的行。部署刚加上 `[tasks.view_extraction]` 时，这就是每个用户的全部历史（[洞察 → 回填](insights.zh.md#回填)）。它和 `serve` 用同一套环境变量、数据库和模型配置，可以在服务运行时并行跑；没有任何东西会替你运行它：它从不排进计划任务，`serve` 从不启动它，它也不读 `VIEW_EXTRACTION_DISABLED`。它需要迁移 `0106` 与 `0108` 的 schema，所以先跑 `migrate`。
+`backfill-views` 读取观念抽取还没读过的行。部署刚加上 `[tasks.view_extraction]` 时，这就是每个用户的全部历史（[洞察 → 回填](insights.zh.md#回填)）。它和 `serve` 用同一套环境变量、数据库和模型配置，可以在服务运行时并行跑；没有任何东西会替你运行它：它从不排进计划任务，`serve` 从不启动它，它也不读 `VIEW_EXTRACTION_DISABLED`。它需要当前的 schema，所以先跑 `migrate`。
 
 - **先看计划。** `--dry-run` 只打印合计——`users: N; unread lines: N; calls: N (at most N for one user)`——然后退出。它不需要 API key，也不发任何调用。用户数同时用来核对 `only_users`：键名拼错会被忽略，结果是所有人都被读取，而启动日志不打印解析后的设置。
 - **参数。** `--user UUID`（可重复）把运行限定到点名的用户；不在 `only_users` 里的会在 stderr 上点名并略过。`--skip-history` 把每个用户的游标移到当前时刻，什么都不读，打的行只读之后的；加上 `--dry-run` 时打印会移动多少个游标。这两个参数都不需要 API key。没有 `[tasks.view_extraction]` 时命令以 2 退出；未知参数也以 2 退出并打印用法。
@@ -97,7 +97,7 @@ docker compose up -d engine
 
 **已有部署要跨 v1.6.x–v1.7.2 升级？** 这段是一条四个版本的链，每个迁移只对前一跳的代码安全——跳过任何一跳，rollout 期间线上流量就会出问题——有的路径丢写入，有的路径读全挂。跨版本前先读 [migrating/v1-7-2-llm-generations.md](migrating/v1-7-2-llm-generations.md)（英文；全新安装不受影响）。
 
-**要从 v3.2.1 之前的版本升级？** 基线是 v3.2.2 的 schema，迁移历史停在 `0103`（v3.2.1 和 v3.2.2 的最后一个迁移）之前的数据库会被 `migrate` 拒绝。先升到 v3.2.2 并跑完它的迁移，再升到当前版本；早于 v3.1.4 的数据库途中要先经过 v3.1.5，早于 v2.3.1 的还要在那之前先经过 v2.3.1。见 [migrating/v3-3-migration-baseline.md](migrating/v3-3-migration-baseline.md)（英文）。
+**要从 v3.3 之前的版本升级？** 基线是 v3.3.2 的 schema，迁移历史停在 `0109`（v3.3、v3.3.1 和 v3.3.2 的最后一个迁移）之前的数据库会被 `migrate` 拒绝。先升到 v3.3.2 并跑完它的迁移，再升到当前版本；v3.3 的迁移会删表，请按[它自己的指南](migrating/v3-3-insight-3-0.md#the-upgrade-in-order)（英文）里的顺序做。早于 v3.2.1 的数据库途中要先经过 v3.2.2，早于 v3.1.4 的在那之前先经过 v3.1.5，早于 v2.3.1 的再之前先经过 v2.3.1。见 [migrating/v3-4-migration-baseline.md](migrating/v3-4-migration-baseline.md)（英文）。
 
 至少要接一个 auth 来源——非对称 JWKS 校验用 `SUPABASE_URL`（或 `SUPABASE_JWKS_URL`），或者一个非空的旧版 `SUPABASE_JWT_SECRET`。两者都没有时引擎会拒绝启动——这是刻意设计，让配错的部署直接报错，而不是默默拒掉每一个请求。
 
@@ -301,10 +301,7 @@ World Stories 按实例生活模拟）默认完全关闭：模型配置里没有
   - 迁移 `0093` 建 `engine.chat_scene_state`，每个角色实例一行，存她所在的地方和她上次的穿着。不论两个任务开没开，聊天回合都读它；画图时写入她的穿着，两个任务写入她所在的地方。启动带它的镜像之前先跑 `migrate`：没有这张表时，聊天回合照常进行，只是没有带入的地方和穿着；有地方要存的场景秘书行会丢掉；归档一段关系会失败；抹除路由会在提交墓碑之后失败（表建好之后再调用一次即可把抹除做完）。见 [v2.9.5 迁移指南](migrating/v2-9-5-turn-facts-and-scene-state.md)。
   - 回滚这个功能是一次配置部署，删掉两个 `filter_prompt` 即可；表可以留着。
 - **生活事件：** 角色一天里发生的事件是 `engine.persona_events` 里的行（见[生活事件与需求](life-events-needs.zh.md)）。
-- **迁移 `0104` 到 `0109`：** 先停掉每一个 v3.2 实例并做好备份，再跑 `migrate`，跑完才启动 v3.3。六个迁移在一次 `migrate` 里跑完。请按 [The upgrade, in order](migrating/v3-3-insight-3-0.md#the-upgrade-in-order)（英文）里的步骤做；其余变化见[记忆](migrating/v3-3-memory-3-0.md)、[判官](migrating/v3-3-pde-2-0.md)和[好感度](migrating/v3-3-affinity-5-2.md)三份指南（英文）。
-  - `0107` 删掉事实账本和洞察画像的十一张表，连同里面的行；`0109` 删掉旧的画像历史表 `engine.companion_insights_snapshot`。不会把任何内容转成观念。先备份：不恢复这些表就回不到 v3.2 的镜像。`0105` 也会删行：共享层的原文行，以及已归档 session 里存下的处境和健康记忆；要保留它们，`engine.companion_memories` 也一并备份。部署自建的对象如果依赖其中任何一张表或 `engine.fact_norm`，迁移会停下。
-  - v3.2 实例跑在迁移后的 schema 上仍能回复，但会打警告：prompt 里没有画像，没有 `[character_state]` 的那几行，历史窗口取最宽；它会写入共享层的原文行和处境行，之后没有任何东西清理；语音 bootstrap 永远冻结不下来；归档关系会失败；抹除路由在提交墓碑之后失败。
-  - v3.3 实例跑在旧 schema 上时，每次写 `llm_generations` 都失败，所以各处的 `generation_id` 都是 `NULL`，观念相关查询也会失败。
+- **迁移 `0110` 与 `0111`：** 先跑 `migrate`，再启动 v3.4。它们只加列和索引，并允许队列行的状态为 `merged`；都不改写已有的行，v3.3 的实例可以在迁移后的 schema 上运行。见[基线指南](migrating/v3-4-migration-baseline.md)（英文）。
 - **自带密钥（可选）：** 让下游把终端用户的回复放到该用户自己的端点和 key 上生成；见 [byok.zh.md](byok.zh.md)。
   - `BYOK_CALLER_SECRET` 开启该功能：至少 32 字节（更短会导致启动失败），保存在下游的服务器上，以 `X-Byok-Caller-Secret` 发送。未设置 ⇒ 所有 `byok` 块都返回 `403 byok_forbidden`，除非设置了万能 secret（见下）。
   - `BYOK_ALLOW_PRIVATE_NETWORK=true` 解除地址防护并允许 `http` 端点，用于自托管网络和测试。

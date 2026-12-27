@@ -436,4 +436,3 @@ min(1, base_max × i / 7 + lift_max × max(fame, 0))
 - `crates/eros-engine-server/src/pipeline/voice.rs`——语音引导快照与逐轮召回
 - `crates/eros-engine-server/src/routes/user_rows.rs`——用户本人的列表与删除
 - `crates/eros-engine-store/migrations/0000_baseline.sql`——`companion_memories` 及其索引，以及五张关系表
-- `crates/eros-engine-store/migrations/0105_memory_layers.sql`——`companion_memories_extracted_owner_idx`，以及把已存储的处境和健康行移到私有层

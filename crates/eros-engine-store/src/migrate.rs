@@ -2,9 +2,9 @@
 //! The migrate entry: collapse legacy `_sqlx_migrations` history onto the
 //! baseline, then run the embedded sqlx migrator.
 //!
-//! `0000_baseline.sql` holds the v3.2.2 schema (the folded 0000–0103). A
-//! database that lived through those files carries rows at or under 103 in
-//! `_sqlx_migrations` (the earlier baseline's row 0 and rows 101–103) and
+//! `0000_baseline.sql` holds the v3.3.2 schema (the folded 0000–0109). A
+//! database that lived through those files carries rows at or under 109 in
+//! `_sqlx_migrations` (the earlier baseline's row 0 and rows 104–109) and
 //! must never run the baseline; [`migrate`] rewrites that history instead —
 //! those rows become one version-0 row with the baseline's checksum — and
 //! sqlx then treats the baseline as applied. A fresh database skips the
@@ -18,22 +18,23 @@ use sqlx::PgPool;
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
 /// Highest folded version: history rows `0..=FLOOR` collapse onto the
-/// baseline. 0103 is the last migration of v3.2.1 and v3.2.2; a database
-/// that never reached it predates v3.2.1, and its pending migrations below
+/// baseline. 0109 is the last migration of v3.3, v3.3.1 and v3.3.2; a database
+/// that never reached it predates v3.3, and its pending migrations below
 /// the floor no longer exist as files. Each minor release moves the floor to
 /// the last migration of the release before it (spec
 /// 2026-12-21-v3-2-0-migration-baseline-design.md §2).
-const FLOOR: i64 = 103;
+const FLOOR: i64 = 109;
 
 /// [`migrate`]'s failures: the collapse's own refusal, or anything sqlx
 /// raises.
 #[derive(Debug, thiserror::Error)]
 pub enum MigrateFailure {
     #[error(
-        "this database predates v3.2.1 (its migration history stops before \
-         0103); upgrade to v3.2.2 and run its migrations first (a database \
-         older than v3.1.4 goes through v3.1.5 on the way, and one older than \
-         v2.3.1 through v2.3.1 before that)"
+        "this database predates v3.3 (its migration history stops before \
+         0109); upgrade to v3.3.2 and run its migrations first (a database \
+         older than v3.2.1 goes through v3.2.2 on the way, one older than \
+         v3.1.4 through v3.1.5 before that, and one older than v2.3.1 \
+         through v2.3.1 before that)"
     )]
     PredatesBaseline,
     /// A folded history row is marked failed (`success = false`): the schema
@@ -174,19 +175,19 @@ mod tests {
     }
 
     /// The history of a database on the release whose last migration is
-    /// `last`, once the v3.2.0 collapse has run on it: the old baseline's
+    /// `last`, once the v3.3 collapse has run on it: the old baseline's
     /// row and one row per migration since.
     fn collapsed_through(last: i64) -> impl Iterator<Item = i64> {
-        std::iter::once(0).chain(101..=last)
+        std::iter::once(0).chain(104..=last)
     }
 
-    /// A database that lived through v3.2.2: its schema (the baseline body
+    /// A database that lived through v3.3.2: its schema (the baseline body
     /// is exactly that) plus the bookkeeping rows of the old baseline and
-    /// 0101..=0103.
-    async fn fabricate_v3_2_2(pool: &PgPool) {
+    /// 0104..=0109.
+    async fn fabricate_v3_3_2(pool: &PgPool) {
         stub_bookkeeping(pool).await;
         sqlx::raw_sql(BASELINE_SQL).execute(pool).await.unwrap();
-        fake_history(pool, collapsed_through(103)).await;
+        fake_history(pool, collapsed_through(109)).await;
     }
 
     async fn bookkeeping(pool: &PgPool) -> Vec<(i64, Vec<u8>)> {
@@ -213,24 +214,19 @@ mod tests {
     }
 
     #[sqlx::test(migrations = false)]
-    async fn upgrade_from_v3_2_2_collapses_and_applies_the_increments(pool: PgPool) {
-        fabricate_v3_2_2(&pool).await;
-        sqlx::query(
-            "INSERT INTO engine.row_deletions (kind, id) \
-             VALUES ('fact', gen_random_uuid()), ('memory', gen_random_uuid())",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
+    async fn upgrade_from_v3_3_2_collapses_and_applies_the_increments(pool: PgPool) {
+        fabricate_v3_3_2(&pool).await;
+        let user = uuid::Uuid::new_v4();
+        sqlx::query("INSERT INTO engine.user_metadata (user_id) VALUES ($1)")
+            .bind(user)
+            .execute(&pool)
+            .await
+            .unwrap();
         migrate(&pool).await.unwrap();
 
         let rows = bookkeeping(&pool).await;
         let versions: Vec<i64> = rows.iter().map(|r| r.0).collect();
-        assert_eq!(
-            versions,
-            [0, 104, 105, 106, 107, 108, 109, 110, 111],
-            "collapsed + the increments"
-        );
+        assert_eq!(versions, [0, 110, 111], "collapsed + the increments");
         let baseline = MIGRATOR.iter().find(|m| m.version == 0).unwrap();
         assert_eq!(
             rows[0].1,
@@ -238,16 +234,26 @@ mod tests {
             "row 0 carries the baseline checksum"
         );
 
-        // 0107 reached the fabricated database's rows.
-        let tombstones: Vec<String> = sqlx::query_scalar("SELECT kind FROM engine.row_deletions")
-            .fetch_all(&pool)
-            .await
-            .unwrap();
-        assert_eq!(
-            tombstones,
-            ["memory"],
-            "the increments applied on the v3.2.2 schema"
-        );
+        // 0110 and 0111 applied on the v3.3.2 schema, and the row that was
+        // there is still there, without a bio.
+        let merged_into: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM information_schema.columns \
+              WHERE table_schema = 'engine' AND table_name = 'chat_turn_queue' \
+                AND column_name = 'merged_into')",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(merged_into, "0110 adds chat_turn_queue.merged_into");
+        let no_bio: bool = sqlx::query_scalar(
+            "SELECT bio IS NULL AND bio_tried_at IS NULL \
+               FROM engine.user_metadata WHERE user_id = $1",
+        )
+        .bind(user)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(no_bio, "0111 adds the bio columns, empty");
         let phrases: i32 = sqlx::query_scalar(
             "SELECT jsonb_array_length(payload) FROM engine.error_handling_config \
               WHERE kind = 'chat_stream_failure_fallback_phrases'",
@@ -262,7 +268,7 @@ mod tests {
     async fn fresh_database_applies_baseline_and_increments(pool: PgPool) {
         migrate(&pool).await.unwrap();
         let versions: Vec<i64> = bookkeeping(&pool).await.iter().map(|r| r.0).collect();
-        assert_eq!(versions, [0, 104, 105, 106, 107, 108, 109, 110, 111]);
+        assert_eq!(versions, [0, 110, 111]);
         let phrases: i32 = sqlx::query_scalar(
             "SELECT jsonb_array_length(payload) FROM engine.error_handling_config \
               WHERE kind = 'chat_stream_failure_fallback_phrases'",
@@ -273,477 +279,17 @@ mod tests {
         assert_eq!(phrases, 10, "fresh installs get the seed from the baseline");
     }
 
-    /// `0105`: shared raw lines go; a shared situation or health row moves to
-    /// the persona of its session, or goes with an archived session, leaving a
-    /// tombstone either way; every other row is left alone.
-    #[sqlx::test(migrations = false)]
-    async fn the_memory_layers_migration_moves_and_deletes_what_it_should(pool: PgPool) {
-        let before = sqlx::migrate::Migrator {
-            migrations: MIGRATOR
-                .iter()
-                .filter(|m| m.version < 105)
-                .cloned()
-                .collect::<Vec<_>>()
-                .into(),
-            ..sqlx::migrate::Migrator::DEFAULT
-        };
-        before.run(&pool).await.unwrap();
-
-        let user = uuid::Uuid::new_v4();
-        let live = crate::testutil::seed_persona_instance(&pool, user).await;
-        let gone = crate::testutil::seed_persona_instance(&pool, user).await;
-        let mut sessions = Vec::new();
-        for (instance, channel, archived) in [
-            (Some(live), "text", false),
-            (Some(gone), "text", true),
-            (None, "group", false),
-        ] {
-            let session: uuid::Uuid = sqlx::query_scalar(
-                "INSERT INTO engine.chat_sessions (user_id, instance_id, channel, archived) \
-                 VALUES ($1, $2, $3, $4) RETURNING id",
-            )
-            .bind(user)
-            .bind(instance)
-            .bind(channel)
-            .bind(archived)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-            sessions.push(session);
-        }
-        let [on_live, on_archived, on_group] = sessions[..] else {
-            unreachable!("three sessions were seeded");
-        };
-
-        let vector = crate::memory::format_vector(&[0.1; 512]);
-        // (name, session, instance, category, domain label)
-        let seeds = [
-            ("a", on_live, None, None, None),
-            ("b", on_live, Some(live), None, None),
-            ("c", on_live, None, Some("fact"), Some("career")),
-            ("d", on_live, None, Some("fact"), Some(" Health ")),
-            ("e", on_group, None, Some("fact"), Some("family")),
-            ("f", on_archived, None, Some("fact"), Some("finance")),
-            ("g", on_live, None, Some("fact"), Some("hobby")),
-            ("h", on_live, None, Some("fact"), Some("romance")),
-            ("i", on_live, None, Some("fact"), Some("kink")),
-            ("j", on_live, None, Some("fact"), None),
-            ("k", on_live, None, Some("fact"), Some("basic_profile")),
-            ("l", on_live, None, Some("fact"), Some("location_culture")),
-            ("m", on_live, None, Some("fact"), Some("education")),
-            ("n", on_live, None, Some("fact"), Some("health")),
-            ("o", on_live, None, Some("fact"), Some("mental_health")),
-            ("p", on_live, None, Some("fact"), Some("\tCareer \n")),
-            ("q", on_live, None, Some("fact"), Some("\u{00a0}career")),
-            ("r", on_live, None, Some("fact"), Some("family")),
-            ("s", on_live, None, Some("fact"), Some("finance")),
-        ];
-        let mut ids = std::collections::HashMap::new();
-        for (name, session, instance, category, domain) in seeds {
-            let id: uuid::Uuid = sqlx::query_scalar(
-                "INSERT INTO engine.companion_memories \
-                     (session_id, user_id, instance_id, content, embedding, category, metadata) \
-                 VALUES ($1, $2, $3, $4, $5::vector, $6, $7) RETURNING id",
-            )
-            .bind(session)
-            .bind(user)
-            .bind(instance)
-            .bind(name)
-            .bind(&vector)
-            .bind(category)
-            .bind(domain.map(|d| serde_json::json!({ "domain": d })))
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-            ids.insert(name, id);
-        }
-
-        migrate(&pool).await.unwrap();
-
-        let rows: Vec<(String, Option<uuid::Uuid>, Option<String>)> = sqlx::query_as(
-            "SELECT content, instance_id, metadata ->> 'domain' \
-               FROM engine.companion_memories ORDER BY content",
-        )
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        let expected: Vec<(String, Option<uuid::Uuid>, Option<String>)> = [
-            ("b", Some(live), None),
-            ("c", Some(live), Some("career")),
-            ("d", Some(live), Some(" Health ")),
-            ("e", None, Some("family")),
-            ("g", None, Some("hobby")),
-            ("h", None, Some("romance")),
-            ("i", None, Some("kink")),
-            ("j", None, None),
-            ("k", Some(live), Some("basic_profile")),
-            ("l", Some(live), Some("location_culture")),
-            ("m", Some(live), Some("education")),
-            ("n", Some(live), Some("health")),
-            ("o", Some(live), Some("mental_health")),
-            ("p", Some(live), Some("\tCareer \n")),
-            ("q", None, Some("\u{00a0}career")),
-            ("r", Some(live), Some("family")),
-            ("s", Some(live), Some("finance")),
-        ]
-        .into_iter()
-        .map(|(c, i, d)| (c.to_string(), i, d.map(str::to_string)))
-        .collect();
-        assert_eq!(rows, expected);
-
-        let tombstones: Vec<(String, uuid::Uuid)> =
-            sqlx::query_as("SELECT kind, id FROM engine.row_deletions ORDER BY id")
-                .fetch_all(&pool)
-                .await
-                .unwrap();
-        let mut moved_or_deleted = ["c", "d", "f", "k", "l", "m", "n", "o", "p", "r", "s"]
-            .map(|n| ("memory".to_string(), ids[n]));
-        moved_or_deleted.sort_by_key(|t| t.1);
-        assert_eq!(tombstones, moved_or_deleted);
-
-        let indexed: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM pg_indexes \
-              WHERE schemaname = 'engine' AND indexname = 'companion_memories_extracted_owner_idx')",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert!(indexed, "the owner list has its index");
-    }
-
-    /// `0106`: stored image-edit instructions are marked, so the reader of views
-    /// passes them over; the new columns start empty and a tombstone may name a
-    /// view.
-    #[sqlx::test(migrations = false)]
-    async fn the_views_migration_marks_stored_image_edit_instructions(pool: PgPool) {
-        let before = sqlx::migrate::Migrator {
-            migrations: MIGRATOR
-                .iter()
-                .filter(|m| m.version < 106)
-                .cloned()
-                .collect::<Vec<_>>()
-                .into(),
-            ..sqlx::migrate::Migrator::DEFAULT
-        };
-        before.run(&pool).await.unwrap();
-
-        let user = uuid::Uuid::new_v4();
-        let instance = crate::testutil::seed_persona_instance(&pool, user).await;
-        let session = crate::testutil::seed_session(&pool, user, instance, false).await;
-        let insert = |role: &'static str,
-                      metadata: Option<serde_json::Value>,
-                      client_msg_id: Option<&'static str>,
-                      user_message_id: Option<uuid::Uuid>| {
-            sqlx::query_scalar::<_, uuid::Uuid>(
-                "INSERT INTO engine.chat_messages \
-                     (session_id, role, content, metadata, client_msg_id, user_message_id) \
-                 VALUES ($1, $2, 'x', $3, $4, $5) RETURNING id",
-            )
-            .bind(session)
-            .bind(role)
-            .bind(metadata)
-            .bind(client_msg_id)
-            .bind(user_message_id)
-            .fetch_one(&pool)
-        };
-        let picture = insert(
-            "assistant",
-            Some(serde_json::json!({ "image": {} })),
-            None,
-            None,
-        )
-        .await
-        .unwrap();
-        let quoting = Some(serde_json::json!({ "reply_to_message_id": picture }));
-        let edited = Some(serde_json::json!({ "image": { "edit_of": picture } }));
-        let drawn = Some(serde_json::json!({ "image": { "subject": "x" } }));
-
-        let a = insert("user", quoting.clone(), None, None).await.unwrap();
-        insert("assistant", edited.clone(), None, Some(a))
-            .await
-            .unwrap();
-        let b = insert("user", quoting.clone(), None, None).await.unwrap();
-        insert("assistant", drawn, None, Some(b)).await.unwrap();
-        let c = insert("user", quoting.clone(), Some("c"), None)
-            .await
-            .unwrap();
-        insert("assistant", edited, None, Some(c)).await.unwrap();
-        let d = insert("user", None, None, None).await.unwrap();
-        // An instruction whose turn stopped before the picture was stored.
-        let e = insert("user", quoting.clone(), None, None).await.unwrap();
-        // A quoting line a client sent, not yet answered.
-        let f = insert("user", quoting, Some("f"), None).await.unwrap();
-
-        sqlx::query("INSERT INTO engine.user_metadata (user_id) VALUES ($1)")
-            .bind(user)
-            .execute(&pool)
-            .await
-            .unwrap();
-
-        migrate(&pool).await.unwrap();
-
-        let marked: Vec<uuid::Uuid> = sqlx::query_scalar(
-            "SELECT id FROM engine.chat_messages WHERE metadata -> 'image_edit' = 'true'::jsonb",
-        )
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert_eq!(
-            std::collections::BTreeSet::from_iter(marked),
-            // `b` is answered without `image.edit_of`: a turn that ended in an
-            // error row or a text-only fallback.
-            std::collections::BTreeSet::from([a, b, e])
-        );
-        // `f` is a typed quoted reply: it has a client message id.
-        for unmarked in [c, f] {
-            let keys: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM engine.chat_messages, jsonb_object_keys(metadata) \
-                  WHERE id = $1",
-            )
-            .bind(unmarked)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-            assert_eq!(keys, 1, "only the quote");
-        }
-        let kept: String = sqlx::query_scalar(
-            "SELECT metadata ->> 'reply_to_message_id' FROM engine.chat_messages WHERE id = $1",
-        )
-        .bind(a)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(kept, picture.to_string());
-        let untouched: bool =
-            sqlx::query_scalar("SELECT metadata IS NULL FROM engine.chat_messages WHERE id = $1")
-                .bind(d)
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert!(untouched);
-
-        let (read_through, claimed_at, failures): (
-            Option<chrono::DateTime<chrono::Utc>>,
-            Option<chrono::DateTime<chrono::Utc>>,
-            i16,
-        ) = sqlx::query_as(
-            "SELECT views_read_through, views_claimed_at, views_failures \
-               FROM engine.user_metadata WHERE user_id = $1",
-        )
-        .bind(user)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!((read_through, claimed_at, failures), (None, None, 0));
-
-        let tombstone = |kind: &'static str| {
-            sqlx::query(
-                "INSERT INTO engine.row_deletions (kind, id) VALUES ($1, gen_random_uuid())",
-            )
-            .bind(kind)
-            .execute(&pool)
-        };
-        for kind in ["view", "memory"] {
-            tombstone(kind).await.unwrap();
-        }
-        for kind in ["episode", "fact"] {
-            let refused = tombstone(kind).await;
-            assert!(
-                matches!(&refused, Err(sqlx::Error::Database(e)) if e.is_check_violation()),
-                "{refused:?}"
-            );
-        }
-    }
-
-    /// `0107`: the retired tables and `fact_norm` go, rows and all, and so do
-    /// the fact tombstones; a tombstone may no longer name a fact.
-    #[sqlx::test(migrations = false)]
-    async fn the_retirement_migration_drops_the_tables_and_the_fact_tombstones(pool: PgPool) {
-        let before = sqlx::migrate::Migrator {
-            migrations: MIGRATOR
-                .iter()
-                .filter(|m| m.version < 107)
-                .cloned()
-                .collect::<Vec<_>>()
-                .into(),
-            ..sqlx::migrate::Migrator::DEFAULT
-        };
-        before.run(&pool).await.unwrap();
-
-        let user = uuid::Uuid::new_v4();
-        let instance = crate::testutil::seed_persona_instance(&pool, user).await;
-        sqlx::query(
-            "INSERT INTO engine.human_facts \
-                 (user_id, content, category, domain, evidence_type, temporality, \
-                  persistence, confidence, first_seen_at, last_seen_at) \
-             VALUES ($1, 'x', 'other', 'other', 'explicit_self_report', 'unknown', \
-                     'unknown', 'unknown', now(), now())",
-        )
-        .bind(user)
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query("INSERT INTO engine.character_insights (instance_id) VALUES ($1)")
-            .bind(instance)
-            .execute(&pool)
-            .await
-            .unwrap();
-
-        let tombstone = |kind: &'static str, id: uuid::Uuid| {
-            sqlx::query("INSERT INTO engine.row_deletions (kind, id) VALUES ($1, $2)")
-                .bind(kind)
-                .bind(id)
-                .execute(&pool)
-        };
-        let [a, b, c] = [1, 2, 3].map(uuid::Uuid::from_u128);
-        for (kind, id) in [("memory", a), ("fact", b), ("view", c)] {
-            tombstone(kind, id).await.unwrap();
-        }
-
-        migrate(&pool).await.unwrap();
-
-        for table in [
-            "human_insights_events",
-            "human_insights_snapshot",
-            "human_insights",
-            "human_profile_state",
-            "human_facts",
-            "user_insights_events",
-            "user_insights_snapshot",
-            "user_insights",
-            "character_insights_events",
-            "character_insights_snapshot",
-            "character_insights",
-        ] {
-            let gone: bool = sqlx::query_scalar("SELECT to_regclass('engine.' || $1) IS NULL")
-                .bind(table)
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-            assert!(gone, "engine.{table} must be dropped");
-        }
-        let gone: bool =
-            sqlx::query_scalar("SELECT to_regprocedure('engine.fact_norm(text)') IS NULL")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert!(gone, "engine.fact_norm must be dropped");
-
-        let leftovers: Vec<String> = sqlx::query_scalar(
-            "SELECT name FROM ( \
-                 SELECT c.relname::text AS name FROM pg_class c \
-                   JOIN pg_namespace n ON n.oid = c.relnamespace \
-                  WHERE n.nspname = 'engine' \
-                 UNION ALL \
-                 SELECT con.conname::text FROM pg_constraint con \
-                   JOIN pg_namespace n ON n.oid = con.connamespace \
-                  WHERE n.nspname = 'engine') o \
-              WHERE name ~ 'human_facts|human_insights|human_profile_state|user_insights|character_insights'",
-        )
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert!(leftovers.is_empty(), "left behind: {leftovers:?}");
-
-        let tombstones: Vec<(String, uuid::Uuid)> =
-            sqlx::query_as("SELECT kind, id FROM engine.row_deletions ORDER BY id")
-                .fetch_all(&pool)
-                .await
-                .unwrap();
-        assert_eq!(
-            tombstones,
-            [("memory".to_string(), a), ("view".to_string(), c)]
-        );
-
-        let refused = tombstone("fact", b).await;
-        assert!(
-            matches!(&refused, Err(sqlx::Error::Database(e)) if e.is_check_violation()),
-            "{refused:?}"
-        );
-        for kind in ["memory", "view"] {
-            tombstone(kind, b).await.unwrap();
-        }
-
-        for table in ["user_erasures", "user_views", "companion_memories"] {
-            let kept: bool = sqlx::query_scalar("SELECT to_regclass('engine.' || $1) IS NOT NULL")
-                .bind(table)
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-            assert!(kept, "engine.{table} stays");
-        }
-    }
-
-    #[sqlx::test(migrations = false)]
-    async fn the_presses_floor_column_exists_and_is_null(pool: PgPool) {
-        migrate(&pool).await.unwrap();
-        let column: (String, String) = sqlx::query_as(
-            "SELECT data_type::text, is_nullable::text FROM information_schema.columns \
-              WHERE table_schema = 'engine' AND table_name = 'user_metadata' \
-                AND column_name = 'views_presses_after'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(
-            column,
-            ("timestamp with time zone".to_string(), "YES".to_string())
-        );
-        let null: bool = sqlx::query_scalar(
-            "INSERT INTO engine.user_metadata (user_id) VALUES ($1) \
-             RETURNING views_presses_after IS NULL",
-        )
-        .bind(uuid::Uuid::new_v4())
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert!(null);
-    }
-
-    /// `0109`: the old profile history goes, rows and all.
-    #[sqlx::test(migrations = false)]
-    async fn the_old_profile_history_table_is_dropped(pool: PgPool) {
-        let before = sqlx::migrate::Migrator {
-            migrations: MIGRATOR
-                .iter()
-                .filter(|m| m.version < 109)
-                .cloned()
-                .collect::<Vec<_>>()
-                .into(),
-            ..sqlx::migrate::Migrator::DEFAULT
-        };
-        before.run(&pool).await.unwrap();
-        sqlx::query(
-            "INSERT INTO engine.companion_insights_snapshot \
-                 (user_id, insights, training_level, captured_at) \
-             VALUES ($1, '{}', 0.5, now())",
-        )
-        .bind(uuid::Uuid::new_v4())
-        .execute(&pool)
-        .await
-        .unwrap();
-
-        migrate(&pool).await.unwrap();
-
-        let gone: bool =
-            sqlx::query_scalar("SELECT to_regclass('engine.companion_insights_snapshot') IS NULL")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert!(gone, "engine.companion_insights_snapshot must be dropped");
-    }
-
     /// A history that never reached the floor cannot be folded: its pending
     /// migrations below it no longer exist as files. One that stops right
-    /// below it, one on v3.2.0, one on v3.1.3, and one from before the first
+    /// below it, one on v3.2.2, one on v3.1.5, and one from before the first
     /// baseline.
     #[sqlx::test(migrations = false)]
     async fn a_history_that_stops_before_the_floor_is_refused_untouched(pool: PgPool) {
         stub_bookkeeping(&pool).await;
         let histories: [Vec<i64>; 4] = [
-            collapsed_through(102).collect(),
-            collapsed_through(101).collect(),
-            std::iter::once(0).chain(78..=99).collect(),
+            collapsed_through(108).collect(),
+            std::iter::once(0).chain(101..=103).collect(),
+            std::iter::once(0).chain(78..=100).collect(),
             (0..=60).collect(),
         ];
         for history in histories {
@@ -758,7 +304,7 @@ mod tests {
                 matches!(err, MigrateFailure::PredatesBaseline),
                 "got: {err}"
             );
-            assert!(err.to_string().contains("v3.2.2"), "{err}");
+            assert!(err.to_string().contains("v3.3.2"), "{err}");
             assert_eq!(bookkeeping(&pool).await, before, "history untouched");
         }
     }
@@ -767,21 +313,21 @@ mod tests {
     /// schema; folding it away would erase the marker sqlx itself refuses on.
     #[sqlx::test(migrations = false)]
     async fn a_dirty_folded_row_is_refused_untouched(pool: PgPool) {
-        fabricate_v3_2_2(&pool).await;
-        sqlx::query("UPDATE _sqlx_migrations SET success = false WHERE version = 102")
+        fabricate_v3_3_2(&pool).await;
+        sqlx::query("UPDATE _sqlx_migrations SET success = false WHERE version = 106")
             .execute(&pool)
             .await
             .unwrap();
         let before = bookkeeping(&pool).await;
         let err = migrate(&pool).await.unwrap_err();
         assert!(
-            matches!(err, MigrateFailure::DirtyHistory(102)),
+            matches!(err, MigrateFailure::DirtyHistory(106)),
             "got: {err}"
         );
-        assert!(err.to_string().contains("version 102"), "{err}");
+        assert!(err.to_string().contains("version 106"), "{err}");
         assert_eq!(bookkeeping(&pool).await, before, "history untouched");
         let still_failed: bool =
-            sqlx::query_scalar("SELECT NOT success FROM _sqlx_migrations WHERE version = 102")
+            sqlx::query_scalar("SELECT NOT success FROM _sqlx_migrations WHERE version = 106")
                 .fetch_one(&pool)
                 .await
                 .unwrap();
@@ -790,7 +336,7 @@ mod tests {
 
     #[sqlx::test(migrations = false)]
     async fn migrate_is_idempotent_after_the_collapse(pool: PgPool) {
-        fabricate_v3_2_2(&pool).await;
+        fabricate_v3_3_2(&pool).await;
         migrate(&pool).await.unwrap();
         let first = bookkeeping(&pool).await;
         migrate(&pool).await.unwrap();
