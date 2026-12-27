@@ -85,8 +85,21 @@ const NEEDS_FACTOR: f64 = 3.0;
 /// Applied when the pair is romantically compatible.
 const COMPATIBLE_FACTOR: f64 = 2.0;
 
+/// The persona's side of the `emotional` chance, read as
+/// [`emotional_probability`]'s `moody` is: `sentimental` pulls the way
+/// `moody: true` does, both together no further than either, and it cancels a
+/// `moody: false` (spec 2026-12-27-internet-cafe-weak-health-two-keys-avoidant-
+/// focus-design.md §3).
+pub fn temperament(moody: Option<bool>, sentimental: bool) -> Option<bool> {
+    match (moody, sentimental) {
+        (Some(false), true) => None,
+        (_, true) => Some(true),
+        (moody, false) => moody,
+    }
+}
+
 /// The chance that a turn is `emotional`: `base` times the three factors,
-/// capped at 1. The needs factor holds on a need at `high` (`emotional`,
+/// capped at 1. `moody` is the persona's [`temperament`]. The needs factor holds on a need at `high` (`emotional`,
 /// `indulgence`) and on a heavy feeling at `high` (`anxiety`, `dejection`,
 /// `fear`; spec 2026-12-20-need-system-2-0-design.md §9.5). No state yet
 /// counts as none of them holding.
@@ -129,6 +142,10 @@ pub fn draw(p: f64, roll: f64) -> Tone {
 /// no incident under way (spec §5.2, §5.3). The `tones.focused` key switches it
 /// on and does not scale it.
 pub const CAREER_MINDED_P: f64 = 0.125;
+/// What an avoidant persona adds to that chance, whatever her `employed`: a
+/// full-time one is at 1/4, any other at 1/8 (spec 2026-12-27-internet-cafe-
+/// weak-health-two-keys-avoidant-focus-design.md §4).
+pub const AVOIDANT_FOCUS_P: f64 = 0.125;
 
 /// Whether she is at work (spec §5.1): a `temp_work` incident is under way, or
 /// the background is a `business_trip` and no incident is.
@@ -139,23 +156,30 @@ pub fn at_work(background: Option<EventKind>, foreground: Option<EventKind>) -> 
 
 /// The chance that a turn is `focused` (spec §5.3), or `None` when no roll is
 /// made. `key` is `tones.focused`; at `0` or below the tone is off. At work the
-/// chance is `key`; off work it is `CAREER_MINDED_P` for a `full_time` persona
-/// with no incident under way; any other turn makes no roll.
+/// chance is `key`; off work with no incident under way it is
+/// `CAREER_MINDED_P` for a `full_time` persona plus `AVOIDANT_FOCUS_P` for an
+/// avoidant one; any other turn makes no roll.
 pub fn focused_probability(
     key: f64,
     background: Option<EventKind>,
     foreground: Option<EventKind>,
     employed: Employment,
+    avoidant: bool,
 ) -> Option<f64> {
     if key <= 0.0 {
-        None
-    } else if at_work(background, foreground) {
-        Some(key)
-    } else if employed == Employment::FullTime && foreground.is_none() {
-        Some(CAREER_MINDED_P)
-    } else {
-        None
+        return None;
     }
+    if at_work(background, foreground) {
+        return Some(key);
+    }
+    let career = if employed == Employment::FullTime {
+        CAREER_MINDED_P
+    } else {
+        0.0
+    };
+    let distance = if avoidant { AVOIDANT_FOCUS_P } else { 0.0 };
+    let p = career + distance;
+    (foreground.is_none() && p > 0.0).then_some(p)
 }
 
 /// The tone for a `focused` probability `p` and a `roll` in `[0, 1)`.
@@ -475,39 +499,85 @@ mod tests {
         use Employment::{Free, FullTime, PartTime};
         // at work: the key, for any employment
         for e in [Free, PartTime, FullTime] {
-            assert_eq!(focused_probability(1.0, None, Some(TempWork), e), Some(1.0));
             assert_eq!(
-                focused_probability(0.4, Some(BusinessTrip), None, e),
+                focused_probability(1.0, None, Some(TempWork), e, false),
+                Some(1.0)
+            );
+            assert_eq!(
+                focused_probability(0.4, Some(BusinessTrip), None, e, false),
                 Some(0.4)
             );
         }
         // off work: 1/8 for full_time with no incident, any background, any key above 0
         for key in [1e-12, 0.4, 1.0] {
-            assert_eq!(focused_probability(key, None, None, FullTime), Some(0.125));
             assert_eq!(
-                focused_probability(key, Some(ShortTrip), None, FullTime),
+                focused_probability(key, None, None, FullTime, false),
+                Some(0.125)
+            );
+            assert_eq!(
+                focused_probability(key, Some(ShortTrip), None, FullTime, false),
                 Some(0.125)
             );
         }
         // off work, an incident under way: no roll, a date and a together kind included
         for fg in [OnADate, Drinking, JoggingTogether, Reading] {
             assert_eq!(
-                focused_probability(1.0, None, Some(fg), FullTime),
+                focused_probability(1.0, None, Some(fg), FullTime, false),
                 None,
                 "{fg:?}"
             );
         }
         for e in [Free, PartTime] {
-            assert_eq!(focused_probability(1.0, None, None, e), None);
+            assert_eq!(focused_probability(1.0, None, None, e, false), None);
         }
         // the key is the switch
         for key in [0.0, -0.1] {
             assert_eq!(
-                focused_probability(key, None, Some(TempWork), FullTime),
+                focused_probability(key, None, Some(TempWork), FullTime, false),
                 None
             );
-            assert_eq!(focused_probability(key, None, None, FullTime), None);
+            assert_eq!(focused_probability(key, None, None, FullTime, false), None);
         }
+    }
+
+    /// Spec 2026-12-27-internet-cafe-weak-health-two-keys-avoidant-focus-
+    /// design.md §4.
+    #[test]
+    fn an_avoidant_persona_is_focused_more_often_off_work() {
+        use Employment::{Free, FullTime, PartTime};
+        for (e, p) in [(Free, 0.125), (PartTime, 0.125), (FullTime, 0.25)] {
+            assert_eq!(focused_probability(0.4, None, None, e, true), Some(p));
+            assert_eq!(
+                focused_probability(0.4, None, Some(TempWork), e, true),
+                Some(0.4),
+                "at work the key alone counts"
+            );
+            assert_eq!(focused_probability(0.4, None, Some(Reading), e, true), None);
+            assert_eq!(focused_probability(0.0, None, None, e, true), None);
+        }
+    }
+
+    /// Spec 2026-12-27-internet-cafe-weak-health-two-keys-avoidant-focus-
+    /// design.md §3: both
+    /// keys together go no further than one, and they cancel when they differ.
+    #[test]
+    fn sentimental_reads_as_moody_does_and_counts_once() {
+        for (moody, sentimental, read) in [
+            (None, false, None),
+            (Some(true), false, Some(true)),
+            (Some(false), false, Some(false)),
+            (None, true, Some(true)),
+            (Some(true), true, Some(true)),
+            (Some(false), true, None),
+        ] {
+            assert_eq!(
+                temperament(moody, sentimental),
+                read,
+                "{moody:?} {sentimental}"
+            );
+        }
+        let p = emotional_probability(0.1, temperament(Some(true), true), None, false);
+        assert!((p - 0.3).abs() < 1e-9);
     }
 
     #[test]

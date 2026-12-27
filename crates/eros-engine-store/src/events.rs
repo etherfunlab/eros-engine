@@ -4,7 +4,7 @@
 
 use chrono::{DateTime, Utc};
 use eros_engine_core::cycle::{self, CycleRows};
-use eros_engine_core::events::{self, EventKind, Health, PastEvent, Slot};
+use eros_engine_core::events::{self, ActionGroup, EventKind, Health, PastEvent, Slot};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -178,6 +178,22 @@ pub const BESIDE_A_VEHICLE: chrono::Duration = chrono::Duration::seconds(1);
 /// 2026-12-01-ask-wear-design.md §10). Every other row points at no message.
 pub fn points_at_the_user(kind: EventKind) -> bool {
     kind.together_group().is_some()
+}
+
+/// The action a user row's `metadata.action` holds, when it is one that places
+/// `kind`.
+fn action_placing(
+    mut raw: serde_json::Value,
+    kind: EventKind,
+) -> Option<eros_engine_core::types::UserAction> {
+    // The stored object also holds the decided `response` and `decided_by`,
+    // which are not part of the action.
+    if let Some(object) = raw.as_object_mut() {
+        object.remove("response");
+    }
+    serde_json::from_value::<eros_engine_core::types::UserAction>(raw)
+        .ok()
+        .filter(|a| a.together_kind() == Some(kind))
 }
 
 impl EventRepo<'_> {
@@ -567,19 +583,12 @@ impl EventRepo<'_> {
         let Some(message_id) = e.message_id.filter(|_| points_at_the_user(e.kind)) else {
             return Ok(());
         };
-        let Some(mut raw) = self.action_of(message_id).await? else {
+        let Some(raw) = self.action_of(message_id).await? else {
             return Ok(());
         };
-        let fkk = eros_engine_core::types::stored_fkk(&raw);
-        // The stored object also holds the decided `response` and `decided_by`,
-        // which are not part of the action.
         let kind = e.kind;
-        if let Some(object) = raw.as_object_mut() {
-            object.remove("response");
-        }
-        let action = serde_json::from_value::<eros_engine_core::types::UserAction>(raw)
-            .ok()
-            .filter(|a| a.together_kind() == Some(kind));
+        let fkk = eros_engine_core::types::stored_fkk(&raw);
+        let action = action_placing(raw, kind);
         e.fkk = fkk && action.is_some();
         if matches!(
             kind,
@@ -610,6 +619,37 @@ impl EventRepo<'_> {
         .fetch_all(self.pool)
         .await?;
         Ok(rows.into_iter().filter_map(record).collect())
+    }
+
+    /// Whether the instance has a together event the user asked for with
+    /// `fkk`, under way or ended after `since` (spec 2026-12-27-internet-cafe-
+    /// weak-health-two-keys-avoidant-focus-design.md §2). `fkk` counts as
+    /// [`EventRecord::fkk`] does, and never on a naturism or a passion kind,
+    /// which take none.
+    pub async fn undressed_since(
+        &self,
+        instance_id: Uuid,
+        since: DateTime<Utc>,
+    ) -> Result<bool, sqlx::Error> {
+        let rows: Vec<(String, serde_json::Value)> = sqlx::query_as(
+            "SELECT e.kind, m.metadata->'action' \
+               FROM engine.persona_events e \
+               JOIN engine.chat_messages m ON m.id = e.message_id \
+              WHERE e.instance_id = $1 AND e.ends_at > $2 \
+                AND m.role = 'user' AND m.metadata->'action'->'fkk' = 'true'",
+        )
+        .bind(instance_id)
+        .bind(since)
+        .fetch_all(self.pool)
+        .await?;
+        Ok(rows.into_iter().any(|(kind, raw)| {
+            EventKind::parse(&kind).is_some_and(|kind| {
+                !matches!(
+                    kind.together_group(),
+                    None | Some(ActionGroup::Nude | ActionGroup::Sex)
+                ) && action_placing(raw, kind).is_some()
+            })
+        }))
     }
 
     /// The kinds and start times of the instance's events started after
@@ -2130,6 +2170,13 @@ mod tests {
                 true,
                 None,
             ),
+            (
+                11,
+                json!({"type": "skinny_dip_together", "fkk": true, "response": "accept"}),
+                SkinnyDippingTogether,
+                true,
+                None,
+            ),
         ] {
             let (_, i, s) = instance_and_session(&pool).await;
             let repo = EventRepo { pool: &pool };
@@ -2169,6 +2216,17 @@ mod tests {
             let by_key = repo.by_key(s, &key).await.unwrap().expect("written");
             assert_eq!(by_key.fkk, want_fkk, "case {n}");
             assert_eq!(by_key.text.as_deref(), want_text, "case {n}");
+            // A passion or a naturism row never counts, whatever it carries (spec
+            // 2026-12-27-internet-cafe-weak-health-two-keys-avoidant-focus-
+            // design.md §2), and one that ended by `since` is past.
+            let undressed = repo.undressed_since(i, t("2026-10-01T10:59:59Z")).await;
+            assert_eq!(
+                undressed.unwrap(),
+                want_fkk && !matches!(kind, HavingSexTogether | SkinnyDippingTogether),
+                "case {n}"
+            );
+            let past = repo.undressed_since(i, t("2026-10-01T11:00:00Z")).await;
+            assert!(!past.unwrap(), "case {n}");
             // Every other read leaves it false.
             let recent = repo.recent(i, t("2026-10-01T00:00:00Z")).await.unwrap();
             assert_eq!(recent.len(), 1, "case {n}");

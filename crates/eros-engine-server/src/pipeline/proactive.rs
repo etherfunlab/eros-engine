@@ -642,6 +642,7 @@ fn plain_kind_cue(
         | CatchingFishTogether
         | NakedCatchingFishTogether
         | EatingSeafoodTogether
+        | AtInternetCafeTogether
         | CustomTogether => {
             unreachable!("{kind:?} is never told")
         }

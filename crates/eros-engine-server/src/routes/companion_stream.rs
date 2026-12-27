@@ -243,6 +243,7 @@ pub enum UserActionKind {
     CatchFishTogether,
     CatchFishNakedTogether,
     SeafoodTogether,
+    InternetCafeTogether,
     CustomTogether,
     Challenge,
     Bet,
@@ -600,7 +601,9 @@ impl From<DateDurationDto> for eros_engine_core::types::DateDuration {
 /// the other together actions do. A refused `farm_together` or
 /// `catch_fish_together` costs bond, a refused `catch_fish_naked_together`
 /// bond and chemistry; an accepted `seafood_together` also counts as a `give`
-/// of one cuisine.
+/// of one cuisine. `internet_cafe_together` → `at_internet_cafe_together` (two
+/// to three hours) does the same, and to a persona whose world has no
+/// `gaming`, as `fantasy` has none, it is refused and costs nothing.
 #[derive(Debug, Clone, Deserialize, Serialize, utoipa::ToSchema)]
 pub struct UserActionDto {
     #[serde(rename = "type")]
@@ -1016,6 +1019,7 @@ impl UserActionDto {
             UserActionKind::CatchFishTogether => UserAction::CatchFishTogether,
             UserActionKind::CatchFishNakedTogether => UserAction::CatchFishNakedTogether,
             UserActionKind::SeafoodTogether => UserAction::SeafoodTogether,
+            UserActionKind::InternetCafeTogether => UserAction::InternetCafeTogether,
             UserActionKind::CustomTogether => UserAction::CustomTogether {
                 text: free_text(self.text.as_deref(), "text", MAX_ACTION_TEXT_CHARS)?
                     .ok_or("action.text is required for custom_together")?,
@@ -6964,6 +6968,11 @@ mod validate_payload_tests {
                 "seafood_together",
                 UserActionKind::SeafoodTogether,
                 UserAction::SeafoodTogether,
+            ),
+            (
+                "internet_cafe_together",
+                UserActionKind::InternetCafeTogether,
+                UserAction::InternetCafeTogether,
             ),
         ];
         let social = [
