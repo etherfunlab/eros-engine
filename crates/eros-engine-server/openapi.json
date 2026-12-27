@@ -3246,7 +3246,7 @@
           {
             "name": "session_id",
             "in": "path",
-            "description": "Chat session id",
+            "description": "Chat session id, of a 1:1 session or a group",
             "required": true,
             "schema": {
               "type": "string",
@@ -3256,7 +3256,7 @@
           {
             "name": "message_id",
             "in": "path",
-            "description": "An assistant message in that session",
+            "description": "An assistant message in that session; in a group, a member's line",
             "required": true,
             "schema": {
               "type": "string",
@@ -3315,7 +3315,7 @@
           {
             "name": "session_id",
             "in": "path",
-            "description": "Chat session id",
+            "description": "Chat session id, of a 1:1 session or a group",
             "required": true,
             "schema": {
               "type": "string",
@@ -3325,7 +3325,7 @@
           {
             "name": "message_id",
             "in": "path",
-            "description": "An assistant message in that session",
+            "description": "An assistant message in that session; in a group, a member's line",
             "required": true,
             "schema": {
               "type": "string",
@@ -4721,7 +4721,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ReactionView",
-                "description": "The other side's reaction to the row: the user's on an assistant row,\nhers on a user row (the `chat_reaction` task). The emoji and when it\nwas set. Omitted on rows without one."
+                "description": "The other side's reaction to the row: the user's on an assistant row,\nof a 1:1 session or of a group; hers on a user row of a 1:1 session\n(the `chat_reaction` task). The emoji and when it was set. Omitted on\nrows without one."
               },
               {
                 "type": "null"
@@ -4736,7 +4736,7 @@
             "items": {
               "$ref": "#/components/schemas/GroupReactionView"
             },
-            "description": "The group members' reactions to the user's message — set on a `user`\nrow of a group session that has any, oldest first; each names the\nmember's session (omitted once that session is gone), the emoji and\nwhen it was set. Omitted on every other row and on every 1:1 session,\nwhere `reaction` is the field; a group row never carries `reaction`."
+            "description": "The group members' reactions to the user's message — set on a `user`\nrow of a group session that has any, oldest first; each names the\nmember's session (omitted once that session is gone), the emoji and\nwhen it was set. Omitted on every other row and on every 1:1 session,\nwhere `reaction` is the field; a `user` row of a group never carries\n`reaction`."
           },
           "read_at": {
             "type": [
@@ -5285,7 +5285,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ReactionView",
-                "description": "The other side's reaction to the row: the user's on an assistant row,\nhers on a user row (the `chat_reaction` task). The emoji and when it\nwas set. Omitted on rows without one."
+                "description": "The other side's reaction to the row: the user's on an assistant row,\nof a 1:1 session or of a group; hers on a user row of a 1:1 session\n(the `chat_reaction` task). The emoji and when it was set. Omitted on\nrows without one."
               },
               {
                 "type": "null"
@@ -5300,7 +5300,7 @@
             "items": {
               "$ref": "#/components/schemas/GroupReactionView"
             },
-            "description": "The group members' reactions to the user's message — set on a `user`\nrow of a group session that has any, oldest first; each names the\nmember's session (omitted once that session is gone), the emoji and\nwhen it was set. Omitted on every other row and on every 1:1 session,\nwhere `reaction` is the field; a group row never carries `reaction`.\nThe BFF history entry carries the same field."
+            "description": "The group members' reactions to the user's message — set on a `user`\nrow of a group session that has any, oldest first; each names the\nmember's session (omitted once that session is gone), the emoji and\nwhen it was set. Omitted on every other row and on every 1:1 session,\nwhere `reaction` is the field; a `user` row of a group never carries\n`reaction`.\nThe BFF history entry carries the same field."
           },
           "read_at": {
             "type": [
@@ -8193,7 +8193,7 @@
       },
       "ReactionView": {
         "type": "object",
-        "description": "A row's reaction as the history routes return it: the user's on an\nassistant row, hers on a user row.",
+        "description": "A row's reaction as the history routes return it: the user's on an\nassistant row, of a 1:1 session or of a group; hers on a user row of a 1:1\nsession.",
         "required": [
           "emoji",
           "reacted_at"

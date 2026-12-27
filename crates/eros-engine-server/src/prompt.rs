@@ -2504,6 +2504,10 @@ pub(crate) struct ReactionLine<'a> {
     /// reacted; `None` reads as her own (spec 2026-12-07-group-seven-members-
     /// and-group-chat-reaction-design.md §9).
     pub by_other: Option<&'a str>,
+    /// On a line of the user's reaction in a group, the name of the other
+    /// member whose message it is; `None` reads as her own (spec 2026-12-28-
+    /// group-user-reaction-and-claims-released-on-stop-design.md §1).
+    pub line_of: Option<&'a str>,
 }
 
 /// How much of a message a reaction quotes.
@@ -2512,7 +2516,8 @@ const REACTION_QUOTE_CHARS: usize = 20;
 /// The per-turn `[reactions]` fragment: the reactions set since the user's
 /// previous message, oldest first. A line names the persona with 「你」 and the
 /// user with 「对方」, whichever side reacted; in a group another member who
-/// reacted is named by `by_other`. The quote has its whitespace collapsed to
+/// reacted is named by `by_other`, and another member whose line the user
+/// reacted to by `line_of`. The quote has its whitespace collapsed to
 /// single spaces before the cut. A row with no text reads as its picture, a
 /// user's also as its action, and otherwise gives no line. Empty when there is
 /// nothing to say.
@@ -2523,6 +2528,7 @@ pub(crate) fn reactions_context(lines: &[ReactionLine<'_>]) -> String {
             let text = l.content.split_whitespace().collect::<Vec<_>>().join(" ");
             let emoji = l.emoji;
             let who = l.by_other.unwrap_or("你");
+            let owner = l.line_of.unwrap_or("你");
             if !text.is_empty() {
                 let mut quote: String = text.chars().take(REACTION_QUOTE_CHARS).collect();
                 if text.chars().count() > REACTION_QUOTE_CHARS {
@@ -2531,11 +2537,11 @@ pub(crate) fn reactions_context(lines: &[ReactionLine<'_>]) -> String {
                 return Some(if l.by_her {
                     format!("对方说的「{quote}」，{who}回了 {emoji}")
                 } else {
-                    format!("你说的「{quote}」，对方回了 {emoji}")
+                    format!("{owner}说的「{quote}」，对方回了 {emoji}")
                 });
             }
             match (l.by_her, l.is_image, l.is_action) {
-                (false, true, _) => Some(format!("你发的照片，对方回了 {emoji}")),
+                (false, true, _) => Some(format!("{owner}发的照片，对方回了 {emoji}")),
                 (true, true, _) => Some(format!("对方发的图片，{who}回了 {emoji}")),
                 (true, false, true) => Some(format!("对方的动作，{who}回了 {emoji}")),
                 _ => None,
@@ -11893,6 +11899,34 @@ mod tests {
     }
 
     #[test]
+    fn reactions_context_names_whose_line_the_user_reacted_to() {
+        let s = reactions_context(&[
+            ReactionLine {
+                content: "今晚吃什么",
+                emoji: "❤️",
+                line_of: Some("小美"),
+                ..Default::default()
+            },
+            ReactionLine {
+                content: "",
+                is_image: true,
+                emoji: "🔥",
+                line_of: Some("小美"),
+                ..Default::default()
+            },
+            ReactionLine {
+                content: "今晚吃什么",
+                emoji: "❤️",
+                ..Default::default()
+            },
+        ]);
+        assert_eq!(
+            s,
+            "\n\n[reactions]\n小美说的「今晚吃什么」，对方回了 ❤️\n小美发的照片，对方回了 🔥\n你说的「今晚吃什么」，对方回了 ❤️"
+        );
+    }
+
+    #[test]
     fn reactions_context_words_her_own() {
         let hers = |content, is_image, is_action, emoji| ReactionLine {
             content,
@@ -11952,6 +11986,7 @@ mod tests {
             emoji,
             by_her: true,
             by_other: Some(by_other),
+            line_of: None,
         };
         assert_eq!(
             reactions_context(&[by("我升职了", false, false, "❤️", "小美")]),

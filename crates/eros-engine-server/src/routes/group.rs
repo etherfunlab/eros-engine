@@ -1115,10 +1115,99 @@ mod tests {
         assert_eq!(entry["speaker_session_id"], a.to_string());
     }
 
+    /// Spec 2026-12-28-group-user-reaction-and-claims-released-on-stop-design.md
+    /// §1: the user sets a reaction on a member's line through the 1:1 route,
+    /// both history routes give it back on that row as `reaction`, and
+    /// clearing it takes it off. A user row never carries `reaction`.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn history_carries_the_users_reaction_on_a_member_line(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let a = member(&pool, user).await;
+        let repo = eros_engine_store::group::GroupRepo { pool: &pool };
+        let g = repo.create(user, None, &[a]).await.unwrap().unwrap();
+        let mine: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+             VALUES ($1, 'user', '我升职了', '2026-10-01T10:00:00Z') RETURNING id",
+        )
+        .bind(g.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let line: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_messages \
+                 (session_id, role, content, sent_at, speaker_session_id) \
+             VALUES ($1, 'assistant', '恭喜', '2026-10-01T10:00:01Z', $2) RETURNING id",
+        )
+        .bind(g.id)
+        .bind(a)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+        let mut app = build_router(crate::routes::companion::test_state(pool.clone()));
+        let reaction = |id: Uuid| format!("/v2/comp/session/{}/message/{id}/reaction", g.id);
+        let (s, body) = send_request(
+            &mut app,
+            req("PUT", &reaction(line), user, Some(json!({"emoji": "❤"}))),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(body["emoji"], "❤️", "stored fully qualified: {body}");
+        let (s, body) = send_request(
+            &mut app,
+            req("PUT", &reaction(mine), user, Some(json!({"emoji": "❤"}))),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CONFLICT, "the user's own row: {body}");
+        assert!(
+            body["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("not an assistant message")),
+            "{body}"
+        );
+
+        let histories = [
+            format!("/comp/chat/{}/history", g.id),
+            format!("/bff/v1/comp/chat/{}/history", g.id),
+        ];
+        for uri in &histories {
+            let (s, body) = send_request(&mut app, req("GET", uri, user, None)).await;
+            assert_eq!(s, StatusCode::OK, "{uri}: {body}");
+            let rows = body["messages"].as_array().unwrap();
+            let row = |id: Uuid| {
+                rows.iter()
+                    .find(|m| m["id"] == id.to_string())
+                    .unwrap_or_else(|| panic!("{uri}: row {id} missing: {body}"))
+            };
+            assert_eq!(row(line)["reaction"]["emoji"], "❤️", "{uri}: {}", row(line));
+            row(line)["reaction"]["reacted_at"]
+                .as_str()
+                .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+                .unwrap_or_else(|| panic!("{uri}: reacted_at is not a timestamp: {}", row(line)));
+            assert!(row(line).get("reactions").is_none(), "{uri}: {}", row(line));
+            assert!(row(mine).get("reaction").is_none(), "{uri}: {}", row(mine));
+        }
+
+        let (s, _) = send_request(&mut app, req("DELETE", &reaction(line), user, None)).await;
+        assert_eq!(s, StatusCode::NO_CONTENT);
+        for uri in &histories {
+            let (_, body) = send_request(&mut app, req("GET", uri, user, None)).await;
+            assert!(
+                body["messages"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|m| m.get("reaction").is_none()),
+                "{uri}: cleared: {body}"
+            );
+        }
+    }
+
     /// Spec 2026-12-07-group-seven-members-and-group-chat-reaction-design.md
     /// §8: a group user row lists its members' reactions, oldest first, the
     /// reactor of a deleted session without `member_session_id`; no other row
-    /// carries the key and the 1:1 `reaction` key never appears on a group.
+    /// carries the key, and no row carries `reaction` while the user has
+    /// reacted to none.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn history_carries_members_reactions_on_a_group_user_row(pool: PgPool) {
         let user = Uuid::new_v4();
@@ -2592,6 +2681,104 @@ mod tests {
             system.find("[reactions]").unwrap() < system.find("[群聊]").unwrap(),
             "the fragment comes before the group block: {system}"
         );
+    }
+
+    /// Spec 2026-12-28-group-user-reaction-and-claims-released-on-stop-design.md
+    /// §1: the speaker reads the user's reactions on the members' lines, her
+    /// own line as 「你说的」 and another member's by name — also one who is not
+    /// seated and whose line has left the history window.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_group_speakers_prompt_carries_the_users_reactions_on_member_lines(pool: PgPool) {
+        let verdict = r#"{"speakers":[{"member":"m1","action":"reply_text","inner_state":null,"reply_mode":null,"clothing":null}],"reason":null}"#;
+        let mut f = fixture(pool, Some(director_sse(verdict)), 200, None).await;
+        let c = member(&f.pool, f.user).await;
+        name_member(&f.pool, c, "老王").await;
+        sqlx::query(
+            "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+             VALUES ($1, 'user', '我升职了', '2026-01-01T00:00:00Z'::timestamptz)",
+        )
+        .bind(f.group)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+        // Enough later lines to push 老王's out of the history window: only
+        // the reaction names her.
+        let filler: Vec<String> = (0..crate::pipeline::handlers::HISTORY_WINDOW)
+            .map(|i| format!("2026-01-01T00:10:{i:02}Z"))
+            .collect();
+        let reacted = [
+            (
+                c,
+                "我先下了",
+                "2026-01-01T00:00:05Z",
+                "👍",
+                "2026-01-01T00:03:00Z",
+            ),
+            (
+                f.a,
+                "今晚吃什么",
+                "2026-01-01T00:00:10Z",
+                "❤️",
+                "2026-01-01T00:01:00Z",
+            ),
+            (
+                f.b,
+                "早点睡",
+                "2026-01-01T00:00:20Z",
+                "🔥",
+                "2026-01-01T00:02:00Z",
+            ),
+        ]
+        .map(|(who, text, at, emoji, reacted_at)| (who, text, at, Some(emoji), Some(reacted_at)));
+        let later = filler.iter().map(|at| (f.b, "嗯", at.as_str(), None, None));
+        for (speaker, content, sent_at, emoji, reacted_at) in reacted.into_iter().chain(later) {
+            sqlx::query(
+                "INSERT INTO engine.chat_messages \
+                     (session_id, role, content, sent_at, speaker_session_id, \
+                      reaction, reacted_at) \
+                 VALUES ($1, 'assistant', $2, $3::timestamptz, $4, $5, $6::timestamptz)",
+            )
+            .bind(f.group)
+            .bind(content)
+            .bind(sent_at)
+            .bind(speaker)
+            .bind(emoji)
+            .bind(reacted_at)
+            .execute(&f.pool)
+            .await
+            .unwrap();
+        }
+
+        let (s, body) = send(
+            &mut f,
+            json!({"content":"周末去哪","client_msg_id":"01JGROUPUSERREACTIONSSSSSG"}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+
+        let systems: Vec<String> = f
+            ._server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|r| String::from_utf8_lossy(&r.body).contains("\"model\":\"chat-model\""))
+            .map(|r| {
+                let b: Value = serde_json::from_slice(&r.body).unwrap();
+                b["messages"][0]["content"].as_str().unwrap().to_string()
+            })
+            .collect();
+        assert_eq!(systems.len(), 1, "one speaker, one chat request");
+        let system = &systems[0];
+        assert!(
+            system.contains(
+                "\n\n[reactions]\n你说的「今晚吃什么」，对方回了 ❤️\n\
+                 阿哲说的「早点睡」，对方回了 🔥\n\
+                 老王说的「我先下了」，对方回了 👍"
+            ),
+            "{system}"
+        );
+        assert_eq!(system.matches("[reactions]").count(), 1, "{system}");
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

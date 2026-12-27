@@ -136,29 +136,59 @@ pub(crate) fn group_block(
     s
 }
 
-/// The `[reactions]` fragment one speaker reads: the reactions on the user's
-/// rows in the turn's window, each worded for her (spec 2026-12-07-group-
-/// seven-members-and-group-chat-reaction-design.md §9). Her own reads 「你回了」,
-/// another member's her name, and a reactor with no session or no name
-/// `UNKNOWN_SPEAKER`.
+/// The `[reactions]` fragment one speaker reads: the reactions in the turn's
+/// window, each worded for her. A member's reaction on a user row (spec
+/// 2026-12-07-group-seven-members-and-group-chat-reaction-design.md §9): her
+/// own reads 「你回了」, another member's her name. The user's reaction on a
+/// member's line (spec 2026-12-28-group-user-reaction-and-claims-released-on-
+/// stop-design.md §1): her own line reads 「你说的」, another member's her
+/// name, quoted as injected history shows it when `strip`. A member with no
+/// session or no name reads `UNKNOWN_SPEAKER`.
 pub(crate) fn group_reactions_fragment(
     rows: &[GroupReactedMessage],
     speaker: Uuid,
     names: &HashMap<Uuid, String>,
+    strip: bool,
 ) -> String {
+    // `None` for the speaker herself, else the name the member reads by.
+    let named = |member: Option<Uuid>| match member {
+        Some(m) if m == speaker => None,
+        Some(m) => Some(names.get(&m).map_or(UNKNOWN_SPEAKER, String::as_str)),
+        None => Some(UNKNOWN_SPEAKER),
+    };
+    let sources: Vec<String> = rows
+        .iter()
+        .map(|r| {
+            if r.by_user {
+                crate::pipeline::handlers::reaction_quote_source(&r.content, strip)
+            } else {
+                r.content.clone()
+            }
+        })
+        .collect();
     let lines: Vec<ReactionLine<'_>> = rows
         .iter()
-        .map(|r| ReactionLine {
-            content: &r.content,
-            is_image: r.has_image_url,
-            is_action: r.is_action,
-            emoji: &r.emoji,
-            by_her: true,
-            by_other: match r.member_session_id {
-                Some(m) if m == speaker => None,
-                Some(m) => Some(names.get(&m).map_or(UNKNOWN_SPEAKER, String::as_str)),
-                None => Some(UNKNOWN_SPEAKER),
-            },
+        .zip(&sources)
+        .map(|(r, src)| {
+            if r.by_user {
+                ReactionLine {
+                    content: src,
+                    is_image: r.is_image,
+                    emoji: &r.emoji,
+                    line_of: named(r.speaker_session_id),
+                    ..Default::default()
+                }
+            } else {
+                ReactionLine {
+                    content: src,
+                    is_image: r.has_image_url,
+                    is_action: r.is_action,
+                    emoji: &r.emoji,
+                    by_her: true,
+                    by_other: named(r.member_session_id),
+                    line_of: None,
+                }
+            }
         })
         .collect();
     reactions_context(&lines)
@@ -412,9 +442,11 @@ pub(crate) fn run_group_turn(
                 Vec::new()
             }
         };
-        // Reactions on the user's rows in this turn's window, read by every
-        // speaker (spec 2026-12-07-group-seven-members-and-group-chat-reaction-
-        // design.md §9). Non-fatal: a failed read omits the block.
+        // Reactions in this turn's window, the members' on the user's rows
+        // and the user's on the members' lines, read by every speaker (specs
+        // 2026-12-07-group-seven-members-and-group-chat-reaction-design.md §9,
+        // 2026-12-28-group-user-reaction-and-claims-released-on-stop-design.md
+        // §1). Non-fatal: a failed read omits the block.
         let reacted = match (GroupRepo { pool: &state.pool })
             .reactions_since_previous_user_row(turn.group_session_id, turn.user_message_id)
             .await
@@ -432,12 +464,13 @@ pub(crate) fn run_group_turn(
             .iter()
             .map(|s| (s.member_session_id, s.persona.genome.name.clone()))
             .collect();
-        // Speakers in the window and reactors whose names are not yet known:
-        // one lookup.
+        // Speakers in the window, reactors, and the speakers of reacted lines
+        // whose names are not yet known: one lookup.
         let unknown: Vec<Uuid> = window
             .iter()
             .filter_map(|m| m.speaker_session_id)
             .chain(reacted.iter().filter_map(|r| r.member_session_id))
+            .chain(reacted.iter().filter_map(|r| r.speaker_session_id))
             .filter(|s| !names.contains_key(s))
             .collect();
         if !unknown.is_empty() {
@@ -891,7 +924,12 @@ pub(crate) fn run_group_turn(
                 speaker_session_id: seat.member_session_id,
                 names: names.clone(),
                 block: group_block(turn.title.as_deref(), &others),
-                reactions: group_reactions_fragment(&reacted, seat.member_session_id, &names),
+                reactions: group_reactions_fragment(
+                    &reacted,
+                    seat.member_session_id,
+                    &names,
+                    !state.config.chat_noise_cancellation_disabled,
+                ),
             };
             let (req, injected_tags) = match crate::pipeline::handlers::build_reply_request_with(
                 &state,
@@ -1239,7 +1277,10 @@ mod tests {
             content: "我升职了".into(),
             is_action: false,
             has_image_url: false,
+            is_image: false,
+            by_user: false,
             member_session_id: member,
+            speaker_session_id: None,
             emoji: emoji.into(),
         };
         let rows = [
@@ -1249,7 +1290,7 @@ mod tests {
             reacted(Some(gone), "😂"),
         ];
         assert_eq!(
-            group_reactions_fragment(&rows, s, &names),
+            group_reactions_fragment(&rows, s, &names, true),
             "\n\n[reactions]\n对方说的「我升职了」，你回了 🎉\n\
              对方说的「我升职了」，小美回了 ❤️\n\
              对方说的「我升职了」，某位群友回了 👍\n\
@@ -1257,11 +1298,11 @@ mod tests {
         );
         // The same rows read from M's seat: hers is 你, S's is S's name.
         assert_eq!(
-            group_reactions_fragment(&rows[..2], m, &names),
+            group_reactions_fragment(&rows[..2], m, &names, true),
             "\n\n[reactions]\n对方说的「我升职了」，阿哲回了 🎉\n\
              对方说的「我升职了」，你回了 ❤️"
         );
-        assert_eq!(group_reactions_fragment(&[], s, &names), "");
+        assert_eq!(group_reactions_fragment(&[], s, &names, true), "");
     }
 
     #[test]
@@ -1273,14 +1314,20 @@ mod tests {
                 content: String::new(),
                 is_action: false,
                 has_image_url: true,
+                is_image: false,
+                by_user: false,
                 member_session_id: Some(m),
+                speaker_session_id: None,
                 emoji: "😍".into(),
             },
             GroupReactedMessage {
                 content: " ".into(),
                 is_action: true,
                 has_image_url: false,
+                is_image: false,
+                by_user: false,
                 member_session_id: Some(m),
+                speaker_session_id: None,
                 emoji: "😳".into(),
             },
             // No text, no picture, no action: nothing to quote.
@@ -1288,13 +1335,71 @@ mod tests {
                 content: String::new(),
                 is_action: false,
                 has_image_url: false,
+                is_image: false,
+                by_user: false,
                 member_session_id: Some(m),
+                speaker_session_id: None,
                 emoji: "👍".into(),
             },
         ];
         assert_eq!(
-            group_reactions_fragment(&rows, s, &names),
+            group_reactions_fragment(&rows, s, &names, true),
             "\n\n[reactions]\n对方发的图片，小美回了 😍\n对方的动作，小美回了 😳"
+        );
+    }
+
+    #[test]
+    fn group_reactions_fragment_words_the_users_reaction_for_owner_and_others() {
+        let (s, m) = (Uuid::new_v4(), Uuid::new_v4());
+        let names = HashMap::from([(s, "阿哲".to_string()), (m, "小美".to_string())]);
+        let on_line =
+            |speaker: Option<Uuid>, content: &str, is_image, emoji: &str| GroupReactedMessage {
+                content: content.into(),
+                is_action: false,
+                has_image_url: false,
+                is_image,
+                by_user: true,
+                member_session_id: None,
+                speaker_session_id: speaker,
+                emoji: emoji.into(),
+            };
+        let rows = [
+            on_line(Some(s), "唔。（凑近）今晚想吃什么", false, "❤️"),
+            on_line(Some(s), "", true, "😍"),
+            on_line(None, "有人说过", false, "🔥"),
+            GroupReactedMessage {
+                content: "我升职了".into(),
+                is_action: false,
+                has_image_url: false,
+                is_image: false,
+                by_user: false,
+                member_session_id: Some(m),
+                speaker_session_id: None,
+                emoji: "🎉".into(),
+            },
+            // A blank line that is not a picture: nothing to quote.
+            on_line(Some(s), " ", false, "👍"),
+        ];
+        // The line's owner reads it as her own, quoted as history shows it.
+        assert_eq!(
+            group_reactions_fragment(&rows, s, &names, true),
+            "\n\n[reactions]\n你说的「今晚想吃什么」，对方回了 ❤️\n\
+             你发的照片，对方回了 😍\n\
+             某位群友说的「有人说过」，对方回了 🔥\n\
+             对方说的「我升职了」，小美回了 🎉"
+        );
+        // Anyone else reads whose line it was.
+        assert_eq!(
+            group_reactions_fragment(&rows, m, &names, true),
+            "\n\n[reactions]\n阿哲说的「今晚想吃什么」，对方回了 ❤️\n\
+             阿哲发的照片，对方回了 😍\n\
+             某位群友说的「有人说过」，对方回了 🔥\n\
+             对方说的「我升职了」，你回了 🎉"
+        );
+        // Without noise cancellation the line is quoted whole.
+        assert_eq!(
+            group_reactions_fragment(&rows[..1], m, &names, false),
+            "\n\n[reactions]\n阿哲说的「唔。（凑近）今晚想吃什么」，对方回了 ❤️"
         );
     }
 

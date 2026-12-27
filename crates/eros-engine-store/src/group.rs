@@ -66,15 +66,29 @@ pub struct GroupReaction {
     pub reacted_at: DateTime<Utc>,
 }
 
-/// A reaction in a turn's window with the user row it is on (spec §9).
+/// A reaction in a turn's window with the row it is on: a member's on a user
+/// row (spec 2026-12-07-group-seven-members-and-group-chat-reaction-design.md
+/// §9), or the user's on a member's line (spec 2026-12-28-group-user-reaction-
+/// and-claims-released-on-stop-design.md §1).
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct GroupReactedMessage {
-    /// The row's effective text: `pre_filter_content` when not blank.
+    /// The row's text; a user row's is the effective one, `pre_filter_content`
+    /// when not blank.
     pub content: String,
+    /// The row carries a `metadata.action`: a user row's action.
     pub is_action: bool,
+    /// The row carries a `metadata.image_url`: a picture the user sent.
     pub has_image_url: bool,
-    /// The member's 1:1 session; `None` once that session is gone.
+    /// The row carries a `metadata.image` marker: a member's picture.
+    pub is_image: bool,
+    /// The reaction is the user's and the row a member's line.
+    pub by_user: bool,
+    /// On a member's reaction, her 1:1 session; `None` once that session is
+    /// gone, and on a reaction of the user's.
     pub member_session_id: Option<Uuid>,
+    /// On a reaction of the user's, the session of the member whose line it
+    /// is; `None` when the line has no speaker, and on a member's reaction.
+    pub speaker_session_id: Option<Uuid>,
     pub emoji: String,
 }
 
@@ -389,13 +403,16 @@ impl<'a> GroupRepo<'a> {
         .await
     }
 
-    /// Reactions on the group's user rows stamped after the newest user row
-    /// sent strictly before `user_message_id`'s row, and at or before that
-    /// row's `sent_at` — the ones this turn has not seen and no later turn
-    /// should (spec 2026-12-07-group-seven-members-and-group-chat-reaction-
-    /// design.md §9; the window of `ChatRepo::reactions_since_previous_user_row`).
-    /// With no previous user row the group's start is the lower bound; a
-    /// `user_message_id` outside the group yields nothing. Oldest first.
+    /// Reactions in the group stamped after the newest user row sent strictly
+    /// before `user_message_id`'s row, and at or before that row's `sent_at` —
+    /// the ones this turn has not seen and no later turn should: the members'
+    /// on the user's rows (spec 2026-12-07-group-seven-members-and-group-chat-
+    /// reaction-design.md §9) and the user's on the members' lines (spec
+    /// 2026-12-28-group-user-reaction-and-claims-released-on-stop-design.md
+    /// §1), in one list. The window of
+    /// `ChatRepo::reactions_since_previous_user_row`. With no previous user row
+    /// the group's start is the lower bound; a `user_message_id` outside the
+    /// group yields nothing. Oldest first.
     pub async fn reactions_since_previous_user_row(
         &self,
         group_session_id: Uuid,
@@ -404,21 +421,36 @@ impl<'a> GroupRepo<'a> {
         sqlx::query_as::<_, GroupReactedMessage>(
             "WITH cur AS ( \
                  SELECT sent_at FROM engine.chat_messages WHERE id = $2 AND session_id = $1 \
+             ), \
+             reacted AS ( \
+                 SELECT COALESCE(NULLIF(btrim(m.pre_filter_content), ''), m.content) AS content, \
+                        COALESCE(m.metadata ? 'action', false) AS is_action, \
+                        COALESCE(m.metadata ? 'image_url', false) AS has_image_url, \
+                        false AS is_image, false AS by_user, \
+                        r.member_session_id, NULL::uuid AS speaker_session_id, \
+                        r.emoji, r.reacted_at, r.id AS tie \
+                 FROM engine.chat_message_reactions r \
+                 JOIN engine.chat_messages m ON m.id = r.message_id AND m.session_id = $1 \
+                 UNION ALL \
+                 SELECT m.content, false, false, \
+                        COALESCE(m.metadata ? 'image', false), true, \
+                        NULL::uuid, m.speaker_session_id, \
+                        m.reaction, m.reacted_at, m.id \
+                 FROM engine.chat_messages m \
+                 WHERE m.session_id = $1 AND m.role = 'assistant' \
+                   AND m.reaction IS NOT NULL \
              ) \
-             SELECT COALESCE(NULLIF(btrim(m.pre_filter_content), ''), m.content) AS content, \
-                    COALESCE(m.metadata ? 'action', false) AS is_action, \
-                    COALESCE(m.metadata ? 'image_url', false) AS has_image_url, \
-                    r.member_session_id, r.emoji \
-             FROM engine.chat_message_reactions r \
-             JOIN engine.chat_messages m ON m.id = r.message_id AND m.session_id = $1, cur \
-             WHERE r.reacted_at <= cur.sent_at \
-               AND r.reacted_at > COALESCE( \
+             SELECT x.content, x.is_action, x.has_image_url, x.is_image, x.by_user, \
+                    x.member_session_id, x.speaker_session_id, x.emoji \
+             FROM reacted x, cur \
+             WHERE x.reacted_at <= cur.sent_at \
+               AND x.reacted_at > COALESCE( \
                      (SELECT p.sent_at FROM engine.chat_messages p \
                        WHERE p.session_id = $1 AND p.role = 'user' \
                          AND p.sent_at < cur.sent_at \
                        ORDER BY p.sent_at DESC LIMIT 1), \
                      '-infinity'::timestamptz) \
-             ORDER BY r.reacted_at, r.id",
+             ORDER BY x.reacted_at, x.tie",
         )
         .bind(group_session_id)
         .bind(user_message_id)
@@ -1522,5 +1554,147 @@ mod tests {
             .await
             .unwrap()
             .is_empty());
+    }
+
+    /// An assistant row, with the user's reaction on it when one is given as
+    /// `(emoji, reacted_at)`.
+    async fn member_line(
+        pool: &PgPool,
+        session: Uuid,
+        speaker: Option<Uuid>,
+        content: &str,
+        sent_at: &str,
+        reaction: Option<(&str, &str)>,
+    ) -> Uuid {
+        sqlx::query_scalar(
+            "INSERT INTO engine.chat_messages \
+                 (session_id, role, content, sent_at, speaker_session_id, reaction, reacted_at) \
+             VALUES ($1, 'assistant', $2, $3::timestamptz, $4, $5, $6::timestamptz) \
+             RETURNING id",
+        )
+        .bind(session)
+        .bind(content)
+        .bind(sent_at)
+        .bind(speaker)
+        .bind(reaction.map(|r| r.0))
+        .bind(reaction.map(|r| r.1))
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    /// The window also holds the user's reactions on the members' lines, in
+    /// one list with the members' own, each naming whose line it is (spec
+    /// 2026-12-28-group-user-reaction-and-claims-released-on-stop-design.md §1).
+    #[sqlx::test(migrations = "./migrations")]
+    async fn group_reactions_since_previous_user_row_reads_the_users_reactions_on_member_lines(
+        pool: PgPool,
+    ) {
+        let repo = GroupRepo { pool: &pool };
+        let user_id = Uuid::new_v4();
+        let a = text_session(&pool, user_id).await;
+        let b = text_session(&pool, user_id).await;
+        let g = repo
+            .create(user_id, Some("两边"), &[a, b])
+            .await
+            .unwrap()
+            .unwrap();
+
+        // Reacted before u1: an earlier turn's.
+        let at = |hm: &str| format!("2026-10-01T{hm}:00Z");
+        member_line(
+            &pool,
+            g.id,
+            Some(a),
+            "更早的话",
+            &at("09:40"),
+            Some(("😂", &at("09:50"))),
+        )
+        .await;
+        let u1 = user_row(&pool, g.id, "我升职了", &at("10:00")).await;
+        member_line(
+            &pool,
+            g.id,
+            Some(a),
+            "今晚吃什么",
+            &at("10:01"),
+            Some(("❤️", &at("10:20"))),
+        )
+        .await;
+        let picture = member_line(
+            &pool,
+            g.id,
+            Some(b),
+            "",
+            &at("10:02"),
+            Some(("🔥", &at("10:25"))),
+        )
+        .await;
+        sqlx::query("UPDATE engine.chat_messages SET metadata = '{\"image\": {}}' WHERE id = $1")
+            .bind(picture)
+            .execute(&pool)
+            .await
+            .unwrap();
+        member_line(
+            &pool,
+            g.id,
+            None,
+            "有人说过",
+            &at("10:03"),
+            Some(("👍", &at("10:40"))),
+        )
+        .await;
+        // No reaction, or one the user has cleared: no row.
+        member_line(&pool, g.id, Some(a), "清掉了", &at("10:04"), None).await;
+        // Reacted after u2: the next turn's.
+        member_line(
+            &pool,
+            g.id,
+            Some(a),
+            "之后才按",
+            &at("10:05"),
+            Some(("👏", &at("11:30"))),
+        )
+        .await;
+        react_group_at(&pool, u1, b, "🎉", &at("10:30")).await;
+        // A member's own 1:1 line the user reacted to is not the group's.
+        member_line(
+            &pool,
+            a,
+            None,
+            "私聊里的话",
+            &at("10:10"),
+            Some(("💯", &at("10:15"))),
+        )
+        .await;
+        let u2 = user_row(&pool, g.id, "这一条", &at("11:00")).await;
+
+        let got = repo
+            .reactions_since_previous_user_row(g.id, u2)
+            .await
+            .unwrap();
+        let seen: Vec<_> = got
+            .iter()
+            .map(|r| {
+                (
+                    r.content.as_str(),
+                    r.by_user,
+                    r.member_session_id,
+                    r.speaker_session_id,
+                    r.emoji.as_str(),
+                    r.is_image,
+                )
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            vec![
+                ("今晚吃什么", true, None, Some(a), "❤️", false),
+                ("", true, None, Some(b), "🔥", true),
+                ("我升职了", false, Some(b), None, "🎉", false),
+                ("有人说过", true, None, None, "👍", false),
+            ],
+            "both kinds, oldest first"
+        );
     }
 }

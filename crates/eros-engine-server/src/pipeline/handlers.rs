@@ -1755,12 +1755,14 @@ pub(crate) async fn build_reply_request_with(
                     emoji: &r.reaction,
                     by_her,
                     by_other: None,
+                    line_of: None,
                 }
             })
             .collect();
         system_prompt.push_str(&crate::prompt::reactions_context(&lines));
     } else if let Some(g) = group {
-        // A group speaker reads the members' reactions her view carries.
+        // A group speaker reads the reactions her view carries: the members'
+        // on the user's rows and the user's on the members' lines.
         system_prompt.push_str(&g.reactions);
     }
 

@@ -93,15 +93,17 @@ pub struct BffHistoryEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub action: Option<crate::routes::companion_stream::UserActionView>,
     /// The other side's reaction to the row: the user's on an assistant row,
-    /// hers on a user row (the `chat_reaction` task). The emoji and when it
-    /// was set. Omitted on rows without one.
+    /// of a 1:1 session or of a group; hers on a user row of a 1:1 session
+    /// (the `chat_reaction` task). The emoji and when it was set. Omitted on
+    /// rows without one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reaction: Option<crate::routes::reaction::ReactionView>,
     /// The group members' reactions to the user's message — set on a `user`
     /// row of a group session that has any, oldest first; each names the
     /// member's session (omitted once that session is gone), the emoji and
     /// when it was set. Omitted on every other row and on every 1:1 session,
-    /// where `reaction` is the field; a group row never carries `reaction`.
+    /// where `reaction` is the field; a `user` row of a group never carries
+    /// `reaction`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reactions: Option<Vec<crate::routes::reaction::GroupReactionView>>,
     /// Why the persona spoke on her own — set on the assistant rows she wrote
