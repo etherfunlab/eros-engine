@@ -63,6 +63,10 @@
 # has moved; both win over it, as the built-in prompt says. Neither section
 # appears on a turn that starts a together event and gets no `after` from the
 # director: the place it has is from before the action.
+# Every picture of a chat, a group or an event message also carries [此刻时段]:
+# her part of the day, one of 清晨, 白天, 傍晚, 晚上 and 深夜. A custom prompt
+# should let it decide the light (no sky in a place with no view outside) and
+# let another time win when the partner asks for it or the scene is set in it.
 # While the state is one of these, the engine writes [此刻穿着] itself: a
 # naturism kind (a shower, a bath, a body wash, a hot tub, a streak, a skinny
 # dip, a free dive, the naked surf, ride, yoga, hike, ski, hot spring, dance or

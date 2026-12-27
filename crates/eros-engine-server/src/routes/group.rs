@@ -2881,7 +2881,8 @@ mod tests {
             .and_then(|m| m["content"].as_str())
             .expect("the composer's user message");
         assert!(
-            payload.contains("[身体状态]\n（无）\n\n[此刻状态]\n在坐火车\n\n[最近场景]"),
+            crate::prompt::without_day_part(payload)
+                .contains("[身体状态]\n（无）\n\n[此刻状态]\n在坐火车\n\n[最近场景]"),
             "{payload}"
         );
         assert!(!payload.contains("洗澡中"), "{payload}");
