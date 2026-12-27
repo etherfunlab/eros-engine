@@ -2817,6 +2817,94 @@ mod tests {
         assert_eq!(inputs["companion"]["name"], "阿哲", "{inputs}");
     }
 
+    /// Spec 2026-12-27-withheld-picture-flag-design.md §3: with no `image`
+    /// block a directed picture is withheld: a `reply` in the cast, the flag
+    /// on her `meta` and on her history entry, and no prompt written.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_directed_picture_without_an_image_block_is_withheld(pool: PgPool) {
+        use tower::Service;
+        let verdict = r#"{"speakers":[{"member":"m1","action":"reply_image","inner_state":null,"reply_mode":null,"clothing":null,"with":"m2"}],"reason":null}"#;
+        let mut f = fixture_with(
+            pool,
+            Some(director_sse(verdict)),
+            200,
+            None,
+            COMPOSE_TASK,
+            |_| {},
+        )
+        .await;
+        mount_composer(&f._server).await;
+        let (s, body) = send(
+            &mut f,
+            json!({"content":"拍张合照","client_msg_id":"01JGROUPWITHHELDPICTURESSG"}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let frames: Vec<Value> = body
+            .lines()
+            .filter_map(|l| l.strip_prefix("data: "))
+            .filter_map(|l| serde_json::from_str(l).ok())
+            .collect();
+        let of = |t: &str| {
+            frames
+                .iter()
+                .find(|f| f["type"] == t)
+                .unwrap_or_else(|| panic!("no {t}: {body}"))
+        };
+        assert_eq!(of("cast")["speakers"][0]["action_type"], "reply", "{body}");
+        assert_eq!(of("meta")["image_withheld"], true, "{body}");
+        assert!(!body.contains("image_request"), "{body}");
+        let composed: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM engine.chat_images_events WHERE session_id = $1",
+        )
+        .bind(f.group)
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+        assert_eq!(composed, 0);
+        let reqs = f._server.received_requests().await.unwrap();
+        assert!(
+            !reqs
+                .iter()
+                .any(|r| String::from_utf8_lossy(&r.body).contains("composer-model")),
+            "no prompt is written"
+        );
+
+        for path in ["/comp/chat", "/bff/v1/comp/chat"] {
+            let r = f
+                .app
+                .call(req(
+                    "GET",
+                    &format!("{path}/{}/history", f.group),
+                    f.user,
+                    None,
+                ))
+                .await
+                .unwrap();
+            assert_eq!(r.status(), StatusCode::OK, "{path}");
+            let bytes = axum::body::to_bytes(r.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let history: Value = serde_json::from_slice(&bytes).unwrap();
+            let flags: Vec<(&str, Option<bool>)> = history["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|m| {
+                    (
+                        m["role"].as_str().unwrap(),
+                        m.get("image_withheld").and_then(Value::as_bool),
+                    )
+                })
+                .collect();
+            assert_eq!(
+                flags,
+                [("user", None), ("assistant", Some(true))],
+                "{path}: {history}"
+            );
+        }
+    }
+
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_group_image_turn_carries_the_companion(pool: PgPool) {
         group_image_turn_carries_the_companion(pool, "reply_image", "01JCOMPANIONIMAGEONLYSSSSG")

@@ -34,9 +34,10 @@ use crate::pipeline::reasoning_call::JudgeStep;
 use crate::pipeline::stream::{
     build_delegated_image_marker_with, build_delegated_image_prompt_with, build_final_frame,
     build_image_request_frame_with, delegated_image_only_frames_with, drive_chat_burst_for,
-    foreground_undress, frame_action_for, image_capability_available, sanitize_inner_state,
-    split_failures_typed, state_for_picture, ulid_string, AbortOnDrop, BurstOutcome, CastEntry,
-    ImageCompanion, ImageCompanionContext, PdeStatus, ProtocolFrame, StreamErrorCode,
+    foreground_undress, frame_action_for, pictures_possible, sanitize_inner_state,
+    split_failures_typed, state_for_picture, ulid_string, withholds_picture, AbortOnDrop,
+    BurstOutcome, CastEntry, ImageCompanion, ImageCompanionContext, PdeStatus, ProtocolFrame,
+    StreamErrorCode,
 };
 use crate::prompt::{reactions_context, ReactionLine};
 use crate::repetition::Injected;
@@ -462,7 +463,10 @@ pub(crate) fn run_group_turn(
         // speaker about her own side.
         let instances: Vec<Uuid> = seats.iter().map(|s| s.instance_id).collect();
         let relations = crate::relations::among(&state, turn.user_id, &instances).await;
-        let image_available = image_capability_available(turn.image.is_some(), &state.model_config);
+        // A picture can be directed whenever a composer is configured; with no
+        // `image` block it is withheld (spec 2026-12-27-withheld-picture-flag-
+        // design.md §3).
+        let image_available = pictures_possible(&state.model_config);
 
         // ── director (or the rule fallback) ──
         let mut turn_failures: Vec<eros_engine_llm::failure::AttemptFailure> = Vec::new();
@@ -545,12 +549,20 @@ pub(crate) fn run_group_turn(
             }
         };
 
+        // What each cue does, and whether its picture is withheld.
+        let settled = |c: &Cue| {
+            if withholds_picture(c.action, turn.image.is_some()) {
+                (ActionType::ReplyText, true)
+            } else {
+                (c.action, false)
+            }
+        };
         yield ProtocolFrame::Cast {
             speakers: cues
                 .iter()
                 .map(|c| CastEntry {
                     member_session_id: seats[c.seat].member_session_id,
-                    action_type: frame_action_for(c.action),
+                    action_type: frame_action_for(settled(c).0),
                 })
                 .collect(),
         };
@@ -615,9 +627,10 @@ pub(crate) fn run_group_turn(
                 .filter(|_| !state.model_config.wardrobe_enabled())
                 .map(sanitize_inner_state)
                 .filter(|s| !s.is_empty());
+            let (action, image_withheld) = settled(cue);
             let mut plan = eros_engine_core::pde::plan_for(
                 &input,
-                cue.action,
+                action,
                 hints,
                 cue.reply_mode,
                 clothing,
@@ -636,7 +649,7 @@ pub(crate) fn run_group_turn(
             // The second person in the picture, when the director seated one
             // (spec 2026-10-26-group-two-person-image-design.md §2–§4): what
             // the composer hears, and who the client fetches a face for.
-            let companion = cue.with.map(|w| &seats[w]);
+            let companion = cue.with.filter(|_| !image_withheld).map(|w| &seats[w]);
             let companion_ctx = companion.map(|c| ImageCompanionContext {
                 name: c.persona.genome.name.clone(),
                 appearance: crate::prompt::meta_str(&c.persona, "appearance").map(str::to_string),
@@ -968,6 +981,7 @@ pub(crate) fn run_group_turn(
                 Some(seat.member_session_id),
                 // A group turn draws no tone.
                 None,
+                image_withheld,
             );
             futures_util::pin_mut!(burst);
             let mut failed = false;

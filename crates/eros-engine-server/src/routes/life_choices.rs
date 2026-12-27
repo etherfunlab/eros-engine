@@ -729,7 +729,7 @@ async fn resolve_choice(
         .filter(|_| {
             kind.is_bath()
                 && accepted
-                && crate::pipeline::stream::image_capability_available(true, &state.model_config)
+                && crate::pipeline::stream::pictures_possible(&state.model_config)
         })
         .map(ImageReplyParams::from);
     let greeting = match say(
