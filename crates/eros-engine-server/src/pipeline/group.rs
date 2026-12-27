@@ -570,12 +570,13 @@ pub(crate) fn run_group_turn(
         let mut spoken: Vec<GroupSpoken> = Vec::new();
         let (mut any_filtered, mut retries_chat, mut retries_filter) = (false, 0u32, 0u32);
         let mut prompt_injected: Option<Vec<String>> = None;
-        // The last fifth of the budget starts no speaker, so a long cast ends
-        // the turn with those who answered and not with a timeout.
+        // Once somebody has spoken, the last fifth of the budget starts no
+        // speaker, so a long cast ends the turn with those who answered and
+        // not with a timeout.
         let last_start = state.config.chat_queue.generation_timeout * 4 / 5;
-        for (nth, cue) in cues.iter().enumerate() {
+        for cue in &cues {
             let seat = &seats[cue.seat];
-            if nth > 0 && started.elapsed() >= last_start {
+            if !spoken.is_empty() && started.elapsed() >= last_start {
                 yield ProtocolFrame::SpeakerError {
                     speaker_session_id: seat.member_session_id,
                     code: StreamErrorCode::GenerationTimeout,

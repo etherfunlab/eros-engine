@@ -1708,7 +1708,7 @@ mod tests {
     /// one, and the member left out is named.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_speaker_with_no_time_left_is_skipped(pool: PgPool) {
-        let mut f = fixture(pool, None, 200, Some(std::time::Duration::from_secs(5))).await;
+        let mut f = fixture(pool, None, 200, Some(std::time::Duration::from_secs(8))).await;
         wiremock::Mock::given(wiremock::matchers::path("/api/v1/chat/completions"))
             .and(wiremock::matchers::body_partial_json(
                 json!({"model": "chat-model"}),
@@ -1720,7 +1720,7 @@ mod tests {
                         sse(&[r#"{"choices":[{"delta":{"content":"慢慢说"}}]}"#.to_string()]),
                         "text/event-stream",
                     )
-                    .set_delay(std::time::Duration::from_millis(4100)),
+                    .set_delay(std::time::Duration::from_millis(6500)),
             )
             .with_priority(1)
             .expect(1)

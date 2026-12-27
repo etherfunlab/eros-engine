@@ -33,10 +33,10 @@ drawn. The action is still `reply_text`.
 the join order for the handles `m1` to `m64`.
 
 **Time.** The turn's one budget (`CHAT_QUEUE_GEN_TIMEOUT_SECS`) covers the director and
-every speaker. When four fifths of it are used, no further speaker starts: each one left
-gets a `speaker_error` with the code `generation_timeout`, and the turn ends with `final`
-and runs its post-process. The first speaker always starts. A speaker who overruns the
-whole budget ends the turn as before.
+every speaker. When four fifths of it are used and somebody has spoken, no further speaker
+starts: each one left gets a `speaker_error` with the code `generation_timeout`, and the
+turn ends with `final` and runs its post-process. While nobody has spoken the next speaker
+still starts. A speaker who overruns the whole budget ends the turn as before.
 
 **The example prompt** says that in a large group three to six people usually answer.
 
