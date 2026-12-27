@@ -2365,7 +2365,7 @@ turn's own included:
 - `[此刻穿着]` is her side: 什么都没穿 for full naked (with [a coat over it](#the-coat) for a
   persona who fears the cold), 半裸 for half naked, the text for custom, and for
   `remain_clothing: true` what she had on when the user asked (below);
-- a `[亲密]` section follows `[对方]`, or `[此刻所在]` or `[刚才所在]` when there is no `[对方]`, or `[此刻状态]` when there is none of them:
+- a `[亲密]` section follows `[对方]`, or `[此刻时段]` when there is no `[对方]`:
 
   ```
   [亲密]
