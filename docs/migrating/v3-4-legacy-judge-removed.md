@@ -12,7 +12,7 @@ A deployment that already runs the v3.3 contract has nothing to change, and nor 
 
 No migration belongs to this change.
 
-The other notes for this release: [several messages answered by one reply](v3-4-async-burst-merge.md), [groups of 64](v3-4-groups-of-64.md), [internet cafes and card 1.7.6](v3-4-internet-cafe-and-card-1-7-6.md), [the time of day in pictures](v3-4-picture-time-of-day.md), [the withheld picture](v3-4-withheld-picture.md).
+The other notes for this release: [several messages answered by one reply](v3-4-async-burst-merge.md), [groups of 64](v3-4-groups-of-64.md), [internet cafes and card 1.7.6](v3-4-internet-cafe-and-card-1-7-6.md), [the time of day in pictures](v3-4-picture-time-of-day.md), [the withheld picture](v3-4-withheld-picture.md), [the migration baseline](v3-4-migration-baseline.md).
 
 The rules are in [the model config](../model-config.md#taskspde_decision--opt-in-llm-pde-judge).
 

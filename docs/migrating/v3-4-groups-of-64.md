@@ -5,6 +5,8 @@
 - clients that draw a group's cast or its size limit;
 - anything that calls `eros_engine_core::group::fallback_cues`.
 
+The other notes for this release: [several messages answered by one reply](v3-4-async-burst-merge.md), [internet cafes and card 1.7.6](v3-4-internet-cafe-and-card-1-7-6.md), [the time of day in pictures](v3-4-picture-time-of-day.md), [the withheld picture](v3-4-withheld-picture.md), [the old judge contract removed](v3-4-legacy-judge-removed.md), [the migration baseline](v3-4-migration-baseline.md).
+
 **Design:** [`2026-12-27-groups-of-sixty-four-design.md`](../superpowers/specs/2026-12-27-groups-of-sixty-four-design.md)
 
 There is no migration, no configuration key and no switch.

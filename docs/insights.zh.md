@@ -523,7 +523,7 @@ ORDER BY e.created_at DESC;
 eros-engine backfill-views [--user UUID]... [--dry-run] [--skip-history]
 ```
 
-部署加上这个段时，已有的历史由这个子命令处理。它需要迁移 `0106` 与 `0108` 的 schema，配置里也要有这个段。`serve` 从不启动它，它也不读 `VIEW_EXTRACTION_DISABLED`。
+部署加上这个段时，已有的历史由这个子命令处理。它需要当前的 schema，配置里也要有这个段。`serve` 从不启动它，它也不读 `VIEW_EXTRACTION_DISABLED`。
 
 | 命令 | 做什么 | 模型调用 |
 |------|--------|----------|
@@ -569,6 +569,6 @@ eros-engine backfill-views [--user UUID]... [--dry-run] [--skip-history]
 - `crates/eros-engine-server/src/routes/svc.rs` —— `/svc/v1/*` 各子树
 - `crates/eros-engine-server/src/backfill.rs` —— `backfill-views`
 - `crates/eros-engine-store/src/chat.rs` —— `set_voice_bootstrap`、`action_presses`
-- `crates/eros-engine-store/migrations/0106_user_views.sql`，以及加入 `views_presses_after` 的 `0108`
+- `crates/eros-engine-store/migrations/0000_baseline.sql`：`user_views`、`view_extraction_events` 与 `user_metadata` 的 `views_*` 各列；`0111_user_bio.sql`：小传的各列
 - `examples/model_config.d/views.toml` —— `[tasks.view_extraction]`
 - 设计：[2026-12-24-insight-3-0-views-design.md](superpowers/specs/2026-12-24-insight-3-0-views-design.md)；观念需要的来源与掷骰：[2026-12-26-injection-by-chance-and-view-sources-design.md](superpowers/specs/2026-12-26-injection-by-chance-and-view-sources-design.md)；prompt 里各行的顺序，以及列表满时怎么腾位置：[2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md](superpowers/specs/2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md)

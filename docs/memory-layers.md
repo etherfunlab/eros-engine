@@ -832,4 +832,3 @@ the request and [model-config.md](model-config.md) for `[tasks.chat_voice]`.
 - `crates/eros-engine-server/src/pipeline/voice.rs` — the voice bootstrap snapshot and per-turn recall
 - `crates/eros-engine-server/src/routes/user_rows.rs` — the owner's list and delete
 - `crates/eros-engine-store/migrations/0000_baseline.sql` — `companion_memories` and its indexes, and the five relationship tables
-- `crates/eros-engine-store/migrations/0105_memory_layers.sql` — `companion_memories_extracted_owner_idx`, and the move of stored situation and health rows to the private layer

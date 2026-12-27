@@ -7,6 +7,8 @@
 
 A caller that only streams has nothing to change.
 
+The other notes for this release: [groups of 64](v3-4-groups-of-64.md), [internet cafes and card 1.7.6](v3-4-internet-cafe-and-card-1-7-6.md), [the time of day in pictures](v3-4-picture-time-of-day.md), [the withheld picture](v3-4-withheld-picture.md), [the old judge contract removed](v3-4-legacy-judge-removed.md), [the migration baseline](v3-4-migration-baseline.md).
+
 **Design:** [`2026-12-27-async-burst-merge-design.md`](../superpowers/specs/2026-12-27-async-burst-merge-design.md)
 
 The rules are in the API reference: [the async route](../api-reference.md#post-v2compsessionsession_idmessageasync) and [`turn`](../api-reference.md#get-compchatsession_idhistorylimit20offset0).
@@ -31,4 +33,4 @@ Nothing in the request changes, and there is no switch.
 
 An older instance running beside a new one never claims a merged row. If it picks up a turn that was released with messages merged into it, those messages reach that reply as plain history, and get no relationship-memory row of their own.
 
-Going back to an earlier image needs no down migration. Do not run that image's `migrate`, which refuses a database ahead of it.
+Going back to an earlier image needs no down migration. Do not run that image's `migrate`, which refuses a database ahead of it. An earlier image answers a repeated `client_msg_id` of a merged message with `already_queued` every time ([the baseline guide](v3-4-migration-baseline.md#rollback)).

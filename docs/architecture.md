@@ -245,7 +245,7 @@ crates/
 │       ├── voyage.rs         # 512-dim embeddings, fail-loud on empty key
 │       └── model_config.rs   # TOML loader
 ├── eros-engine-store/
-│   ├── migrations/           # 0000_baseline (the v3.2.2 schema) + increments
+│   ├── migrations/           # 0000_baseline (the v3.3.2 schema) + increments
 │   └── src/
 │       ├── pool.rs           # PgPoolOptions builder
 │       ├── chat.rs           # ChatRepo

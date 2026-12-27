@@ -523,7 +523,7 @@ These variables set the sweeper:
 eros-engine backfill-views [--user UUID]... [--dry-run] [--skip-history]
 ```
 
-The subcommand handles the history a deployment already has when it adds the section. It needs the schema of migrations `0106` and `0108` and the section in its configuration. `serve` never starts it, and it does not read `VIEW_EXTRACTION_DISABLED`.
+The subcommand handles the history a deployment already has when it adds the section. It needs the current schema and the section in its configuration. `serve` never starts it, and it does not read `VIEW_EXTRACTION_DISABLED`.
 
 | Command | What it does | Model calls |
 |---------|--------------|-------------|
@@ -569,6 +569,6 @@ The subcommand handles the history a deployment already has when it adds the sec
 - `crates/eros-engine-server/src/routes/svc.rs` — the `/svc/v1/*` sub-trees
 - `crates/eros-engine-server/src/backfill.rs` — `backfill-views`
 - `crates/eros-engine-store/src/chat.rs` — `set_voice_bootstrap`, `action_presses`
-- `crates/eros-engine-store/migrations/0106_user_views.sql`, and `0108` for `views_presses_after`
+- `crates/eros-engine-store/migrations/0000_baseline.sql`: `user_views`, `view_extraction_events` and the `views_*` columns of `user_metadata`; `0111_user_bio.sql`: the bio columns
 - `examples/model_config.d/views.toml` — `[tasks.view_extraction]`
 - Design: [2026-12-24-insight-3-0-views-design.md](superpowers/specs/2026-12-24-insight-3-0-views-design.md); the sources a view needs and the roll: [2026-12-26-injection-by-chance-and-view-sources-design.md](superpowers/specs/2026-12-26-injection-by-chance-and-view-sources-design.md); the order of the lines in a prompt and room on a full list: [2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md](superpowers/specs/2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md)

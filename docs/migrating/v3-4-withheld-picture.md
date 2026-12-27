@@ -6,6 +6,8 @@
 
 A deployment without the composer task has nothing to change, and a client that always sends `image` sees no difference.
 
+The other notes for this release: [several messages answered by one reply](v3-4-async-burst-merge.md), [groups of 64](v3-4-groups-of-64.md), [internet cafes and card 1.7.6](v3-4-internet-cafe-and-card-1-7-6.md), [the time of day in pictures](v3-4-picture-time-of-day.md), [the old judge contract removed](v3-4-legacy-judge-removed.md), [the migration baseline](v3-4-migration-baseline.md).
+
 **Design:** [`2026-12-27-withheld-picture-flag-design.md`](../superpowers/specs/2026-12-27-withheld-picture-flag-design.md)
 
 ## What changes without touching anything
