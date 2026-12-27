@@ -4125,7 +4125,8 @@ mod tests {
             "（你正在短途旅行。你刚拍了一张自拍，发给了对方。）"
         );
         assert!(
-            last_content(&c[1]).contains("[此刻状态]\n短途旅游；刚拍了张自拍\n\n[最近场景]"),
+            crate::prompt::without_day_part(&last_content(&c[1]))
+                .contains("[此刻状态]\n短途旅游；刚拍了张自拍\n\n[最近场景]"),
             "the trip first, then the selfie she is taking: {}",
             last_content(&c[1])
         );
