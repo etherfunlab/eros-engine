@@ -122,7 +122,7 @@ The generation is detached from the connection: if the client disconnects mid-tu
 
 Frame fields worth noting:
 
-- **`meta`** — `message_id`, `action_type`, `model` (the configured id of the hop that answers, or its display name; may be omitted), and `continues_from` (optional — the previous message id when this turn continues a retry chain). `action_type` is one of `reply` | `ghost` | `reply_image` | `reply_text_image` | `product_qa` (a plain-text reply is reported as `reply`, not `reply_text` — there is no `reply_text` on the wire). `product_qa` marks an out-of-character product answer, which the judge routes under [`mode = "legacy"`](model-config.md#mode--legacy) only; it is excluded from companion context/memory but reported the same way on both the live stream and replay. Clients must tolerate unknown `action_type` values (new ones may be added without a major-version bump).
+- **`meta`** — `message_id`, `action_type`, `model` (the configured id of the hop that answers, or its display name; may be omitted), `continues_from` (optional — the previous message id when this turn continues a retry chain), and `image_withheld` (`true` when the turn was ruled to have a picture and the request had no `image` block, omitted otherwise; see [a withheld picture](#a-withheld-picture)). `action_type` is one of `reply` | `ghost` | `reply_image` | `reply_text_image` | `product_qa` (a plain-text reply is reported as `reply`, not `reply_text` — there is no `reply_text` on the wire). `product_qa` marks an out-of-character product answer, which the judge routes under [`mode = "legacy"`](model-config.md#mode--legacy) only; it is excluded from companion context/memory but reported the same way on both the live stream and replay. Clients must tolerate unknown `action_type` values (new ones may be added without a major-version bump).
 - **`done`** — `truncated`, `usage` (after `OPENROUTER_USAGE_HIDDEN_KEYS` filtering; always present — `null` when not applicable), `generation_id` (OpenRouter id; always present — `null` when not applicable), and `ghost_fallback` (bool; omitted when `false`). `ghost_fallback: true` marks a reply that resolved empty and was delivered as a silent fallback — this is **not** an `action_type=ghost` turn, and it leaves the ghost counters untouched. The cause is recorded on the persisted row's `metadata.fallback_reason`. A turn that promises a photo (`action_type=reply_text_image`) is exempt: an empty text half is an image-only reply, not silence, so it reports `ghost_fallback: false`, carries no `fallback_reason`, and the trailing `image_request` still fires.
 - **`final`** — turn summary: `filtered` (bool — was the reply output-filtered), `prompt_injected` (array of the trait tags that injected this turn, or `null`), `tier` (echo of the request `tier`, or `null`), `retries_chat` (zero-based index of the chat attempt that succeeded), `retries_filter` (index of the filter-model attempt that served), and — since v1.4.0 — `llm_attempts` / `gateway_errors` (both **omitted when empty**; see below).
 - **`speaker_session_id`** (on `meta`, group turns only) — the member session that speaks this message; omitted on 1:1 turns, so 1:1 frames are unchanged.
@@ -674,7 +674,7 @@ What she had on is read from the event under way at the user's message that aske
 
 **The relationship status.** `propose` and `break_up` move the pair's [relationship status](affinity-model.md#relationship-status). Neither is a together action: they place no event and are not picture turns (a picture the `legacy` judge chose still goes out), and a refusal drops no line. Before the judge, `propose` is refused unless the status is `dating`, `fwb` or `situationship`, and `break_up` unless the status is breakable (`dating`, `partner`, `fwb`, `situationship`, `engaged`): whatever the judge answers and with or without the LLM judge, the response is `refuse` and nothing changes. Otherwise the judge decides. An accepted `propose` makes the pair `engaged`. For `break_up` the response says whether she agrees to it, 同意分手 or 不同意分手: accepted, the pair is `ex`, a cold war ends, and the chemistry line lands in tier −1 (with a chemistry score at `0` or above, both its axes at `−0.075`; a score already below `0` stays, and bond is not touched; [what a break-up costs](affinity-model.md#what-a-break-up-costs)); refused, the status stays and a cold war starts unless one is on. The status moves when the answer is stored, on this session, or on a date on the session the invitation was sent in; the snapshot routes then report it. On a BYOC instance no status moves: `propose` goes to the judge from any status and moves nothing, and `break_up` is always refused.
 
-**A photo she lets you take.** An accepted `photo` on a turn whose request carries `image`, in a deployment with `[tasks.chat_image_prompt_compose]` configured, is answered as `reply_text_image`: her words, then one `image_request` built on her face reference, composed from the scene. This holds with or without the LLM judge. An accepted `strip` or `ask_strip` is answered the same way, and so is an accepted `ask_dancing` (the user asks her to dance for them; the picture is of her dancing), an accepted `ask_wear` (the picture is of her in what she changed into) and any accepted together action. A refused `photo`, `strip`, `ask_strip`, `ask_dancing`, `ask_wear` or together action, or one without that image capability, is a text reply, even when the `legacy` judge proposed a picture. `image.force = true` still makes the turn `reply_image`, and on a refusal the picture follows the refusal.
+**A photo she lets you take.** An accepted `photo` on a turn whose request carries `image`, in a deployment with `[tasks.chat_image_prompt_compose]` configured, is answered as `reply_text_image`: her words, then one `image_request` built on her face reference, composed from the scene. This holds with or without the LLM judge. An accepted `strip` or `ask_strip` is answered the same way, and so is an accepted `ask_dancing` (the user asks her to dance for them; the picture is of her dancing), an accepted `ask_wear` (the picture is of her in what she changed into) and any accepted together action. A refused `photo`, `strip`, `ask_strip`, `ask_dancing`, `ask_wear` or together action, or one without that image capability, is a text reply, even when the `legacy` judge proposed a picture. When only the `image` block is missing on an accepted one, the reply carries [`image_withheld`](#a-withheld-picture). `image.force = true` still makes the turn `reply_image`, and on a refusal the picture follows the refusal.
 
 **Emotional replies.** While the deployment has
 [`tones.emotional`](model-config.md#tones--chat-tones-chat-task-only) above 0, a turn carrying
@@ -823,15 +823,29 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 
 **Optional: companion image reply.** The body may include an `image` object —
 `ImageReplyParams` — to request or force a companion-generated image this turn.
-The `image` block is also the per-turn opt-in: **omit it to suppress image
-generation for the turn** (the turn is then answered in text or not at all), or
-send `image: {}` to enable it with the engine's built-in defaults. This lets a caller's own
-per-turn policy gate images independently of the judge's decision.
+The block decides whether a picture is delivered, not whether one is ruled on:
+send `image: {}` to have it with the engine's built-in defaults, or **omit the
+block and the turn is answered in text or not at all**. The caller's own per-turn
+policy (a quota, a price) stays with the caller.
 
-In a deployment with `[tasks.chat_image_prompt_compose]`, an ordinary turn that
-carries `image` is one the judge is asked about, so with a judge prompt
-configured its reply waits for that call. A client that sends `image` on every
-turn waits on every ordinary turn.
+<a id="a-withheld-picture"></a>
+**A withheld picture.** When the turn is ruled to have a picture, or she accepts
+an action that comes with one, and the request has no `image` block, the turn is
+a plain `reply`: no prompt is composed, no `image_request` is sent, and the reply
+is not told that a picture follows. Each `meta` frame of that reply carries
+`image_withheld: true`, and so do its rows in both history routes, which is where
+an async turn, a replay and a reload find it. The key is omitted everywhere else
+and never appears with `image: true`.
+
+| The client wants | It |
+|---|---|
+| the prompt, to draw now or to keep | sends `image` and reads `image_request` |
+| no prompt, but to know there would have been a picture | omits `image` and reads `image_withheld` |
+| neither | omits `image` and ignores the flag |
+
+In a deployment with `[tasks.chat_image_prompt_compose]` and a judge prompt, the
+judge is asked about a picture on every ordinary turn, with or without the block,
+and the reply waits for that call.
 
 ```bash
 curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/json" \
@@ -2354,6 +2368,11 @@ the image. The flag also tells a rehydrating client that a turn promised an
 image (the `image_request` SSE frame is the turn's last frame and wire-only —
 a disconnect before it fires would otherwise be undetectable from history).
 
+`image_withheld: true` is present only on assistant rows whose turn was ruled to
+have a picture while the request had no `image` block
+([a withheld picture](#a-withheld-picture)); every other row omits the key. Such
+a row has no prompt: the `image-request` route answers `404`.
+
 `sources` (assistant rows only, omitted otherwise) lists the pages the reply's
 [web search](#web-search) found, each `{title, url}`.
 
@@ -3439,6 +3458,7 @@ assistant turns). `image: true` marks an assistant row whose turn delegated
 an image (omitted on every other row, never `false`) — the same key-presence
 contract and `image-request` discovery semantics as the canonical history
 route above, including the "404 on a flagged row = unrecoverable" reading.
+`image_withheld: true` is the canonical route's as well.
 The `POST /bff/v1/comp/chat/start` bundle serializes history through this
 same entry shape and therefore carries the flag too. `user_message_id` names the
 `role='user'` row whose turn produced this row — present on assistant rows and
