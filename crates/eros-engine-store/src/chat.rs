@@ -3108,6 +3108,7 @@ mod tests {
             (&["周末", "电影"], vec![film]),
             (&["电影", "周末"], vec![film]),
             (&["电影", "早上"], vec![]),
+            (&["早上", "电影"], vec![]),
             (&["hello"], vec![hello]),
         ] {
             let ws = words(ws);

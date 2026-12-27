@@ -32,6 +32,7 @@ pub mod group;
 pub mod health;
 pub mod image_edit;
 pub mod life_choices;
+pub mod message_search;
 pub mod persona;
 pub mod persona_items;
 pub mod reaction;
@@ -78,6 +79,7 @@ pub fn router(state: AppState) -> OpenApiRouter<AppState> {
         .merge(reaction::router())
         .merge(group::router())
         .merge(user_rows::router())
+        .merge(message_search::router())
         .layer(from_fn_with_state(state.clone(), require_auth))
         .layer(from_fn_with_state(state.clone(), require_caller_secret));
 
@@ -137,6 +139,7 @@ pub fn router_for_openapi() -> OpenApiRouter<AppState> {
         .merge(reaction::router())
         .merge(group::router())
         .merge(user_rows::router())
+        .merge(message_search::router())
         .merge(svc::router())
         .merge(svc::views_router())
         .merge(svc::erase_router())

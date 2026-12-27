@@ -60,7 +60,7 @@ A message matches when it contains every word, in any order, ignoring case. `%`,
 | 401 | missing or invalid bearer |
 | 403 | `user_id` is not the caller; `session_id` belongs to someone else |
 | 404 | `session_id` does not exist or was deleted |
-| 422 | a value in `channels` that is not one of the four |
+| 422 | a malformed body, or a value in `channels` that is not one of the four |
 
 ## 4. What is searched
 
