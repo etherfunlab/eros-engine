@@ -7,8 +7,11 @@
 //! claim query's in-flight guard, NOT from any in-process lock. Wakes on
 //! `state.chat_queue_notify` (enqueue nudge, turn-completion nudge) with the
 //! interval tick as the correctness backstop (missed notifies, stale claims,
-//! restarts).
+//! restarts). A stop aborts the turns this worker is driving and puts their
+//! claims back for another instance (spec 2026-12-28-group-user-reaction-and-
+//! claims-released-on-stop-design.md §2).
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use futures_util::StreamExt;
@@ -47,9 +50,65 @@ pub(crate) fn classify_outcome(done_frames: usize, last_error: Option<String>) -
     }
 }
 
-/// Run forever. Spawn once at server startup; returns immediately when
-/// disabled, mirroring the other sweepers.
-pub async fn worker(state: AppState) {
+/// What a claim released by a stopping process says in `last_error`.
+pub(crate) const RELEASED_AT_SHUTDOWN: &str = "released at shutdown";
+
+/// The turns this process's worker has claimed and is driving: the drive
+/// tasks, and the claim each one holds — the queue row and the attempt it was
+/// claimed on.
+#[derive(Default)]
+pub(crate) struct InFlight {
+    tasks: tokio::task::JoinSet<()>,
+    claims: HashMap<tokio::task::Id, (Uuid, i32)>,
+}
+
+impl InFlight {
+    /// Forget the drives that have ended.
+    fn reap(&mut self) {
+        while let Some(ended) = self.tasks.try_join_next_with_id() {
+            let task = match ended {
+                Ok((task, ())) => task,
+                Err(e) => e.id(),
+            };
+            self.claims.remove(&task);
+        }
+    }
+}
+
+/// Abort every drive, wait for the tasks to end, and put back the claims of
+/// the ones the abort cut short. Abort comes first so this process cannot
+/// persist a reply after another instance has claimed the turn; a reply
+/// persisted before the abort is caught by the next claimer's replay guard.
+/// A drive that ended on its own has settled its row, and one that panicked
+/// is left to the stale window, as it is without a stop. A row that went back
+/// and was claimed again while this ran is on a later attempt, so it is not
+/// touched. Returns how many claims went back.
+pub(crate) async fn release_in_flight(state: &AppState, mut in_flight: InFlight) -> u64 {
+    in_flight.tasks.abort_all();
+    let mut cut = Vec::new();
+    while let Some(ended) = in_flight.tasks.join_next_with_id().await {
+        if let Err(e) = ended {
+            if e.is_cancelled() {
+                cut.extend(in_flight.claims.get(&e.id()));
+            }
+        }
+    }
+    match (ChatQueueRepo { pool: &state.pool })
+        .release_claimed(&cut, RELEASED_AT_SHUTDOWN)
+        .await
+    {
+        Ok(released) => released,
+        Err(e) => {
+            tracing::warn!("chat-queue: releasing claims at shutdown failed: {e}");
+            0
+        }
+    }
+}
+
+/// Run until `stop` changes or its sender is gone, then release what is in
+/// flight. Spawn once at server startup; returns immediately when disabled,
+/// mirroring the other sweepers.
+pub async fn worker(state: AppState, mut stop: tokio::sync::watch::Receiver<bool>) {
     let cfg = state.config.chat_queue.clone();
     if cfg.disabled {
         tracing::info!("chat-queue worker disabled (CHAT_QUEUE_DISABLED)");
@@ -59,24 +118,33 @@ pub async fn worker(state: AppState) {
     let sem = Arc::new(Semaphore::new(cfg.concurrency));
     let mut tick = tokio::time::interval(cfg.tick);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut in_flight = InFlight::default();
     loop {
         tokio::select! {
             _ = tick.tick() => {}
             _ = state.chat_queue_notify.notified() => {}
+            _ = stop.changed() => break,
         }
-        if let Err(e) = drain_once(&state, &sem).await {
+        if let Err(e) = drain_once(&state, &sem, &mut in_flight).await {
             tracing::warn!("chat-queue drain failed: {e}");
         }
+    }
+    let released = release_in_flight(&state, in_flight).await;
+    if released > 0 {
+        tracing::info!(released, "chat-queue: claims released at shutdown");
     }
 }
 
 /// One pass: reap stale claims, then claim-and-spawn until the queue or the
-/// concurrency budget runs dry. Factored out of `worker` for tests. Returns
-/// the number of turns spawned this pass.
+/// concurrency budget runs dry. The drives are spawned into `in_flight`, which
+/// aborts them when dropped. Factored out of `worker` for tests. Returns the
+/// number of turns spawned this pass.
 pub(crate) async fn drain_once(
     state: &AppState,
     sem: &Arc<Semaphore>,
+    in_flight: &mut InFlight,
 ) -> Result<usize, sqlx::Error> {
+    in_flight.reap();
     let cfg = &state.config.chat_queue;
     let repo = ChatQueueRepo { pool: &state.pool };
     // Reap BEFORE claiming: a stale claim blocks its whole session in
@@ -108,10 +176,12 @@ pub(crate) async fn drain_once(
         match repo.claim_next().await? {
             Some(turn) => {
                 let st = state.clone();
-                tokio::spawn(async move {
+                let claim = (turn.queue_id, turn.attempts);
+                let task = in_flight.tasks.spawn(async move {
                     let _permit = permit;
                     process_turn(st, turn).await;
                 });
+                in_flight.claims.insert(task.id(), claim);
                 spawned += 1;
             }
             None => {
@@ -546,7 +616,8 @@ data: [DONE]\n\n";
         };
 
         let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
-        let spawned = drain_once(&state, &sem).await.unwrap();
+        let mut in_flight = InFlight::default();
+        let spawned = drain_once(&state, &sem, &mut in_flight).await.unwrap();
         assert_eq!(spawned, 1);
 
         let status = wait_for_status(&pool, queue_id, &["done", "failed"]).await;
@@ -642,7 +713,8 @@ data: [DONE]\n\n";
 
         // Attempt 1: released back to pending with last_error recorded.
         let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
-        drain_once(&state, &sem).await.unwrap();
+        let mut in_flight = InFlight::default();
+        drain_once(&state, &sem, &mut in_flight).await.unwrap();
         let status = wait_for_status(&pool, queue_id, &["pending", "failed"]).await;
         assert_eq!(status, "pending", "attempt 1 of 3 must release, not fail");
 
@@ -652,7 +724,7 @@ data: [DONE]\n\n";
             .execute(&pool)
             .await
             .unwrap();
-        drain_once(&state, &sem).await.unwrap();
+        drain_once(&state, &sem, &mut in_flight).await.unwrap();
         let status = wait_for_status(&pool, queue_id, &["failed", "done"]).await;
         assert_eq!(status, "failed");
         let n: i64 = sqlx::query_scalar(
@@ -750,7 +822,8 @@ data: [DONE]\n\n";
             .unwrap();
 
         let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
-        assert_eq!(drain_once(&state, &sem).await.unwrap(), 1);
+        let mut in_flight = InFlight::default();
+        assert_eq!(drain_once(&state, &sem, &mut in_flight).await.unwrap(), 1);
 
         let status = wait_for_status(&pool, queue_id, &["done", "failed", "pending"]).await;
         assert_eq!(status, "done", "an already-served turn settles as done");
@@ -888,7 +961,8 @@ data: [DONE]\n\n";
         );
 
         let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
-        assert_eq!(drain_once(&state, &sem).await.unwrap(), 1);
+        let mut in_flight = InFlight::default();
+        assert_eq!(drain_once(&state, &sem, &mut in_flight).await.unwrap(), 1);
         let status = wait_for_status(&pool, queue_id, &["done", "failed"]).await;
         assert_eq!(status, "done");
 
@@ -979,7 +1053,8 @@ data: [DONE]\n\n";
         };
 
         let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
-        assert_eq!(drain_once(&state, &sem).await.unwrap(), 1);
+        let mut in_flight = InFlight::default();
+        assert_eq!(drain_once(&state, &sem, &mut in_flight).await.unwrap(), 1);
         let status = wait_for_status(&pool, queue_id, &["done", "failed"]).await;
         assert_eq!(status, "done");
 
@@ -1163,6 +1238,138 @@ data: [DONE]\n\n";
             panic!("expected Queued");
         };
         (state, mock, user_message_id)
+    }
+
+    async fn queue_row(
+        pool: &PgPool,
+        user_message_id: Uuid,
+    ) -> (Uuid, String, i32, Option<String>) {
+        sqlx::query_as(
+            "SELECT id, status, attempts, last_error FROM engine.chat_turn_queue \
+             WHERE user_message_id = $1",
+        )
+        .bind(user_message_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    /// A model that does not answer in time, so a drive is still generating
+    /// when the stop arrives.
+    async fn slow_model(mock: &MockServer) {
+        mock.reset().await;
+        Mock::given(wm_path("/api/v1/chat/completions"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(std::time::Duration::from_secs(30))
+                    .set_body_raw("data: [DONE]\n\n", "text/event-stream"),
+            )
+            .mount(mock)
+            .await;
+    }
+
+    /// Wait until the drive has sent its request to the model.
+    async fn generating(mock: &MockServer) {
+        tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            while mock
+                .received_requests()
+                .await
+                .unwrap_or_default()
+                .is_empty()
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the drive should reach the model");
+    }
+
+    async fn stop_and_wait(
+        stop: tokio::sync::watch::Sender<bool>,
+        running: tokio::task::JoinHandle<()>,
+    ) {
+        stop.send(true).unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), running)
+            .await
+            .expect("the worker ends without waiting for the model")
+            .unwrap();
+    }
+
+    /// Spec 2026-12-28-group-user-reaction-and-claims-released-on-stop-design.md
+    /// §2: a stop aborts a drive that is generating and puts the claim back,
+    /// the attempt kept, with nothing written to the session.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_stop_releases_the_turn_the_worker_is_driving(pool: PgPool) {
+        let (state, mock, user_message_id) =
+            seed_driveable_turn(&pool, "01JW00000000000000000000S1").await;
+        slow_model(&mock).await;
+
+        let (stop, stopped) = tokio::sync::watch::channel(false);
+        let running = tokio::spawn(worker(state.clone(), stopped));
+        generating(&mock).await;
+        stop_and_wait(stop, running).await;
+
+        let (_, status, attempts, last_error) = queue_row(&pool, user_message_id).await;
+        assert_eq!(
+            (status.as_str(), attempts, last_error.as_deref()),
+            ("pending", 1, Some("released at shutdown"))
+        );
+        let written: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM engine.chat_messages \
+             WHERE user_message_id = $1 AND role IN ('assistant', 'system_error')",
+        )
+        .bind(user_message_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(written, 0, "no reply and no failure notice");
+    }
+
+    /// A claim this worker did not make — a turn its own request claimed,
+    /// another instance's — is not the worker's to release, also when the
+    /// worker has a claim of its own to put back.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_stop_leaves_claims_the_worker_does_not_hold(pool: PgPool) {
+        let (_, _their_mock, their_message) =
+            seed_driveable_turn(&pool, "01JW00000000000000000000S2").await;
+        let theirs = ChatQueueRepo { pool: &pool }
+            .claim_next()
+            .await
+            .unwrap()
+            .unwrap();
+        let (state, mock, own_message) =
+            seed_driveable_turn(&pool, "01JW00000000000000000000S3").await;
+        slow_model(&mock).await;
+
+        let (stop, stopped) = tokio::sync::watch::channel(false);
+        let running = tokio::spawn(worker(state.clone(), stopped));
+        generating(&mock).await;
+        stop_and_wait(stop, running).await;
+
+        let (_, status, _, last_error) = queue_row(&pool, own_message).await;
+        assert_eq!(
+            (status.as_str(), last_error.as_deref()),
+            ("pending", Some("released at shutdown")),
+            "the worker's own claim went back"
+        );
+        let (queue_id, status, attempts, last_error) = queue_row(&pool, their_message).await;
+        assert_eq!(queue_id, theirs.queue_id);
+        assert_eq!(
+            (status.as_str(), attempts, last_error),
+            ("claimed", 1, None)
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_stop_with_nothing_in_flight_ends_the_worker(pool: PgPool) {
+        let state = crate::routes::companion::test_state(pool.clone());
+        let (stop, stopped) = tokio::sync::watch::channel(false);
+        let running = tokio::spawn(worker(state, stopped));
+        stop.send(true).unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(1), running)
+            .await
+            .expect("the worker ends")
+            .unwrap();
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -1394,7 +1601,8 @@ data: [DONE]\n\n";
             ),
         );
         let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
-        assert_eq!(drain_once(&state, &sem).await.unwrap(), 1);
+        let mut in_flight = InFlight::default();
+        assert_eq!(drain_once(&state, &sem, &mut in_flight).await.unwrap(), 1);
 
         assert_eq!(
             wait_for_status(&pool, queue_id, &["done", "failed"]).await,
@@ -1446,7 +1654,8 @@ data: [DONE]\n\n";
             ),
         );
         let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
-        assert_eq!(drain_once(&state, &sem).await.unwrap(), 1);
+        let mut in_flight = InFlight::default();
+        assert_eq!(drain_once(&state, &sem, &mut in_flight).await.unwrap(), 1);
 
         assert_eq!(
             wait_for_status(&pool, queue_id, &["done", "failed"]).await,
@@ -1497,7 +1706,8 @@ data: [DONE]\n\n";
             ),
         );
         let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
-        assert_eq!(drain_once(&state, &sem).await.unwrap(), 1);
+        let mut in_flight = InFlight::default();
+        assert_eq!(drain_once(&state, &sem, &mut in_flight).await.unwrap(), 1);
 
         assert_eq!(
             wait_for_status(&pool, queue_id, &["done", "failed"]).await,
@@ -1617,14 +1827,15 @@ data: [DONE]\n\n";
             sent.push((user_message_id, queue_id));
         }
         let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(2));
-        assert_eq!(drain_once(&state, &sem).await.unwrap(), 1);
+        let mut in_flight = InFlight::default();
+        assert_eq!(drain_once(&state, &sem, &mut in_flight).await.unwrap(), 1);
         let (driving, driving_queue) = sent[2];
         assert_eq!(
             wait_for_status(pool, driving_queue, &["done", "failed"]).await,
             "done"
         );
         assert_eq!(
-            drain_once(&state, &sem).await.unwrap(),
+            drain_once(&state, &sem, &mut in_flight).await.unwrap(),
             0,
             "nothing is left"
         );

@@ -464,6 +464,35 @@ impl<'a> ChatQueueRepo<'a> {
         Ok(())
     }
 
+    /// Put these claims back to `pending`, for a process that is stopping
+    /// (spec 2026-12-28-group-user-reaction-and-claims-released-on-stop-
+    /// design.md §2). A claim is the queue row and the attempt it was claimed
+    /// on. A row no longer `claimed`, or claimed again since on a later
+    /// attempt, is left alone: it has settled, or it is another worker's now.
+    /// The attempt the claim counted is kept. Returns how many went back.
+    pub async fn release_claimed(
+        &self,
+        claims: &[(Uuid, i32)],
+        error: &str,
+    ) -> Result<u64, sqlx::Error> {
+        if claims.is_empty() {
+            return Ok(0);
+        }
+        let (queue_ids, attempts): (Vec<Uuid>, Vec<i32>) = claims.iter().copied().unzip();
+        let done = sqlx::query(
+            "UPDATE engine.chat_turn_queue q \
+             SET status = 'pending', claimed_at = NULL, last_error = $3 \
+             FROM unnest($1::uuid[], $2::int4[]) AS c(id, attempts) \
+             WHERE q.id = c.id AND q.attempts = c.attempts AND q.status = 'claimed'",
+        )
+        .bind(&queue_ids)
+        .bind(&attempts)
+        .bind(error)
+        .execute(self.pool)
+        .await?;
+        Ok(done.rows_affected())
+    }
+
     /// Terminal failure + its consumer-visible signal in ONE transaction: the
     /// `failed` flip and the `system_error` chat row land together or not at
     /// all. Split writes leave orphan states — a `failed` turn with no
@@ -952,6 +981,110 @@ mod tests {
         assert_eq!(last_error.as_deref(), Some("upstream 500"));
         // And it is claimable again.
         assert!(repo.claim_next().await.unwrap().is_some());
+    }
+
+    /// Only a row still `claimed` goes back: a turn that settled in the
+    /// instant before, and one nobody claimed, are left as they are.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn release_claimed_puts_back_only_what_is_still_claimed(pool: PgPool) {
+        let repo = ChatQueueRepo { pool: &pool };
+        let (user_a, session_a) = seed_session(&pool).await;
+        let (user_b, session_b) = seed_session(&pool).await;
+        let (user_c, session_c) = seed_session(&pool).await;
+        seed_queued(&pool, session_a, user_a, "a", 30).await;
+        seed_queued(&pool, session_b, user_b, "b", 20).await;
+        let held = repo.claim_next().await.unwrap().unwrap();
+        let settled = repo.claim_next().await.unwrap().unwrap();
+        repo.mark_done(settled.queue_id).await.unwrap();
+        let (_, waiting) = seed_queued(&pool, session_c, user_c, "c", 10).await;
+        // Claimed, and not in the list: someone else's.
+        let (user_d, session_d) = seed_session(&pool).await;
+        let (_, theirs) = seed_queued(&pool, session_d, user_d, "d", 40).await;
+        sqlx::query(
+            "UPDATE engine.chat_turn_queue \
+             SET status = 'claimed', claimed_at = now(), attempts = 1 WHERE id = $1",
+        )
+        .bind(theirs)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let released = repo
+            .release_claimed(
+                &[
+                    (held.queue_id, held.attempts),
+                    (settled.queue_id, settled.attempts),
+                    (waiting, 0),
+                ],
+                "released at shutdown",
+            )
+            .await
+            .unwrap();
+        assert_eq!(released, 1);
+
+        let row = |id: Uuid| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_as::<_, (String, i32, Option<String>, bool)>(
+                    "SELECT status, attempts, last_error, claimed_at IS NULL \
+                     FROM engine.chat_turn_queue WHERE id = $1",
+                )
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+            }
+        };
+        assert_eq!(
+            row(held.queue_id).await,
+            (
+                "pending".to_string(),
+                1,
+                Some("released at shutdown".to_string()),
+                true
+            ),
+            "back to pending, the attempt kept"
+        );
+        assert_eq!(row(settled.queue_id).await.0, "done");
+        let (status, attempts, last_error, _) = row(waiting).await;
+        assert_eq!(
+            (status.as_str(), attempts, last_error),
+            ("pending", 0, None)
+        );
+        let (status, _, last_error, _) = row(theirs).await;
+        assert_eq!((status.as_str(), last_error), ("claimed", None));
+
+        assert_eq!(repo.release_claimed(&[], "x").await.unwrap(), 0);
+    }
+
+    /// A claim names the attempt it was made on. Once the row has gone back
+    /// and been claimed again, the earlier claim releases nothing: that row is
+    /// another worker's now.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn release_claimed_leaves_a_row_claimed_again_since(pool: PgPool) {
+        let repo = ChatQueueRepo { pool: &pool };
+        let (user_id, session_id) = seed_session(&pool).await;
+        seed_queued(&pool, session_id, user_id, "x", 10).await;
+        let first = repo.claim_next().await.unwrap().unwrap();
+        repo.release(first.queue_id, "upstream 500").await.unwrap();
+        let second = repo.claim_next().await.unwrap().unwrap();
+        assert_eq!((second.queue_id, second.attempts), (first.queue_id, 2));
+
+        let released = repo
+            .release_claimed(&[(first.queue_id, first.attempts)], "released at shutdown")
+            .await
+            .unwrap();
+        assert_eq!(released, 0);
+        let (status, last_error): (String, Option<String>) =
+            sqlx::query_as("SELECT status, last_error FROM engine.chat_turn_queue WHERE id = $1")
+                .bind(first.queue_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            (status.as_str(), last_error.as_deref()),
+            ("claimed", Some("upstream 500"))
+        );
     }
 
     /// #295: each reaped turn's notice names the message that drove it. The

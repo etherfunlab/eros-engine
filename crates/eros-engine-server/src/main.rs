@@ -240,7 +240,10 @@ async fn run_server() -> Result<()> {
 
     // Chat-queue worker: drives async-endpoint turns (spec
     // 2026-08-20-async-chat-endpoint-design). Inert when CHAT_QUEUE_DISABLED.
-    tokio::spawn(crate::pipeline::chat_queue::worker(state.clone()));
+    // On a stop signal it aborts the turns it is driving and puts their claims
+    // back for another instance; `serve` waits for that before it exits.
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+    let worker = tokio::spawn(crate::pipeline::chat_queue::worker(state.clone(), stop_rx));
 
     // Views-reader sweeper: reads the unread lines of users gone idle. Inert
     // when VIEW_EXTRACTION_DISABLED=1, tick=0 or [tasks.view_extraction] is
@@ -263,8 +266,43 @@ async fn run_server() -> Result<()> {
         addr = %cfg.bind_addr,
         "eros-engine starting"
     );
-    axum::serve(listener, app).await?;
+    // In-flight requests are cut when the process exits, with or without a
+    // signal: only the worker's claims are handed back.
+    tokio::select! {
+        served = axum::serve(listener, app) => served?,
+        _ = stop_signal() => tracing::info!("stop signal received"),
+    }
+    let _ = stop_tx.send(true);
+    let _ = worker.await;
     Ok(())
+}
+
+/// Resolves when the process is asked to stop: SIGTERM or SIGINT, Ctrl-C where
+/// there are no unix signals. A signal whose handler cannot be installed is
+/// never reported: the process then stops on it as it does without a handler.
+async fn stop_signal() {
+    async fn interrupt() {
+        if let Err(e) = tokio::signal::ctrl_c().await {
+            tracing::warn!("no SIGINT handler: {e}");
+            std::future::pending::<()>().await;
+        }
+    }
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        match signal(SignalKind::terminate()) {
+            Ok(mut term) => tokio::select! {
+                _ = term.recv() => {}
+                _ = interrupt() => {}
+            },
+            Err(e) => {
+                tracing::warn!("no SIGTERM handler: {e}");
+                interrupt().await;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    interrupt().await;
 }
 
 async fn connect_pool() -> Result<sqlx::PgPool> {
