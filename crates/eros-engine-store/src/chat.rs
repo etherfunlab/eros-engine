@@ -1272,6 +1272,81 @@ impl<'a> ChatRepo<'a> {
         .fetch_all(self.pool)
         .await
     }
+
+    /// One page of the user's messages that match `search`, newest first by
+    /// `(sent_at, id)`. Archived sessions and `system_error` rows are left out
+    /// (spec 2026-12-27-message-search-design.md §4).
+    pub async fn search_messages(
+        &self,
+        user_id: Uuid,
+        search: MessageSearch<'_>,
+        limit: i64,
+    ) -> Result<Vec<MessageHit>, sqlx::Error> {
+        let patterns: Vec<String> = search.words.iter().map(|w| contains_pattern(w)).collect();
+        let (at, id) = search.before.unzip();
+        sqlx::query_as::<_, MessageHit>(
+            "SELECT m.id, m.session_id, s.channel, \
+                    COALESCE(s.instance_id, sp.instance_id) AS instance_id, \
+                    m.speaker_session_id, m.role, m.content, m.sent_at \
+             FROM engine.chat_sessions s \
+             JOIN engine.chat_messages m ON m.session_id = s.id \
+             LEFT JOIN engine.chat_sessions sp ON sp.id = m.speaker_session_id \
+             WHERE s.user_id = $1 AND NOT s.archived \
+               AND m.role IN ('user', 'assistant') \
+               AND m.content ILIKE ALL($2) \
+               AND ($3::uuid IS NULL OR s.id = $3) \
+               AND ($4::text[] IS NULL OR s.channel = ANY($4)) \
+               AND ($5::timestamptz IS NULL OR (m.sent_at, m.id) < ($5, $6)) \
+             ORDER BY m.sent_at DESC, m.id DESC \
+             LIMIT $7",
+        )
+        .bind(user_id)
+        .bind(patterns)
+        .bind(search.session_id)
+        .bind(search.channels)
+        .bind(at)
+        .bind(id)
+        .bind(limit)
+        .fetch_all(self.pool)
+        .await
+    }
+}
+
+/// What [`ChatRepo::search_messages`] looks for.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MessageSearch<'a> {
+    /// A message matches when it contains all of them, ignoring case.
+    pub words: &'a [String],
+    pub session_id: Option<Uuid>,
+    /// `chat_sessions.channel` values; `None` is every channel.
+    pub channels: Option<&'a [String]>,
+    /// The `(sent_at, id)` of the previous page's last hit.
+    pub before: Option<(DateTime<Utc>, Uuid)>,
+}
+
+/// One message a search found.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct MessageHit {
+    pub id: Uuid,
+    pub session_id: Uuid,
+    /// The session's channel.
+    pub channel: String,
+    /// The session's persona; in a group, the one who spoke, and `None` on
+    /// the user's own message.
+    pub instance_id: Option<Uuid>,
+    pub speaker_session_id: Option<Uuid>,
+    pub role: String,
+    pub content: String,
+    pub sent_at: DateTime<Utc>,
+}
+
+/// The `LIKE` pattern for "contains `word`", its wildcards taken literally.
+fn contains_pattern(word: &str) -> String {
+    let escaped = word
+        .replace('\\', r"\\")
+        .replace('%', r"\%")
+        .replace('_', r"\_");
+    format!("%{escaped}%")
 }
 
 /// Audit metadata for a filtered-success assistant row. Threaded through
@@ -2996,6 +3071,207 @@ mod tests {
         .await
         .unwrap();
         sub
+    }
+
+    /// A text session of `user` with a persona of its own.
+    async fn seed_session(pool: &PgPool, user: Uuid) -> ChatSession {
+        let instance_id = seed_persona_instance(pool, user).await;
+        ChatRepo { pool }
+            .create_session(user, instance_id)
+            .await
+            .unwrap()
+    }
+
+    fn words(ws: &[&str]) -> Vec<String> {
+        ws.iter().map(|w| w.to_string()).collect()
+    }
+
+    /// The ids `search` finds for `user`, in order.
+    async fn found(pool: &PgPool, user: Uuid, search: MessageSearch<'_>) -> Vec<Uuid> {
+        ChatRepo { pool }
+            .search_messages(user, search, 50)
+            .await
+            .unwrap()
+            .iter()
+            .map(|h| h.id)
+            .collect()
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn search_messages_matches_every_word_anywhere(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let s = seed_session(&pool, user).await.id;
+        let film = seed_row(&pool, s, "user", "我们周末去看电影吧", 0, None, None).await;
+        let hello = seed_row(&pool, s, "assistant", "Hello there", 1, None, None).await;
+        for (ws, expected) in [
+            (&["电影"][..], vec![film]),
+            (&["周末", "电影"], vec![film]),
+            (&["电影", "周末"], vec![film]),
+            (&["电影", "早上"], vec![]),
+            (&["早上", "电影"], vec![]),
+            (&["hello"], vec![hello]),
+        ] {
+            let ws = words(ws);
+            let search = MessageSearch {
+                words: &ws,
+                ..Default::default()
+            };
+            assert_eq!(found(&pool, user, search).await, expected, "{ws:?}");
+        }
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn search_messages_takes_wildcards_literally(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let s = seed_session(&pool, user).await.id;
+        let percent = seed_row(&pool, s, "user", "100%", 0, None, None).await;
+        seed_row(&pool, s, "user", "100 x", 1, None, None).await;
+        let underscore = seed_row(&pool, s, "user", "a_b", 2, None, None).await;
+        seed_row(&pool, s, "user", "axb", 3, None, None).await;
+        let backslash = seed_row(&pool, s, "user", r"c:\", 4, None, None).await;
+        for (word, expected) in [("100%", percent), ("a_b", underscore), (r"c:\", backslash)] {
+            let ws = words(&[word]);
+            let search = MessageSearch {
+                words: &ws,
+                ..Default::default()
+            };
+            assert_eq!(found(&pool, user, search).await, [expected], "{word}");
+        }
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn search_messages_stays_in_the_users_live_sessions(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let live = seed_session(&pool, user).await.id;
+        let deleted = seed_session(&pool, user).await.id;
+        let others = seed_session(&pool, Uuid::new_v4()).await.id;
+        let mine = seed_row(&pool, live, "user", "电影", 0, None, None).await;
+        seed_row(&pool, live, "system_error", "电影", 1, None, None).await;
+        seed_row(&pool, deleted, "user", "电影", 2, None, None).await;
+        seed_row(&pool, others, "user", "电影", 3, None, None).await;
+        sqlx::query("UPDATE engine.chat_sessions SET archived = true WHERE id = $1")
+            .bind(deleted)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let ws = words(&["电影"]);
+        let search = MessageSearch {
+            words: &ws,
+            ..Default::default()
+        };
+        assert_eq!(found(&pool, user, search).await, [mine]);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn search_messages_filters_by_channel_and_session(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let text = seed_session(&pool, user).await;
+        let voice: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_sessions (user_id, instance_id, channel) \
+             VALUES ($1, $2, 'voice') RETURNING id",
+        )
+        .bind(user)
+        .bind(text.instance_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let group = seed_group(&pool, user).await;
+        let date = seed_sub_session(&pool, &text).await;
+        let mut ids = Vec::new();
+        for (secs, session) in [text.id, voice, group, date].into_iter().enumerate() {
+            ids.push(seed_row(&pool, session, "user", "电影", secs as i64, None, None).await);
+        }
+        let [t, v, g, d] = ids[..] else {
+            unreachable!()
+        };
+        let ws = words(&["电影"]);
+        let (only_voice, text_group) = (words(&["voice"]), words(&["text", "group"]));
+        for (session_id, channels, expected) in [
+            (None, None, vec![d, g, v, t]),
+            (None, Some(&only_voice), vec![v]),
+            (None, Some(&text_group), vec![g, t]),
+            (Some(text.id), None, vec![t]),
+            (Some(text.id), Some(&only_voice), vec![]),
+        ] {
+            let search = MessageSearch {
+                words: &ws,
+                session_id,
+                channels: channels.map(Vec::as_slice),
+                before: None,
+            };
+            assert_eq!(
+                found(&pool, user, search).await,
+                expected,
+                "{session_id:?} {channels:?}"
+            );
+        }
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn search_messages_names_the_persona_who_spoke(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let own = seed_session(&pool, user).await;
+        let group = seed_group(&pool, user).await;
+        seed_row(&pool, own.id, "user", "电影", 0, None, None).await;
+        seed_row(&pool, group, "assistant", "电影", 1, None, Some(own.id)).await;
+        seed_row(&pool, group, "user", "电影", 2, None, None).await;
+        let ws = words(&["电影"]);
+        let search = MessageSearch {
+            words: &ws,
+            ..Default::default()
+        };
+        let repo = ChatRepo { pool: &pool };
+        let who = |hits: Vec<MessageHit>| {
+            hits.into_iter()
+                .map(|h| (h.channel, h.role, h.instance_id, h.speaker_session_id))
+                .collect::<Vec<_>>()
+        };
+        let row = |channel: &str, role: &str, instance, speaker| {
+            (channel.to_string(), role.to_string(), instance, speaker)
+        };
+        let in_group = [
+            row("group", "user", None, None),
+            row("group", "assistant", own.instance_id, Some(own.id)),
+        ];
+        let hits = who(repo.search_messages(user, search, 50).await.unwrap());
+        assert_eq!(hits[..2], in_group);
+        assert_eq!(hits[2..], [row("text", "user", own.instance_id, None)]);
+
+        sqlx::query("UPDATE engine.chat_sessions SET archived = true WHERE id = $1")
+            .bind(own.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let hits = who(repo.search_messages(user, search, 50).await.unwrap());
+        assert_eq!(hits, in_group, "her own conversation is deleted");
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn search_messages_pages_through_equal_times(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let s = seed_session(&pool, user).await.id;
+        let mut expected = Vec::new();
+        for _ in 0..5 {
+            expected.push(seed_row(&pool, s, "user", "电影", 0, None, None).await);
+        }
+        expected.sort_by(|a, b| b.cmp(a));
+        let ws = words(&["电影"]);
+        let (mut got, mut before) = (Vec::new(), None);
+        for len in [2, 2, 1] {
+            let search = MessageSearch {
+                words: &ws,
+                before,
+                ..Default::default()
+            };
+            let page = ChatRepo { pool: &pool }
+                .search_messages(user, search, 2)
+                .await
+                .unwrap();
+            assert_eq!(page.len(), len);
+            before = page.last().map(|h| (h.sent_at, h.id));
+            got.extend(page.iter().map(|h| h.id));
+        }
+        assert_eq!(got, expected);
     }
 
     #[sqlx::test(migrations = "./migrations")]

@@ -3737,6 +3737,69 @@
         ]
       }
     },
+    "/v2/comp/user/{user_id}/messages/search": {
+      "post": {
+        "tags": [
+          "companion"
+        ],
+        "summary": "Search the user's messages with every persona, newest first.",
+        "description": "Covers both sides of every conversation the user has not deleted. Open a\nresult with `GET /bff/v1/comp/chat/{session_id}/history?around={id}`.",
+        "operationId": "search_messages",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "description": "Owner user id (must equal JWT sub)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessageSearchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageSearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`q` has no word or is over 100 characters, `channels` is empty, or `before` without `before_id` or the reverse"
+          },
+          "401": {
+            "description": "missing or invalid bearer"
+          },
+          "403": {
+            "description": "user_id does not match JWT, or not your session"
+          },
+          "404": {
+            "description": "session not found"
+          },
+          "422": {
+            "description": "malformed body, or an unknown value in `channels`"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v2/comp/user/{user_id}/views": {
       "get": {
         "tags": [
@@ -6228,6 +6291,60 @@
           }
         }
       },
+      "FoundMessage": {
+        "type": "object",
+        "description": "One message that matched.",
+        "required": [
+          "id",
+          "session_id",
+          "channel",
+          "role",
+          "content",
+          "sent_at"
+        ],
+        "properties": {
+          "channel": {
+            "type": "string",
+            "description": "The conversation's kind: `text`, `voice`, `group` or `activity`."
+          },
+          "content": {
+            "type": "string",
+            "description": "The whole message."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "instance_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The persona of the conversation. In a group, the persona who spoke;\n`null` on the user's own message there."
+          },
+          "role": {
+            "type": "string",
+            "description": "`user` or `assistant`."
+          },
+          "sent_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "session_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "speaker_session_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "On a persona's message in a group, the member who spoke; otherwise\n`null`."
+          }
+        }
+      },
       "FrithView": {
         "type": "object",
         "description": "The fixed relation of two personas.",
@@ -7366,6 +7483,107 @@
           }
         }
       },
+      "MessageSearchCursor": {
+        "type": "object",
+        "description": "Pass both fields back as `before` + `before_id`.",
+        "required": [
+          "sent_at",
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sent_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "MessageSearchRequest": {
+        "type": "object",
+        "required": [
+          "q"
+        ],
+        "properties": {
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "RFC 3339; with `before_id`, the `next` of the previous page. Absent:\nstart at the newest match."
+          },
+          "before_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Comes with `before`."
+          },
+          "channels": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/SearchChannel"
+            },
+            "description": "Only conversations of these kinds, at least one. Absent: every kind.",
+            "minItems": 1
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Default 20, clamped to 1..=50."
+          },
+          "q": {
+            "type": "string",
+            "description": "1 to 100 characters. Split into words on whitespace; a message matches\nwhen it contains every word, in any order, ignoring case.",
+            "maxLength": 100,
+            "minLength": 1
+          },
+          "session_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Only this conversation."
+          }
+        }
+      },
+      "MessageSearchResponse": {
+        "type": "object",
+        "required": [
+          "messages"
+        ],
+        "properties": {
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FoundMessage"
+            },
+            "description": "Newest first."
+          },
+          "next": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MessageSearchCursor",
+                "description": "Present iff the page is full; `null` means the walk is complete."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "NeedLevelDto": {
         "type": "string",
         "description": "One need's level.",
@@ -8137,6 +8355,16 @@
             ]
           }
         }
+      },
+      "SearchChannel": {
+        "type": "string",
+        "description": "A kind of conversation; `activity` is a date.",
+        "enum": [
+          "text",
+          "voice",
+          "group",
+          "activity"
+        ]
       },
       "SessionListEntry": {
         "type": "object",
