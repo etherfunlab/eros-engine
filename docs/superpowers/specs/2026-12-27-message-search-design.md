@@ -47,6 +47,7 @@ hosting platforms log.
 |---|---|
 | `q` | Required. Split into words on whitespace (the full-width space included) and control characters. |
 | `session_id` | Optional. Only this conversation. |
+| `channels` | Optional. Only conversations of these kinds: a list of one or more of `text`, `voice`, `group` and `activity` (a date). Absent: all four. With `session_id`, both apply. |
 | `limit` | Default 20, clamped to 1..=50. |
 | `before`, `before_id` | The `next` of the previous page. They come together. |
 
@@ -55,14 +56,15 @@ A message matches when it contains every word, in any order, ignoring case. `%`,
 
 | Status | When |
 |---|---|
-| 400 | `q` has no word or is longer than 100 characters; half a cursor |
+| 400 | `q` has no word or is longer than 100 characters; `channels` is an empty list; half a cursor |
 | 401 | missing or invalid bearer |
 | 403 | `user_id` is not the caller; `session_id` belongs to someone else |
 | 404 | `session_id` does not exist or was deleted |
+| 422 | a value in `channels` that is not one of the four |
 
 ## 4. What is searched
 
-- Every conversation the user has not deleted: text, voice, group and date.
+- Every conversation the user has not deleted, of the kinds in `channels`.
 - `user` and `assistant` rows, on `content` as the history shows it. `system_error`
   notices are left out, and so is `pre_filter_content`, which the user never saw.
 
@@ -114,7 +116,8 @@ The change only adds, so it needs no migration guide.
 
 - Store: a two-character Chinese word inside a sentence; all words required; case;
   literal `%`, `_` and `\`; another user's and a deleted conversation left out; every
-  channel found; `system_error` left out; `instance_id` in a group for both roles; pages
-  that share one `sent_at` neither repeat nor skip a row.
+  channel found without a filter, and only the named ones with one or with several;
+  `system_error` left out; `instance_id` in a group for both roles; pages that share one
+  `sent_at` neither repeat nor skip a row.
 - Route: each status in section 3, and `next` present on a full page and `null` on a
   short one.
