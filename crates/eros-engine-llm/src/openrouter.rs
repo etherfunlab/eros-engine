@@ -619,7 +619,9 @@ impl WireResponse {
             usage.as_mut().and_then(serde_json::Value::as_object_mut),
             amount_beside_usage(self.cost.as_ref()),
         ) {
-            map.entry("cost").or_insert_with(|| amount.into());
+            if map.get("cost").is_none_or(serde_json::Value::is_null) {
+                map.insert("cost".into(), amount.into());
+            }
         }
         usage
     }
@@ -6479,13 +6481,17 @@ data: [DONE]\n\n";
 
     #[test]
     fn an_amount_inside_usage_is_kept() {
-        let mut r: WireResponse = serde_json::from_value(serde_json::json!({
-            "choices": [],
-            "usage": { "cost": 0.1 },
-            "cost": { "usd": 0.2 }
-        }))
-        .unwrap();
-        assert_eq!(r.usage_with_cost().unwrap()["cost"], 0.1);
+        let cost = |inside: serde_json::Value| {
+            let mut r: WireResponse = serde_json::from_value(serde_json::json!({
+                "choices": [],
+                "usage": { "cost": inside },
+                "cost": { "usd": 0.2 }
+            }))
+            .unwrap();
+            r.usage_with_cost().unwrap()["cost"].clone()
+        };
+        assert_eq!(cost(serde_json::json!(0.1)), 0.1);
+        assert_eq!(cost(serde_json::Value::Null), 0.2);
     }
 
     #[test]
