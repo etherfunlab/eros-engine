@@ -115,9 +115,9 @@ docker compose up -d engine
 
 ```toml
 [dependencies]
-eros-engine-core  = "3.3"
-eros-engine-llm   = "3.3"
-eros-engine-store = "3.3"
+eros-engine-core  = "3.4"
+eros-engine-llm   = "3.4"
+eros-engine-store = "3.4"
 ```
 
 （要跟未发布的开发进度，改用 `{ git = "https://github.com/etherfunlab/eros-engine", branch = "main" }`。）
