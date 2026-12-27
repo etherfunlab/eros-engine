@@ -1656,7 +1656,7 @@ mod tests {
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel = \"companion\"\n\
                  [tasks.affinity_evaluation]\nmodel = \"judge\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel = \"pde\"\nfilter_prompt = \"judge\"\n",
+                 [tasks.pde_decision]\nmodel = \"pde\"\nfilter_prompt = \"judge\"\n",
             )
             .unwrap(),
         );
@@ -2551,7 +2551,7 @@ mod tests {
     // ---- The ignore conversion (spec §3.4c, §3.4d) ----
 
     /// The turn's judge verdict: an ordinary reply.
-    const TURN_VERDICT: &str = r#"{"action": "reply_text", "inner_state": ""}"#;
+    const TURN_VERDICT: &str = r#"{"action_response": null, "picture": null}"#;
     /// The falling-out as the judge and the reply read it.
     const FELL_OUT_LABEL: &str = "为分开的事闹得不愉快";
 
@@ -2583,7 +2583,8 @@ mod tests {
         state.model_config = Arc::new(
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel = \"deepseek/x\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel = \"pde/judge\"\nfilter_prompt = \"Decide.\"\n",
+                 [tasks.pde_decision]\nmodel = \"pde/judge\"\nfilter_prompt = \"Decide.\"\n\
+                 [tasks.chat_image_prompt_compose]\nmodel = \"composer\"\n",
             )
             .unwrap(),
         );
@@ -4679,7 +4680,7 @@ mod tests {
             eros_engine_llm::model_config::ModelConfig::from_toml_str(
                 "[tasks.chat_companion]\nmodel = \"companion\"\n\
                  [tasks.affinity_evaluation]\nmodel = \"judge\"\n\
-                 [tasks.pde_decision]\nmode=\"legacy\"\nmodel = \"judge\"\nghosting = false\n",
+                 [tasks.pde_decision]\nmodel = \"judge\"\nghosting = false\n",
             )
             .unwrap(),
         );

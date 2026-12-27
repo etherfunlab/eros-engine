@@ -327,7 +327,7 @@ async fn build_state(cfg: &ServerConfig, with_auth: bool) -> Result<AppState> {
     }
 
     // Prompt-variant shape gate runs before the resolver-based checks below
-    // (extraction / product_qa). Those detect "unset" via
+    // (extraction). Those detect "unset" via
     // `PromptSpec::as_plain()`, under which a variant shape (array/table)
     // reads as `None` — so a variant-shaped filter_prompt misplaced under, say,
     // [tasks.dreaming_scan] would otherwise surface as "filter_prompt is
@@ -364,10 +364,6 @@ async fn build_state(cfg: &ServerConfig, with_auth: bool) -> Result<AppState> {
     }
 
     if let Err(msg) = model_config.validate_speech_model() {
-        anyhow::bail!(msg);
-    }
-
-    if let Err(msg) = model_config.validate_product_qa_prompt() {
         anyhow::bail!(msg);
     }
 
@@ -483,19 +479,6 @@ async fn build_state(cfg: &ServerConfig, with_auth: bool) -> Result<AppState> {
     }
     if let Err(msg) = model_config.validate_group_director_prompt() {
         anyhow::bail!(msg);
-    }
-    // Hard prerequisite (spec §1.1): product_qa is judge-routed only. With the
-    // LLM PDE off the action is unreachable — warn once and stay inert rather
-    // than refusing to boot ("此功能不启用").
-    if model_config.product_qa_enabled() && !model_config.pde_enabled() {
-        tracing::warn!(
-            "model_config: [tasks.chat_product_qa] is configured but the LLM PDE \
-             ([tasks.pde_decision].filter_prompt) is disabled — product_qa is inert"
-        );
-    }
-    // Config the judge's mode leaves unread.
-    for notice in model_config.pde_notices() {
-        tracing::warn!("model_config: {notice}");
     }
     // The steward's answer is read only by the image prompt composer.
     if model_config.wardrobe_prompt_set() && !model_config.wardrobe_enabled() {
@@ -616,15 +599,6 @@ mod tests {
             "shipped config must pass the extraction boot gate: {:?}",
             cfg.validate_extraction_prompts()
         );
-    }
-
-    #[test]
-    fn shipped_model_config_satisfies_product_qa_boot_gate() {
-        let text = include_str!("../../../examples/model_config.toml");
-        let cfg = eros_engine_llm::model_config::ModelConfig::from_toml_str(text)
-            .expect("shipped example parses");
-        cfg.validate_product_qa_prompt()
-            .expect("shipped example must pass the product_qa boot gate");
     }
 
     /// The shipped example's [tasks.chat_image_prompt_compose] override is

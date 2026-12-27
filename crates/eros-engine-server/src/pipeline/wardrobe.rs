@@ -48,7 +48,7 @@ pub(crate) struct AskedWear {
     /// The body of the steward's `[对方想让她换上]`.
     pub asked: String,
     /// The slot when no steward answers; `None` for `favorite` and an ask
-    /// without a style, which leave her to the judge's clothing or the
+    /// without a style, which leave her to the plan's clothing or the
     /// composer.
     pub fallback: Option<String>,
 }
@@ -1408,7 +1408,7 @@ mod tests {
                 fallback: Some("女仆装".into()),
             }
         );
-        // `favorite` names no garment: the steward's, else the judge's.
+        // `favorite` names no garment: the steward's, else the plan's.
         let a = ask(Some(Favorite), None, &her);
         assert_eq!(
             (a.engine, a.asked.as_str(), a.fallback, a.wear),

@@ -119,7 +119,8 @@ pub struct ChatHistoryEntry {
     #[schema(value_type = Object)]
     pub extracted_facts: Option<serde_json::Value>,
     /// Conversation-flavor marker: `"product_qa"` = out-of-character product
-    /// answer (excluded from companion context). Omitted for normal turns.
+    /// answer from before v3.4 (excluded from companion context). Omitted for
+    /// normal turns.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub channel: Option<String>,
     /// When this message reached the party it was addressed to. On an

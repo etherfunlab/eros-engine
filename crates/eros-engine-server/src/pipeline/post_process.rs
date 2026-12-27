@@ -428,7 +428,7 @@ pub async fn run_with(
     // The label on the user's message, made once the turn is answered and
     // applied to the state on that row. Only a chat turn with words of the
     // user's, on a row that holds a state (the judge is configured);
-    // `resolve_turn_signal` is `None` under `legacy` and with no section.
+    // `resolve_turn_signal` is `None` with no section.
     let fut_signal = async {
         let (Some(_), Some(user_message_id)) = (&reaction, user_message_id) else {
             return;
@@ -756,24 +756,8 @@ async fn persist_affinity(
             }
             None
         }
-        ActionType::ProductQa => {
-            // product_qa turns never run post_process (the stream arm skips
-            // it); keep the match exhaustive without side effects.
-            tracing::warn!("persist_affinity called with ProductQa — ignoring");
-            None
-        }
-        ActionType::ReplyText
-        | ActionType::ReplyImage
-        | ActionType::ReplyTextImage
-        | ActionType::Proactive => {
-            let event_type = match action {
-                ActionType::Proactive => "proactive",
-                ActionType::ReplyText | ActionType::ReplyImage | ActionType::ReplyTextImage => {
-                    "message"
-                }
-                ActionType::Ghost => unreachable!(),
-                ActionType::ProductQa => unreachable!(),
-            };
+        ActionType::ReplyText | ActionType::ReplyImage | ActionType::ReplyTextImage => {
+            let event_type = "message";
             let (llm_attempts, gateway_errors) =
                 crate::pipeline::stream::split_failures(eval_failures);
             // While the session's cold war is on, positive growth is halved
@@ -1227,7 +1211,7 @@ pub(crate) fn affinity_eval_text(
     String::new()
 }
 
-/// Stable marker explaining why a `message`/`proactive` affinity event carries
+/// Stable marker explaining why a `message` affinity event carries
 /// no OpenRouter audit trio (`model`/`usage`/`generation_id` all NULL). The trio
 /// is populated only from a *successful* `affinity_evaluation` call; whenever
 /// that call is never made (gating below) the trio is legitimately NULL, and
@@ -1247,15 +1231,9 @@ fn eval_skip_reason(
     action_turn: bool,
 ) -> Option<&'static str> {
     match action {
-        // Proactive turns keep rule-only deltas in v1 (no semantic eval).
-        ActionType::Proactive => Some("proactive"),
         // Ghost takes the `record_ghost` path, which ignores `context` entirely —
         // this arm exists only for match exhaustiveness and is never persisted.
         ActionType::Ghost => Some("ghost"),
-        // product_qa turns never reach the affinity-eval gate — post_process's
-        // top-level match (persist_affinity) skips them before this helper is
-        // called. Exhaustiveness only.
-        ActionType::ProductQa => Some("product_qa"),
         // Image variants route through the same gate as ReplyText. For reply_image
         // the caller passes `image_caption` as the assistant-content proxy so an
         // image-send still moves affinity (assistant_empty=false when the caption
@@ -2612,11 +2590,7 @@ mod tests {
             eval_skip_reason(ActionType::ReplyTextImage, 2, false, false),
             Some("short_user_msg")
         );
-        // Proactive and Ghost keep their dedicated skip reasons.
-        assert_eq!(
-            eval_skip_reason(ActionType::Proactive, 50, false, false),
-            Some("proactive")
-        );
+        // Ghost keeps its dedicated skip reason.
         assert_eq!(
             eval_skip_reason(ActionType::Ghost, 50, false, false),
             Some("ghost")
@@ -5390,14 +5364,6 @@ mod tests {
         pool: sqlx::PgPool,
     ) {
         let (calls, needs) = signal_turn(&pool, SIGNAL_JUDGE, words, chat()).await;
-        assert_eq!(calls, 0);
-        assert_eq!(needs, at_rest_snapshot());
-    }
-
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn legacy_ignores_the_section(pool: sqlx::PgPool) {
-        let config = format!("{SIGNAL_JUDGE}mode = \"legacy\"\n{SIGNAL_SECTION}");
-        let (calls, needs) = signal_turn(&pool, &config, words, chat()).await;
         assert_eq!(calls, 0);
         assert_eq!(needs, at_rest_snapshot());
     }

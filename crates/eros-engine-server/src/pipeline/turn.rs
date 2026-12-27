@@ -1010,7 +1010,7 @@ mod tests {
             f.reply_outfit(&plan(None), Some("旧衣服".into())),
             Some(half_undressed("女仆装"))
         );
-        // The judge's clothing, for an ask that names no garment.
+        // The plan's clothing, for an ask that names no garment.
         let f = asked(None, None);
         assert_eq!(
             f.reply_outfit(&plan(Some("白衬衫")), None),
