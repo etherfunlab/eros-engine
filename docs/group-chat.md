@@ -391,7 +391,7 @@ with `\n`.
 are optional: `inner_state` is a short mood folded into that speaker's prompt as
 `[inner_state]`, `reply_mode` is `listen`, `follow`, `ask` or `judge`, and `clothing`
 is her outfit; with the wardrobe steward on, `clothing` is not used. The 1:1 judge
-writes these three under `mode = "legacy"` only. `with` is the handle of the one
+writes none of these three. `with` is the handle of the one
 member who is in the picture with the speaker, or `null`: a group picture
 holds at most two people, the speaker and one companion.
 

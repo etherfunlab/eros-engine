@@ -48,8 +48,6 @@
                         越过前两种 ghost 的每一轮都记录到
                         companion_decision_events——payload = 判官的回答，
                         inputs = 引擎算出的状态和掷骰
-                        （mode = "legacy"：判官每轮都提出整个动作，失败时回退
-                         到规则引擎 eros_engine_core::pde::decide）
                         可选的场景主管 [tasks.pde_scene] 与判官并行，在回复
                         路径之前汇合——定这一轮她在哪，记录到
                         chat_scene_events；她的场景状态，即存在
@@ -64,7 +62,6 @@
        ▼
 action 分派             run_stream 里的 inline `match plan.action_type`：
                         Ghost     → 标记该行 ghosted + record_ghost（不调 LLM）
-                        ProductQa → 独立的产品问答执行器（仅 legacy）
                         其余      → 回复路径构建 ChatRequest
        │
        ▼
@@ -110,25 +107,19 @@ spawn post_process     tokio::spawn——跟返回響應並行：
 **离线。** 角色的离线类生活事件（`away_from_phone`、`busy`、`in_battle`、`napping`、两个聚会、`having_sex`、女性角色的 `out_shopping`，以及存量的分开）进行期间，不带用户动作、也不带 `image.force` 的文字轮在 PDE 之前就被 ghost（除非部署关掉了 ghosting，即 `[tasks.pde_decision]` 上 `ghosting = false`）：该行被标记为已 ghost，发出 ghost 帧，判官和 `record_ghost` 都不运行。她夜里的睡眠不是离线类事件：她睡着时发来的消息会把她叫醒，这一轮和别的轮次一样走。见 [ghost-mechanics.zh.md](ghost-mechanics.zh.md#engine-强制的-ghost)。
 
 **PDE 动作列表。** 一轮的 action 是以下之一：
-`reply_text` | `ghost` | `reply_image` | `reply_text_image` | `product_qa`。
-每一种由谁选，取决于 `[tasks.pde_decision] mode`：
+`reply_text` | `ghost` | `reply_image` | `reply_text_image`。
 
-| 动作 | `"decisions"`（默认） | `"legacy"` |
-|---|---|---|
-| `reply_text` | 下面几种都不成立时 | 判官或规则引擎，以及所有降级的提议 |
-| `ghost` | 引擎：离线类事件、goodwill 低，或按分数掷骰 | 前两种，或判官，或规则引擎按分数判定 |
-| `reply_image`、`reply_text_image` | 判官，被问到要不要附图时 | 判官 |
-| `product_qa` | 不可用 | 判官 |
+| 动作 | 由谁定 |
+|---|---|
+| `reply_text` | 下面几种都不成立时 |
+| `ghost` | 引擎：离线类事件、goodwill 低，或按分数掷骰 |
+| `reply_image`、`reply_text_image` | 判官，被问到要不要附图时 |
 
-两种 `mode` 下，被接受且带图的动作由引擎改为 `reply_text_image`，`image.force`
+被接受且带图的动作由引擎改为 `reply_text_image`，`image.force`
 则改为 `reply_image`。判官要发图，要求 `[tasks.chat_image_prompt_compose]`
 已配置：能产出图片 prompt 的只有合成器。请求没有 `image` 块时，带图的一轮改为
 `reply_text`，并标上 [`image_withheld`](api-reference.zh.md#a-withheld-picture)。
-`product_qa` 要求 `[tasks.chat_product_qa]` 已配置，且判官已开启。`legacy` 下，
-不可用的提议降级为 `reply_text`——只降级、绝不升级；带用户动作的轮次里，`ghost`
-和 `product_qa` 同样降级。`product_qa` 会短路整条伴侣链路（不注入人格 prompt、
-不跑 post-process）：它路由到一个独立的产品问答执行器，而不是回复路径。两种
-`mode` 见 [model-config.zh.md](model-config.zh.md#taskspde_decision--opt-in-llm-pde-判断器)。
+见 [model-config.zh.md](model-config.zh.md#taskspde_decision--opt-in-llm-pde-判断器)。
 
 ## Auth
 
@@ -176,8 +167,8 @@ eros-engine-server :8080
 post-process spawn 返回 `()` 是 fire-and-forget 設計——用戶面前的響應不會被 affinity / memory / views 寫入阻塞。它們任何一個失敗，對話回覆還是會落地；失敗會記日誌但不會冒給用戶。
 
 **`chat_messages.channel`**：`NULL` = 普通文本；`'voice'` = 语音频道；
-`'product_qa'` = 出戏产品问答——非 NULL 的行会被排除在短期回忆、对话信号、
-好感度评估之外，但在实时流、重放和客户端历史记录里完全可见。
+`'product_qa'` = v3.4 之前留下的出戏产品问答，不再写入——非 NULL 的行会被排除在短期回忆、对话信号、
+好感度评估之外，但在重放和客户端历史记录里完全可见。
 另有两处也读 `'voice'` 的行，但仍然排除 `'product_qa'`：关系扫描（dreaming）默认会把它们和同一段关系的文字行一起读（可用
 `DREAMING_VOICE_DISABLED` 关掉）；观念抽取（[insights.zh.md](insights.zh.md)）读其中用户说的话。
 
@@ -220,7 +211,7 @@ crates/
 │       ├── drives.rs         # 她的需求和情绪的动力学：衰减，消息、标签和时间各自的作用，折算
 │       ├── memory_domain.rs  # 记忆的 domain，以及各自进哪一层
 │       ├── needs.rs          # 她的需求和情绪的档位、她的习惯，give、动作和事件对她状态的作用
-│       ├── pde.rs            # 規則型動作決策
+│       ├── pde.rs            # 判官之前的规则和掷骰，以及动作计划
 │       ├── persona.rs        # PersonaGenome + Instance + CompanionPersona
 │       ├── relationship.rs   # 关系状态、冷战的连续规则、组合关系、前任关系
 │       ├── scope.rs          # 逐请求注入范围（InsightMode / MemoryScope）

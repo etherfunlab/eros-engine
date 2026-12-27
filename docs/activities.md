@@ -87,14 +87,12 @@ once a date is open, the send routes turn invitations away. The pair's `affinity
 chemistry line are not read.
 
 A failed gate refuses the invitation the way the habit roll refuses a give: the response
-in effect is `refuse`. Under `mode = "legacy"` the judge's `[用户动作]` line gains
-`，这次你不会答应`, so the judge writes for that outcome, and its answer is not used; under
-`decisions` the judge is not asked.
+in effect is `refuse`, and the judge is not asked.
 
 ### Her answer
 
 Past the gate, the [goodwill](affinity-model.md#goodwill) roll may settle the invitation either
-way, as for any action but `propose` and `break_up`. Otherwise the PDE judge decides; under `decisions` this is the question it
+way, as for any action but `propose` and `break_up`. Otherwise the PDE judge decides: this is the question it
 is asked on the turn, and an invitation the roll settled is not put to it. The judge's context
 carries
 
@@ -156,8 +154,7 @@ date is `ongoing`. A date turn is a text turn with these differences:
   evaluation (`eval_skip_reason = "activity"`) with no rule nudges: the long-message and
   long-gap nudges a skipped turn otherwise earns are zeroed too. The per-turn delta route
   shows it moving nothing. The date is judged once, at [settlement](#settlement).
-- **Never ghosted.** She is with the user: no ghost is rolled, and under `legacy` a ghost verdict
-  becomes a reply.
+- **Never ghosted.** She is with the user: no ghost is rolled.
 - **Not asleep.** A date is an incident, so she does not fall asleep while it is on, whatever
   the hour on her clock.
 - **No life choice.** A date turn neither triggers one nor answers one. Skipped turns neither

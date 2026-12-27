@@ -5,8 +5,8 @@
 ## 概述
 
 好感度是每个关系（即每个 session）一份的六轴向量，每轴都有界，每次更新都
-clamp：`warmth` 与 `patience` 在 `[0, 1]`，四条线轴在 `[下限, 1]`，下限取所属线的（bond `−0.62`，chemistry `−0.35`）。它只在文本通道、非 `product_qa` 的聊天回合上移动。语音回合与 `product_qa`
-回合从不写好感度事件，群聊回合也不写（群只读取各成员的好感度，从不写入）。基础对每个评过的回合都读；四条线轴隔几个回合合起来判一次（见[窗口](#窗口)）。不属于回合的变动有三种：
+clamp：`warmth` 与 `patience` 在 `[0, 1]`，四条线轴在 `[下限, 1]`，下限取所属线的（bond `−0.62`，chemistry `−0.35`）。它只在文本通道的聊天回合上移动。语音回合
+从不写好感度事件，群聊回合也不写（群只读取各成员的好感度，从不写入）。基础对每个评过的回合都读；四条线轴隔几个回合合起来判一次（见[窗口](#窗口)）。不属于回合的变动有三种：
 被回答的生活选择带来的降档（见[生活选择的降档与冷战减半](#生活选择的降档与冷战减半)），一场约会结算时的那一次结论（见[约会](#约会)），以及被接受的分手让 chemistry 线付出的代价（见[分手的代价](#分手的代价)）。判官（LLM 评估器）在任何地方都只输出 ordinal 的档位或等级；
 引擎拥有每一个数字、每一个标签、每一次档位迁移，是唯一权威来源。
 
@@ -116,7 +116,7 @@ chemistry = (intimacy + tension) / 2    ∈ [−0.35, 1]
 
 上次收口从事件行里读，不另存：最新一条 `context.grades` 含这条线的轴、又没有 `graded_alone` 的 `message` 行。四个轴都有、又没有 `graded_alone` 的行，两条线都算收口。没有这种行的 session 从开头数起。
 
-**看的一段。** 收口时判官读这条线上次收口之后、到当前回合为止的对话：用户的消息、她的回答，以及中间她主动说的话。被接受的按钮、很短的消息、失败的回合和她 ghost 掉的回合都在里面；被拒绝的动作和被接受的 `date` 邀约连同她的回答不在，`product_qa` 和语音的行也不在。最多读最新的 40 行，并写明省略了更早的多少行。两条线同时收口时，这一段只给一次，从较早的起点开始，每条线从哪里看起各有一道分隔。当前回合单独放在最后，`warmth`、`patience` 和 `reason` 只看它。
+**看的一段。** 收口时判官读这条线上次收口之后、到当前回合为止的对话：用户的消息、她的回答，以及中间她主动说的话。被接受的按钮、很短的消息、失败的回合和她 ghost 掉的回合都在里面；被拒绝的动作和被接受的 `date` 邀约连同她的回答不在，语音的行和 v3.4 之前的 `product_qa` 行也不在。最多读最新的 40 行，并写明省略了更早的多少行。两条线同时收口时，这一段只给一次，从较早的起点开始，每条线从哪里看起各有一道分隔。当前回合单独放在最后，`warmth`、`patience` 和 `reason` 只看它。
 
 **demo 会话**（`metadata.is_demo`）是本页所有窗口规则的唯一例外：每个评过的回合都只看这一轮给四个轴打分，只按了按钮的也算，带 demo 加成，当轮提交；规则微调也当轮提交，评估跳过时同样如此。被拒绝的动作也这样打分：只按了按钮的被拒动作也能让线上升，它的行没有 `graded_alone`。降档和别的会话一样。
 
@@ -239,7 +239,7 @@ PDE 判定的 ghost 回合从不进入写入管线：只有 `ghost_streak` / `to
 
 ### 被拒绝的动作
 
-聊天回合可以带用户动作（见 [api-reference.zh.md](api-reference.zh.md) 的 `action` 字段）。PDE 判官在生成回复之前决定角色接不接受；没有明确拒绝时，engine 按接受处理。例外是递来角色不用的烟、酒、大麻、咖啡、一道菜、甜点、冰品或奶茶，或者在她不碰这些时请她一起抽烟、抽大麻、喝酒、吃火锅、下厨，请她吃饭、喝奶茶或让她请客（让她请客时，她爱钱也算）：掷一次可能就拒收，不管判官怎么说（见[角色设置](life-events-needs.zh.md#角色设置)）。喜好键，以及 [goodwill](#goodwill) 连同 [fame](#fame)，也可能在判官之前定下一个动作。
+聊天回合可以带用户动作（见 [api-reference.zh.md](api-reference.zh.md) 的 `action` 字段）。PDE 判官在生成回复之前决定角色接不接受；没有明确拒绝时，engine 按接受处理。例外是递来角色不用的烟、酒、大麻、咖啡、一道菜、甜点、冰品或奶茶，或者在她不碰这些时请她一起抽烟、抽大麻、喝酒、吃火锅、下厨，请她吃饭、喝奶茶或让她请客（让她请客时，她爱钱也算）：掷一次可能就拒收，不问判官（见[角色设置](life-events-needs.zh.md#角色设置)）。喜好键，以及 [goodwill](#goodwill) 连同 [fame](#fame)，也可能在判官之前定下一个动作。
 
 - **接受：** affinity 判官从用户文本里看到这个动作，照常读这一轮的档。动作留在之后收口要看的那一段里。带有用户的字时计入窗口；只按了按钮的不计入，所以也不会收口（见[窗口](#窗口)）。
 - **单独判：** 在 [demo 会话](#窗口)之外，任何被拒绝的动作都当场判，只看这一轮，四个轴和两个端点都判，权重 `1`。这一轮不计数、不收口，也不进任何一段。只按了按钮的被拒动作，这样判只会让线下降：为正的档位不提交。评估被跳过或失败时没有结论，两条线都不动。
@@ -248,7 +248,7 @@ PDE 判定的 ghost 回合从不进入写入管线：只有 `ghost_streak` / `to
   [goodwill](#goodwill) 和 bond 会从这次降幅里减掉一部分。这条线落在 `full + relief × (score − full)`：`full` 是上面说的降一档的落点，`relief` 是 `0.5 × max(goodwill, 0)`，chemistry 线上另加 bond 第 3、4、5 档的 `0.1`、`0.2`、`0.3`，bond 线不加。两者都读同一份本轮之前的快照，所以同时降 bond 和 chemistry 的拒绝，读的是降之前的 bond 档位。goodwill 不高于 `0` 且 bond 在第 2 档及以下时，这条线降满一档。最多减掉 `0.8`，所以减免不会把降幅抵消掉。减过的降幅可能没有跨档：这时标签不变，本来会因 chemistry 落档而结束的亲密事件也继续（见 [life-events-needs.zh.md](life-events-needs.zh.md#亲密事件提前结束)）。`context.tier_drop` 照样记下这条线。
 - **被拒的打赏：** `tip` 不降档。回复照她的回答写，这一轮同样单独判。
 - **社交动作：** 被拒的 `bluff`、`threaten`、`trick` 表示她识破了，被拒的 `challenge`、`bet`、`play_mahjong`、`play_poker`、`challenge_cooking` 表示她没接，同样不降档；这一轮同样单独判。
-- **脱衣服：** `affinity_scope` 性向不相容的一对发来的 `strip`，不管判官怎么说都判为拒绝，并像任何被拒的身体动作一样让 Chemistry 降一档。这样的一对发来的 `sex_together` 同样如此（除非带 `ignore_orientation`），降的是被拒的 `sex_together` 该降的线；这样的一对发来的 `body_wash_together` 或 `hot_tub_together`、`french_kiss`、`tease`、`lick`、`touch` 或 `ask_massage`（见[激情属性](life-events-needs.zh.md#激情属性)）、`ask_strip`，以及 `lingerie` 或 `sexy_pajamas` 的 `ask_wear`（见[请她换衣服](life-events-needs.zh.md#请她换衣服)）也一样，降 Chemistry；机器角色收到的 `toilet_together` 也一样。这一对的 Chemistry 到第 5 档时，上面因 scope 而拒的几种都不拒（见 [chemistry 到第 5 档的一对](life-events-needs.zh.md#chemistry-到第-5-档的一对)）。世界（`setting`）里没有对应事件的角色收到的 `fight_together`、`cycle_together`、`disco_together`、`hot_tub_together`、`view_house_together`、`high_speed_rail_together`、`internet_cafe_together` 或 `buy_car_together`（见[她的世界](life-events-needs.zh.md#她的世界)），同样判为拒绝，但哪条线都不降；`unclothed` 里的 `ask_wear`、`strip`、`ask_strip` 和送衣服的 `gift` 也一样（见[没有衣服的世界](life-events-needs.zh.md#没有衣服的世界)），`no_toilets` 里的 `toilet_together`、`no_firearms` 里递来的 `gun`、`atlantis` 里递来的 `knife` 或 `gun`，以及 `no_underwear`、`no_outerwear`、`leaf_clothes` 里世界不让穿的款式的 `ask_wear` 也一样（见[世界规则](life-events-needs.zh.md#世界规则)）。其余一起做的动作，包括天然组的其他动作，没有这条规则。掷骰拒掉的 `smoke_together`、`drink_together`、`hotpot_together`、`treat_meal`、`treat_milk_tea`、`ask_treat_meal`、`ask_treat_milk_tea`、`cook_together`、`bbq_together` 或 `seafood_together` 同样降 Chemistry，不降 Bond；`smoke_weed_together` 是刺激组动作，降 Bond。
+- **脱衣服：** `affinity_scope` 性向不相容的一对发来的 `strip`，不问判官就判为拒绝，并像任何被拒的身体动作一样让 Chemistry 降一档。这样的一对发来的 `sex_together` 同样如此（除非带 `ignore_orientation`），降的是被拒的 `sex_together` 该降的线；这样的一对发来的 `body_wash_together` 或 `hot_tub_together`、`french_kiss`、`tease`、`lick`、`touch` 或 `ask_massage`（见[激情属性](life-events-needs.zh.md#激情属性)）、`ask_strip`，以及 `lingerie` 或 `sexy_pajamas` 的 `ask_wear`（见[请她换衣服](life-events-needs.zh.md#请她换衣服)）也一样，降 Chemistry；机器角色收到的 `toilet_together` 也一样。这一对的 Chemistry 到第 5 档时，上面因 scope 而拒的几种都不拒（见 [chemistry 到第 5 档的一对](life-events-needs.zh.md#chemistry-到第-5-档的一对)）。世界（`setting`）里没有对应事件的角色收到的 `fight_together`、`cycle_together`、`disco_together`、`hot_tub_together`、`view_house_together`、`high_speed_rail_together`、`internet_cafe_together` 或 `buy_car_together`（见[她的世界](life-events-needs.zh.md#她的世界)），同样判为拒绝，但哪条线都不降；`unclothed` 里的 `ask_wear`、`strip`、`ask_strip` 和送衣服的 `gift` 也一样（见[没有衣服的世界](life-events-needs.zh.md#没有衣服的世界)），`no_toilets` 里的 `toilet_together`、`no_firearms` 里递来的 `gun`、`atlantis` 里递来的 `knife` 或 `gun`，以及 `no_underwear`、`no_outerwear`、`leaf_clothes` 里世界不让穿的款式的 `ask_wear` 也一样（见[世界规则](life-events-needs.zh.md#世界规则)）。其余一起做的动作，包括天然组的其他动作，没有这条规则。掷骰拒掉的 `smoke_together`、`drink_together`、`hotpot_together`、`treat_meal`、`treat_milk_tea`、`ask_treat_meal`、`ask_treat_milk_tea`、`cook_together`、`bbq_together` 或 `seafood_together` 同样降 Chemistry，不降 Bond；`smoke_weed_together` 是刺激组动作，降 Bond。
 - **经期：** 她的经期里，上面的规则没有拒掉的 `sex_together`，以及在水里做的一起做的动作（`swim_together`、`scuba_dive_together`、`surf_together`、`windsurf_together`、`hot_spring_together`、`sauna_together`、`shower_together`、`bath_together`、`body_wash_together`、`hot_tub_together`、`skinny_dip_together`、`free_dive_together`、`surf_naked_together`、`hot_spring_naked_together`），三次里有两次在判官之前由掷骰判为拒绝（见[她的周期](life-events-needs.zh.md#她的周期)），哪条线都不降；其余那一次照常由判官决定。
 - **进行中的亲密事件：** 用户在事件开始之后做的某件事让 Chemistry 档位下降，chemistry 窗口的收口、被拒动作的降档、不降档的被拒动作（如 `tip`）自己的结论和被接受的分手的代价都算，就会立刻结束正在进行的天然组（淋浴和泡澡除外）或激情组事件（`streaking_together`、`skinny_dipping_together`、`free_diving_together`、`naked_surfing_together`、`naked_horse_riding_together`、`naked_yoga_together`、`naked_hiking_together`、`naked_skiing_together`、`naked_hot_spring_together`、`naked_dancing_together`、`naked_massaging_together`、`naked_catching_fish_together`、`body_washing_together`、`hot_tub_together`、`having_sex_together`；见[亲密事件提前结束](life-events-needs.zh.md#亲密事件提前结束)）。在第 1 档和第 −1 档之间挪动不算下降，掉进第 −2 档算。
 - **求婚与分手：** 被拒的 `propose` 或 `break_up` 不降档，这一轮同样单独判。关系状态不是 `dating`、`fwb` 或 `situationship` 时的 `propose`，以及关系状态不可分手时的 `break_up`，在判官之前就同样判为拒绝；被回答的则会挪动[关系状态](#关系状态)，被接受的 `break_up` 还会让 Chemistry 落进第 −1 档（见[分手的代价](#分手的代价)）。
@@ -581,11 +581,11 @@ goodwill = clamp(goodwill + step, −1, 1)
 | 离线时回复 | `g > 0`，她的前景事件离线、ghosting 打开时的文字轮次（不带动作、不强制出图） | `0.5 × g`（`OFFLINE_REPLY_SCALE`） | 这一轮跳过离线 ghost，按正常轮次走 |
 | ghost | `g < 0`，ghosting 打开、不在约会里、她不欠回复且硬安全保护允许的文字轮次 | `0.3 × (−g)`（`GHOST_SCALE`） | 这一轮不经判官就 ghost |
 
-- **动作。** 每个会走到判官的动作都掷：一起做的动作和各种手势都算，`bluff`、`threaten`、`trick`（接受即她上当）也算，激情类动作在相容门槛之后也算，`date` 邀约也算。`break_up` 和 `propose` 从不掷，只由判官决定。既不是加成的回合（见下）、也不是 `sex_together` 的动作，表里两行动作合成一掷，读 goodwill 和用户的 fame 之和 `0.3 × g + 0.3 × fame`；表里写的是 fame 为 `0` 时的情形（见 [fame](#fame)）。掷出的结果并入喜好掷骰的结果：判官的 `[用户动作]` 行以 `，这次你会答应` 或 `，这次你不会答应` 结尾，生效的回应不管判官怎么答都成立；拒绝的代价就是这个动作被拒的代价（见[被拒绝的动作](#被拒绝的动作)）。affinity 判官照样给这一轮打分，所以这一轮的档位照常挪动 goodwill。
+- **动作。** 每个会走到判官的动作都掷：一起做的动作和各种手势都算，`bluff`、`threaten`、`trick`（接受即她上当）也算，激情类动作在相容门槛之后也算，`date` 邀约也算。`break_up` 和 `propose` 从不掷，只由判官决定。既不是加成的回合（见下）、也不是 `sex_together` 的动作，表里两行动作合成一掷，读 goodwill 和用户的 fame 之和 `0.3 × g + 0.3 × fame`；表里写的是 fame 为 `0` 时的情形（见 [fame](#fame)）。掷出的结果和喜好掷骰的一样就是生效的回应，不再问判官；拒绝的代价就是这个动作被拒的代价（见[被拒绝的动作](#被拒绝的动作)）。affinity 判官照样给这一轮打分，所以这一轮的档位照常挪动 goodwill。
 - **加成的回合。** 有两类动作回合，为正的 goodwill 在接受上按两倍算，即 `0.6 × g`（`LIFTED_ACCEPT_SCALE`）：一类是 `fkk` 确实让这一对脱了衣服的回合（见[一起做的动作的分组](life-events-needs.zh.md#一起做的动作的分组)），另一类是性向相容的一对发来的不戴套的 `sex_together`（见[激情组](life-events-needs.zh.md#激情组)）。后一类还要加上 bond 的部分，不看 goodwill 的正负：bond 第 3、4、5 档各加 `0.1`、`0.2`、`0.3`，所以 goodwill 为 `1`、bond 在第 5 档时，走到这一掷的请求十次里九次被它接受。goodwill 低于 `0` 而 bond 有加成时，同一掷定两头：低于 bond 那部分的接受，再往上 `0.3 × (−g)` 的那一段拒绝。对这一对什么都不改变的 `fkk` 不算加成（天然组的动作、不相容的一对发来的半脱类动作、任何 `sex_together`），不相容的一对带 `ignore_orientation` 发来的 `sex_together` 也不算。一个回合只加成一次。加成的回合那一掷只读 goodwill，不读 fame；其余的 `sex_together` 也一样。
 - **角色卡对不戴套的拒绝。** 同样的请求上，为正的 goodwill 和第 4、5 档的 bond 会降低喜好掷骰对处女或不爱冒险的角色判拒绝的概率（见[激情组](life-events-needs.zh.md#激情组)）。
 - **被拒的代价。** 为正的 goodwill 最多减掉被拒动作一半的降幅（见[被拒绝的动作](#被拒绝的动作)）。
-- **离线。** 跳过离线 ghost 的那一轮照常走到回复，不再按分数掷沉默；只有 `legacy` 判官，或代替它的规则引擎，还能让它 ghost（见 [ghost-mechanics.zh.md](ghost-mechanics.zh.md#engine-强制的-ghost)）。她的离线事件仍在她的上下文里，所以她以正在忙的口吻回复（见[离线类](life-events-needs.zh.md#离线类)）。
+- **离线。** 跳过离线 ghost 的那一轮照常走到回复，不再按分数掷沉默（见 [ghost-mechanics.zh.md](ghost-mechanics.zh.md#engine-强制的-ghost)）。她的离线事件仍在她的上下文里，所以她以正在忙的口吻回复（见[离线类](life-events-needs.zh.md#离线类)）。
 - **ghost。** 她欠回复的轮次从不掷：在回答她待答请求的一轮，要讲一段离线、一次分开的结束、一场虚惊或刚结束的约会的一轮，以及 goodwill 刚让它越过离线 ghost 的一轮。这次 ghost 是她自己的选择，所以和 PDE 的 ghost 一样处理：用户那一行标记为已 ghost 并带回执，`record_ghost` 计入它（`ghost_streak`、`total_ghosts`、`last_ghost_at`），硬安全保护对它和之后 PDE 自己的 ghost 都生效（见 [ghost-mechanics.zh.md](ghost-mechanics.zh.md#因-goodwill-而-ghost)）。
 - **她提议更进一步。** 用户答应她的 `bathe_together` 写下的淋浴或泡澡期间，她可能提出 `body_wash_together` 或 `hot_tub_together`。`g` 高于 `0` 时，它就是那次洗澡的一掷允许提议的概率；在 `0` 及以下从不允许。这不是上面四种掷骰之一：每次洗澡只有一掷，由那次洗澡事件的 id 定下，在洗澡进行期间每个被判官评过的回合之后检查，读的是这一回合留下的 goodwill（见[她提议更进一步](life-events-needs.zh.md#她提议更进一步)）。
 - **观念按概率显示。** 部署配置了 [`[tasks.view_extraction.injection]`](insights.zh.md#聊天-prompt) 时，`g` 高于 `0` 会提高一行观念显示的概率。这也不是上面四种掷骰之一：每行各掷一次，文字回复每次都掷，群聊和她自己发的消息也一样，语音整通电话只掷一次。
@@ -651,7 +651,7 @@ net = 0：由判官决定
 
 - **加成的回合与 `sex_together`。** 加成的回合和任何 `sex_together` 都不读 fame：它们那一掷只读 goodwill，照 [goodwill 改变什么](#goodwill-改变什么)里写的掷，加成的接受在内。它们的回答照样挪动 fame。
 - **`break_up` 和 `propose`** 从不掷，只由判官决定。`propose` 的回答照样挪动 fame。
-- **结果。** 掷出的结果像 goodwill 的一样并入喜好掷骰的结果：判官的 `[用户动作]` 行以 `，这次你会答应` 或 `，这次你不会答应` 结尾，拒绝的代价就是这个动作被拒的代价（见[被拒绝的动作](#被拒绝的动作)）。
+- **结果。** 掷出的结果和 goodwill 的一样就是生效的回应，不再问判官；拒绝的代价就是这个动作被拒的代价（见[被拒绝的动作](#被拒绝的动作)）。
 
 为了这一掷，fame 在带动作的 1:1 回合上、掷之前读一次；不带动作的回合不为它读 fame，读失败时按 `0` 算。别的它都不改变：离线时的回复、ghost 那一掷、喜好掷骰、被拒时 bond 和 chemistry 两条线的代价都不变。例外是 [`[tasks.embedding.recall_chance]`](memory-layers.zh.md#召回)：配置了这张表之后，召回共享记忆时另外再读一次 fame，不管带不带动作，群聊、语音和她自己发的消息也一样；fame 高于 `0` 会提高每条共享记忆显示的概率。
 

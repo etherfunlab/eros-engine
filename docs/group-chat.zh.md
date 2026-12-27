@@ -51,7 +51,7 @@
  "unread_count": 3}
 ```
 
-`last_message` 是群里最新一条可见的行，没有则为 `null`：`user` 或 `assistant` 行，不是产品问答，
+`last_message` 是群里最新一条可见的行，没有则为 `null`：`user` 或 `assistant` 行，
 且有文字或有图。`speaker_session_id` 在 assistant 行上是发言人、在用户行上为 `null`；`preview` 是
 去掉首尾空白后的前 120 个字符（只有图的行为空串，`is_image` 为 true）。客户端列群时不用再逐个拉 history。
 
@@ -306,7 +306,7 @@ params = { reasoning = { effort = "medium" } }
 ```
 
 `member` 是当前存在的句柄上的枚举。`action` 是 `reply_text`、`reply_image` 或 `reply_text_image`。
-`inner_state`、`reply_mode`、`clothing` 可选：`inner_state` 是一段简短的心情，作为 `[inner_state]` 写进该发言者的 prompt；`reply_mode` 取 `listen`、`follow`、`ask` 或 `judge`；`clothing` 是她的穿着，开启服装管家时不使用。1:1 判官只在 `mode = "legacy"` 下写这三项。`with` 是和发言人同框的那一位成员的句柄，
+`inner_state`、`reply_mode`、`clothing` 可选：`inner_state` 是一段简短的心情，作为 `[inner_state]` 写进该发言者的 prompt；`reply_mode` 取 `listen`、`follow`、`ask` 或 `judge`；`clothing` 是她的穿着，开启服装管家时不使用。1:1 判官不写这三项。`with` 是和发言人同框的那一位成员的句柄，
 没有则为 `null`：一张群聊图最多两个人，发言人加一位同框成员。
 
 **规整**（纯函数，在 `eros-engine-core`）：未知或未入座的句柄丢弃；重复的句柄保留第一次出现；

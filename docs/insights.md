@@ -107,7 +107,7 @@ A line is a `role = 'user'` row with non-blank text in any session of the user t
 | An action sent with typed text | Yes, as a line. |
 | An action sent without text | No. A repeated one can reach the reader as a [button habit](#button-habits). |
 | Text inside an action's own fields | No. |
-| A question answered by product QA | No. |
+| A question answered by product QA (before v3.4) | No. |
 | An image-edit instruction (`metadata.image_edit = true`) | No. |
 | A line in an archived session | No. |
 

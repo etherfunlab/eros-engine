@@ -25,7 +25,7 @@ the downstream's server and add the header there; never send it to a client.
 
 Only the reply on `POST /comp/chat/{session_id}/message/stream`, the text half of
 `reply_text_image` included. The PDE judge, the input and
-output filters, vision, image prompt composition, product QA, affinity,
+output filters, vision, image prompt composition, affinity,
 the label on the user's message (`turn_signal`, which is sent the user's line and the recent
 transcript), view and memory extraction, and embeddings keep running on the deployment's
 own chains and keys.

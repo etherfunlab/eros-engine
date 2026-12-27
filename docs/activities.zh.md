@@ -74,12 +74,11 @@ chat session（`channel = 'activity'`），隶属于发出邀约的那条 1:1 �
 没结束的约会。后一种是指：开启那场约会的回合还在生成时，这次邀约已经入队或发出；约会一旦开启，发送路由就会拒绝邀约。
 这一对的 `affinity_scope` 和 chemistry 线都不读。
 
-门槛不通过时，邀约像习惯掷骰拒收 give 那样被拒：实际生效的回应是 `refuse`。`mode = "legacy"` 下，判官的
-`[用户动作]` 行末尾加上 `，这次你不会答应`，判官照这个结果来写，它的回答不被采用；`decisions` 下不问判官。
+门槛不通过时，邀约像习惯掷骰拒收 give 那样被拒：实际生效的回应是 `refuse`，不问判官。
 
 ### 她的回答
 
-过了门槛，和 `propose`、`break_up` 以外的任何动作一样，[goodwill](affinity-model.zh.md#goodwill) 掷骰可能直接定下接受或拒绝；否则由 PDE 判官决定。`decisions` 下，这就是这一回合问它的那个问题，掷骰已经定了的邀约不再问它。判官的上下文带着
+过了门槛，和 `propose`、`break_up` 以外的任何动作一样，[goodwill](affinity-model.zh.md#goodwill) 掷骰可能直接定下接受或拒绝；否则由 PDE 判官决定，这就是这一回合问它的那个问题；掷骰已经定了的邀约不再问它。判官的上下文带着
 
 ```
 [用户动作] 对方邀请你去约会：地点「{place}」，安排「{content}」，大约 {1|4} 小时
@@ -122,7 +121,7 @@ chat session（`channel = 'activity'`），隶属于发出邀约的那条 1:1 �
 
 - **不逐轮评判。** 这一回合在父会话的好感度上记为一次跳过的评估（`eval_skip_reason = "activity"`），不带规则微调：
   跳过的回合本来还会得到的长消息、长间隔微调也归零。逐轮 delta 路由显示它什么都没挪动。约会在[结算](#结算)时整场评一次。
-- **从不 ghost。** 她和用户在一起：不掷任何 ghost；`legacy` 下判官给出 ghost 时改为回复。
+- **从不 ghost。** 她和用户在一起：不掷任何 ghost。
 - **不会睡着。** 约会是一段插曲，所以约会进行期间她不会睡着，不管她的钟表是几点。
 - **没有生活选择。** 约会回合既不触发生活选择，也不回答生活选择。跳过的回合既不计入、也不打断一个选择的连续计数。
 - **动作照各自的规则。** 被拒的 `give`、`gift` 或身体动作照样让父会话上对应的线降一档，`strip`、带[激情属性](life-events-needs.zh.md#激情属性)的动作和 `sex_together`（除非带 `ignore_orientation`）照样要求性向相容的一对，或 [chemistry 到第 5 档的一对](life-events-needs.zh.md#chemistry-到第-5-档的一对)。她在约会里接受的一起做的动作不写事件：约会的 `on_a_date` 保持原样，约会继续，这一回合的图把这个动作只当作这一回合她的状态来画（见 [life-events-needs.zh.md](life-events-needs.zh.md#一起淋浴泡澡和蒸桑拿)）。

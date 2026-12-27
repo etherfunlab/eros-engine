@@ -8,8 +8,8 @@ Affinity is a six-axis vector, one per relationship (one per session). Every
 axis is bounded and clamped on every update: `warmth` and `patience` to
 `[0, 1]`, each line axis to `[floor, 1]`, where the floor is its line's
 (`−0.62` for bond, `−0.35` for chemistry). It moves only on
-text-channel, non-`product_qa` chat turns; voice turns and `product_qa`
-turns never write an affinity event, and neither do group turns (a group
+text-channel chat turns; voice turns
+never write an affinity event, and neither do group turns (a group
 reads each member's affinity and writes none). The base pair is read on every
 judged turn; the four line axes are judged over several turns at once
 ([Windows](#windows)). Three moves are not turns: the
@@ -173,8 +173,8 @@ with no such row counts from its start.
 to this turn: the user's messages, her answers to them, and what she said on her
 own in between. Button presses she accepted, short messages, and turns that
 failed or that she ghosted are in it. Refused actions and accepted `date`
-invitations are left out with their answers, and so are `product_qa` and voice
-rows. The newest 40 rows are read, with a line saying how many older ones are
+invitations are left out with their answers, and so are voice rows and the
+`product_qa` rows of versions before v3.4. The newest 40 rows are read, with a line saying how many older ones are
 missing. When both lines close, the judge gets the stretch once, from the
 earlier of the two starts, with a divider where each line's part begins. This
 turn stands apart at the end, as the only part `warmth`, `patience` and `reason`
@@ -982,10 +982,8 @@ own (below).
   decides them. On an action that is neither lifted (below) nor a
   `sex_together`, the two action rows are one roll on goodwill and the user's
   fame together, `0.3 × g + 0.3 × fame`; the table gives it at fame `0`
-  ([fame](#fame)). A decided outcome joins the taste roll's: the judge's
-  `[用户动作]` line ends `，这次你会答应` or `，这次你不会答应` and the response in
-  effect holds whatever the judge answers, and a refusal costs what a refusal
-  of that action costs ([refused actions](#refused-actions)). The affinity judge
+  ([fame](#fame)). The judge is not asked about a decided
+  outcome, and a refusal costs what a refusal of that action costs ([refused actions](#refused-actions)). The affinity judge
   still grades the turn, so its levels move goodwill as on any turn.
 - **Lifted turns.** On two kinds of action turn positive goodwill counts double
   in the accept, `0.6 × g` (`LIFTED_ACCEPT_SCALE`): one whose `fkk` undresses
@@ -1009,8 +1007,7 @@ own (below).
 - **What a refusal costs.** Positive goodwill takes up to half off the drop a
   refused action makes ([refused actions](#refused-actions)).
 - **Offline.** The turn that skips the offline ghost takes the normal path to the
-  reply and is not rolled for silence on the score; only a `legacy` judge, or the
-  rule engine in its place, can still ghost it
+  reply and is not rolled for silence on the score
   ([ghost-mechanics.md](ghost-mechanics.md#ghosting-the-engine-imposes)). Her offline event
   stays in her context, so she answers as someone who is busy
   ([offline kinds](life-events-needs.md#offline-kinds)).
@@ -1146,8 +1143,7 @@ goodwill's roll exactly.
   included. They still move fame by their answer.
 - **`break_up` and `propose`** are never rolled: the judge alone decides them.
   A `propose` still moves fame by its answer.
-- **The outcome.** A decided outcome joins the taste roll's as goodwill's does:
-  the judge's `[用户动作]` line ends `，这次你会答应` or `，这次你不会答应`, and
+- **The outcome.** The judge is not asked about a decided outcome, and
   a refusal costs what a refusal of that action costs
   ([refused actions](#refused-actions)).
 

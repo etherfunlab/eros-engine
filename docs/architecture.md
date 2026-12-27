@@ -50,9 +50,6 @@ judge                  first, silence: an offline event ghosts the turn, then
                        every turn past the first two ghosts is audited to
                        companion_decision_events — payload = the judge's
                        answer, inputs = the engine-computed state and rolls
-                       (mode = "legacy": the judge proposes the whole action
-                        on every turn, fail-open to the rule engine
-                        eros_engine_core::pde::decide)
                        the opt-in scene director, [tasks.pde_scene], runs
                        beside the judge and is joined before the reply path —
                        where she is this turn, audited to chat_scene_events;
@@ -69,7 +66,6 @@ turn facts             TurnFacts built once from the decision, the director's
        ▼
 action dispatch        inline `match plan.action_type` in run_stream:
                        Ghost     → mark row ghosted + record_ghost (no chat call)
-                       ProductQa → independent product-QA executor (legacy only)
                        else      → reply path builds ChatRequest
        │
        ▼
@@ -121,29 +117,21 @@ spawn post_process     tokio::spawn — runs concurrent with response return:
 **Offline.** While an offline life event of the persona is under way (`away_from_phone`, `busy`, `in_battle`, `napping`, the two gatherings, `having_sex`, a female persona's `out_shopping`, or a stored separation), a text turn without a user action or `image.force` ghosts before the PDE, unless the deployment turned ghosting off (`ghosting = false` in `[tasks.pde_decision]`): the row is marked ghosted and the ghost frames are yielded, and neither the judge nor `record_ghost` runs. Her night's sleep is not an offline event: a message sent while she is asleep wakes her, and the turn runs as any other. See [ghost-mechanics.md](ghost-mechanics.md#ghosting-the-engine-imposes).
 
 **PDE action list.** A turn's action is one of
-`reply_text` | `ghost` | `reply_image` | `reply_text_image` | `product_qa`.
-What can choose each depends on `[tasks.pde_decision] mode`:
+`reply_text` | `ghost` | `reply_image` | `reply_text_image`:
 
-| Action | `"decisions"` (default) | `"legacy"` |
-|---|---|---|
-| `reply_text` | Whenever nothing below applies | The judge or the rule engine, and every degraded proposal |
-| `ghost` | The engine: an offline event, low goodwill, or the score roll | The first two, the judge, or the rule engine on the score |
-| `reply_image`, `reply_text_image` | The judge, asked whether to attach a picture | The judge |
-| `product_qa` | Not available | The judge |
+| Action | What chooses it |
+|---|---|
+| `reply_text` | Whenever nothing below applies |
+| `ghost` | The engine: an offline event, low goodwill, or the score roll |
+| `reply_image`, `reply_text_image` | The judge, asked whether to attach a picture |
 
-Under both modes the engine also turns an accepted action that comes with a
+The engine also turns an accepted action that comes with a
 picture into `reply_text_image`, and `image.force` into `reply_image`. A picture
 the judge chooses requires `[tasks.chat_image_prompt_compose]` configured: the
 composer is the only thing that can produce an image prompt. When the request has
 no `image` block, a turn with a picture becomes `reply_text` and is flagged
-[`image_withheld`](api-reference.md#a-withheld-picture). `product_qa` requires
-`[tasks.chat_product_qa]` configured with the judge on. Under `legacy` a
-proposal that is not available degrades to `reply_text` — never upgrades — and so
-do `ghost` and `product_qa` on a turn that carries a user action.
-`product_qa` short-circuits the whole companion chain (no persona prompt, no
-post-process): it routes to an independent product-QA executor instead of the
-reply path. See [model-config.md](model-config.md#taskspde_decision--opt-in-llm-pde-judge)
-for both modes.
+[`image_withheld`](api-reference.md#a-withheld-picture). See
+[model-config.md](model-config.md#taskspde_decision--opt-in-llm-pde-judge).
 
 ## Auth
 
@@ -191,7 +179,7 @@ eros-engine-server :8080
 The post-process spawn returns `()` and is fire-and-forget by design — the user-facing response doesn't block on the affinity / memory / views writes. If any of them fail, the chat reply still lands; failures are logged but not surfaced.
 
 **`chat_messages.channel`**: `NULL` = normal text; `'voice'` = voice channel;
-`'product_qa'` = out-of-character product answer — non-NULL rows are
+`'product_qa'` = out-of-character product answer, written before v3.4 only — non-NULL rows are
 excluded from short-term recall, conversation signals and affinity
 evaluation while staying fully visible on the live stream,
 replay, and client history. Two readers also take `'voice'` rows, and still
