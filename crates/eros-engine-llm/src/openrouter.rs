@@ -594,7 +594,35 @@ struct WireResponse {
     model: Option<String>,
     #[serde(default)]
     usage: Option<serde_json::Value>,
+    #[serde(default)]
+    cost: Option<serde_json::Value>,
     choices: Vec<WireChoice>,
+}
+
+/// The amount of a `cost` object beside `usage`, `{"usd": …, "diem": …}`, as
+/// Venice sends it: the two are portions of one amount, a DIEM being worth a
+/// dollar. Any other shape is not an amount.
+fn amount_beside_usage(cost: Option<&serde_json::Value>) -> Option<f64> {
+    let part = |key: &str| cost?.get(key)?.as_f64();
+    match (part("usd"), part("diem")) {
+        (None, None) => None,
+        (usd, diem) => Some(usd.unwrap_or(0.0) + diem.unwrap_or(0.0)),
+    }
+}
+
+impl WireResponse {
+    /// `usage` with the call's amount under `cost`, where OpenRouter has it.
+    /// An amount already there is kept.
+    fn usage_with_cost(&mut self) -> Option<serde_json::Value> {
+        let mut usage = self.usage.take();
+        if let (Some(map), Some(amount)) = (
+            usage.as_mut().and_then(serde_json::Value::as_object_mut),
+            amount_beside_usage(self.cost.as_ref()),
+        ) {
+            map.entry("cost").or_insert_with(|| amount.into());
+        }
+        usage
+    }
 }
 
 // ── SSE streaming types ──────────────────────────────────────────────────────
@@ -607,7 +635,8 @@ pub struct UsageBlock {
     pub completion_tokens: u64,
     #[serde(default)]
     pub total_tokens: u64,
-    /// OpenRouter sometimes includes a `cost` field (USD). Kept here so
+    /// What the call was charged (USD): OpenRouter's own field, or the amount
+    /// a provider sent beside `usage`. Kept here so
     /// callers that want to log it have access; the spec's `done.usage`
     /// schema only requires the three token counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -707,6 +736,8 @@ struct WireStreamFrame {
     model: Option<String>,
     #[serde(default)]
     usage: Option<UsageBlock>,
+    #[serde(default)]
+    cost: Option<serde_json::Value>,
     #[serde(default)]
     choices: Vec<WireStreamChoice>,
     #[serde(default)]
@@ -1135,7 +1166,7 @@ impl OpenRouterClient {
                     continue;
                 }
             };
-            let parsed: WireResponse = match serde_json::from_str::<WireResponse>(&body) {
+            let mut parsed: WireResponse = match serde_json::from_str::<WireResponse>(&body) {
                 Ok(p) => p,
                 Err(e) => {
                     let err = decode_or_api_error(&body, e);
@@ -1146,6 +1177,7 @@ impl OpenRouterClient {
                     continue;
                 }
             };
+            let usage = parsed.usage_with_cost();
             let first_choice = parsed.choices.into_iter().next();
             let raw = first_choice
                 .as_ref()
@@ -1183,7 +1215,7 @@ impl OpenRouterClient {
                 generation_id: parsed.id,
                 model: model_out,
                 served_hop: Some(model.to_string()),
-                usage: parsed.usage,
+                usage,
                 finish_reason,
                 failures,
                 duration_ms: started.elapsed().as_millis() as u64,
@@ -1289,10 +1321,11 @@ impl OpenRouterClient {
         // (`{"error":...}` with no `choices`) surfaces the provider message
         // instead of a bare "missing field choices" decode error.
         let body = resp.text().await?;
-        let parsed: WireResponse = match serde_json::from_str::<WireResponse>(&body) {
+        let mut parsed: WireResponse = match serde_json::from_str::<WireResponse>(&body) {
             Ok(p) => p,
             Err(e) => return Err(decode_or_api_error(&body, e)),
         };
+        let usage = parsed.usage_with_cost();
         let first_choice = parsed.choices.into_iter().next();
         let raw = first_choice
             .as_ref()
@@ -1337,7 +1370,7 @@ impl OpenRouterClient {
             generation_id: parsed.id,
             model: model_out,
             served_hop: Some(model.to_string()),
-            usage: parsed.usage,
+            usage,
             finish_reason,
             failures: Vec::new(),
             // Timed by `execute`, around this call.
@@ -1571,7 +1604,12 @@ impl OpenRouterClient {
                                     content: choice.delta.content.filter(|s| !s.is_empty()),
                                     reasoning,
                                     finish_reason: choice.finish_reason,
-                                    usage: frame.usage,
+                                    usage: frame.usage.map(|u| UsageBlock {
+                                        cost: u
+                                            .cost
+                                            .or_else(|| amount_beside_usage(frame.cost.as_ref())),
+                                        ..u
+                                    }),
                                     // A BYOK hop keeps the id minted above.
                                     generation_id: if byok { None } else { frame.id },
                                     // §6 parity with the sync path (see
@@ -6370,6 +6408,84 @@ data: [DONE]\n\n";
         let back = serde_json::to_value(&usage).unwrap();
         assert_eq!(back["completion_tokens_details"]["reasoning_tokens"], 512);
         assert_eq!(back["prompt_tokens_details"]["cached_tokens"], 4);
+    }
+
+    /// Venice's own shape: the amount beside `usage`, in two portions.
+    #[tokio::test]
+    async fn an_amount_beside_usage_becomes_its_cost() {
+        use futures_util::StreamExt as _;
+        let server = MockServer::start().await;
+        let tail = serde_json::json!({
+            "id": "chatcmpl-1",
+            "choices": [],
+            "usage": { "prompt_tokens": 4343, "completion_tokens": 146, "total_tokens": 4489 },
+            "cost": { "usd": 0.25, "diem": 0.5 }
+        });
+        Mock::given(path("/v1/chat/completions"))
+            .and(wiremock::matchers::body_partial_json(
+                serde_json::json!({ "stream": true }),
+            ))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_raw(
+                        format!("data: {tail}\n\ndata: [DONE]\n\n"),
+                        "text/event-stream",
+                    ),
+            )
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        let mut whole = tail.clone();
+        whole["choices"] = serde_json::json!([{ "message": { "content": "hi" } }]);
+        Mock::given(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(whole))
+            .mount(&server)
+            .await;
+        let client = OpenRouterClient::with_base_url(
+            "k".into(),
+            format!("{}/v1/chat/completions", server.uri()),
+        );
+        let req = ChatRequest {
+            model: "m".into(),
+            messages: vec![ChatMessage {
+                role: "user".into(),
+                content: "hi".into(),
+            }],
+            max_tokens: 16,
+            ..Default::default()
+        };
+        let mut stream = client.execute_stream_as(&req, "m").await.unwrap();
+        let mut streamed = None;
+        while let Some(chunk) = stream.next().await {
+            streamed = chunk.unwrap().usage.or(streamed);
+        }
+        assert_eq!(streamed.expect("usage").cost, Some(0.75));
+        let sync = client.execute(req).await.unwrap().usage.expect("usage");
+        assert_eq!(sync["cost"], 0.75);
+        assert_eq!(sync["total_tokens"], 4489);
+    }
+
+    #[test]
+    fn only_a_cost_object_with_numbers_is_an_amount() {
+        let amount = |v: serde_json::Value| amount_beside_usage(Some(&v));
+        assert_eq!(amount(serde_json::json!({ "usd": 0.5 })), Some(0.5));
+        assert_eq!(amount(serde_json::json!({ "diem": 0.5 })), Some(0.5));
+        assert_eq!(amount(serde_json::json!({ "usd": "0.5" })), None);
+        assert_eq!(amount(serde_json::json!({})), None);
+        assert_eq!(amount(serde_json::json!(0.5)), None);
+        assert_eq!(amount_beside_usage(None), None);
+    }
+
+    #[test]
+    fn an_amount_inside_usage_is_kept() {
+        let mut r: WireResponse = serde_json::from_value(serde_json::json!({
+            "choices": [],
+            "usage": { "cost": 0.1 },
+            "cost": { "usd": 0.2 }
+        }))
+        .unwrap();
+        assert_eq!(r.usage_with_cost().unwrap()["cost"], 0.1);
     }
 
     #[test]
