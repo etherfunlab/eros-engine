@@ -625,6 +625,9 @@ fn apply_web_search(
     }
 }
 
+/// The most characters kept of a page's title.
+const TITLE_MAX: usize = 200;
+
 /// One page a search returned: where a reply's facts may come from.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct WebSource {
@@ -635,7 +638,9 @@ pub struct WebSource {
 
 /// The pages in one stream frame: OpenRouter's `url_citation` annotations and
 /// Venice's `web_search_citations`. Anything that is not an http(s) URL is
-/// dropped, since a client links to it.
+/// dropped, since a client links to it. A title is a page's own text: it is
+/// cut to [`TITLE_MAX`] characters and loses its control characters, of which
+/// a NUL would keep the reply's row out of the database.
 fn frame_sources(
     annotations: Option<&serde_json::Value>,
     venice_parameters: Option<&serde_json::Value>,
@@ -654,8 +659,15 @@ fn frame_sources(
         .filter_map(|page| {
             let text = |key: &str| page.get(key).and_then(serde_json::Value::as_str);
             let url = text("url")?.trim();
-            (url.starts_with("https://") || url.starts_with("http://")).then(|| WebSource {
-                title: text("title").unwrap_or_default().trim().to_string(),
+            let web = url.starts_with("https://") || url.starts_with("http://");
+            (web && !url.contains(char::is_control)).then(|| WebSource {
+                title: text("title")
+                    .unwrap_or_default()
+                    .trim()
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(TITLE_MAX)
+                    .collect(),
                 url: url.to_string(),
             })
         })
@@ -3359,7 +3371,8 @@ data: [DONE]\n\n";
             url: url.into(),
         };
         let annotations = serde_json::json!([
-            {"type": "url_citation", "url_citation": {"url": "https://a/1", "title": "A"}},
+            {"type": "url_citation", "url_citation": {"url": "https://a/1", "title": "A\u{0}\n"}},
+            {"type": "url_citation", "url_citation": {"url": "https://a/\u{0}", "title": "C"}},
             {"type": "url_citation", "url_citation": {"url": "javascript:x", "title": "B"}},
             {"type": "file"},
         ]);

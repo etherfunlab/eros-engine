@@ -71,8 +71,8 @@ advance. The first answer is not recorded as a failure.
 
 OpenRouter sends them as `delta.annotations` (`url_citation`), Venice as
 `venice_parameters.web_search_citations`. The engine keeps `title` and `url` of each,
-drops anything that is not an `http` or `https` URL, and one URL once. Page text is
-neither stored nor sent on.
+drops anything that is not an `http` or `https` URL, and one URL once. A title is cut to
+200 characters and loses its control characters. Page text is neither stored nor sent on.
 
 - Stored on the served reply's row: `metadata.sources`, `[{"title": …, "url": …}]`. No key
   when there are none. A superseded attempt and an empty reply store none.

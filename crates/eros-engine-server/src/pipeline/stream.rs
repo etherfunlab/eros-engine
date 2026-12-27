@@ -23889,6 +23889,18 @@ data: [DONE]\n\n";
         ])
     }
 
+    /// The id of the message a stream's last `done` closes.
+    fn done_id(frames: &[ProtocolFrame]) -> String {
+        frames
+            .iter()
+            .rev()
+            .find_map(|f| match f {
+                ProtocolFrame::Done { message_id, .. } => Some(message_id.clone()),
+                _ => None,
+            })
+            .expect("a done frame")
+    }
+
     /// The `sources` frames of a stream, as they go on the wire.
     fn source_frames(frames: &[ProtocolFrame]) -> Vec<serde_json::Value> {
         frames
@@ -23933,6 +23945,7 @@ data: [DONE]\n\n";
         let live = source_frames(&frames);
         assert_eq!(live.len(), 1, "{live:?}");
         assert_eq!(live[0]["type"], "sources");
+        assert_eq!(live[0]["message_id"], done_id(&frames));
         assert_eq!(live[0]["sources"], pages());
 
         let rows = eros_engine_store::chat::ChatRepo { pool: &pool }
@@ -23985,6 +23998,7 @@ data: [DONE]\n\n";
         let sent = bodies_sent(&mock).await;
         let models: Vec<&str> = sent.iter().map(|(m, _)| m.as_str()).collect();
         assert_eq!(models, ["chat/m", "chat/m"]);
+        assert!(system_of(&sent, "chat/m").contains("[联网]"));
         assert!(sent[1].1.get("tools").is_none());
         assert!(!system_of(&sent[1..], "chat/m").contains("[联网]"));
         assert!(
@@ -24021,6 +24035,7 @@ data: [DONE]\n\n";
         );
         let live = source_frames(&frames);
         assert_eq!(live.len(), 1, "{frames:?}");
+        assert_eq!(live[0]["message_id"], done_id(&frames));
         assert_eq!(live[0]["sources"], pages());
         let (meta, _, _) = reply_row_of(&pool, umid).await;
         assert_eq!(meta["sources"], pages(), "{meta}");

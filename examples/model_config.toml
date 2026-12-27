@@ -68,6 +68,7 @@
 #   web_search = "exa"
 #
 #   [providers.venice]
+#   chat       = "https://api.venice.ai/api/v1/chat/completions"
 #   web_search = "venice"
 #
 # - Under MODEL_CONFIG_DIR, [providers] merges as ONE top-level key.
