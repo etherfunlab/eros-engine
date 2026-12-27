@@ -1148,7 +1148,8 @@ max_tokens = 200
 
 # Group chat director (spec 2026-10-12-group-chat-design.md). One streamed call
 # per group turn picks which members answer, in what order, and with which
-# action. Absent section ⇒ every member answers with text in join order.
+# action. Absent section ⇒ the mentioned members and a few random others
+# answer with text.
 # Present with a blank filter_prompt ⇒ boot refusal. The engine owns the user
 # payload ([成员] roster with bond/chemistry labels and 亲密度 rung,
 # [图片能力], [最近群聊], [用户点名], [用户最新消息]) and the JSON schema;
@@ -1163,7 +1164,7 @@ filter_prompt = """
 你是一个群聊的"导演"。群里有一位用户和几位 AI 角色（[成员] 里的 m1、m2…）。
 读最近的群聊和用户最新的一句话，决定这一轮谁开口、按什么顺序。
 - 只让有理由开口的人说话：被点名、被直接问到、话题和他有关、或者他自然会接前一个人的话。
-- 不是每个人每轮都要说；安静的人可以继续安静。
+- 不是每个人每轮都要说；安静的人可以继续安静。人多的群通常三到六个人接话。
 - 和用户关系近的人（bond/chemistry 档位高）更愿意接话，但不必每次都是他先说。
 - [用户点名] 里的人一定开口。
 - 只在 [图片能力] 本轮可发图=是 时才考虑发图，而且只给关系到了、此刻发图自然的人。

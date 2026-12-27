@@ -9,7 +9,11 @@ use serde::{Deserialize, Serialize};
 use crate::types::{ActionType, ReplyMode};
 
 /// Personas per group, not counting the user.
-pub const MAX_GROUP_MEMBERS: usize = 7;
+pub const MAX_GROUP_MEMBERS: usize = 64;
+/// Up to this many members, every one of them remembers the user's line; above
+/// it only those the turn involved do. No more than this many roll for a
+/// reaction in one turn.
+pub const SMALL_GROUP: usize = 7;
 /// Longest group title, in chars, after trimming.
 pub const GROUP_TITLE_MAX_CHARS: usize = 64;
 /// Name for a line whose speaker session no longer exists.
@@ -69,7 +73,7 @@ pub enum LineSpeaker<'a> {
     Other(&'a str),
 }
 
-/// The director's name for a seat: `m1`…`m7`.
+/// The director's name for a seat: `m1`…`m64`.
 pub fn handle(seat: usize) -> String {
     format!("m{}", seat + 1)
 }
@@ -127,11 +131,18 @@ pub fn normalize(v: &DirectorVerdict, seats: usize, image_available: bool) -> Ve
     out
 }
 
-/// No director, or one that gave nothing usable: every seat answers with
-/// text, in join order.
-pub fn fallback_cues(seats: usize) -> Vec<Cue> {
-    (0..seats)
-        .map(|seat| Cue {
+/// No director, or one that gave nothing usable: the first few seats of `order`
+/// answer with text. `order` is every seat in the order they would speak, the
+/// `mentioned` ones first. `roll`, uniform in [0, 1), picks how many: from one
+/// to a quarter of the people present, the user counted. Every mentioned seat
+/// speaks even when that is more.
+pub fn fallback_cues(order: &[usize], mentioned: usize, roll: f64) -> Vec<Cue> {
+    let most = ((order.len() + 1) / 4).max(1);
+    let rolled = 1 + (roll * most as f64) as usize;
+    order
+        .iter()
+        .take(rolled.min(most).max(mentioned))
+        .map(|&seat| Cue {
             seat,
             action: ActionType::ReplyText,
             inner_state: None,
@@ -216,7 +227,9 @@ mod tests {
             "downgraded to text"
         );
         assert_eq!(normalize(&image, 2, true)[0].with, Some(1));
-        assert!(fallback_cues(2).iter().all(|c| c.with.is_none()));
+        assert!(fallback_cues(&[0, 1], 2, 0.0)
+            .iter()
+            .all(|c| c.with.is_none()));
     }
 
     #[test]
@@ -282,15 +295,37 @@ mod tests {
     }
 
     #[test]
-    fn fallback_cues_are_every_seat_text_in_order() {
-        let cues = fallback_cues(3);
-        assert_eq!(
-            cues.iter().map(|c| c.seat).collect::<Vec<_>>(),
-            vec![0, 1, 2]
-        );
+    fn fallback_cues_roll_up_to_a_quarter_of_the_people_present() {
+        let most_and_least = |seats: usize| {
+            let order: Vec<usize> = (0..seats).collect();
+            (
+                fallback_cues(&order, 0, 0.0).len(),
+                fallback_cues(&order, 0, 0.999).len(),
+            )
+        };
+        for (seats, most) in [(1, 1), (2, 1), (3, 1), (6, 1), (7, 2), (11, 3), (64, 16)] {
+            assert_eq!(most_and_least(seats), (1, most), "{seats} members");
+        }
+    }
+
+    #[test]
+    fn fallback_cues_speak_text_in_the_given_order() {
+        let order = [4, 2, 0, 1, 3, 5, 6];
+        let cues = fallback_cues(&order, 0, 0.5);
+        assert_eq!(cues.iter().map(|c| c.seat).collect::<Vec<_>>(), vec![4, 2]);
         assert!(cues
             .iter()
             .all(|c| c.action == ActionType::ReplyText && c.inner_state.is_none()));
+    }
+
+    #[test]
+    fn fallback_cues_let_every_mentioned_seat_speak() {
+        let order = [4, 2, 0, 1, 3];
+        let cues = fallback_cues(&order, 3, 0.0);
+        assert_eq!(
+            cues.iter().map(|c| c.seat).collect::<Vec<_>>(),
+            vec![4, 2, 0]
+        );
     }
 
     #[test]

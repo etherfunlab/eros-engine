@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use eros_engine_core::affinity::Affinity;
 use eros_engine_core::group::{
-    fallback_cues, handle, normalize, render_line, Cue, LineSpeaker, UNKNOWN_SPEAKER,
+    fallback_cues, handle, normalize, render_line, Cue, LineSpeaker, SMALL_GROUP, UNKNOWN_SPEAKER,
 };
 use eros_engine_core::persona::CompanionPersona;
 use eros_engine_core::types::{
@@ -18,7 +18,7 @@ use eros_engine_store::affinity::AffinityRepo;
 use eros_engine_store::chat::{ChatMessage, ChatRepo};
 use eros_engine_store::group::{GroupMember, GroupReactedMessage, GroupRepo};
 use eros_engine_store::persona::PersonaRepo;
-use rand::Rng as _;
+use rand::{seq::SliceRandom as _, Rng as _};
 use ulid::Ulid;
 use uuid::Uuid;
 
@@ -267,6 +267,99 @@ impl GroupTurn {
     }
 }
 
+/// How many seats of one turn load at the same time. The pool is shared with
+/// every other turn.
+const SEATS_LOADED_AT_ONCE: usize = 8;
+
+/// One member's persona, affinity and signals. `None`, not seated this turn:
+/// the persona is inactive or missing, or its read failed.
+async fn load_seat(state: &AppState, group_session_id: Uuid, m: &GroupMember) -> Option<Seat> {
+    let persona = match (PersonaRepo { pool: &state.pool })
+        .load_companion(m.instance_id)
+        .await
+    {
+        Ok(p) => p?,
+        Err(e) => {
+            tracing::warn!(
+                group_session_id = %group_session_id,
+                member_session_id = %m.member_session_id,
+                "group: persona load failed, member not seated: {e}"
+            );
+            return None;
+        }
+    };
+    let mut affinity = match (AffinityRepo { pool: &state.pool })
+        .load(m.member_session_id)
+        .await
+    {
+        Ok(Some(a)) => a,
+        Ok(None) => Affinity::unrecorded(),
+        Err(e) => {
+            tracing::warn!("group: affinity read failed: {e}");
+            Affinity::unrecorded()
+        }
+    };
+    affinity.apply_time_decay();
+    affinity.refresh_endpoints(&state.config.affinity_tuning);
+    let signals =
+        match super::compute_signals_for_session(&state.pool, m.member_session_id, &affinity, None)
+            .await
+        {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::warn!(
+                    member_session_id = %m.member_session_id,
+                    "group: signals read failed, using defaults: {e}"
+                );
+                ConversationSignals::default()
+            }
+        };
+    Some(Seat {
+        member_session_id: m.member_session_id,
+        instance_id: m.instance_id,
+        persona,
+        affinity,
+        signals,
+    })
+}
+
+/// The rule fallback's cast: the mentioned members in the order they were
+/// mentioned, then the others shuffled, as many of them as the roll allows.
+fn fallback(seats: &[Seat], mentions: &[Uuid]) -> Vec<Cue> {
+    let mut order: Vec<usize> = Vec::with_capacity(seats.len());
+    for m in mentions {
+        if let Some(i) = seats.iter().position(|s| s.member_session_id == *m) {
+            if !order.contains(&i) {
+                order.push(i);
+            }
+        }
+    }
+    let mentioned = order.len();
+    let mut rest: Vec<usize> = (0..seats.len()).filter(|i| !order.contains(i)).collect();
+    let mut rng = rand::thread_rng();
+    rest.shuffle(&mut rng);
+    order.extend(rest);
+    fallback_cues(&order, mentioned, rng.gen())
+}
+
+/// Who remembers the user's line: every member of a small group, and in a
+/// larger one those who spoke or were mentioned.
+fn who_remembers(
+    seated: Vec<(Uuid, Uuid)>,
+    spoken: &[GroupSpoken],
+    mentions: &[Uuid],
+) -> Vec<(Uuid, Uuid)> {
+    if seated.len() <= SMALL_GROUP {
+        return seated;
+    }
+    seated
+        .into_iter()
+        .filter(|(session, _)| {
+            mentions.contains(session) || spoken.iter().any(|s| s.speaker_session_id == *session)
+        })
+        .collect()
+}
+
 /// Drive one group turn (spec §5). Never writes `companion_affinity`.
 pub(crate) fn run_group_turn(
     state: Arc<AppState>,
@@ -274,65 +367,20 @@ pub(crate) fn run_group_turn(
 ) -> impl futures_util::Stream<Item = ProtocolFrame> + Send + 'static {
     async_stream::stream! {
         use futures_util::StreamExt as _;
+        let started = tokio::time::Instant::now();
         let chat_repo = ChatRepo { pool: &state.pool };
 
         // ── seats: persona + read-only, decayed affinity per member ──
-        let mut seats: Vec<Seat> = Vec::new();
-        for m in &turn.members {
-            let persona = match (PersonaRepo { pool: &state.pool })
-                .load_companion(m.instance_id)
-                .await
-            {
-                Ok(Some(p)) => p,
-                // Inactive or missing persona: not seated this turn.
-                Ok(None) => continue,
-                Err(e) => {
-                    tracing::warn!(
-                        group_session_id = %turn.group_session_id,
-                        member_session_id = %m.member_session_id,
-                        "group: persona load failed, member not seated: {e}"
-                    );
-                    continue;
-                }
-            };
-            let mut affinity = match (AffinityRepo { pool: &state.pool })
-                .load(m.member_session_id)
-                .await
-            {
-                Ok(Some(a)) => a,
-                Ok(None) => Affinity::unrecorded(),
-                Err(e) => {
-                    tracing::warn!("group: affinity read failed: {e}");
-                    Affinity::unrecorded()
-                }
-            };
-            affinity.apply_time_decay();
-            affinity.refresh_endpoints(&state.config.affinity_tuning);
-            let signals = match super::compute_signals_for_session(
-                &state.pool,
-                m.member_session_id,
-                &affinity,
-                None,
-            )
-            .await
-            {
-                Ok(s) => s,
-                Err(e) => {
-                    tracing::warn!(
-                        member_session_id = %m.member_session_id,
-                        "group: signals read failed, using defaults: {e}"
-                    );
-                    ConversationSignals::default()
-                }
-            };
-            seats.push(Seat {
-                member_session_id: m.member_session_id,
-                instance_id: m.instance_id,
-                persona,
-                affinity,
-                signals,
-            });
-        }
+        let loads: Vec<_> = turn
+            .members
+            .iter()
+            .map(|m| load_seat(&state, turn.group_session_id, m))
+            .collect();
+        let seats: Vec<Seat> = futures_util::stream::iter(loads)
+            .buffered(SEATS_LOADED_AT_ONCE)
+            .filter_map(std::future::ready)
+            .collect()
+            .await;
         if seats.is_empty() {
             yield ProtocolFrame::Error {
                 code: StreamErrorCode::Internal,
@@ -419,7 +467,7 @@ pub(crate) fn run_group_turn(
         // ── director (or the rule fallback) ──
         let mut turn_failures: Vec<eros_engine_llm::failure::AttemptFailure> = Vec::new();
         let cues: Vec<Cue> = match state.model_config.resolve_group_director() {
-            None => fallback_cues(seats.len()),
+            None => fallback(&seats, &turn.mentions),
             Some(p) => {
                 let dseats: Vec<DirectorSeat<'_>> = seats
                     .iter()
@@ -490,7 +538,7 @@ pub(crate) fn run_group_turn(
                 )
                 .await;
                 if cues.is_empty() {
-                    fallback_cues(seats.len())
+                    fallback(&seats, &turn.mentions)
                 } else {
                     cues
                 }
@@ -522,8 +570,19 @@ pub(crate) fn run_group_turn(
         let mut spoken: Vec<GroupSpoken> = Vec::new();
         let (mut any_filtered, mut retries_chat, mut retries_filter) = (false, 0u32, 0u32);
         let mut prompt_injected: Option<Vec<String>> = None;
-        for cue in &cues {
+        // The last fifth of the budget starts no speaker, so a long cast ends
+        // the turn with those who answered and not with a timeout.
+        let last_start = state.config.chat_queue.generation_timeout * 4 / 5;
+        for (nth, cue) in cues.iter().enumerate() {
             let seat = &seats[cue.seat];
+            if nth > 0 && started.elapsed() >= last_start {
+                yield ProtocolFrame::SpeakerError {
+                    speaker_session_id: seat.member_session_id,
+                    code: StreamErrorCode::GenerationTimeout,
+                    message: "no time left in this turn".into(),
+                };
+                continue;
+            }
             // What the speaker's scene state held before the turn, read once
             // for her reply and her picture (spec 2026-12-04-turn-facts-and-
             // scene-state-design.md §6.3).
@@ -1024,17 +1083,21 @@ pub(crate) fn run_group_turn(
             gateways,
         );
 
-        let members: Vec<(Uuid, Uuid)> = seats
-            .iter()
-            .map(|s| (s.member_session_id, s.instance_id))
-            .collect();
+        let members = who_remembers(
+            seats
+                .iter()
+                .map(|s| (s.member_session_id, s.instance_id))
+                .collect(),
+            &spoken,
+            &turn.mentions,
+        );
         let (st, gid, uid, msg) = (
             (*state).clone(),
             turn.group_session_id,
             turn.user_id,
             turn.content.clone(),
         );
-        // Every seat rolls for a reaction on the user's message; the call
+        // The seats may react to the user's message; the call
         // reads the eight newest rows before it, worded as the director's
         // transcript is.
         let reaction = GroupReactionTurn {
@@ -1217,6 +1280,29 @@ mod tests {
         assert_eq!(
             group_reactions_fragment(&rows, s, &names),
             "\n\n[reactions]\n对方发的图片，小美回了 😍\n对方的动作，小美回了 😳"
+        );
+    }
+
+    #[test]
+    fn a_large_group_remembers_only_through_those_the_turn_involved() {
+        let seated = |n: usize| -> Vec<(Uuid, Uuid)> {
+            (0..n).map(|_| (Uuid::new_v4(), Uuid::new_v4())).collect()
+        };
+        let said = |(session, _): (Uuid, Uuid)| GroupSpoken {
+            speaker_session_id: session,
+            name: "A".into(),
+            produced: vec![],
+        };
+        let small = seated(SMALL_GROUP);
+        assert_eq!(
+            who_remembers(small.clone(), &[said(small[0])], &[]),
+            small,
+            "all of a small group"
+        );
+        let large = seated(SMALL_GROUP + 1);
+        assert_eq!(
+            who_remembers(large.clone(), &[said(large[2])], &[large[5].0, large[2].0]),
+            vec![large[2], large[5]]
         );
     }
 

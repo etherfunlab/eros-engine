@@ -23,7 +23,7 @@ pub struct CreateGroupRequest {
     #[serde(default)]
     #[schema(max_length = 64)]
     pub title: Option<String>,
-    /// 1..=3 of the caller's own 1:1 text sessions, in join order.
+    /// 1..=64 of the caller's own 1:1 text sessions, in join order.
     pub member_session_ids: Vec<Uuid>,
 }
 
@@ -1032,7 +1032,7 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn a_group_of_seven_is_created(pool: PgPool) {
+    async fn a_group_of_sixty_four_is_created(pool: PgPool) {
         let user = Uuid::new_v4();
         let mut ids = Vec::new();
         for _ in 0..MAX_GROUP_MEMBERS {
@@ -1050,8 +1050,8 @@ mod tests {
         )
         .await;
         assert_eq!(s, StatusCode::OK, "{body}");
-        assert_eq!(MAX_GROUP_MEMBERS, 7);
-        assert_eq!(body["members"].as_array().unwrap().len(), 7, "{body}");
+        assert_eq!(MAX_GROUP_MEMBERS, 64);
+        assert_eq!(body["members"].as_array().unwrap().len(), 64);
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -1261,6 +1261,8 @@ mod tests {
         group: Uuid,
         a: Uuid,
         b: Uuid,
+        /// No director casts this fixture's turns.
+        rule_cast: bool,
         _server: wiremock::MockServer,
     }
 
@@ -1373,12 +1375,19 @@ mod tests {
             group: g.id,
             a,
             b,
+            rule_cast: !director_body_present,
             _server: server,
         }
     }
 
-    async fn send(f: &mut Fixture, body: Value) -> (StatusCode, String) {
+    /// Send a group message. Without a director the cast is random except for
+    /// the mentioned members, so a body that says nothing about mentions
+    /// mentions both, and they answer in join order.
+    async fn send(f: &mut Fixture, mut body: Value) -> (StatusCode, String) {
         use tower::Service;
+        if f.rule_cast && body.get("mentions").is_none() {
+            body["mentions"] = json!([f.a, f.b]);
+        }
         let req = req(
             "POST",
             &format!("/v2/comp/group/{}/message/stream", f.group),
@@ -1664,11 +1673,13 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn no_director_means_everyone_answers_in_join_order(pool: PgPool) {
+    async fn no_director_lets_the_mentioned_members_answer_in_that_order(pool: PgPool) {
         let mut f = fixture(pool, None, 200, None).await;
+        let mentions = json!([f.b, f.a]);
         let (_, body) = send(
             &mut f,
-            json!({"content":"大家好","client_msg_id":"01J9999999999999999999999G"}),
+            json!({"content":"大家好","client_msg_id":"01J9999999999999999999999G",
+                   "mentions":mentions}),
         )
         .await;
         let a = body
@@ -1677,8 +1688,57 @@ mod tests {
         let b = body
             .find(&format!(r#""member_session_id":"{}""#, f.b))
             .unwrap();
-        assert!(a < b, "cast in join order: {body}");
+        assert!(b < a, "cast in the order mentioned: {body}");
         assert!(!body.contains("reasoning"));
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn no_director_and_no_mention_seats_one_of_two(pool: PgPool) {
+        let mut f = fixture(pool, None, 200, None).await;
+        let (_, body) = send(
+            &mut f,
+            json!({"content":"大家好","client_msg_id":"01J9999999999999999999999G","mentions":[]}),
+        )
+        .await;
+        assert_eq!(body.matches(r#""member_session_id":"#).count(), 1, "{body}");
+        assert_eq!(body.matches(r#""type":"final""#).count(), 1, "{body}");
+    }
+
+    /// The last fifth of the budget starts nobody: the turn ends as an answered
+    /// one, and the member left out is named.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_speaker_with_no_time_left_is_skipped(pool: PgPool) {
+        let mut f = fixture(pool, None, 200, Some(std::time::Duration::from_secs(5))).await;
+        wiremock::Mock::given(wiremock::matchers::path("/api/v1/chat/completions"))
+            .and(wiremock::matchers::body_partial_json(
+                json!({"model": "chat-model"}),
+            ))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_raw(
+                        sse(&[r#"{"choices":[{"delta":{"content":"慢慢说"}}]}"#.to_string()]),
+                        "text/event-stream",
+                    )
+                    .set_delay(std::time::Duration::from_millis(4100)),
+            )
+            .with_priority(1)
+            .expect(1)
+            .mount(&f._server)
+            .await;
+        let (_, body) = send(
+            &mut f,
+            json!({"content":"在吗","client_msg_id":"01JLLLLLLLLLLLLLLLLLLLLLLG"}),
+        )
+        .await;
+        assert!(body.contains("慢慢说"), "{body}");
+        let skipped = format!(
+            r#""type":"speaker_error","speaker_session_id":"{}","code":"generation_timeout""#,
+            f.b
+        );
+        assert!(body.contains(&skipped), "{body}");
+        assert!(body.contains(r#""type":"final""#), "{body}");
+        assert!(!body.contains(r#""type":"error""#), "{body}");
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -1729,9 +1789,10 @@ mod tests {
             None,
         )
         .await;
+        let mentions = json!([f.a, f.b]);
         let (_, body) = send(
             &mut f,
-            json!({"content":"嗨","client_msg_id":"01JAAAAAAAAAAAAAAAAAAAAAAG"}),
+            json!({"content":"嗨","client_msg_id":"01JAAAAAAAAAAAAAAAAAAAAAAG","mentions":mentions}),
         )
         .await;
         assert_eq!(
@@ -1848,17 +1909,12 @@ mod tests {
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn one_failing_speaker_does_not_stop_the_relay(pool: PgPool) {
         use wiremock::matchers::body_string_contains;
-        // Order is 小美 then 阿哲 (no director). Swap it so 阿哲 fails FIRST
-        // and 小美 still answers after him: kick and re-add 小美.
+        // 阿哲 is mentioned first, so he fails FIRST and 小美 still answers
+        // after him.
         let mut f = fixture(pool, None, 200, None).await;
+        let mentions = json!([f.b, f.a]);
         clear_fallback_phrases(&f.pool).await;
-        let repo = eros_engine_store::group::GroupRepo { pool: &f.pool };
-        repo.remove_member(f.group, f.user, f.a).await.unwrap();
-        repo.add_member(f.group, f.user, f.a)
-            .await
-            .unwrap()
-            .unwrap();
-        // 阿哲 speaks first now; his request is the one WITHOUT 小美's line.
+        // 阿哲 speaks first; his request is the one WITHOUT 小美's line.
         // Fail every chat call whose body names 阿哲's own block line …
         wiremock::Mock::given(wiremock::matchers::path("/api/v1/chat/completions"))
             .and(wiremock::matchers::body_partial_json(
@@ -1871,7 +1927,7 @@ mod tests {
             .await;
         let (_, body) = send(
             &mut f,
-            json!({"content":"在吗","client_msg_id":"01JMMMMMMMMMMMMMMMMMMMMMMG"}),
+            json!({"content":"在吗","client_msg_id":"01JMMMMMMMMMMMMMMMMMMMMMMG","mentions":mentions}),
         )
         .await;
         let err = body
@@ -2063,7 +2119,7 @@ mod tests {
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_timeout_mid_relay_keeps_the_finished_speaker(pool: PgPool) {
         use wiremock::matchers::body_string_contains;
-        // No director: 小美 then 阿哲. 阿哲's request (it carries 小美's line)
+        // Both are mentioned: 小美 then 阿哲. 阿哲's request (it carries 小美's line)
         // hangs past the whole-turn budget.
         let mut f = fixture(pool, None, 200, Some(std::time::Duration::from_secs(2))).await;
         wiremock::Mock::given(wiremock::matchers::path("/api/v1/chat/completions"))
@@ -2231,7 +2287,7 @@ mod tests {
     async fn a_resend_mid_relay_is_still_in_progress(pool: PgPool) {
         use tower::Service;
         use wiremock::matchers::body_string_contains;
-        // No director: 小美 then 阿哲. 阿哲's request (it carries 小美's line)
+        // Both are mentioned: 小美 then 阿哲. 阿哲's request (it carries 小美's line)
         // is held back, so the turn is still claimed once 小美's row lands.
         let mut f = fixture(pool, None, 200, None).await;
         wiremock::Mock::given(wiremock::matchers::path("/api/v1/chat/completions"))
@@ -2251,7 +2307,7 @@ mod tests {
             .with_priority(1)
             .mount(&f._server)
             .await;
-        let msg = json!({"content":"在吗","client_msg_id":"01JVVVVVVVVVVVVVVVVVVVVVVG"});
+        let msg = json!({"content":"在吗","client_msg_id":"01JVVVVVVVVVVVVVVVVVVVVVVG","mentions":[f.a, f.b]});
         let mut app = f.app.clone();
         let first_req = req(
             "POST",

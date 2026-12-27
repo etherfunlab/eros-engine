@@ -2722,8 +2722,8 @@ impl ModelConfig {
         })
     }
 
-    /// Resolve the group director. `None` (every member answers, in join
-    /// order) when `[tasks.group_director]` is absent OR its `filter_prompt` is
+    /// Resolve the group director. `None` (the mentioned members and
+    /// a few random others answer) when `[tasks.group_director]` is absent OR its `filter_prompt` is
     /// blank. Task-level only, like `pde_decision`.
     pub fn resolve_group_director(&self) -> Option<ResolvedGroupDirector> {
         const TASK: &str = "group_director";
@@ -2756,7 +2756,7 @@ impl ModelConfig {
             Some(t) if plain_or_empty(t.filter_prompt.as_ref()).trim().is_empty() => Err(
                 "[tasks.group_director] is present but its filter_prompt is unset — eros-engine \
                  refuses to boot. Set a filter_prompt, or remove the [tasks.group_director] \
-                 section so every group member answers in join order."
+                 section so a few members answer without a director."
                     .to_string(),
             ),
             _ => Ok(()),
