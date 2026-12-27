@@ -7043,12 +7043,11 @@ pub(crate) fn run_stream_with(
         } else {
             JudgeTranscript::default()
         };
-        // A give of something she does not use is rolled before the judge,
-        // so the judge writes for the outcome (spec 2026-10-28 §3.1).
+        // A give of something she does not use is rolled before the judge (spec
+        // 2026-10-28 §3.1).
         let give_refused = pde::refuses_give(&input.event, &traits, rand::thread_rng().gen());
         // A strip an incompatible pair cannot have (spec 2026-11-08-strip-and-
-        // world-setting-design.md §2.1): decided here too, so the judge writes
-        // for the outcome.
+        // world-setting-design.md §2.1): decided here too.
         // A passion gesture is gated the same way (spec 2026-11-28-dance-
         // massage-and-passion-actions-design.md §6.1).
         let strip_refused = pde::romance_ruled_out(&input.event, input.affinity.chemistry_score());
@@ -7837,17 +7836,15 @@ pub(crate) fn run_stream_with(
                     generation_id: None,
                     ghost_fallback: false,
                 };
-                // The judge is the only chain a ghost turn runs — nothing else
-                // fired, so its failed hops are the whole list.
-                let (ghost_attempts, ghost_gateways) = split_failures_typed(&pde_failures);
+                // A ghost turn runs no chain, so it has no failed hop to report.
                 let final_frame = build_final_frame(
                     false,
                     None,
                     user_msg.tier.clone(),
                     0,
                     0,
-                    ghost_attempts,
-                    ghost_gateways,
+                    Vec::new(),
+                    Vec::new(),
                 );
                 yield final_frame;
             }
@@ -30159,6 +30156,29 @@ data: [DONE]\n\n"
     }
 
     #[test]
+    fn the_inputs_keep_the_levels_the_judge_was_shown() {
+        use eros_engine_core::needs::{Feelings, NeedLevel, Needs};
+        let a = pde_test_affinity();
+        assert!(pde_inputs_snapshot(&a, None, None, None, None, None)["needs"].is_null());
+        let l = shown(
+            Needs {
+                social: NeedLevel::Mid,
+                emotional: NeedLevel::Low,
+                outing: NeedLevel::Mid,
+                indulgence: NeedLevel::Mid,
+            },
+            Feelings {
+                anxiety: NeedLevel::High,
+                ..Feelings::default()
+            },
+        );
+        let inputs = pde_inputs_snapshot(&a, Some(&l), None, None, None, None);
+        assert_eq!(inputs["needs"]["emotional"], "low");
+        assert_eq!(inputs["needs"]["anxiety"], "high");
+        assert_eq!(inputs["needs"]["play"], "low");
+    }
+
+    #[test]
     fn the_inputs_keep_the_score_roll() {
         let snapshot = pde_inputs_snapshot(&pde_test_affinity(), None, None, None, None, None);
         for (stays_silent, name) in [(true, "ghost"), (false, "reply")] {
@@ -40760,7 +40780,7 @@ data: [DONE]\n\n"
                 ("steward", answers("gen_w", "米色开衫")),
                 ("primary", primary_replies()),
             ],
-            Some(serde_json::json!({"action_response": null, "picture": {"alone": false, "image_ref": "face", "aspect_ratio": null}})),
+            Some(serde_json::json!({"clothing": "运动背心", "action_response": null, "picture": {"alone": false, "image_ref": "face", "aspect_ratio": null}})),
             None,
             None,
             |m| m.image = Some(Default::default()),
