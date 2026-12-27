@@ -131,9 +131,10 @@ not stored; what the 1:1 send records for a scope, the speaker's row records.
   member missing from `member_scopes` still runs on the defaults.
 - `audit` takes the 1:1 caps (a violation returns `400 invalid_payload`) and
   rides each speaker's reply call; see [llm-audit.md](llm-audit.md).
-- `image` means what it means on the 1:1 route: its presence, together with a
-  configured `[tasks.chat_image_prompt_compose]`, makes images available this
-  turn. `image.force = true` returns `400 invalid_payload`, since a group turn
+- `image` means what it means on the 1:1 route: with it a picture the director
+  gives a speaker is delivered, without it that speaker answers in text and the
+  picture is [withheld](api-reference.md#a-withheld-picture).
+  `image.force = true` returns `400 invalid_payload`, since a group turn
   has no single persona to force.
 - A `byok` block returns `400 invalid_payload`.
 - `409 group_empty` when the group has no member; `409 wrong_channel` when the
@@ -256,7 +257,10 @@ prefix `用户：`; other personas' lines are `user` with the prefix `{name}：`
 composer read skips empty non-image rows; an image row reads
 `（发了一张照片）`.
 
-**Images.** Image availability is one value for the turn, computed as on 1:1.
+**Images.** Image availability is one value for the turn: whether
+`[tasks.chat_image_prompt_compose]` is configured, as on 1:1. On a request with
+no `image` block a speaker the director gave a picture is cast as `reply`, seats
+no companion, and has `image_withheld: true` on the `meta` frame and the row.
 For a `reply_text_image` entry the composer is spawned before the chat call
 with that speaker's context, and the `image_request` frame follows the
 speaker's `done`. The director's entry carries no image reference or aspect
@@ -285,7 +289,7 @@ after the first frame.
 |---|---|
 | `reasoning` | `{content}`: a reasoning delta from the director. A speaker's own reasoning comes as `{message_id, content}`, keyed by `message_id` like its `delta` (see [api-reference.md](api-reference.md)) |
 | `cast` | `{speakers: [{member_session_id, action_type}]}`; `action_type` uses the `meta` wire values `reply` / `reply_image` / `reply_text_image`. Emitted after the rule fallback too, so a client can always show who is about to speak |
-| `meta` | gains `speaker_session_id` on group turns; omitted on 1:1 turns, whose frames are unchanged |
+| `meta` | gains `speaker_session_id` on group turns; omitted on 1:1 turns, whose frames are unchanged. `image_withheld` is per speaker |
 | `delta` / `done` / `image_request` | unchanged, keyed by `message_id`; `image_request` gains `companion` on a picture of two |
 | `speaker_error` | `{speaker_session_id, code, message}`; non-terminal. A new frame rather than an `error` variant, because clients treat `error` as the end of the turn |
 | `final` | the 1:1 shape; counters are summed over speakers, `filtered` / `prompt_injected` are true if any speaker's was, and `llm_attempts` / `gateway_errors` collect the failed attempts of the director, every speaker, any image composer and any wardrobe steward |

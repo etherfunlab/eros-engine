@@ -1252,7 +1252,7 @@ A 1:1 turn is decided in this order:
 | carries no action, and a picture is possible and not forced | does she attach a picture |
 | any other | none: no call is made |
 
-A picture is possible when the request carries an `image` block and `[tasks.chat_image_prompt_compose]` is configured. A client that sends `image` on every turn therefore waits for the judge on every ordinary turn.
+A picture is possible when `[tasks.chat_image_prompt_compose]` is configured, whether or not the request carries an `image` block, so every ordinary turn waits for the judge. The block decides whether the picture is delivered: without it the turn is answered in text and flagged [`image_withheld`](api-reference.md#a-withheld-picture). A deployment that wants neither pictures nor the flag leaves the composer task out, and an ordinary turn then makes no judge call.
 
 **The answer** is JSON with two keys, and only the key of the question asked is read:
 
@@ -1368,7 +1368,7 @@ Both modes build the user payload from these lines, in this order; the table mar
 
 The relationship reaches the judge as these buckets, never as raw affinity numbers.
 
-**Image-availability context line.** The context always carries exactly one line — `[图片能力] 本轮可发图=是` when a picture is possible this turn (the request carries an `image` block AND `[tasks.chat_image_prompt_compose]` is configured — both must hold), or `[图片能力] 本轮可发图=否` otherwise. Keep the token string `[图片能力] 本轮可发图=是/否` verbatim if a downstream overlay references it.
+**Image-availability context line.** The context always carries exactly one line — `[图片能力] 本轮可发图=是` when `[tasks.chat_image_prompt_compose]` is configured, whether or not the request carries an `image` block, or `[图片能力] 本轮可发图=否` otherwise. Keep the token string `[图片能力] 本轮可发图=是/否` verbatim if a downstream overlay references it.
 
 When any accepted `give` is still at work (an accepted `smoke_together`, `smoke_weed_together`, `drink_together` or `hotpot_together` counts as a give of one `cigarette`, `herb`, `alcohol` or `cuisine`, a `treat_meal`, `ask_treat_meal`, `cook_together`, `bbq_together` or `seafood_together` as one of `cuisine`, and a `treat_milk_tea` or `ask_treat_milk_tea` as one of `milk_tea`), the engine also adds a `[身体状态]` line with the persona's lingering state (e.g. `[身体状态] 3 杯「威士忌」，微醺，还在往上走`; see [API reference](api-reference.md#post-compchatsession_idmessagestream)), before `[用户动作]`; the line is absent otherwise.
 
@@ -1461,7 +1461,9 @@ The kinds with no aftermath text have no row above: `看中了一个包` (`saw_b
 line. The engine counts these from the stored rows so the judge never has to
 tally image markers in the transcript itself — the parenthetical tells the model
 to trust this line over its own counting. The window is the last **8 rows**, not
-8 turns. Prompt authors writing a custom `filter_prompt` receive this line
+8 turns. A [withheld picture](api-reference.md#a-withheld-picture) counts as one
+sent, in both halves of the line, though the transcript does not show it.
+Prompt authors writing a custom `filter_prompt` receive this line
 whether or not they reference it; keep the token string verbatim if a downstream
 overlay parses it.
 

@@ -121,8 +121,9 @@ spawn post_process     tokio::spawn——跟返回響應並行：
 | `product_qa` | 不可用 | 判官 |
 
 两种 `mode` 下，被接受且带图的动作由引擎改为 `reply_text_image`，`image.force`
-则改为 `reply_image`。判官要发图，**同时**要求请求带 `image` 块**且**
-`[tasks.chat_image_prompt_compose]` 已配置：能产出图片 prompt 的只有合成器。
+则改为 `reply_image`。判官要发图，要求 `[tasks.chat_image_prompt_compose]`
+已配置：能产出图片 prompt 的只有合成器。请求没有 `image` 块时，带图的一轮改为
+`reply_text`，并标上 [`image_withheld`](api-reference.zh.md#a-withheld-picture)。
 `product_qa` 要求 `[tasks.chat_product_qa]` 已配置，且判官已开启。`legacy` 下，
 不可用的提议降级为 `reply_text`——只降级、绝不升级；带用户动作的轮次里，`ghost`
 和 `product_qa` 同样降级。`product_qa` 会短路整条伴侣链路（不注入人格 prompt、

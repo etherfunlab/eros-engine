@@ -102,7 +102,7 @@
   不带：不做这项检查，`member_scopes` 里没给的成员照旧走默认值。
 - `audit` 沿用 1:1 的上限（超限返回 `400 invalid_payload`），随每位发言者的回复调用发出；
   见 [llm-audit.zh.md](llm-audit.zh.md)。
-- `image` 的含义与 1:1 路由相同：带了它，并且配置了 `[tasks.chat_image_prompt_compose]`，本轮就可以发图。
+- `image` 的含义与 1:1 路由相同：带了它，导演给发言者安排的图会交付；不带，那位发言者只回文字，图[不交付](api-reference.zh.md#a-withheld-picture)。
   `image.force = true` 返回 `400 invalid_payload`，因为群聊轮次没有可以强制的单个角色。
 - 带 `byok` 块返回 `400 invalid_payload`。
 - 群里没有成员时 `409 group_empty`；session 不是群时 `409 wrong_channel`。
@@ -196,7 +196,8 @@ POST /v2/comp/group/{gid}/message/stream
 `某位群友`）。导演和图片合成器读取的群转录会跳过内容为空的非图片行；图片行读作
 `（发了一张照片）`。
 
-**图片。** 本轮是否可发图是一个值，算法与 1:1 相同。对于 `reply_text_image` 条目，合成器在聊天调用
+**图片。** 本轮是否可发图是一个值，与 1:1 相同，看有没有配置 `[tasks.chat_image_prompt_compose]`。请求没有 `image` 块时，
+导演安排了图的发言者在 `cast` 里是 `reply`，没有同框成员，`meta` 帧和落库的行带 `image_withheld: true`。对于 `reply_text_image` 条目，合成器在聊天调用
 之前、带着该发言者的上下文启动，`image_request` 帧跟在该发言者的 `done` 之后。导演的条目不带图片
 引用和宽高比，所以沿用 1:1 的默认值。
 
@@ -220,7 +221,7 @@ final
 |---|---|
 | `reasoning` | `{content}`：导演的一段推理增量。发言人自己的推理以 `{message_id, content}` 出现，和它的 `delta` 一样按 `message_id` 对应（见 [api-reference.zh.md](api-reference.zh.md)）|
 | `cast` | `{speakers: [{member_session_id, action_type}]}`；`action_type` 用 `meta` 的线上取值 `reply` / `reply_image` / `reply_text_image`。规则兜底之后同样会发，客户端始终能显示谁即将发言 |
-| `meta` | 群聊轮次多一个 `speaker_session_id`；1:1 轮次省略，帧不变 |
+| `meta` | 群聊轮次多一个 `speaker_session_id`；1:1 轮次省略，帧不变。`image_withheld` 按发言人各自给出 |
 | `delta` / `done` / `image_request` | 不变，以 `message_id` 为键；双人图的 `image_request` 多一个 `companion` |
 | `speaker_error` | `{speaker_session_id, code, message}`；非终止。它是新帧而不是 `error` 的变体，因为客户端把 `error` 当作轮次结束 |
 | `final` | 与 1:1 形状相同；计数在各发言者之间求和，`filtered` / `prompt_injected` 只要有一位发言者为真就为真，`llm_attempts` / `gateway_errors` 汇总导演、每位发言者、图片合成器和服装管家失败的尝试 |

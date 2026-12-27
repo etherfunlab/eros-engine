@@ -113,7 +113,7 @@ data: {"type":"final","filtered":false,"prompt_injected":null,"tier":null,"retri
 
 帧字段说明：
 
-- **`meta`** —— `message_id`、`action_type`、`model`（回答的那一跳在配置里的 id，或它的显示名；可能省略），以及 `continues_from`（可选，本轮续接重试链时为上一条消息 id）。`action_type` 是以下之一：`reply` | `ghost` | `reply_image` | `reply_text_image` | `product_qa`（纯文本回复报告为 `reply`，不是 `reply_text`——线上协议里没有 `reply_text`）。`product_qa` 标记出戏产品问答，只有 [`mode = "legacy"`](model-config.zh.md#mode--legacy) 的判官会这样路由；它被排除在伴侣上下文/记忆之外，但实时流与重放上报告的方式相同。客户端必须容忍未知的 `action_type` 值（新值可能在不打大版本号的情况下新增）。
+- **`meta`** —— `message_id`、`action_type`、`model`（回答的那一跳在配置里的 id，或它的显示名；可能省略），`continues_from`（可选，本轮续接重试链时为上一条消息 id），以及 `image_withheld`（这一轮判了发图而请求没有 `image` 块时为 `true`，否则省略，见[没有交付的图](#a-withheld-picture)）。`action_type` 是以下之一：`reply` | `ghost` | `reply_image` | `reply_text_image` | `product_qa`（纯文本回复报告为 `reply`，不是 `reply_text`——线上协议里没有 `reply_text`）。`product_qa` 标记出戏产品问答，只有 [`mode = "legacy"`](model-config.zh.md#mode--legacy) 的判官会这样路由；它被排除在伴侣上下文/记忆之外，但实时流与重放上报告的方式相同。客户端必须容忍未知的 `action_type` 值（新值可能在不打大版本号的情况下新增）。
 - **`done`** —— `truncated`、`usage`（经 `OPENROUTER_USAGE_HIDDEN_KEYS` 过滤后；总是存在——不适用时为 `null`）、`generation_id`（OpenRouter id；总是存在——不适用时为 `null`），以及 `ghost_fallback`（bool；为 `false` 时整个字段省略）。`ghost_fallback: true` 标记一条最终解析为空、以静默回退形式交付的回复——它**不是** `action_type=ghost` 轮次，也不会动 ghost 计数。原因记录在落库行的 `metadata.fallback_reason` 上。承诺出图的轮次（`action_type=reply_text_image`）例外：文本半边为空是一条纯图片回复而不是沉默，因此它上报 `ghost_fallback: false`、不带 `fallback_reason`，尾随的 `image_request` 照常发出。
 - **`final`** —— 本轮汇总：`filtered`（bool，回复是否被输出过滤）、`prompt_injected`（本轮注入的 trait tag 数组，无则为 `null`）、`tier`（回显请求的 `tier`，未传为 `null`）、`retries_chat`（命中的对话尝试下标，从 0 起）、`retries_filter`（实际服务的过滤模型尝试下标），以及自 v1.4.0 起的 `llm_attempts` / `gateway_errors`（**为空时整个字段省略**，见下）。
 - **`speaker_session_id`**（`meta` 上，仅群聊轮次）—— 说这条消息的成员 session；1:1 轮次省略，所以 1:1 的帧不变。
@@ -576,7 +576,7 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 
 **关系状态。** `propose` 和 `break_up` 挪动这一对的[关系状态](affinity-model.zh.md#关系状态)。两者都不是一起做的动作：不写事件，本身也不是出图回合（`legacy` 判官选了出图时照常出图），被拒时哪条线都不降。在判官之前，状态不是 `dating`、`fwb` 或 `situationship` 时 `propose` 被拒，状态不可分手（可分手的是 `dating`、`partner`、`fwb`、`situationship`、`engaged`）时 `break_up` 被拒：不管判官怎么答、有没有 LLM 判官，回应都是 `refuse`，什么都不变。其余由判官决定。`propose` 被接受，这一对变为 `engaged`。`break_up` 的回应表示她同不同意分手，即 同意分手 或 不同意分手：接受时这一对变为 `ex`，冷战结束，chemistry 线落进第 −1 档（chemistry 分数在 `0` 及以上时，它的两个轴都设为 `−0.075`；已经在 `0` 以下的保持原样，bond 不动；见[分手的代价](affinity-model.zh.md#分手的代价)）；拒绝时状态不变，没有冷战就开始冷战。状态在保存回答时挪动，落在这个 session 上，约会里落在发出邀约的那个 session 上，之后各个快照路由都会报告它。BYOC 实例上什么状态都不挪动：`propose` 在任何状态下都交给判官、什么都不挪动，`break_up` 一律被拒。
 
-**让你拍照。** 请求带 `image`、部署配置了 `[tasks.chat_image_prompt_compose]` 时，被接受的 `photo` 以 `reply_text_image` 回复：先是她的话，再是一条以她的脸部参考为基础、按当前场景组出来的 `image_request`。有没有 LLM 判官都一样。被接受的 `strip` 或 `ask_strip` 也这样回复，被接受的 `ask_dancing`（用户想看她跳支舞，图是她在跳舞）、被接受的 `ask_wear`（图是她换上那一身的样子）和任何被接受的一起做的动作也一样。被拒的 `photo`、`strip`、`ask_strip`、`ask_dancing`、`ask_wear` 或一起做的动作，或没有这项出图能力的，只回文字，即使 `legacy` 判官提议了出图。`image.force = true` 仍让这一轮是 `reply_image`，被拒时图按拒绝的结果来画。
+**让你拍照。** 请求带 `image`、部署配置了 `[tasks.chat_image_prompt_compose]` 时，被接受的 `photo` 以 `reply_text_image` 回复：先是她的话，再是一条以她的脸部参考为基础、按当前场景组出来的 `image_request`。有没有 LLM 判官都一样。被接受的 `strip` 或 `ask_strip` 也这样回复，被接受的 `ask_dancing`（用户想看她跳支舞，图是她在跳舞）、被接受的 `ask_wear`（图是她换上那一身的样子）和任何被接受的一起做的动作也一样。被拒的 `photo`、`strip`、`ask_strip`、`ask_dancing`、`ask_wear` 或一起做的动作，或没有这项出图能力的，只回文字，即使 `legacy` 判官提议了出图。被接受而只缺 `image` 块的，回复带 [`image_withheld`](#a-withheld-picture)。`image.force = true` 仍让这一轮是 `reply_image`，被拒时图按拒绝的结果来画。
 
 **情绪化回复。** 部署打开 [`tones.emotional`](model-config.zh.md#tones--聊天语气仅限-chat-任务)（大于 0）时，带 `french_kiss`、`tease`、`hug_from_behind`、`touch`、`strip`、`ask_strip`、天然组或激情组的一起做的动作（`shower_together`、`bath_together`、`body_wash_together`、`hot_tub_together`、`streak_together`、`skinny_dip_together`、`free_dive_together`、`surf_naked_together`、`ride_horse_naked_together`、`yoga_naked_together`、`hike_naked_together`、`ski_naked_together`、`hot_spring_naked_together`、`dance_naked_together`、`massage_naked_together`、`catch_fish_naked_together`、`sex_together`）、`quarrel_together`、`underwear`、`towel`、`leaves`、`leaf`、`naked_apron`、`lingerie` 或 `sexy_pajamas` 的 `ask_wear`、`propose`、`break_up`、`threaten` 或 `tip` 的回合用 `emotional` 语气回复，接受、拒绝都一样：回复只凭人设、这个动作和她的决定来写，不看聊天历史、`[user_profile]` 和亲密度结论。接受还是拒绝仍照上面的方式决定。回复的行带 `metadata.tone = "emotional"`。不带动作的回合可能抽一次语气（见[语气](model-config.zh.md#tones--聊天语气仅限-chat-任务)）；只有抽过签时，它的 assistant 行才带 `metadata.tone`（`"mean"`、`"drowsy"`、`"erotic"`、`"emotional"`、`"focused"` 或 `"default"`）。
 
@@ -665,9 +665,18 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
   http://localhost:8080/comp/chat/<session_id>/message/stream
 ```
 
-**可选：伴侣图片回复。** 请求体可附加 `image` 对象（`ImageReplyParams`），请求或强制本轮生成一张伴侣发送的图片。`image` 块同时是本轮的 opt-in 开关：**省略它即可关闭本轮的图片生成**（这一轮要么只回文字，要么不回），或发送 `image: {}` 用引擎内置默认值启用。这样调用方可以用自己的 per-turn 策略独立于判官的决定来控制是否出图。
+**可选：伴侣图片回复。** 请求体可附加 `image` 对象（`ImageReplyParams`），请求或强制本轮生成一张伴侣发送的图片。这个块决定的是图交不交付，不是判不判图：发送 `image: {}` 用引擎内置默认值要图；**省略它，这一轮要么只回文字，要么不回**。调用方自己的 per-turn 策略（额度、价格）留在调用方。
 
-部署配了 `[tasks.chat_image_prompt_compose]` 时，带 `image` 的普通回合都要问判官，所以配了判官 prompt 的话，回复要等这次调用。每轮都带 `image` 的客户端，每个普通回合都要等。
+<a id="a-withheld-picture"></a>
+**没有交付的图。** 这一轮判了发图，或者她接受了一个会带图的动作，而请求没有 `image` 块，这一轮就是普通的 `reply`：不组提示词，不发 `image_request`，也不告诉回复后面有图。这条回复的每个 `meta` 帧带 `image_withheld: true`，两个 history 路由里它的行也带，异步轮次、重放和重新加载都从那里读到。其他地方整个键省略，也不会和 `image: true` 同时出现。
+
+| 客户端想要 | 做法 |
+|---|---|
+| 提示词，现在画或先存着 | 发 `image`，读 `image_request` |
+| 不要提示词，但想知道本来有没有图 | 不发 `image`，读 `image_withheld` |
+| 都不要 | 不发 `image`，忽略这个标记 |
+
+部署配了 `[tasks.chat_image_prompt_compose]` 和判官 prompt 时，不管带不带这个块，每个普通回合都要问判官要不要附图，回复要等这次调用。
 
 ```bash
 curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/json" \
@@ -1701,6 +1710,10 @@ composed prompt 当时就没记下来——真的取不回来了，应当如实�
 静默丢掉。这个标记同时让重连的客户端知道某一轮承诺过一张图（`image_request`
 SSE 帧是整轮最后一帧且只走线上——在它发出前断线，光看 history 本来无从察觉）。
 
+`image_withheld: true` 只出现在判了发图而请求没有 `image` 块的 assistant 行上
+（见[没有交付的图](#a-withheld-picture)），其余行整个键省略。这样的行没有提示词，
+`image-request` 路由返回 `404`。
+
 `sources`（只出现在 assistant 行上，其余省略）列出这条回复[联网搜索](#web-search)查到的网页，每项 `{title, url}`。
 
 `reply_to_message_id` 回显 `user` 行发送时带的引用（见上面**可选：引用**）：
@@ -2615,8 +2628,9 @@ canonical `/comp/*` 路由永遠不會為了遷就前端而被改形狀——而
 `image: true` 标记把画图委托给消费方的 assistant 行（其余行整个键省略，
 不会是 `false`）——键出现即为真的约定、`image-request` 补取路由的发现语义，
 连同「带标记的行 404 = 真的取不回来」的读法，都与上面 canonical history
-一节相同。`POST /bff/v1/comp/chat/start` 打包的历史走的是同一个条目形状，
-所以同样带这个标记。
+一节相同。`image_withheld: true` 也与 canonical 路由相同。
+`POST /bff/v1/comp/chat/start` 打包的历史走的是同一个条目形状，
+所以同样带这些标记。
 `user_message_id` 指向产生这一行的那一轮的 `role='user'` 行 —— assistant 行和
 `system_error` 通知行上都有，user 行省略。`speaker_session_id` 标出群 session 里 assistant 行的发言者，其余行省略。
 `occasion`（只出现在角色主动写下的 assistant 行上，其余省略）与上面 canonical history 里的同名字段相同，包括 `life_choice` 和 `cold_war`；

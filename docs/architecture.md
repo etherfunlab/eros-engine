@@ -133,9 +133,10 @@ What can choose each depends on `[tasks.pde_decision] mode`:
 
 Under both modes the engine also turns an accepted action that comes with a
 picture into `reply_text_image`, and `image.force` into `reply_image`. A picture
-the judge chooses requires **both** an `image` block on the request **and**
-`[tasks.chat_image_prompt_compose]` configured: the composer is the only thing
-that can produce an image prompt. `product_qa` requires
+the judge chooses requires `[tasks.chat_image_prompt_compose]` configured: the
+composer is the only thing that can produce an image prompt. When the request has
+no `image` block, a turn with a picture becomes `reply_text` and is flagged
+[`image_withheld`](api-reference.md#a-withheld-picture). `product_qa` requires
 `[tasks.chat_product_qa]` configured with the judge on. Under `legacy` a
 proposal that is not available degrades to `reply_text` — never upgrades — and so
 do `ghost` and `product_qa` on a turn that carries a user action.

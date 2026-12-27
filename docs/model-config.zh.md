@@ -1007,7 +1007,7 @@ dreaming 清扫器一次认领最多十段关系，轮到哪一段才刷新哪�
 | 不带动作，可以发图，并且没有强制出图 | 她要不要附一张图 |
 | 其他 | 不问，不发调用 |
 
-请求带 `image` 块，并且配置了 `[tasks.chat_image_prompt_compose]`，这一轮就可以发图。所以每轮都带 `image` 的客户端，每个普通回合都要等判官。
+配置了 `[tasks.chat_image_prompt_compose]`，这一轮就可以发图，不管请求带不带 `image` 块，所以每个普通回合都要等判官。这个块决定图交不交付：不带时这一轮只回文字，并标上 [`image_withheld`](api-reference.zh.md#a-withheld-picture)。既不要图也不要这个标记的部署，不配合成器任务就行，普通回合也就不调判官。
 
 **答案**是带两个键的 JSON，只读所问的那个键：
 
@@ -1122,7 +1122,7 @@ dreaming 清扫器一次认领最多十段关系，轮到哪一段才刷新哪�
 
 关系只以这些档位交给判官，从不给原始好感度数字。
 
-**图片能力上下文行。** 上下文每轮必带一行——这一轮可以发图（请求带有 `image` 块，且 `[tasks.chat_image_prompt_compose]` 已配置——两者缺一不可）时为 `[图片能力] 本轮可发图=是`，否则为 `[图片能力] 本轮可发图=否`。若下游 overlay 引用了这个 token，请逐字保留 `[图片能力] 本轮可发图=是/否`。
+**图片能力上下文行。** 上下文每轮必带一行——`[tasks.chat_image_prompt_compose]` 已配置时（不管请求带不带 `image` 块）为 `[图片能力] 本轮可发图=是`，否则为 `[图片能力] 本轮可发图=否`。若下游 overlay 引用了这个 token，请逐字保留 `[图片能力] 本轮可发图=是/否`。
 
 只要还有被接受的 give 在起作用（被接受的 `smoke_together`、`smoke_weed_together`、`drink_together` 或 `hotpot_together` 算作给了 1 份 `cigarette`、`herb`、`alcohol` 或 `cuisine`，`treat_meal`、`ask_treat_meal`、`cook_together`、`bbq_together` 或 `seafood_together` 算作 1 份 `cuisine`，`treat_milk_tea` 或 `ask_treat_milk_tea` 算作 1 份 `milk_tea`），引擎还会在 `[用户动作]` 之前加一行 `[身体状态]`，写明角色身上带着的余效（例如 `[身体状态] 3 杯「威士忌」，微醺，还在往上走`；见[接口参考](api-reference.zh.md#post-compchatsession_idmessagestream)）；没有时这一行不出现。
 
@@ -1213,7 +1213,8 @@ dreaming 清扫器一次认领最多十段关系，轮到哪一段才刷新哪�
 **近期图片上下文行。** 判断器上下文里同样恒定带一行
 `[近期图片] 最近8条消息内已发图=<n> 张；上一条 AI 消息是图片=<是/否>（以本行计数为准，对话记录里的图片标记仅供参考）`。
 该数量由引擎按已落库的消息行统计，判断器无需自行去对话记录里清点图片标记；括号
-里那句要求模型以本行为准。统计窗口是最近 **8 行**，不是 8 轮。自定义
+里那句要求模型以本行为准。统计窗口是最近 **8 行**，不是 8 轮。
+[没有交付的图](api-reference.zh.md#a-withheld-picture)在这一行的两处都算发过一张，对话记录里则看不到它。自定义
 `filter_prompt` 无论是否引用该信息都会收到这一行；下游若有覆盖层需要解析它，请
 原样保留这个 token 串。
 
