@@ -426,7 +426,7 @@ roll can refuse whatever the judge says
   its Chemistry is at tier 5
   ([a pair at chemistry tier 5](life-events-needs.md#a-pair-at-chemistry-tier-5)). A
   `fight_together`, `cycle_together`, `disco_together`, `hot_tub_together`, `view_house_together`,
-  `high_speed_rail_together` or `buy_car_together` to a persona whose world (`setting`) lacks its event
+  `high_speed_rail_together`, `internet_cafe_together` or `buy_car_together` to a persona whose world (`setting`) lacks its event
   ([her world](life-events-needs.md#her-world)) is refused the same way and drops no line, and so,
   in `unclothed`, is an `ask_wear`, a `strip`, an `ask_strip` or a `gift` of clothing
   ([a world without clothes](life-events-needs.md#a-world-without-clothes)), and, in `no_toilets`, a

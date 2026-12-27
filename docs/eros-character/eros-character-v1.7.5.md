@@ -547,6 +547,11 @@ and the habit keys add no sentence.
 
 ## Versions
 
+The current version is 1.7.6: [eros-character-v1.7.6.md](eros-character-v1.7.6.md).
+It adds the `children` and `sentimental` keys. The engine reads a card of every
+version by 1.7.6's rules: `gaming`, `avoidant` and `health` above each do a
+little more there.
+
 - **1.7.5** adds one value of `setting`, the premise `no_contraception`:
   eighty-three in all. Nothing else about the document changes. What the
   premise does is in [the worlds](#the-worlds) and in

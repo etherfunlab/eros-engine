@@ -119,7 +119,7 @@ them. `dance`, `naturism`, `risky` and the habit keys add no sentence.
 
 ## Versions
 
-The current version is 1.7.5: [eros-character-v1.7.5.md](eros-character-v1.7.5.md).
+The current version is 1.7.6: [eros-character-v1.7.6.md](eros-character-v1.7.6.md).
 
 - **1.6** adds the `cooking` habit key. Nothing else about the document
   changes.
