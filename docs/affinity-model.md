@@ -385,7 +385,7 @@ roll can refuse whatever the judge says
   `scuba_dive_together`, `surf_together` and `windsurf_together`, the bathing actions `shower_together`, `bath_together`,
   `hot_spring_together` and `sauna_together`, an `ask_wear` of `topless` and the outdoor `jog_together`, `hike_together`, `fish_together`,
   `cycle_together`, `ride_horse_together`, `camp_together`, `farm_together` and `catch_fish_together` touch Bond; the naturism counterparts
-  `streak_together`, `hike_naked_together`, `ski_naked_together`, `ride_horse_naked_together` and `catch_fish_naked_together`, and a
+  `streak_together`, `hike_naked_together`, `ride_horse_naked_together` and `catch_fish_naked_together`, and a
   `sex_together` that names its act, touch both lines; a `quarrel_together` touches none; every
   other physical action touches Chemistry ([what a refusal costs](life-events-needs.md#what-a-refusal-costs)). A drop that
   ends at or above `0` scales both axes of the line by the same factor, so their ratio is kept;
@@ -438,16 +438,16 @@ roll can refuse whatever the judge says
   `cook_together`, `bbq_together` or `seafood_together` the roll refuses drops Chemistry too, not Bond; a `smoke_weed_together` is a
   thrill action and drops Bond.
 - **Her period:** during her period a `sex_together`, or a together action that happens in water
-  (`swim_together`, `scuba_dive_together`, `surf_together`, `windsurf_together`, `hot_spring_together`, `sauna_together`, `shower_together`,
-  `bath_together`, `body_wash_together`, `hot_tub_together`, `skinny_dip_together`, `free_dive_together`, `surf_naked_together`, `hot_spring_naked_together`), that the rules above did
+  (`swim_together`, `scuba_dive_together`, `surf_together`, `windsurf_together`, `hot_spring_together`, `shower_together`,
+  `bath_together`, `body_wash_together`, `hot_tub_together`, `free_dive_together`, `hot_spring_naked_together`), that the rules above did
   not refuse is refused before the judge two times in three by a roll
   ([her cycle](life-events-needs.md#her-cycle)), and drops no line; the other third is judged as
   usual.
 - **An intimate event under way:** a fall of the Chemistry tier from something the user did after
   it started ends a naturism event other than
   a shower or a bath, or a passion event, at once
-  (`streaking_together`, `skinny_dipping_together`, `free_diving_together`, `naked_surfing_together`,
-  `naked_horse_riding_together`, `naked_yoga_together`, `naked_hiking_together`, `naked_skiing_together`,
+  (`streaking_together`, `free_diving_together`,
+  `naked_horse_riding_together`, `naked_yoga_together`, `naked_hiking_together`,
   `naked_hot_spring_together`, `naked_dancing_together`, `naked_massaging_together`, `naked_catching_fish_together`,
   `body_washing_together`, `hot_tub_together`, `having_sex_together`;
   [life-events-needs.md](life-events-needs.md#when-chemistry-falls-the-intimate-event-ends)).
@@ -1069,8 +1069,9 @@ The tier of an accept is the action's:
 
 - **Tier 3:** the gestures with the
   [passion attribute](life-events-needs.md#the-passion-attribute) (`french_kiss`,
-  `tease`, `lick`, `touch`, `ask_massage`), and an `ask_wear` of the passion
-  group (`lingerie`, `sexy_pajamas`).
+  `tease`, `lick`, `touch`, `ask_massage`), and the passion group: a
+  `body_wash_together`, a `hot_tub_together` and an `ask_wear` of a passion
+  style (`lingerie`, `sexy_pajamas`). A `sex_together` is not among them (below).
 - **Tier 2:** `kiss`, `hug`, `hug_from_behind`, `strip`, `ask_strip`,
   `fall_asleep_together`, and every action of the naturism group: its together
   actions, `shower_together` and `bath_together` among them, and an `ask_wear`

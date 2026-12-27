@@ -118,7 +118,7 @@ persona instance's lock, writes:
 1. the sub-session: an `engine.chat_sessions` row with `channel = 'activity'` and the parent's
    user and instance;
 2. the `on_a_date` event, from her reply's `sent_at`, lasting 1 or 4 hours. It ends an incident
-   under way, as an accepted life choice does; a background carries on underneath;
+   under way and the cooldown of a together action, as an accepted life choice does; a background carries on underneath;
 3. the `engine.activities` row that ties the invitation, the sub-session and the event
    together.
 
@@ -220,7 +220,7 @@ itself takes no `/open`, no event draw, no `GET …/effects` and no life-choice 
 
 ### The event
 
-`on_a_date` (label `和对方约会`) is a non-drawable incident, like `bathing_together`. It has no
+`on_a_date` (label `和对方约会`) is a non-drawable incident, like `asleep_together`. It has no
 draw rule, and a caller's `kinds` that names it is a `422`. It is not offline, she does not tell
 it (her accepting reply already did), and the story director never reads it. Its category is
 `short`, but its length is the date's, 1 or 4 hours. It is per persona instance, as every event

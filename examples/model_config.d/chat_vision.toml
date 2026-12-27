@@ -67,10 +67,11 @@
 # her part of the day, one of 清晨, 白天, 傍晚, 晚上 and 深夜. A custom prompt
 # should let it decide the light (no sky in a place with no view outside) and
 # let another time win when the partner asks for it or the scene is set in it.
-# While the state is one of these, the engine writes [此刻穿着] itself: a
-# naturism kind (a shower, a bath, a body wash, a hot tub, a streak, a skinny
-# dip, a free dive, the naked surf, ride, yoga, hike, ski, hot spring, dance or
-# massage, or catching fish naked), 什么都没穿; a swim or a hot
+# On the turn that starts one of these, and for as long as sex lasts, the
+# engine writes [此刻穿着] itself (later pictures go on from the outfit that
+# turn stored, and [此刻状态] no longer names the action): a naturism kind (a
+# shower, a bath, a streak, a free dive, the naked ride, yoga, hike, hot
+# spring, dance or massage, or catching fish naked), 什么都没穿; a swim or a hot
 # spring, a swimsuit from a fixed ladder by the persona's gender, romance
 # compatibility, virginity and chemistry tier (什么都没穿 from 0.95);
 # a hot spring for a persona whose gender is neither female nor male, a
@@ -86,8 +87,8 @@
 # picture of an accepted ask_wear is itself dressed for the ask, over any event
 # under way (see docs/model-config.md, "the wardrobe steward"). A persona
 # whose card sets fear_cold gets 身上只披着一件外套，里面什么都没穿 in place
-# of 什么都没穿 on a dry naked event other than sunbathing, or naked in sex,
-# until she accepts an ask_strip or a strip in that event.
+# of 什么都没穿 on a dry naked event other than sunbathing or a sauna, or
+# naked in sex, until she accepts an ask_strip or a strip.
 # While her doing_makeup or changing_clothes is under way, what she wears is
 # followed by ，解开了一半 (衣服 when nothing else says what she wears; a line
 # that is already 什么都没穿 or 半裸, or already half undone, stays so), for

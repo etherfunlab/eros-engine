@@ -244,9 +244,9 @@ model_name_display_override = true
 #   compatible, capped at 1;
 # - a reply to french_kiss, tease, hug_from_behind, touch, strip, ask_strip,
 #   shower_together, bath_together, body_wash_together, hot_tub_together,
-#   streak_together, skinny_dip_together, free_dive_together, surf_naked_together, ride_horse_naked_together,
-#   yoga_naked_together, hike_naked_together, ski_naked_together,
-#   hot_spring_naked_together, dance_naked_together, massage_naked_together,
+#   streak_together, free_dive_together, ride_horse_naked_together,
+#   yoga_naked_together, hike_naked_together, hot_spring_naked_together,
+#   dance_naked_together, massage_naked_together,
 #   catch_fish_naked_together, sex_together, quarrel_together, an ask_wear of
 #   underwear, towel, leaves, leaf, naked_apron, lingerie or sexy_pajamas,
 #   propose, break_up, threaten or tip, accepted or refused, and
@@ -260,13 +260,15 @@ model_name_display_override = true
 # come up `emotional` is `focused` with that probability while she is at
 # work (a temp_work incident, or a business_trip with no incident under
 # way), and 1 time in 8 off work for a persona whose art_metadata.employed
-# is full_time and who has no incident under way. A focused reply keeps the
+# is full_time and who has no incident under way (the 30-minute cooldown of
+# a together action counts as one). A focused reply keeps the
 # history and the relationship, and is brief: at most one sentence and 40
 # characters.
 # With `erotic` above 0, four moments are `erotic` with that probability, for
 # a romantically compatible pair outside a cold war: her reply to an accepted
-# sex_together, her reply to an accepted french_kiss, tease, lick, touch or
-# ask_massage (the gestures with the passion attribute), her reply to an
+# sex_together, body_wash_together or hot_tub_together, her reply to an
+# accepted french_kiss, tease, lick, touch or ask_massage (the gestures with
+# the passion attribute), her reply to an
 # accepted sleep_together, bathe_together, body_wash_together or
 # hot_tub_together ask, and the start message of sudden_desire. A persona whose
 # art_metadata.sex_addict is true also draws it 1 time in 8 on an everyday
@@ -530,10 +532,11 @@ model_name_display_override = true
 # her part of the day, one of 清晨, 白天, 傍晚, 晚上 and 深夜. A custom prompt
 # should let it decide the light (no sky in a place with no view outside) and
 # let another time win when the partner asks for it or the scene is set in it.
-# While the state is one of these, the engine writes [此刻穿着] itself: a
-# naturism kind (a shower, a bath, a body wash, a hot tub, a streak, a skinny
-# dip, a free dive, the naked surf, ride, yoga, hike, ski, hot spring, dance or
-# massage, or catching fish naked), 什么都没穿; a swim or a hot
+# On the turn that starts one of these, and for as long as sex lasts, the
+# engine writes [此刻穿着] itself (later pictures go on from the outfit that
+# turn stored, and [此刻状态] no longer names the action): a naturism kind (a
+# shower, a bath, a streak, a free dive, the naked ride, yoga, hike, hot
+# spring, dance or massage, or catching fish naked), 什么都没穿; a swim or a hot
 # spring, a swimsuit from a fixed ladder by the persona's gender, romance
 # compatibility, virginity and chemistry tier (什么都没穿 from 0.95);
 # a hot spring for a persona whose gender is neither female nor male, a
@@ -549,15 +552,15 @@ model_name_display_override = true
 # picture of an accepted ask_wear is itself dressed for the ask, over any event
 # under way (see docs/model-config.md, "the wardrobe steward"). A persona
 # whose card sets fear_cold gets 身上只披着一件外套，里面什么都没穿 in place
-# of 什么都没穿 on a dry naked event other than sunbathing, or naked in sex,
-# until she accepts an ask_strip or a strip in that event.
+# of 什么都没穿 on a dry naked event other than sunbathing or a sauna, or
+# naked in sex, until she accepts an ask_strip or a strip.
 # An fkk event (the fkk flag on a together action) is likewise written into
 # [此刻穿着]: a kind with no naturism counterpart, 什么都没穿, for any pair; a
-# kind with one (jog, hike, ski, swim, scuba dive, surf, hot spring, yoga,
-# horse riding, dance, massage), for a romance-compatible pair or one at
+# kind with one (jog, hike, scuba dive, hot spring, yoga, horse riding,
+# dance, massage, catching fish), for a romance-compatible pair or one at
 # chemistry tier 5, what she wears followed by ，解开了一半 (衣服 when nothing
-# else says what she wears; a base that is already 什么都没穿, the swim
-# ladder's top step, stays so). That half undress is written nowhere else in
+# else says what she wears; a base that is already 什么都没穿, the hot
+# spring's top step, stays so). That half undress is written nowhere else in
 # the payload: [此刻状态], [对方最新消息] and [最近场景] name the plain action,
 # and nothing says what the partner wears. For any other pair, fkk
 # on such a kind is ignored. An accepted ask_wear turn of an fkk event is
@@ -569,10 +572,9 @@ model_name_display_override = true
 # pair and with no fkk sent, except on a picture an accepted ask_wear or a
 # passion act dresses; a persona whose decorum is love stays dressed while
 # she does her makeup. A sex together with remain_clothing: true
-# keeps her as she was when the user asked for it: what the event then under
-# way had her in
-# (什么都没穿 during a naturism event or an act with the defaults, the coat
-# line for a persona who fears the cold until a strip she accepted), else her
+# keeps her as she was when the user asked for it: what the act then under
+# way had her in (什么都没穿 with the defaults, the coat line for a persona
+# who fears the cold until a strip she accepted), else her
 # stored outfit, else 穿着衣服; no fresh coat is put on, and a strip she
 # accepts during the act takes a carried coat off. With fkk as well, that is
 # followed by ，解开了一半 (衣服 when nothing is known; 什么都没穿 and the coat
