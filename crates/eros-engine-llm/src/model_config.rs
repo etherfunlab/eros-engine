@@ -3,7 +3,7 @@
 
 use eros_engine_core::chance::Chance;
 use eros_engine_core::memory_domain::Domain;
-use eros_engine_core::views::{Level, Rule};
+use eros_engine_core::views::{Category, Level, Rule};
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -1137,7 +1137,8 @@ pub struct TaskConfig {
     pub styles: Option<Vec<StyleRule>>,
     // The settings from here to `only_users` are read only on
     // `[tasks.view_extraction]`, where every one but `only_users` is required
-    // and none has a default. See `ViewSettings`.
+    // and none has a default. See `ViewSettings`. `[tasks.auto_bio]` takes
+    // `only_users` too.
     #[serde(default)]
     pub batch_lines: Option<u32>,
     #[serde(default)]
@@ -1164,6 +1165,14 @@ pub struct TaskConfig {
     pub prompt_chars: Option<u32>,
     #[serde(default)]
     pub only_users: Option<Vec<uuid::Uuid>>,
+    /// auto_bio-only and optional: the pieces of material a bio needs. See
+    /// `BioSettings`.
+    #[serde(default)]
+    pub min_sources: Option<u32>,
+    /// auto_bio-only and optional: the categories of views a bio is written
+    /// from. See `BioSettings`.
+    #[serde(default)]
+    pub view_categories: Option<Vec<String>>,
     /// view_extraction-only and optional: how views are injected into chat
     /// prompts (spec 2026-12-26-injection-by-chance-and-view-sources-design.md
     /// §5.5). See `ViewInjection`.
@@ -1931,6 +1940,22 @@ pub struct ResolvedViewExtraction {
     pub sampling: Sampling,
     pub settings: ViewSettings,
 }
+
+/// The settings of `[tasks.auto_bio]` (spec 2026-12-27-auto-bio-design.md §5).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BioSettings {
+    /// The system instruction.
+    pub prompt: String,
+    /// The memories and views a user needs before a bio is written.
+    pub min_sources: u32,
+    /// The categories of views a bio is written from.
+    pub view_categories: Vec<Category>,
+    /// When set, nobody else gets a bio.
+    pub only_users: Option<Vec<uuid::Uuid>>,
+}
+
+/// `[tasks.auto_bio].min_sources` when the section sets none.
+const DEFAULT_BIO_MIN_SOURCES: u32 = 8;
 
 /// Resolved world-director task (`world_director`). The configured `filter_prompt`
 /// is the system instruction (director_prompt); the server assembles the world payload
@@ -2800,6 +2825,7 @@ impl ModelConfig {
             | DREAMING_SCAN_TASK
             | ARC_REWRITE_TASK
             | VIEW_EXTRACTION_TASK
+            | AUTO_BIO_TASK
             | TURN_SIGNAL_TASK
             | VIDEO_PROMPT_COMPOSE_TASK => Some(120),
             "world_director" | "world_stories_director" => {
@@ -3821,6 +3847,58 @@ impl ModelConfig {
         Ok(Some((settings, prompt)))
     }
 
+    /// The settings of `[tasks.auto_bio]`. `None` when the section is absent,
+    /// which is bios off, or when `validate_auto_bio` refuses it. Draws no
+    /// model, so it advances no round-robin cursor.
+    pub fn bio_settings(&self) -> Option<BioSettings> {
+        self.bio_section().ok().flatten()
+    }
+
+    /// `[tasks.auto_bio]` as its settings. `Ok(None)` when the section is absent;
+    /// `Err` names the first thing wrong with a present one.
+    fn bio_section(&self) -> Result<Option<BioSettings>, String> {
+        let Some(task) = self.tasks.get(AUTO_BIO_TASK) else {
+            return Ok(None);
+        };
+        let prompt = plain_or_empty(task.filter_prompt.as_ref());
+        if prompt.trim().is_empty() {
+            return Err(
+                "[tasks.auto_bio] is present but its filter_prompt is unset — eros-engine \
+                 refuses to boot. Set a filter_prompt, or remove the [tasks.auto_bio] section \
+                 to write no bios."
+                    .to_string(),
+            );
+        }
+        let min_sources = task.min_sources.unwrap_or(DEFAULT_BIO_MIN_SOURCES);
+        if min_sources == 0 {
+            return Err("[tasks.auto_bio].min_sources = 0: must be at least 1".to_string());
+        }
+        let view_categories = match &task.view_categories {
+            None => Category::ALL
+                .into_iter()
+                .filter(|c| *c != Category::Kink)
+                .collect(),
+            Some(names) => names
+                .iter()
+                .map(|name| {
+                    Category::parse(name).ok_or_else(|| {
+                        format!(
+                            "[tasks.auto_bio].view_categories: `{name}` is not a category; \
+                             use {}",
+                            Category::ALL.map(Category::as_str).join(", ")
+                        )
+                    })
+                })
+                .collect::<Result<_, _>>()?,
+        };
+        Ok(Some(BioSettings {
+            prompt,
+            min_sources,
+            view_categories,
+            only_users: task.only_users.clone(),
+        }))
+    }
+
     /// Parameters for a call with an optional block of its own: `[tasks.{stage2}]`
     /// when present, else `[tasks.{stage1}]`'s.
     ///
@@ -4001,6 +4079,12 @@ impl ModelConfig {
             }
         }
         self.view_section().map(drop)
+    }
+
+    /// Boot gate for `[tasks.auto_bio]`: an absent section is `Ok`, a present
+    /// one carries its `filter_prompt`, and what it sets is in range.
+    pub fn validate_auto_bio(&self) -> Result<(), String> {
+        self.bio_section().map(drop)
     }
 
     /// Boot gate for `filter_prompt` variant shapes. Variants are read by
@@ -4361,6 +4445,10 @@ pub const SCENE_SECRETARY_TASK: &str = "scene_extraction";
 /// number of the reader (see [`ViewSettings`]).
 pub const VIEW_EXTRACTION_TASK: &str = "view_extraction";
 
+/// The writer of a user's bio, one short paragraph from their shared memories
+/// and views. The prompt is the block's plain `filter_prompt`.
+pub const AUTO_BIO_TASK: &str = "auto_bio";
+
 /// The least `max_tokens` the activity judge is given: its reply carries an
 /// episode and moments on top of the per-turn verdict, and a truncated reply
 /// parses as nothing.
@@ -4423,6 +4511,7 @@ pub const KNOWN_CHAT_TASKS: &[&str] = &[
     REACTION_TASK,
     VIDEO_PROMPT_COMPOSE_TASK,
     VIEW_EXTRACTION_TASK,
+    AUTO_BIO_TASK,
     DREAMING_SCAN_TASK,
     ARC_REWRITE_TASK,
     "affinity_evaluation",
@@ -5763,8 +5852,6 @@ fallback = ""
 
     #[test]
     fn the_committed_example_carries_the_view_extraction_contract() {
-        use eros_engine_core::views::Category;
-
         let text = include_str!("../../../examples/model_config.toml");
         let cfg = ModelConfig::from_toml_str(text).expect("examples/model_config.toml must parse");
         cfg.validate_view_extraction()
@@ -7471,6 +7558,7 @@ filter_prompt = "   "
             ("dreaming_scan", 120),
             ("arc_rewrite", 120),
             ("view_extraction", 120),
+            ("auto_bio", 120),
             ("turn_signal", 120),
             ("chat_video_prompt_compose", 120),
             ("world_director", 100),
@@ -7973,6 +8061,77 @@ prompt_chars = 600
         }
         let r = cfg.resolve_view_extraction().expect("resolves");
         assert_eq!(r.model, "model-a");
+    }
+
+    const BIO: &str = "[tasks.auto_bio]\nmodel = \"m\"\nfilter_prompt = \"写小传\"\n";
+
+    #[test]
+    fn auto_bio_is_off_without_its_section_and_defaults_the_rest() {
+        let off = ModelConfig::from_toml_str("").unwrap();
+        assert_eq!(off.validate_auto_bio(), Ok(()));
+        assert_eq!(off.bio_settings(), None);
+
+        let cfg = ModelConfig::from_toml_str(BIO).unwrap();
+        assert_eq!(cfg.validate_auto_bio(), Ok(()));
+        let settings = cfg.bio_settings().unwrap();
+        assert_eq!(settings.min_sources, 8);
+        assert_eq!(settings.view_categories.len(), 6);
+        assert!(!settings.view_categories.contains(&Category::Kink));
+        assert_eq!(settings.only_users, None);
+        assert_eq!(settings.prompt, "写小传");
+        assert!(KNOWN_CHAT_TASKS.contains(&AUTO_BIO_TASK));
+    }
+
+    #[test]
+    fn auto_bio_reads_what_it_is_given_and_refuses_what_it_cannot_use() {
+        let with = |extra: &str| ModelConfig::from_toml_str(&format!("{BIO}{extra}\n")).unwrap();
+        let set = with("min_sources = 3\nview_categories = [\"kink\", \"love\"]");
+        let settings = set.bio_settings().unwrap();
+        assert_eq!(settings.min_sources, 3);
+        assert_eq!(
+            settings.view_categories,
+            [Category::Kink, Category::Love].to_vec()
+        );
+        assert_eq!(
+            with("view_categories = []")
+                .bio_settings()
+                .unwrap()
+                .view_categories,
+            Vec::new()
+        );
+
+        for (extra, wanted) in [
+            ("min_sources = 0", "[tasks.auto_bio].min_sources = 0"),
+            (
+                "view_categories = [\"loves\"]",
+                "[tasks.auto_bio].view_categories: `loves`",
+            ),
+        ] {
+            let cfg = with(extra);
+            let err = cfg.validate_auto_bio().unwrap_err();
+            assert!(err.starts_with(wanted), "{err}");
+            assert_eq!(cfg.bio_settings(), None);
+        }
+        let bare = ModelConfig::from_toml_str("[tasks.auto_bio]\nmodel = \"m\"\n").unwrap();
+        assert!(bare
+            .validate_auto_bio()
+            .unwrap_err()
+            .contains("filter_prompt is unset"));
+    }
+
+    #[test]
+    fn the_committed_example_carries_the_auto_bio_contract() {
+        let text = include_str!("../../../examples/model_config.toml");
+        let cfg = ModelConfig::from_toml_str(text).expect("examples/model_config.toml must parse");
+        assert_eq!(cfg.validate_auto_bio(), Ok(()));
+        let run = cfg.bio_settings().expect("auto_bio section present");
+        for wanted in ["【相处中记下的事】", "【他怎样看待人和事】", r#"{"bio":"#]
+        {
+            assert!(
+                run.prompt.contains(wanted),
+                "bio prompt must carry {wanted}"
+            );
+        }
     }
 
     #[test]

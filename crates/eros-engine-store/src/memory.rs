@@ -426,9 +426,32 @@ impl<'a> MemoryRepo<'a> {
         .await
     }
 
+    /// The user's newest shared memories in `only`'s domains, limits left out.
+    pub async fn recent_shared(
+        &self,
+        user_id: Uuid,
+        only: &RecallFilter,
+        limit: i64,
+    ) -> Result<Vec<String>, sqlx::Error> {
+        sqlx::query_scalar(&format!(
+            "SELECT content FROM engine.companion_memories \
+             WHERE user_id = $1 AND instance_id IS NULL AND category IS NOT NULL \
+               AND metadata ->> 'domain' IS DISTINCT FROM 'limit' \
+               AND {RECALL_FILTER_SQL} \
+             ORDER BY created_at DESC, id DESC LIMIT $5",
+        ))
+        .bind(user_id)
+        .bind(only.named.as_slice())
+        .bind(only.unlabelled)
+        .bind(known_labels())
+        .bind(limit)
+        .fetch_all(self.pool)
+        .await
+    }
+
     /// Delete one of the user's extracted memories, of either layer, and
     /// record its tombstone, in one transaction (spec 2026-11-10-row-deletion
-    /// §3.2). `false` when the user has no such row: a raw-turn row is not
+    /// §3.2). A shared one takes the user's bio with it. `false` when the user has no such row: a raw-turn row is not
     /// deletable here.
     pub async fn delete_extracted_owned(
         &self,
@@ -436,18 +459,23 @@ impl<'a> MemoryRepo<'a> {
         memory_id: Uuid,
     ) -> Result<bool, sqlx::Error> {
         let mut tx = self.pool.begin().await?;
-        let deleted = sqlx::query(
+        // Before the memory, in the order an erasure takes the two.
+        crate::user_bio::lock_in_tx(&mut tx, user_id).await?;
+        let shared: Option<bool> = sqlx::query_scalar(
             "DELETE FROM engine.companion_memories \
-             WHERE id = $1 AND user_id = $2 AND category IS NOT NULL",
+             WHERE id = $1 AND user_id = $2 AND category IS NOT NULL \
+             RETURNING instance_id IS NULL",
         )
         .bind(memory_id)
         .bind(user_id)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
-        if deleted == 0 {
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(shared) = shared else {
             tx.rollback().await?;
             return Ok(false);
+        };
+        if shared {
+            crate::user_bio::clear_in_tx(&mut tx, user_id).await?;
         }
         crate::row_deletion::RowDeletionRepo::insert_in_tx(
             &mut tx,

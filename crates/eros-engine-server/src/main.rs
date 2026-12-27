@@ -247,6 +247,11 @@ async fn run_server() -> Result<()> {
     // absent.
     tokio::spawn(crate::pipeline::view_extraction::sweeper(state.clone()));
 
+    // Bio sweeper: writes each user's short bio from their shared memories and
+    // views. Inert when AUTO_BIO_DISABLED=1, tick=0 or [tasks.auto_bio] is
+    // absent.
+    tokio::spawn(crate::pipeline::auto_bio::sweeper(state.clone()));
+
     let app: Router = open_router
         .with_state(state)
         .merge(Scalar::with_url("/docs", api))
@@ -347,6 +352,10 @@ async fn build_state(cfg: &ServerConfig, with_auth: bool) -> Result<AppState> {
     // Every number of the views reader is the deployment's and none has a
     // default: a present [tasks.view_extraction] sets each one or boot stops.
     if let Err(msg) = model_config.validate_view_extraction() {
+        anyhow::bail!(msg);
+    }
+
+    if let Err(msg) = model_config.validate_auto_bio() {
         anyhow::bail!(msg);
     }
 

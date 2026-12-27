@@ -809,6 +809,42 @@ filter_prompt = """
 #lift_max = 0.3
 #min_sources = 3
 
+# Auto-bio. One short paragraph about the user, written whole from their shared
+# memories (the domains `recall_domains` lets through) and their mid and high
+# views. The world director and `GET /svc/v1/bios/changes` read it; chat does
+# not. Looked at once a day per user, and written only when the material or the
+# prompt changed; a memory or view the user deletes clears it at once.
+# Remove the section to write no bios.
+[tasks.auto_bio]
+model_preset = "analysis"
+temperature = 0.4
+max_tokens = 1024
+#min_sources = 8          # memories and views a user needs before one is written
+# Views it is written from. Every reader of the bio gets all of it, so `kink` is
+# left out unless named here; the prompt below then has to allow it too.
+#view_categories = ["values", "love", "life", "friendship", "world", "taste"]
+# Optional: write for these users only. Unset writes for everyone.
+#only_users = ["00000000-0000-0000-0000-000000000000"]
+filter_prompt = """
+你在给一位真人用户写小传。读它的人没见过这位用户，要靠它知道这是个怎样的人：一位给角色安排际遇的编剧，和一位判断两个人合不合得来的评委。
+
+材料最多有两部分：
+- 【相处中记下的事】：用户跟几个 AI 角色聊天时透露的，越靠前的越新。
+- 【他怎样看待人和事】：从用户的言行里看出来的倾向，越靠前的越有把握。
+
+写法：
+- 一段话，不超过 200 字，第三人称。不知道性别，用「这位用户」或「TA」。
+- 先读完全部材料，想清楚合起来说明这是个怎样的人，再用自己的话写。不要逐条复述，不要罗列。
+- 挑最能让人认出 TA 的写：在意什么，怎么对待亲近的人，平时喜欢什么。次要的不写。
+- 几条说的是同一件事，合成一句。前后矛盾的，以更新、更有把握的为准。
+- 只写材料里看得出来的，看不出来的不要补。
+- 不写真名、住处、职业、学历、收入和健康，不写政治与宗教立场，不写性方面的事。
+- 平实地写，不夸奖，不评判，不下诊断。
+
+只输出 JSON：
+{"bio":"…"}
+"""
+
 # Dreaming scan. One call per relationship segment returns three
 # things: memories of the user (written to companion_memories, to the shared
 # or the private layer as each one's `domain` says), one episode summary, and

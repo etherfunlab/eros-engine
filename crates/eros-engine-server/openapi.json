@@ -1243,6 +1243,66 @@
         ]
       }
     },
+    "/svc/v1/bios/changes": {
+      "get": {
+        "tags": [
+          "svc"
+        ],
+        "summary": "Bios written or cleared since a keyset cursor: one short paragraph per user,\nfor a downstream service that has to know what kind of person someone is.\nA user has one row, which moves to the end whenever their bio is written\nagain or cleared; the cleared ones come with `bio: null`. A bio is cleared\nthe moment its user deletes a shared memory or a view, and written again\nwithin minutes when enough is left. It is drawn from the views, so it takes\ntheir secret. A user whose data was erased has no row here, see\n`/svc/v1/views/deletions`. `changed_at` is the writing transaction's start,\nso re-read with the same overlap the other streams advise.",
+        "operationId": "bios_changes",
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "description": "RFC 3339. Default: Unix epoch (walk everything).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "after_user",
+            "in": "query",
+            "description": "Tie-break within `since`. Default: nil UUID. Pass `next.user_id`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Default 500, clamped to 1..=1000.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BioChangesResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "x-views-export-secret missing or wrong"
+          }
+        },
+        "security": [
+          {
+            "views_export_secret": []
+          }
+        ]
+      }
+    },
     "/svc/v1/genomes": {
       "post": {
         "tags": [
@@ -4778,6 +4838,74 @@
             "description": "Null for a BYOC instance, whose name only its card holds."
           },
           "session_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "BioChangesCursor": {
+        "type": "object",
+        "description": "Keyset position. Pass both fields back as `since` + `after_user`.",
+        "required": [
+          "changed_at",
+          "user_id"
+        ],
+        "properties": {
+          "changed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "BioChangesResponse": {
+        "type": "object",
+        "required": [
+          "bios"
+        ],
+        "properties": {
+          "bios": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BioExportRow"
+            }
+          },
+          "next": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BioChangesCursor",
+                "description": "Present iff the page is full; `null` means the walk is complete."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "BioExportRow": {
+        "type": "object",
+        "description": "One user's bio as exported.",
+        "required": [
+          "user_id",
+          "changed_at"
+        ],
+        "properties": {
+          "bio": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null`: the bio was cleared, and a mirror drops its copy."
+          },
+          "changed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "user_id": {
             "type": "string",
             "format": "uuid"
           }
