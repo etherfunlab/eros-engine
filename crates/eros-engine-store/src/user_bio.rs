@@ -167,6 +167,29 @@ impl UserBioRepo<'_> {
     }
 }
 
+/// Lock the user's row, made here when there is none, before a delete of a row
+/// a bio may rest on. A first claim then waits for the delete, and does not
+/// read the row that is going. An erased user gets no row.
+pub(crate) async fn lock_in_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    user_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    hold_against_erase(tx, user_id).await?;
+    sqlx::query(
+        "INSERT INTO engine.user_metadata (user_id) \
+         SELECT $1 WHERE NOT EXISTS (SELECT 1 FROM engine.user_erasures WHERE user_id = $1) \
+         ON CONFLICT (user_id) DO NOTHING",
+    )
+    .bind(user_id)
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query("SELECT 1 FROM engine.user_metadata WHERE user_id = $1 FOR UPDATE")
+        .bind(user_id)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
 /// The user deleted a row a bio may rest on: clear the bio and the look, so a
 /// run under way loses its claim and the next sweep writes a new one.
 pub(crate) async fn clear_in_tx(
@@ -183,4 +206,57 @@ pub(crate) async fn clear_in_tx(
     .execute(&mut **tx)
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::{seed_persona_instance, seed_session};
+
+    /// A first claim made while a delete holds the user's lock waits for it,
+    /// though the user had no row to lock.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_first_claim_waits_for_a_delete_under_way(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let instance = seed_persona_instance(&pool, user).await;
+        seed_session(&pool, user, instance, false).await;
+
+        let mut delete = pool.begin().await.unwrap();
+        lock_in_tx(&mut delete, user).await.unwrap();
+        let claiming = pool.clone();
+        let mut claim = tokio::spawn(async move {
+            UserBioRepo { pool: &claiming }
+                .claim(user, Duration::from_secs(60))
+                .await
+        });
+        assert!(
+            tokio::time::timeout(Duration::from_millis(300), &mut claim)
+                .await
+                .is_err(),
+            "the claim must wait"
+        );
+        clear_in_tx(&mut delete, user).await.unwrap();
+        delete.commit().await.unwrap();
+        assert!(claim.await.unwrap().unwrap().is_some());
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn an_erased_user_gets_no_row_from_the_lock(pool: PgPool) {
+        let user = Uuid::new_v4();
+        sqlx::query("INSERT INTO engine.user_erasures (user_id, erased_at) VALUES ($1, now())")
+            .bind(user)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        lock_in_tx(&mut tx, user).await.unwrap();
+        tx.commit().await.unwrap();
+        let rows: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM engine.user_metadata WHERE user_id = $1")
+                .bind(user)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(rows, 0);
+    }
 }

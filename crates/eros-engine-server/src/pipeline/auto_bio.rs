@@ -456,6 +456,22 @@ pub(crate) mod tests {
         {
             memory(&pool, user, domain, content, i as i64).await;
         }
+        // A row of one relationship and a raw chat line, each in a domain that
+        // would pass.
+        for (set, content) in [
+            ("instance_id = s.instance_id", "只对她说过"),
+            ("category = NULL", "原话"),
+        ] {
+            let id = memory(&pool, user, "everyday", content, 8).await;
+            sqlx::query(&format!(
+                "UPDATE engine.companion_memories m SET {set} FROM engine.chat_sessions s \
+                  WHERE s.id = m.session_id AND m.id = $1"
+            ))
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
         for (category, statement, level, minute) in [
             ("love", "中档", Level::Mid, 9),
             ("values", "高档", Level::High, 1),

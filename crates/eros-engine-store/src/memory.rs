@@ -460,10 +460,7 @@ impl<'a> MemoryRepo<'a> {
     ) -> Result<bool, sqlx::Error> {
         let mut tx = self.pool.begin().await?;
         // Before the memory, in the order an erasure takes the two.
-        sqlx::query("SELECT 1 FROM engine.user_metadata WHERE user_id = $1 FOR UPDATE")
-            .bind(user_id)
-            .execute(&mut *tx)
-            .await?;
+        crate::user_bio::lock_in_tx(&mut tx, user_id).await?;
         let shared: Option<bool> = sqlx::query_scalar(
             "DELETE FROM engine.companion_memories \
              WHERE id = $1 AND user_id = $2 AND category IS NOT NULL \
