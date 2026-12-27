@@ -585,7 +585,7 @@ async fn try_bail(
         return Ok(());
     }
     let current = events.current(instance_id, None, now, None).await?;
-    if current.foreground.is_some_and(|e| e.kind.is_shared())
+    if current.incident().is_some_and(|e| e.kind.is_shared())
         || current
             .background
             .is_some_and(|e| e.kind == EventKind::TravelingTogether)
@@ -898,18 +898,19 @@ async fn on_period(
 
 /// Whether the pair is in the water or in bed at `now` (spec
 /// 2026-11-26-more-together-actions-bath-outfit-chemistry-drop-and-custom-
-/// together-design.md §7): the foreground is one of
+/// together-design.md §7): the incident under way is one of
 /// [`EventKind::HOLDS_BACK_INTIMATE_ASKS`].
 async fn intimate_now(
     state: &AppState,
     instance_id: Uuid,
     now: DateTime<Utc>,
 ) -> Result<bool, AppError> {
-    let foreground = (EventRepo { pool: &state.pool })
+    let current = (EventRepo { pool: &state.pool })
         .current(instance_id, None, now, None)
-        .await?
-        .foreground;
-    Ok(foreground.is_some_and(|e| EventKind::HOLDS_BACK_INTIMATE_ASKS.contains(&e.kind)))
+        .await?;
+    Ok(current
+        .incident()
+        .is_some_and(|e| EventKind::HOLDS_BACK_INTIMATE_ASKS.contains(&e.kind)))
 }
 
 /// The romantic trigger (spec 2026-10-30 §4.3, spec 2026-11-23-affinity-50
@@ -1142,8 +1143,8 @@ async fn try_bathe(
         return Ok(());
     }
 
-    // A `having_sex_together` lasts an hour at most: one that ended within
-    // the window started within the last three.
+    // A `having_sex_together` lasts half an hour, an hour at most as an older
+    // row: one that ended within the window started within the last three.
     let events = EventRepo { pool: &state.pool };
     let recent = events.recent(instance_id, now - Duration::hours(4)).await?;
     let Some(sex) = sex_to_wash_after(&recent, session_id, now) else {
@@ -1152,7 +1153,7 @@ async fn try_bathe(
     if events
         .current(instance_id, None, now, None)
         .await?
-        .foreground
+        .incident()
         .is_some_and(|e| e.id != sex.id)
     {
         return Ok(());
@@ -1230,7 +1231,7 @@ async fn try_step_up(
     let Some(bath) = (EventRepo { pool: &state.pool })
         .current(instance_id, None, now, None)
         .await?
-        .foreground
+        .together
     else {
         return Ok(());
     };
@@ -1389,8 +1390,8 @@ fn meal_hours_open(kind: LifeChoiceKind, local_hour: u32) -> bool {
     }
 }
 
-/// Whether what is under way holds her meal asks back: a together event in
-/// the foreground (the pair is already doing something), or a background
+/// Whether what is under way holds her meal asks back: a together event (the
+/// pair is already doing something), or a background
 /// other than `traveling_together` (she is away, ill or apart). Her period
 /// is no event here.
 async fn meal_held_back(
@@ -1402,7 +1403,7 @@ async fn meal_held_back(
         .current(instance_id, None, now, None)
         .await?;
     Ok(current
-        .foreground
+        .incident()
         .is_some_and(|e| e.kind.together_group().is_some())
         || current
             .background
@@ -1588,6 +1589,7 @@ async fn speak(
             metadata,
             message_id: None,
             image: None,
+            placed: None,
         },
     )
     .await?;
@@ -3890,7 +3892,7 @@ mod tests {
             )
             .await;
         s.turn(&state, SEEN).await;
-        assert_eq!(s.foreground_kind().await, Some(EventKind::EatingTogether));
+        assert_eq!(s.incident_kind().await, Some(EventKind::EatingTogether));
         assert!(s.kinds().await.is_empty(), "at the meal");
 
         s.end_event(meal).await;
@@ -3918,7 +3920,7 @@ mod tests {
         s.sex_in(s.session_id, sex, sex + Duration::seconds(1))
             .await;
         s.turn(&state, SEEN).await;
-        assert_eq!(s.foreground_kind().await, Some(EventKind::OnATrain));
+        assert_eq!(s.incident_kind().await, Some(EventKind::OnATrain));
         assert!(s.kinds().await.is_empty(), "on the ride");
 
         s.end_event(ride).await;
@@ -4007,10 +4009,7 @@ mod tests {
         s.sex_ago(30).await;
         s.turn(&state, SEEN).await;
         assert_eq!(s.tiers().await, (3, 3));
-        assert_eq!(
-            s.foreground_kind().await,
-            Some(EventKind::HavingSexTogether)
-        );
+        assert_eq!(s.incident_kind().await, Some(EventKind::HavingSexTogether));
         assert_eq!(s.kinds().await, vec![pending("bathe_together")]);
         assert!(
             !(LifeChoiceRepo { pool: &pool })
@@ -5573,13 +5572,13 @@ mod tests {
     // ---- Held back in the water or in bed (spec 2026-11-26 §7) ----
 
     impl Scene {
-        /// The kind of the foreground under way now, if any.
-        async fn foreground_kind(&self) -> Option<EventKind> {
+        /// The kind of the incident under way now, if any.
+        async fn incident_kind(&self) -> Option<EventKind> {
             EventRepo { pool: &self.pool }
                 .current(self.instance_id, None, Utc::now(), None)
                 .await
                 .unwrap()
-                .foreground
+                .incident()
                 .map(|e| e.kind)
         }
 
@@ -5615,7 +5614,7 @@ mod tests {
         for _ in 0..3 {
             s.turn(&state, SEEN).await;
         }
-        assert_eq!(s.foreground_kind().await, Some(EventKind::BathingTogether));
+        assert_eq!(s.incident_kind().await, Some(EventKind::BathingTogether));
         assert!(s.kinds().await.is_empty(), "in the bath");
         assert!(companion_calls(&mock).await.is_empty());
         assert!(
@@ -5642,7 +5641,7 @@ mod tests {
             s.turn(if is_warm { &warm_state } else { &cold_state }, SEEN)
                 .await;
         }
-        assert_eq!(s.foreground_kind().await, Some(EventKind::BathingTogether));
+        assert_eq!(s.incident_kind().await, Some(EventKind::BathingTogether));
         assert_eq!(s.kinds().await, vec![pending("propose")]);
     }
 
@@ -5660,7 +5659,7 @@ mod tests {
         for _ in 0..3 {
             s.turn(&state, SEEN).await;
         }
-        assert_eq!(s.foreground_kind().await, Some(EventKind::WalkingTogether));
+        assert_eq!(s.incident_kind().await, Some(EventKind::WalkingTogether));
         assert_eq!(s.kinds().await, vec![pending("sleep_together")]);
     }
 

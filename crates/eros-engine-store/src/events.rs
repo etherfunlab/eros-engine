@@ -65,6 +65,12 @@ pub struct CycleEvent {
 #[derive(Debug, Clone, PartialEq)]
 pub struct CurrentEvents {
     pub foreground: Option<EventRecord>,
+    /// The together event whose cooldown is running (spec 2026-12-28-together-
+    /// events-as-a-cooldown-design.md §5): what the pair started doing in the
+    /// last half hour, or longer ago for a row written when these kinds lasted
+    /// hours. No foreground is drawn while it runs; only a vehicle can be under
+    /// way beside it.
+    pub together: Option<EventRecord>,
     pub background: Option<EventRecord>,
     pub cycle: Option<CycleEvent>,
     /// The rows `cycle` was derived from: for the draw and for
@@ -78,12 +84,28 @@ impl CurrentEvents {
     pub fn none(at: DateTime<Utc>) -> Self {
         Self {
             foreground: None,
+            together: None,
             background: None,
             cycle: None,
             cycle_rows: CycleRows::default(),
             at,
         }
     }
+
+    /// Something she is in the middle of: her foreground, else the together
+    /// event in its cooldown.
+    pub fn incident(&self) -> Option<&EventRecord> {
+        self.foreground.as_ref().or(self.together.as_ref())
+    }
+}
+
+/// The kinds of the slots `Slot::is_incident` names, as the strings a query
+/// binds.
+fn incident_strs() -> Vec<&'static str> {
+    [Slot::Foreground, Slot::Together]
+        .into_iter()
+        .flat_map(kind_strs)
+        .collect()
 }
 
 /// The kinds of `slot`, as the strings a query binds.
@@ -197,16 +219,15 @@ fn action_placing(
 }
 
 impl EventRepo<'_> {
-    /// Write an event and, when it has one, the message that tells it, in
-    /// one transaction (spec §6.4). Nothing is written — `None` — while the
-    /// instance has a foreground event under way at `started_at`, or, for a
-    /// background, any event; a `period_scare` under way counts as neither
-    /// (spec 2026-11-24-period-cycle-design.md §6). Nor while any session of
-    /// the instance waits for an answer to an ask; nor on a repeated
-    /// `event_key` in the session.
-    /// The guards are read under the instance's lock, so a writer in flight
-    /// (an accept, a conversion, an ask) is waited for, not missed. The
-    /// message's `sent_at` is the event's `started_at`.
+    /// Write an event and, when it has one, the message that tells it, in one
+    /// transaction (spec §6.4). Nothing is written — `None` — while the
+    /// instance has a foreground or a together event under way at `started_at`,
+    /// or, for a background, any event; a `period_scare` under way counts as
+    /// neither (spec 2026-11-24-period-cycle-design.md §6). Nor while any
+    /// session of the instance waits for an answer to an ask; nor on a repeated
+    /// `event_key` in the session. The guards are read under the instance's
+    /// lock, so a writer in flight (an accept, a conversion, an ask) is waited
+    /// for, not missed. The message's `sent_at` is the event's `started_at`.
     pub async fn insert(
         &self,
         e: &NewEvent<'_>,
@@ -311,10 +332,10 @@ impl EventRepo<'_> {
         Ok(event)
     }
 
-    /// End every foreground of the instance under way at `at` there; a
-    /// background or a cycle row (spec 2026-11-24-period-cycle-design.md §7)
-    /// keeps running. Takes the instance lock, held to the caller's commit;
-    /// nothing here commits.
+    /// End every incident of the instance under way at `at` there, a foreground
+    /// and a together row alike; a background or a cycle row (spec
+    /// 2026-11-24-period-cycle-design.md §7) keeps running. Takes the instance
+    /// lock, held to the caller's commit; nothing here commits.
     pub async fn end_foreground_in_tx(
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         instance_id: Uuid,
@@ -330,7 +351,7 @@ impl EventRepo<'_> {
         )
         .bind(instance_id)
         .bind(at)
-        .bind(kind_strs(Slot::Foreground))
+        .bind(incident_strs())
         .execute(&mut **tx)
         .await?;
         Ok(())
@@ -680,10 +701,10 @@ impl EventRepo<'_> {
             .collect())
     }
 
-    /// Start and end of every incident of the instance (a foreground event,
-    /// across its sessions) that overlaps `from..to`, oldest first: what keeps
-    /// her up inside her sleep window (spec
-    /// 2026-12-20-need-system-2-0-design.md §11.1).
+    /// Start and end of every incident of the instance (a foreground event or a
+    /// together row, across its sessions) that overlaps `from..to`, oldest
+    /// first: what keeps her up inside her sleep window (spec 2026-12-20-need-
+    /// system-2-0-design.md §11.1).
     pub async fn incidents_between(
         &self,
         instance_id: Uuid,
@@ -700,7 +721,7 @@ impl EventRepo<'_> {
         .bind(instance_id)
         .bind(from)
         .bind(to)
-        .bind(kind_strs(Slot::Foreground))
+        .bind(incident_strs())
         .fetch_all(self.pool)
         .await
     }
@@ -719,37 +740,18 @@ impl EventRepo<'_> {
         .await
     }
 
-    /// [`Self::ever`] as it stood at `by`: only the rows started by that
-    /// moment count, the moment itself included.
-    pub async fn ever_by(
-        &self,
-        instance_id: Uuid,
-        kinds: &[EventKind],
-        by: DateTime<Utc>,
-    ) -> Result<bool, sqlx::Error> {
-        let kinds: Vec<&str> = kinds.iter().map(|k| k.as_str()).collect();
-        sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM engine.persona_events \
-                             WHERE instance_id = $1 AND kind = ANY($2) AND started_at <= $3)",
-        )
-        .bind(instance_id)
-        .bind(kinds)
-        .bind(by)
-        .fetch_one(self.pool)
-        .await
-    }
-
     /// The events under way at `at_message`'s `sent_at`, or at `now` without
-    /// one: the foreground and the background, started at or before that
-    /// moment and ending after it, and, for a persona with a period
-    /// (`period` is `PersonaTraits::cycle_health`), the cycle state there
-    /// (spec 2026-11-24-period-cycle-design.md §5, §7). The cycle reads the
-    /// newest `period` and the newest `period_scare` row started by the
-    /// moment, however old; a row of either kind under way lands in neither
-    /// of the other two slots. A vehicle under way is the foreground
-    /// even while a together row written beside it runs its instant. With `period` `None` the cycle rows are not
-    /// read. One statement, and one more for the action of a foreground that
-    /// points at a user's message (its text and `fkk`).
+    /// one: the foreground, the together row in its cooldown (spec
+    /// 2026-12-28-together-events-as-a-cooldown-design.md §5) and the
+    /// background, started at or before that moment and ending after it, and,
+    /// for a persona with a period (`period` is `PersonaTraits::cycle_health`),
+    /// the cycle state there (spec 2026-11-24-period-cycle-design.md §5, §7).
+    /// The cycle reads the newest `period` and the newest `period_scare` row
+    /// started by the moment, however old; a row of either kind under way lands
+    /// in no other slot. A vehicle under way is the foreground even while a row
+    /// written beside it runs its instant. With `period` `None` the cycle rows
+    /// are not read. One statement, and one more for the action of an incident
+    /// that points at a user's message (its text and `fkk`).
     pub async fn current(
         &self,
         instance_id: Uuid,
@@ -840,11 +842,15 @@ impl EventRepo<'_> {
                         out.foreground = Some(e);
                     }
                 }
+                Slot::Together if out.together.is_none() => out.together = Some(e),
                 Slot::Background if out.background.is_none() => out.background = Some(e),
-                Slot::Background | Slot::Cycle => {}
+                Slot::Together | Slot::Background | Slot::Cycle => {}
             }
         }
-        if let Some(e) = out.foreground.as_mut() {
+        for e in [out.foreground.as_mut(), out.together.as_mut()]
+            .into_iter()
+            .flatten()
+        {
             self.read_action(e).await?;
         }
         if let Some(health) = period {
@@ -1723,7 +1729,7 @@ mod tests {
         tx.commit().await.unwrap();
         let at = t("2026-10-01T10:30:00Z");
 
-        let e = repo.current(i, None, at, None).await.unwrap().foreground;
+        let e = repo.current(i, None, at, None).await.unwrap().together;
         let e = e.expect("under way");
         assert_eq!((e.kind, e.message_id), (CustomTogether, Some(asked)));
         assert_eq!(e.text.as_deref(), Some("去海边放烟花"));
@@ -1735,7 +1741,7 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        let e = repo.current(i, None, at, None).await.unwrap().foreground;
+        let e = repo.current(i, None, at, None).await.unwrap().together;
         let e = e.expect("still under way");
         assert_eq!((e.message_id, e.text), (None, None));
         let by_key = repo.by_key(s, &key).await.unwrap().expect("written");
@@ -1813,7 +1819,7 @@ mod tests {
             tx.commit().await.unwrap();
             let at = t("2026-10-01T10:30:00Z");
 
-            let e = repo.current(i, None, at, None).await.unwrap().foreground;
+            let e = repo.current(i, None, at, None).await.unwrap().together;
             let e = e.expect("under way");
             assert_eq!((e.kind, e.message_id), (kind, Some(asked)), "case {n}");
             assert_eq!(e.text.as_deref(), want, "case {n}");
@@ -1825,7 +1831,7 @@ mod tests {
                 .execute(&pool)
                 .await
                 .unwrap();
-            let e = repo.current(i, None, at, None).await.unwrap().foreground;
+            let e = repo.current(i, None, at, None).await.unwrap().together;
             assert_eq!(e.expect("still under way").text, None, "case {n}");
         }
     }
@@ -1942,7 +1948,8 @@ mod tests {
                 .current(i, None, t("2026-10-01T10:30:00Z"), None)
                 .await
                 .unwrap()
-                .foreground
+                .incident()
+                .cloned()
                 .expect("under way");
             assert_eq!(e.kind, kind);
             assert_eq!(e.message_id, want_pointing.then_some(asked), "{kind:?}");
@@ -2035,10 +2042,14 @@ mod tests {
                     let now = EventRepo { pool: &pool }
                         .current(i, None, t(at), None)
                         .await
-                        .unwrap()
-                        .foreground
-                        .expect("under way");
-                    assert_eq!(now.kind, vehicle, "she is still on it at {at}");
+                        .unwrap();
+                    let ride = now.foreground.expect("under way");
+                    assert_eq!(ride.kind, vehicle, "she is still on it at {at}");
+                    assert_eq!(
+                        now.together.map(|e| e.kind),
+                        (placed == CustomTogether && at.contains(".500")).then_some(placed),
+                        "{at}"
+                    );
                 }
             }
         }
@@ -2058,6 +2069,202 @@ mod tests {
                 "{placed:?}"
             );
         }
+    }
+
+    // ── The together slot (spec 2026-12-28-together-events-as-a-cooldown-
+    //    design.md §5) ───────────────────────────────────────────────────
+
+    /// Place `kind` for the user's message at `at`, whose stored action is
+    /// `action`, until `ends`.
+    async fn place(
+        pool: &PgPool,
+        (i, s): (Uuid, Uuid),
+        action: serde_json::Value,
+        kind: EventKind,
+        at: &str,
+        ends: &str,
+    ) -> Uuid {
+        let asked: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_messages (session_id, role, content, metadata, sent_at) \
+             VALUES ($1, 'user', '', $2, $3) RETURNING id",
+        )
+        .bind(s)
+        .bind(json!({ "action": action }))
+        .bind(t(at))
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        let key = format!("action:{asked}:{}", kind.as_str());
+        let mut tx = pool.begin().await.unwrap();
+        EventRepo::place_together_in_tx(&mut tx, &ev(i, s, &key, kind, at, ends), asked)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        asked
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_together_row_sits_in_its_own_slot(pool: PgPool) {
+        let (_, i, s) = instance_and_session(&pool).await;
+        let repo = EventRepo { pool: &pool };
+        let makeup = repo
+            .insert_preempting(&ev(
+                i,
+                s,
+                "draw:1",
+                DoingMakeup,
+                "2026-10-01T09:50:00Z",
+                "2026-10-01T10:20:00Z",
+            ))
+            .await
+            .unwrap();
+        let asked = place(
+            &pool,
+            (i, s),
+            json!({"type": "hike_together", "fkk": true, "response": "accept"}),
+            HikingTogether,
+            "2026-10-01T10:00:00Z",
+            "2026-10-01T10:30:00Z",
+        )
+        .await;
+        assert_eq!(ends_of(&pool, makeup.id).await, t("2026-10-01T10:00:00Z"));
+        let now = repo
+            .current(i, None, t("2026-10-01T10:29:00Z"), None)
+            .await
+            .unwrap();
+        assert_eq!(now.foreground, None);
+        let hike = now.together.clone().expect("in the cooldown");
+        assert_eq!((hike.kind, hike.message_id), (HikingTogether, Some(asked)));
+        assert!(hike.fkk);
+        assert_eq!(now.incident(), Some(&hike));
+        let after = repo
+            .current(i, None, t("2026-10-01T10:30:00Z"), None)
+            .await
+            .unwrap();
+        assert_eq!((after.foreground, after.together), (None, None));
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_together_row_reads_its_text(pool: PgPool) {
+        let (_, i, s) = instance_and_session(&pool).await;
+        place(
+            &pool,
+            (i, s),
+            json!({"type": "custom_together", "text": "去海边放烟花", "response": "accept"}),
+            CustomTogether,
+            "2026-10-01T10:00:00Z",
+            "2026-10-01T10:30:00Z",
+        )
+        .await;
+        let now = EventRepo { pool: &pool }
+            .current(i, None, t("2026-10-01T10:10:00Z"), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            now.together.and_then(|e| e.text).as_deref(),
+            Some("去海边放烟花")
+        );
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn what_starts_ends_the_together_row_under_way(pool: PgPool) {
+        for (wire, next) in [
+            ("swim_together", SwimmingTogether),
+            ("sex_together", HavingSexTogether),
+            ("fall_asleep_together", AsleepTogether),
+        ] {
+            let (_, i, s) = instance_and_session(&pool).await;
+            place(
+                &pool,
+                (i, s),
+                json!({"type": "hike_together", "response": "accept"}),
+                HikingTogether,
+                "2026-10-01T10:00:00Z",
+                "2026-10-01T10:30:00Z",
+            )
+            .await;
+            place(
+                &pool,
+                (i, s),
+                json!({"type": wire, "response": "accept"}),
+                next,
+                "2026-10-01T10:10:00Z",
+                "2026-10-01T10:40:00Z",
+            )
+            .await;
+            let ends: DateTime<Utc> = sqlx::query_scalar(
+                "SELECT ends_at FROM engine.persona_events \
+                  WHERE instance_id = $1 AND kind = 'hiking_together'",
+            )
+            .bind(i)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(ends, t("2026-10-01T10:10:00Z"), "{next:?}");
+            let now = EventRepo { pool: &pool }
+                .current(i, None, t("2026-10-01T10:20:00Z"), None)
+                .await
+                .unwrap();
+            assert_eq!(now.incident().map(|e| e.kind), Some(next));
+            assert_eq!(
+                now.foreground.is_some(),
+                next.slot() == Slot::Foreground,
+                "{next:?}"
+            );
+        }
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn nothing_drawn_lands_in_the_cooldown(pool: PgPool) {
+        let (_, i, s) = instance_and_session(&pool).await;
+        let repo = EventRepo { pool: &pool };
+        place(
+            &pool,
+            (i, s),
+            json!({"type": "eat_together", "response": "accept"}),
+            EatingTogether,
+            "2026-10-01T10:00:00Z",
+            "2026-10-01T10:30:00Z",
+        )
+        .await;
+        for (key, kind, at, lands) in [
+            ("a", Reading, "2026-10-01T10:29:00Z", false),
+            ("b", Sick, "2026-10-01T10:29:00Z", false),
+            ("c", Reading, "2026-10-01T10:31:00Z", true),
+        ] {
+            let wrote = repo
+                .insert(&ev(i, s, key, kind, at, "2026-10-01T12:00:00Z"), None)
+                .await
+                .unwrap();
+            assert_eq!(wrote.is_some(), lands, "{kind:?} at {at}");
+        }
+        assert_eq!(
+            repo.incidents_between(i, t("2026-10-01T10:05:00Z"), t("2026-10-01T10:25:00Z"))
+                .await
+                .unwrap(),
+            [(t("2026-10-01T10:00:00Z"), t("2026-10-01T10:30:00Z"))]
+        );
+    }
+
+    /// §10: a row written before the release keeps its length.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_three_hour_hike_is_a_three_hour_cooldown(pool: PgPool) {
+        let (_, i, s) = instance_and_session(&pool).await;
+        place(
+            &pool,
+            (i, s),
+            json!({"type": "hike_together", "response": "accept"}),
+            HikingTogether,
+            "2026-10-01T10:00:00Z",
+            "2026-10-01T13:00:00Z",
+        )
+        .await;
+        let now = EventRepo { pool: &pool }
+            .current(i, None, t("2026-10-01T12:00:00Z"), None)
+            .await
+            .unwrap();
+        assert_eq!(now.together.map(|e| e.kind), Some(HikingTogether));
+        assert_eq!(now.foreground, None);
     }
 
     /// Off a vehicle nothing changes: the together row ends her foreground.
@@ -2208,7 +2415,12 @@ mod tests {
             tx.commit().await.unwrap();
             let at = t("2026-10-01T10:30:00Z");
 
-            let e = repo.current(i, None, at, None).await.unwrap().foreground;
+            let e = repo
+                .current(i, None, at, None)
+                .await
+                .unwrap()
+                .incident()
+                .cloned();
             let e = e.expect("under way");
             assert_eq!((e.kind, e.message_id), (kind, Some(asked)), "case {n}");
             assert_eq!(e.fkk, want_fkk, "case {n}");
@@ -2237,7 +2449,12 @@ mod tests {
                 .execute(&pool)
                 .await
                 .unwrap();
-            let e = repo.current(i, None, at, None).await.unwrap().foreground;
+            let e = repo
+                .current(i, None, at, None)
+                .await
+                .unwrap()
+                .incident()
+                .cloned();
             assert!(!e.expect("still under way").fkk, "case {n}");
         }
     }
@@ -3687,39 +3904,6 @@ mod tests {
         assert!(repo.ever(a, &EventKind::SEX).await.unwrap());
         assert!(!repo.ever(a, &[HavingSex, JustHaveSex]).await.unwrap());
         assert!(!repo.ever(b, &EventKind::SEX).await.unwrap());
-    }
-
-    /// Spec 2026-12-07-sex-together-remain-clothing-reads-what-she-wears-
-    /// design.md §4.3: her history as it stood at a moment counts the rows
-    /// started by then, that moment included.
-    #[sqlx::test(migrations = "./migrations")]
-    async fn ever_by_counts_the_rows_started_by_the_moment(pool: PgPool) {
-        let repo = EventRepo { pool: &pool };
-        let (_, a, sa) = instance_and_session(&pool).await;
-        let then = chrono::DateTime::parse_from_rfc3339("2026-12-01T10:00:00Z")
-            .unwrap()
-            .with_timezone(&Utc);
-        repo.insert_preempting(&NewEvent {
-            instance_id: a,
-            session_id: sa,
-            event_key: "bed",
-            kind: HavingSexTogether,
-            started_at: then,
-            ends_at: then + chrono::Duration::hours(1),
-        })
-        .await
-        .unwrap();
-        let second = chrono::Duration::seconds(1);
-        assert!(!repo
-            .ever_by(a, &EventKind::SEX, then - second)
-            .await
-            .unwrap());
-        assert!(repo.ever_by(a, &EventKind::SEX, then).await.unwrap());
-        assert!(repo
-            .ever_by(a, &EventKind::SEX, then + second)
-            .await
-            .unwrap());
-        assert!(!repo.ever_by(a, &[HavingSex], then + second).await.unwrap());
     }
 
     #[sqlx::test(migrations = "./migrations")]

@@ -321,15 +321,15 @@ pub enum UserAction {
     CommitCrimeTogether,
     /// The user asks her to go fishing with them (spec 2026-11-27-swim-
     /// outfit-ladder-and-fish-together-design.md §6.1): behaves as
-    /// `hike_together` does, two to three hours.
+    /// `hike_together` does.
     FishTogether,
     /// The user asks her to ride a horse naked with them (spec 2026-11-27-
-    /// swim-outfit-ladder-and-fish-together-design.md §6.2): a nude action,
-    /// the counterpart of `ride_horse_together`, so a refusal drops bond and
+    /// swim-outfit-ladder-and-fish-together-design.md §6.2): a naturism
+    /// action, the counterpart of `ride_horse_together`, so a refusal drops bond and
     /// chemistry (spec 2026-11-27-together-action-groups-design.md §5.3).
     RideHorseNakedTogether,
     /// The user asks her to do yoga, hike or take a hot spring naked with
-    /// them (spec 2026-11-27-together-action-groups-design.md §6): nude
+    /// them (spec 2026-11-27-together-action-groups-design.md §6): naturism
     /// counterparts of `yoga_together`, `hike_together` and
     /// `hot_spring_together`.
     YogaNakedTogether,
@@ -353,7 +353,7 @@ pub enum UserAction {
     /// thrill actions; sunbathing (as `swim_together`, but dry), viewing a
     /// house (as `walk_together`, `modern` only), hot pot (as
     /// `drink_together`, a habit action on `hotpot`) and a high-speed train
-    /// ride (as `walk_together`, two to three hours, `modern` only) are
+    /// ride (as `walk_together`, `modern` only) are
     /// general.
     DiscoTogether,
     RockClimbTogether,
@@ -365,7 +365,7 @@ pub enum UserAction {
     /// The user treats her to a meal or a milk tea, asks her to treat them
     /// to one, or asks her to cook with them (spec 2026-12-08-card-v1-6-
     /// cooking-treats-and-meal-invitations-design.md §3): each as
-    /// `drink_together`, a general habit action of an hour, cooking as
+    /// `drink_together`, a general habit action, cooking as
     /// `hotpot_together` on its own key. She takes one dish, one milk tea, or
     /// eats what they cooked; the two asks to treat read `loves_money` as one
     /// more reason for the habit roll.

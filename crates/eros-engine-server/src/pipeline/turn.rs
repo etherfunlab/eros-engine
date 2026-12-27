@@ -153,6 +153,10 @@ pub(crate) struct TurnFacts {
     /// is on: the place it carries is from before the action (spec
     /// 2026-12-07-together-turn-without-after-design.md §4.1).
     pub starts_event: bool,
+    /// Whether the turn places a together action whose row is a cooldown
+    /// (`Slot::Together`): its picture stores what she is shown wearing (spec
+    /// 2026-12-28-together-events-as-a-cooldown-design.md §7).
+    pub starts_together: bool,
     /// The composer's `[此刻状态]`: what she is doing, an accepted together
     /// action included.
     pub doing: Option<String>,
@@ -371,7 +375,8 @@ impl TurnFacts {
     /// `line` is blank or missing, 「什么都没穿」 and a line already half
     /// undone left as they are); otherwise `line` unchanged (spec
     /// 2026-12-05-fkk-and-thrill-moves-design.md §6, §8). A torn turn then
-    /// adds what the fight did, a naked line left as it is ([`Self::torn`]).
+    /// adds what the fight did, a naked line and a torn one left as they are
+    /// ([`Self::torn`]).
     pub(crate) fn shown_clothing(&self, line: Option<&str>) -> Option<String> {
         let shown = if self.undress == Some(Undress::Half) {
             Some(half_over(line))
@@ -382,7 +387,13 @@ impl TurnFacts {
             return shown;
         }
         Some(match shown {
-            Some(line) if crate::prompt::is_naked_line(&line) => line,
+            Some(line)
+                if crate::prompt::is_naked_line(&line)
+                    || line.contains(TORN)
+                    || line.starts_with(TORN_CLOTHES) =>
+            {
+                line
+            }
             Some(line) if !line.trim().is_empty() => format!("{line}{TORN}"),
             _ => TORN_CLOTHES.to_string(),
         })
@@ -422,17 +433,40 @@ impl TurnFacts {
     }
 
     /// The outfit a reply carries: the stored one inside the window, with
-    /// `wear` or, while the steward is on, dressed by it, and not empty (a
-    /// `wear` row whose slot was left to the composer carries nothing; spec
+    /// `wear`, by the engine (spec 2026-12-28-together-events-as-a-cooldown-
+    /// design.md §7) or, while the steward is on, dressed by it, and not empty
+    /// (a `wear` row whose slot was left to the composer carries nothing; spec
     /// 2026-12-04-turn-facts-and-scene-state-design.md §6.4).
     pub(crate) fn carried_outfit(&self, steward_on: bool) -> Option<&str> {
         self.before
             .outfit
             .as_ref()
             .filter(|o| within_window(o.seconds_ago))
-            .filter(|o| o.wear.is_some() || (steward_on && o.source.as_deref() == Some(BY_STEWARD)))
+            .filter(|o| {
+                o.wear.is_some()
+                    || match o.source.as_deref() {
+                        Some(BY_ENGINE) => true,
+                        Some(BY_STEWARD) => steward_on,
+                        _ => false,
+                    }
+            })
             .map(|o| o.clothing.as_str())
             .filter(|c| !c.is_empty())
+    }
+
+    /// The engine's own stored line, inside the window: what dresses a
+    /// picture that nothing else does (spec 2026-12-28-together-events-as-a-
+    /// cooldown-design.md §7). `None` on a turn that accepts an `ask_wear`,
+    /// whose old outfit is not carried.
+    pub(crate) fn stored_engine_line(
+        &self,
+    ) -> Option<&eros_engine_store::scene_state::StoredOutfit> {
+        self.before.outfit.as_ref().filter(|o| {
+            self.asked.is_none()
+                && within_window(o.seconds_ago)
+                && o.source.as_deref() == Some(BY_ENGINE)
+                && !o.clothing.trim().is_empty()
+        })
     }
 
     /// `[此刻状态]` as the composer and the steward read it: what she is
@@ -1265,6 +1299,72 @@ mod tests {
             None
         );
         assert_eq!(TurnFacts::default().carried_outfit(true), None);
+    }
+
+    /// Spec 2026-12-28-together-events-as-a-cooldown-design.md §7: a line the
+    /// engine wrote is carried with or without a steward, inside the same
+    /// window.
+    #[test]
+    fn the_carried_outfit_takes_the_engines_line() {
+        for steward_on in [true, false] {
+            assert_eq!(
+                stored("什么都没穿", Some("engine"), None, 45 * 60).carried_outfit(steward_on),
+                Some("什么都没穿"),
+                "{steward_on}"
+            );
+            assert_eq!(
+                stored("什么都没穿", Some("engine"), None, 46 * 60).carried_outfit(steward_on),
+                None,
+                "{steward_on}"
+            );
+        }
+    }
+
+    /// Spec 2026-12-28-together-events-as-a-cooldown-design.md §7: the
+    /// picture's last source is the engine's own stored line, inside the
+    /// window, and never the outfit an accepted `ask_wear` replaces.
+    #[test]
+    fn the_stored_engine_line_is_the_engines_and_recent() {
+        let line = |f: &TurnFacts| f.stored_engine_line().map(|o| o.clothing.clone());
+        let engine = |seconds| stored("什么都没穿", Some("engine"), None, seconds);
+        assert_eq!(line(&engine(45 * 60)).as_deref(), Some("什么都没穿"));
+        for f in [
+            engine(46 * 60),
+            stored("毛衣", Some("steward"), None, 600),
+            stored("刚把衣服脱了", Some("plan"), None, 600),
+            stored(" ", Some("engine"), Some("favorite"), 600),
+            TurnFacts {
+                asked: Some(asked(None, None)),
+                ..engine(600)
+            },
+            TurnFacts::default(),
+        ] {
+            assert_eq!(line(&f), None, "{:?}", f.before.outfit);
+        }
+    }
+
+    /// Spec 2026-12-28-together-events-as-a-cooldown-design.md §7: a stored
+    /// line holds what was shown over her clothing, and is not shown it twice.
+    #[test]
+    fn what_a_stored_line_already_shows_is_not_added_again() {
+        let half = TurnFacts {
+            undress: Some(Undress::Half),
+            ..Default::default()
+        };
+        for line in ["运动服，解开了一半", "运动服，解开了一半，戴着项链"] {
+            assert_eq!(half.shown_clothing(Some(line)).as_deref(), Some(line));
+        }
+        let torn = TurnFacts {
+            torn: true,
+            ..Default::default()
+        };
+        for line in [
+            "皮甲，在战斗中被撕破了大半",
+            "皮甲，在战斗中被撕破了大半，戴着项链",
+            "衣服在战斗中被撕破了大半",
+        ] {
+            assert_eq!(torn.shown_clothing(Some(line)).as_deref(), Some(line));
+        }
     }
 
     #[test]

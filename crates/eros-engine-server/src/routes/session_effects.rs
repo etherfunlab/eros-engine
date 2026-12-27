@@ -154,7 +154,10 @@ pub struct EffectsResponse {
     /// Her sleep; `null` for a persona whose card sets no valid `timezone`,
     /// who does not sleep.
     pub sleep: Option<SleepView>,
-    /// The persona's foreground event under way now, or `null`.
+    /// The persona's foreground event under way now, or `null`. An action the
+    /// user and she do together is not one, except `having_sex_together` and
+    /// `asleep_together`: it only keeps other events from being drawn for 30
+    /// minutes.
     pub event: Option<crate::routes::session_events::EventView>,
     /// The persona's background under way now (a trip or an illness), or
     /// `null`.
@@ -256,8 +259,8 @@ async fn get_effects(
                 .map(|sent| sent + chrono::Duration::minutes(sleep::QUIET_MINUTES))
                 .unwrap_or(chrono::DateTime::<chrono::Utc>::MIN_UTC);
             let incidents: Vec<sleep::Span> = current
-                .foreground
-                .iter()
+                .incident()
+                .into_iter()
                 .map(|e| sleep::Span {
                     from: e.started_at,
                     to: e.ends_at,
@@ -1133,6 +1136,49 @@ mod tests {
         )
         .await;
         let (_, body) = get(pool, session_id, owner).await;
+        assert_eq!(body["sleep"]["asleep"], json!(false), "{body}");
+        assert_eq!(time(&body["sleep"]["until"]), ends, "{body}");
+    }
+
+    /// Spec 2026-12-28-together-events-as-a-cooldown-design.md §5, §9: a
+    /// together action in its cooldown is no `event` and no `changes_at`, and
+    /// keeps her up at night as a foreground does.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_together_action_in_its_cooldown_is_no_event(pool: sqlx::PgPool) {
+        use eros_engine_core::events::EventKind;
+        let now = micros_now();
+        let ends = now + chrono::Duration::minutes(20);
+        let began = now - chrono::Duration::minutes(10);
+
+        let owner = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, owner).await;
+        let session_id = seed_session(&pool, owner, instance_id).await;
+        seed_event(
+            &pool,
+            instance_id,
+            session_id,
+            EventKind::HikingTogether,
+            began,
+            ends,
+        )
+        .await;
+        let (_, body) = get(pool.clone(), session_id, owner).await;
+        assert_eq!(body["event"], json!(null), "{body}");
+        assert_eq!(body["changes_at"], json!(null), "{body}");
+
+        let owner = Uuid::new_v4();
+        let (instance_id, session_id) = sleeper_at(&pool, owner, 3).await;
+        seed_event(
+            &pool,
+            instance_id,
+            session_id,
+            EventKind::HikingTogether,
+            began,
+            ends,
+        )
+        .await;
+        let (_, body) = get(pool, session_id, owner).await;
+        assert_eq!(body["event"], json!(null), "{body}");
         assert_eq!(body["sleep"]["asleep"], json!(false), "{body}");
         assert_eq!(time(&body["sleep"]["until"]), ends, "{body}");
     }

@@ -431,8 +431,20 @@ pub enum EventKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Slot {
     Foreground,
+    /// What a together action started, for half an hour (spec 2026-12-28-
+    /// together-events-as-a-cooldown-design.md §5): nothing is drawn while it
+    /// runs, and what she wears and where she is are the scene tasks' to say.
+    Together,
     Background,
     Cycle,
+}
+
+impl Slot {
+    /// Whether a row here is something she is in the middle of: a kind that
+    /// starts in either of the two ends what both hold.
+    pub fn is_incident(self) -> bool {
+        matches!(self, Slot::Foreground | Slot::Together)
+    }
 }
 
 /// Every kind (`ALL`, then `SPECIAL`) that occupies `slot`.
@@ -1037,13 +1049,27 @@ impl EventKind {
 
     /// The slot a row of this kind occupies while it is under way: the cycle
     /// for `period` and `period_scare`, the background for every other `body`
-    /// or `trip` kind, the foreground for the rest.
+    /// or `trip` kind, the together slot for what a together action starts but
+    /// sex and falling asleep, the foreground for the rest.
     pub fn slot(self) -> Slot {
         match self {
             EventKind::Period | EventKind::PeriodScare => Slot::Cycle,
             k if k.is_background() => Slot::Background,
+            EventKind::HavingSexTogether | EventKind::AsleepTogether => Slot::Foreground,
+            k if k.together_group().is_some() => Slot::Together,
             _ => Slot::Foreground,
         }
+    }
+
+    /// Whether the scene director and the secretary are told of the kind for
+    /// as long as its cooldown runs (spec 2026-12-28-together-events-as-a-
+    /// cooldown-design.md §6): an outdoor, thrill or passion kind, or one of
+    /// playing in water. The four clothed water-play kinds are outdoor already.
+    pub fn told_to_scene(self) -> bool {
+        matches!(
+            self.together_group(),
+            Some(ActionGroup::Outdoor | ActionGroup::Thrill | ActionGroup::Sex)
+        ) || self == EventKind::FreeDivingTogether
     }
 
     /// Where the kind happens, as `outdoorsy` reads it (spec
@@ -1448,7 +1474,6 @@ fn rule(kind: EventKind) -> Rule {
         WantToSeeSea => (2.0, 72, Lasts::Hours(1, 1)),
         WantHotSpring => (1.0, 72, Lasts::Hours(1, 1)),
         WantSauna => (1.0, 72, Lasts::Hours(1, 1)),
-        BathingTogether => (0.0, 0, Lasts::Minutes(30)),
         // Never drawn: the activity sets its own end.
         OnADate => (0.0, 0, Lasts::Hours(1, 4)),
         GotLost => (3.0, 48, Lasts::Hours(1, 1)),
@@ -1479,69 +1504,72 @@ fn rule(kind: EventKind) -> Rule {
         ReadingNewspaper => (1.0, 24, Lasts::Minutes(30)),
         WantToPlayWater => (1.0, 72, Lasts::Hours(1, 1)),
         WantToSwim => (1.0, 72, Lasts::Hours(1, 1)),
-        ShoweringTogether => (0.0, 0, Lasts::Minutes(30)),
-        SaunaTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        UsingToiletTogether => (0.0, 0, Lasts::Minutes(30)),
-        SmokingTogether => (0.0, 0, Lasts::Minutes(30)),
         AsleepTogether => (0.0, 0, Lasts::Hours(1, 4)),
-        HavingSexTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        WalkingTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        SmokingWeedTogether => (0.0, 0, Lasts::Minutes(30)),
-        JoggingTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        YogaTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        StargazingTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        HorseRidingTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        StreakingTogether => (0.0, 0, Lasts::Minutes(30)),
-        DrinkingTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        HotSpringTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        FightingTogether => (0.0, 0, Lasts::Hours(1, 2)),
-        WorkingOutTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        SwimmingTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        ScubaDivingTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        SurfingTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        WindsurfingTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        CyclingTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        HikingTogether => (0.0, 0, Lasts::Hours(2, 3)),
-        SkiingTogether => (0.0, 0, Lasts::Hours(2, 3)),
-        DancingTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        AdventuringTogether => (0.0, 0, Lasts::Hours(2, 3)),
-        PlayingWithFireTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        SingingTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        FreeDivingTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        CommittingCrimeTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        FishingTogether => (0.0, 0, Lasts::Hours(2, 3)),
-        NakedHorseRidingTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        NakedYogaTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        NakedHikingTogether => (0.0, 0, Lasts::Hours(2, 3)),
-        NakedHotSpringTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        NakedDancingTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        MassagingTogether => (0.0, 0, Lasts::Minutes(30)),
-        NakedMassagingTogether => (0.0, 0, Lasts::Minutes(30)),
-        CustomTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        DiscoTogether => (0.0, 0, Lasts::Hours(2, 3)),
-        RockClimbingTogether => (0.0, 0, Lasts::Hours(2, 3)),
-        EatingMushroomsTogether => (0.0, 0, Lasts::Hours(2, 3)),
-        SunbathingTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        HouseViewingTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        EatingHotpotTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        OnHighSpeedRailTogether => (0.0, 0, Lasts::Hours(2, 3)),
-        EatingTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        DrinkingMilkTeaTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        CookingTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        FormalDinnerTogether => (0.0, 0, Lasts::Hours(2, 3)),
-        SparringTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        QuarrelingTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        CarBuyingTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        CampingTogether => (0.0, 0, Lasts::Hours(2, 3)),
-        BarbecuingTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        HuntingTogether => (0.0, 0, Lasts::Hours(2, 3)),
-        FarmingTogether => (0.0, 0, Lasts::Hours(2, 3)),
-        CatchingFishTogether => (0.0, 0, Lasts::Hours(2, 3)),
-        NakedCatchingFishTogether => (0.0, 0, Lasts::Hours(2, 3)),
-        EatingSeafoodTogether => (0.0, 0, Lasts::Hours(1, 1)),
-        AtInternetCafeTogether => (0.0, 0, Lasts::Hours(2, 3)),
-        BodyWashingTogether => (0.0, 0, Lasts::Minutes(30)),
-        HotTubTogether => (0.0, 0, Lasts::Minutes(30)),
+        // What a together action starts, sex included (spec 2026-12-28-
+        // together-events-as-a-cooldown-design.md §5).
+        BathingTogether
+        | ShoweringTogether
+        | SaunaTogether
+        | UsingToiletTogether
+        | SmokingTogether
+        | HavingSexTogether
+        | WalkingTogether
+        | SmokingWeedTogether
+        | JoggingTogether
+        | YogaTogether
+        | StargazingTogether
+        | HorseRidingTogether
+        | StreakingTogether
+        | DrinkingTogether
+        | HotSpringTogether
+        | FightingTogether
+        | WorkingOutTogether
+        | SwimmingTogether
+        | ScubaDivingTogether
+        | SurfingTogether
+        | WindsurfingTogether
+        | CyclingTogether
+        | HikingTogether
+        | SkiingTogether
+        | DancingTogether
+        | AdventuringTogether
+        | PlayingWithFireTogether
+        | SingingTogether
+        | FreeDivingTogether
+        | CommittingCrimeTogether
+        | FishingTogether
+        | NakedHorseRidingTogether
+        | NakedYogaTogether
+        | NakedHikingTogether
+        | NakedHotSpringTogether
+        | NakedDancingTogether
+        | MassagingTogether
+        | NakedMassagingTogether
+        | CustomTogether
+        | DiscoTogether
+        | RockClimbingTogether
+        | EatingMushroomsTogether
+        | SunbathingTogether
+        | HouseViewingTogether
+        | EatingHotpotTogether
+        | OnHighSpeedRailTogether
+        | EatingTogether
+        | DrinkingMilkTeaTogether
+        | CookingTogether
+        | FormalDinnerTogether
+        | SparringTogether
+        | QuarrelingTogether
+        | CarBuyingTogether
+        | CampingTogether
+        | BarbecuingTogether
+        | HuntingTogether
+        | FarmingTogether
+        | CatchingFishTogether
+        | NakedCatchingFishTogether
+        | EatingSeafoodTogether
+        | AtInternetCafeTogether
+        | BodyWashingTogether
+        | HotTubTogether => (0.0, 0, Lasts::Minutes(30)),
     };
     Rule {
         weight,
@@ -3689,7 +3717,7 @@ pub fn draw(input: &DrawInput, rolls: Rolls) -> Option<Drawn> {
         .history
         .iter()
         .filter(under_way)
-        .any(|e| e.kind.slot() == Slot::Foreground)
+        .any(|e| e.kind.slot().is_incident())
     {
         return None;
     }
@@ -5776,45 +5804,21 @@ mod tests {
     /// design.md §5.
     #[test]
     fn the_together_kinds_are_placed_incidents_she_does_not_tell() {
-        for (k, wire, length) in [
-            (
-                ShoweringTogether,
-                "showering_together",
-                Duration::minutes(30),
-            ),
-            (SaunaTogether, "sauna_together", Duration::hours(1)),
+        for (k, wire) in [
+            (ShoweringTogether, "showering_together"),
+            (SaunaTogether, "sauna_together"),
             // Spec 2026-11-23-twelve-together-actions-and-propose-design.md §4.
-            (
-                UsingToiletTogether,
-                "using_toilet_together",
-                Duration::minutes(30),
-            ),
-            (SmokingTogether, "smoking_together", Duration::minutes(30)),
-            (HavingSexTogether, "having_sex_together", Duration::hours(1)),
-            (WalkingTogether, "walking_together", Duration::hours(1)),
-            (
-                SmokingWeedTogether,
-                "smoking_weed_together",
-                Duration::minutes(30),
-            ),
-            (JoggingTogether, "jogging_together", Duration::hours(1)),
-            (YogaTogether, "yoga_together", Duration::hours(1)),
-            (
-                StargazingTogether,
-                "stargazing_together",
-                Duration::hours(1),
-            ),
-            (
-                HorseRidingTogether,
-                "horse_riding_together",
-                Duration::hours(1),
-            ),
-            (
-                StreakingTogether,
-                "streaking_together",
-                Duration::minutes(30),
-            ),
-            (DrinkingTogether, "drinking_together", Duration::hours(1)),
+            (UsingToiletTogether, "using_toilet_together"),
+            (SmokingTogether, "smoking_together"),
+            (HavingSexTogether, "having_sex_together"),
+            (WalkingTogether, "walking_together"),
+            (SmokingWeedTogether, "smoking_weed_together"),
+            (JoggingTogether, "jogging_together"),
+            (YogaTogether, "yoga_together"),
+            (StargazingTogether, "stargazing_together"),
+            (HorseRidingTogether, "horse_riding_together"),
+            (StreakingTogether, "streaking_together"),
+            (DrinkingTogether, "drinking_together"),
         ] {
             assert!(
                 EventKind::SPECIAL.contains(&k) && !EventKind::ALL.contains(&k),
@@ -5830,9 +5834,6 @@ mod tests {
             assert!(!k.is_offline(&female()), "{k:?}");
             let r = rule(k);
             assert_eq!((r.weight, r.cooldown_hours), (0.0, 0), "{k:?}");
-            for roll in [0.0, 0.5, 0.99] {
-                assert_eq!(lasts(k, roll), length, "{k:?}");
-            }
             for rung in 0..=5 {
                 assert!(!is_told(k, rung, &PersonaTraits::default()), "rung {rung}");
             }
@@ -5845,14 +5846,10 @@ mod tests {
         let h = HotSpringTogether;
         assert_eq!(h.as_str(), "hot_spring_together");
         assert_eq!(h.category(), EventCategory::Short);
-        assert_eq!(lasts(h, 0.0), Duration::hours(1));
-        assert_eq!(lasts(h, 0.99), Duration::hours(1));
         assert!(h.fits(Setting::Modern) && h.fits(Setting::Fantasy));
         let f = FightingTogether;
         assert_eq!(f.as_str(), "fighting_together");
         assert_eq!(f.category(), EventCategory::Mid);
-        assert_eq!(lasts(f, 0.0), Duration::hours(1));
-        assert_eq!(lasts(f, 0.999_999), Duration::hours(2));
         assert!(f.fits(Setting::Fantasy) && !f.fits(Setting::Modern));
         for k in [h, f] {
             assert!(
@@ -5877,35 +5874,15 @@ mod tests {
     /// design.md §6.
     #[test]
     fn the_four_new_together_kinds_are_placed_kinds() {
-        for (k, wire, category, short, long) in [
+        for (k, wire, category) in [
             (
                 WorkingOutTogether,
                 "working_out_together",
                 EventCategory::Short,
-                Duration::hours(1),
-                Duration::hours(1),
             ),
-            (
-                SwimmingTogether,
-                "swimming_together",
-                EventCategory::Short,
-                Duration::hours(1),
-                Duration::hours(1),
-            ),
-            (
-                CyclingTogether,
-                "cycling_together",
-                EventCategory::Short,
-                Duration::hours(1),
-                Duration::hours(1),
-            ),
-            (
-                HikingTogether,
-                "hiking_together",
-                EventCategory::Mid,
-                Duration::hours(2),
-                Duration::hours(3),
-            ),
+            (SwimmingTogether, "swimming_together", EventCategory::Short),
+            (CyclingTogether, "cycling_together", EventCategory::Short),
+            (HikingTogether, "hiking_together", EventCategory::Mid),
         ] {
             assert!(
                 EventKind::SPECIAL.contains(&k) && !EventKind::ALL.contains(&k),
@@ -5915,8 +5892,6 @@ mod tests {
             assert_eq!(EventKind::parse(wire), Some(k));
             assert_eq!(serde_json::to_value(k).unwrap(), wire);
             assert_eq!(k.category(), category, "{k:?}");
-            assert_eq!(lasts(k, 0.0), short, "{k:?}");
-            assert_eq!(lasts(k, 0.999_999), long, "{k:?}");
             let r = rule(k);
             assert_eq!((r.weight, r.cooldown_hours), (0.0, 0), "{k:?}");
             assert_eq!(k.place(), Place::Neutral, "{k:?}");
@@ -7439,8 +7414,6 @@ mod tests {
         assert_eq!(k.category(), EventCategory::Mid);
         assert_eq!(k.together_group(), Some(ActionGroup::General));
         assert!(!k.may_be_offline());
-        assert_eq!(lasts(k, 0.0), Duration::hours(2));
-        assert_eq!(lasts(k, 0.99), Duration::hours(3));
         for s in Setting::ALL {
             assert_eq!(k.fits(s), Gaming.fits(s), "{s:?}");
         }
@@ -7550,41 +7523,23 @@ mod tests {
     /// custom-together-design.md §4.
     #[test]
     fn the_six_new_together_kinds_are_placed_kinds() {
-        for (k, wire, category, short, long) in [
-            (
-                DancingTogether,
-                "dancing_together",
-                EventCategory::Short,
-                Duration::hours(1),
-                Duration::hours(1),
-            ),
+        for (k, wire, category) in [
+            (DancingTogether, "dancing_together", EventCategory::Short),
             (
                 AdventuringTogether,
                 "adventuring_together",
                 EventCategory::Mid,
-                Duration::hours(2),
-                Duration::hours(3),
             ),
             (
                 PlayingWithFireTogether,
                 "playing_with_fire_together",
                 EventCategory::Short,
-                Duration::hours(1),
-                Duration::hours(1),
             ),
-            (
-                SingingTogether,
-                "singing_together",
-                EventCategory::Short,
-                Duration::hours(1),
-                Duration::hours(1),
-            ),
+            (SingingTogether, "singing_together", EventCategory::Short),
             (
                 CommittingCrimeTogether,
                 "committing_crime_together",
                 EventCategory::Short,
-                Duration::hours(1),
-                Duration::hours(1),
             ),
         ] {
             assert!(
@@ -7595,8 +7550,6 @@ mod tests {
             assert_eq!(EventKind::parse(wire), Some(k));
             assert_eq!(serde_json::to_value(k).unwrap(), wire);
             assert_eq!(k.category(), category, "{k:?}");
-            assert_eq!(lasts(k, 0.0), short, "{k:?}");
-            assert_eq!(lasts(k, 0.999_999), long, "{k:?}");
             let r = rule(k);
             assert_eq!((r.weight, r.cooldown_hours), (0.0, 0), "{k:?}");
             assert_eq!(k.place(), Place::Neutral, "{k:?}");
@@ -7616,42 +7569,28 @@ mod tests {
     /// Spec 2026-11-27-swim-outfit-ladder-and-fish-together-design.md §6.
     #[test]
     fn fishing_and_naked_horse_riding_are_placed_kinds() {
-        for (k, wire, category, short, long) in [
-            (
-                FishingTogether,
-                "fishing_together",
-                EventCategory::Mid,
-                Duration::hours(2),
-                Duration::hours(3),
-            ),
+        for (k, wire, category) in [
+            (FishingTogether, "fishing_together", EventCategory::Mid),
             (
                 NakedHorseRidingTogether,
                 "naked_horse_riding_together",
                 EventCategory::Short,
-                Duration::hours(1),
-                Duration::hours(1),
             ),
             // Spec 2026-11-27-together-action-groups-design.md §6.
             (
                 NakedYogaTogether,
                 "naked_yoga_together",
                 EventCategory::Short,
-                Duration::hours(1),
-                Duration::hours(1),
             ),
             (
                 NakedHikingTogether,
                 "naked_hiking_together",
                 EventCategory::Mid,
-                Duration::hours(2),
-                Duration::hours(3),
             ),
             (
                 NakedHotSpringTogether,
                 "naked_hot_spring_together",
                 EventCategory::Short,
-                Duration::hours(1),
-                Duration::hours(1),
             ),
         ] {
             assert!(
@@ -7662,8 +7601,6 @@ mod tests {
             assert_eq!(EventKind::parse(wire), Some(k));
             assert_eq!(serde_json::to_value(k).unwrap(), wire);
             assert_eq!(k.category(), category, "{k:?}");
-            assert_eq!(lasts(k, 0.0), short, "{k:?}");
-            assert_eq!(lasts(k, 0.999_999), long, "{k:?}");
             let r = rule(k);
             assert_eq!((r.weight, r.cooldown_hours), (0.0, 0), "{k:?}");
             assert_eq!(k.place(), Place::Neutral, "{k:?}");
@@ -7693,8 +7630,6 @@ mod tests {
         assert_eq!(EventKind::parse("custom_together"), Some(k));
         assert_eq!(serde_json::to_value(k).unwrap(), "custom_together");
         assert_eq!(k.category(), EventCategory::Short);
-        assert_eq!(lasts(k, 0.0), Duration::hours(1));
-        assert_eq!(lasts(k, 0.999_999), Duration::hours(1));
         let r = rule(k);
         assert_eq!((r.weight, r.cooldown_hours), (0.0, 0));
         assert_eq!(k.place(), Place::Neutral);
@@ -9632,15 +9567,20 @@ mod tests {
         for k in [PregnancyScare, Napping, OnADate] {
             assert_eq!(k.slot(), Slot::Foreground, "{k:?}");
         }
-        // The three slots partition every kind, `ALL` and `SPECIAL` alike.
+        // The four slots partition every kind, `ALL` and `SPECIAL` alike.
         let mut all: Vec<EventKind> = EventKind::ALL
             .into_iter()
             .chain(EventKind::SPECIAL)
             .collect();
-        let mut parted: Vec<EventKind> = [Slot::Foreground, Slot::Background, Slot::Cycle]
-            .into_iter()
-            .flat_map(kinds_in)
-            .collect();
+        let mut parted: Vec<EventKind> = [
+            Slot::Foreground,
+            Slot::Together,
+            Slot::Background,
+            Slot::Cycle,
+        ]
+        .into_iter()
+        .flat_map(kinds_in)
+        .collect();
         all.sort_by_key(|k| k.as_str());
         parted.sort_by_key(|k| k.as_str());
         assert_eq!(all, parted);
@@ -9651,14 +9591,97 @@ mod tests {
         assert!(Period.is_background());
     }
 
+    /// Every kind a together action places (spec 2026-12-28-together-events-
+    /// as-a-cooldown-design.md §5).
+    fn together_kinds() -> impl Iterator<Item = EventKind> {
+        EventKind::ALL
+            .into_iter()
+            .chain(EventKind::SPECIAL)
+            .filter(|k| k.together_group().is_some())
+    }
+
+    #[test]
+    fn the_together_slot_holds_every_together_kind_but_sex_and_sleep() {
+        for k in together_kinds() {
+            let want = if matches!(k, HavingSexTogether | AsleepTogether) {
+                Slot::Foreground
+            } else {
+                Slot::Together
+            };
+            assert_eq!(k.slot(), want, "{k:?}");
+        }
+        for k in kinds_in(Slot::Together) {
+            assert!(k.together_group().is_some(), "{k:?}");
+        }
+        assert!(Slot::Foreground.is_incident() && Slot::Together.is_incident());
+        assert!(!Slot::Background.is_incident() && !Slot::Cycle.is_incident());
+    }
+
+    #[test]
+    fn every_kind_of_the_together_slot_lasts_thirty_minutes() {
+        for roll in [0.0, 0.999] {
+            for k in kinds_in(Slot::Together)
+                .into_iter()
+                .chain([HavingSexTogether])
+            {
+                assert_eq!(lasts(k, roll), Duration::minutes(30), "{k:?}");
+            }
+        }
+        assert_eq!(lasts(AsleepTogether, 0.0), Duration::hours(1));
+        assert_eq!(lasts(AsleepTogether, 0.999_999), Duration::hours(4));
+    }
+
+    /// §6: outdoor, thrill, passion and water play.
+    #[test]
+    fn the_kinds_told_to_the_scene_tasks() {
+        for k in together_kinds() {
+            let want = matches!(
+                k.together_group(),
+                Some(ActionGroup::Outdoor | ActionGroup::Thrill | ActionGroup::Sex)
+            ) || k == FreeDivingTogether;
+            assert_eq!(k.told_to_scene(), want, "{k:?}");
+        }
+        for k in [
+            HikingTogether,
+            SkiingTogether,
+            BodyWashingTogether,
+            SwimmingTogether,
+            FreeDivingTogether,
+        ] {
+            assert!(k.told_to_scene(), "{k:?}");
+        }
+        for k in [
+            EatingTogether,
+            ShoweringTogether,
+            HotSpringTogether,
+            NakedHotSpringTogether,
+            SaunaTogether,
+            NakedHikingTogether,
+            Reading,
+        ] {
+            assert!(!k.told_to_scene(), "{k:?}");
+        }
+    }
+
+    #[test]
+    fn nothing_is_drawn_for_thirty_minutes_after_a_together_action() {
+        let at = |minutes: i64| {
+            let h = [past_minutes(EatingTogether, minutes, 30)];
+            pick(&h, &EventKind::ALL, rolls(0.5, 0.5))
+        };
+        assert_eq!(at(1), None);
+        assert_eq!(at(29), None);
+        assert!(at(31).is_some());
+    }
+
     /// Spec 2026-11-28-dance-massage-and-passion-actions-design.md §4.2, §5.
     #[test]
     fn the_three_dance_and_massage_kinds() {
         use EventKind::*;
-        for (k, name, minutes) in [
-            (NakedDancingTogether, "naked_dancing_together", 60),
-            (MassagingTogether, "massaging_together", 30),
-            (NakedMassagingTogether, "naked_massaging_together", 30),
+        for (k, name) in [
+            (NakedDancingTogether, "naked_dancing_together"),
+            (MassagingTogether, "massaging_together"),
+            (NakedMassagingTogether, "naked_massaging_together"),
         ] {
             assert!(EventKind::SPECIAL.contains(&k), "{k:?}");
             assert_eq!(k.as_str(), name);
@@ -9668,9 +9691,6 @@ mod tests {
             assert!(k.fits(Setting::Modern) && k.fits(Setting::Fantasy), "{k:?}");
             assert!(!k.is_wet(), "{k:?}");
             assert!(k.is_shared(), "{k:?}");
-            for roll in [0.0, 0.999] {
-                assert_eq!(lasts(k, roll).num_minutes(), minutes, "{k:?}");
-            }
         }
         assert!(EventKind::ENDS_ON_CHEMISTRY_DROP.contains(&NakedDancingTogether));
         assert!(EventKind::ENDS_ON_CHEMISTRY_DROP.contains(&NakedMassagingTogether));
@@ -9939,17 +9959,6 @@ mod tests {
         for k in [FarmingTogether, EatingSeafoodTogether] {
             assert_eq!(k.undressed_by_fkk(true, false), Some(Undress::Naked));
         }
-        for k in [
-            FarmingTogether,
-            CatchingFishTogether,
-            NakedCatchingFishTogether,
-        ] {
-            assert_eq!(lasts(k, 0.0), Duration::hours(2), "{k:?}");
-            assert_eq!(lasts(k, 0.99), Duration::hours(3), "{k:?}");
-        }
-        for roll in [0.0, 0.99] {
-            assert_eq!(lasts(EatingSeafoodTogether, roll), Duration::hours(1));
-        }
     }
 
     /// Spec 2026-12-06-together-actions-dances-items-habits-and-lucky-color-
@@ -10039,8 +10048,6 @@ mod tests {
             Some(ActionGroup::Outdoor)
         );
         assert!(SwimmingTogether.is_wet());
-        assert_eq!(lasts(OnHighSpeedRailTogether, 0.0), Duration::hours(2));
-        assert_eq!(lasts(OnHighSpeedRailTogether, 1.0), Duration::hours(3));
     }
 
     /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
@@ -10109,9 +10116,6 @@ mod tests {
         for k in [CampingTogether, BarbecuingTogether] {
             assert_eq!(k.together_group(), Some(ActionGroup::Outdoor), "{k:?}");
         }
-        assert_eq!(lasts(CampingTogether, 0.0), Duration::hours(2));
-        assert_eq!(lasts(HuntingTogether, 0.99), Duration::hours(3));
-        assert_eq!(lasts(SparringTogether, 0.5), Duration::hours(1));
     }
 
     /// Spec 2026-12-08-card-v1-6-cooking-treats-and-meal-invitations-
@@ -10169,11 +10173,6 @@ mod tests {
             FormalDinnerTogether.together_group(),
             Some(ActionGroup::General)
         );
-        assert_eq!(lasts(FormalDinnerTogether, 0.0), Duration::hours(2));
-        assert_eq!(lasts(FormalDinnerTogether, 1.0), Duration::hours(3));
-        for roll in [0.0, 1.0] {
-            assert_eq!(lasts(EatingTogether, roll), Duration::hours(1));
-        }
     }
 
     /// Spec 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-

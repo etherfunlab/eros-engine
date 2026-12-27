@@ -1343,6 +1343,7 @@ async fn plan_event(
             metadata,
             message_id: Some(message_id),
             image: None,
+            placed: None,
         }),
     };
     Ok((plan, traits))
@@ -4941,31 +4942,6 @@ mod tests {
         json!({"type": "custom_together", "text": "去海边放烟花"})
     }
 
-    /// `GET /effects`' `event`.
-    async fn effects_event(pool: &PgPool, session_id: Uuid, user_id: Uuid) -> serde_json::Value {
-        use axum::body::{to_bytes, Body};
-        use tower::ServiceExt;
-        let req = axum::http::Request::builder()
-            .uri(format!("/v2/comp/session/{session_id}/effects"))
-            .header(
-                axum::http::header::AUTHORIZATION,
-                format!(
-                    "Bearer {}",
-                    crate::routes::companion::testutil::mint_test_jwt(user_id)
-                ),
-            )
-            .body(Body::empty())
-            .unwrap();
-        let res = crate::routes::companion::testutil::build_router(test_state(pool.clone()))
-            .oneshot(req)
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
-        let body: serde_json::Value =
-            serde_json::from_slice(&to_bytes(res.into_body(), 65536).await.unwrap()).unwrap();
-        body["event"].clone()
-    }
-
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn the_event_view_carries_the_custom_text(pool: PgPool) {
         let user_id = Uuid::new_v4();
@@ -4980,7 +4956,18 @@ mod tests {
             now - chrono::Duration::minutes(10),
         )
         .await;
-        let event = effects_event(&pool, session_id, user_id).await;
+        let view = || {
+            let pool = pool.clone();
+            async move {
+                let current = eros_engine_store::events::EventRepo { pool: &pool }
+                    .current(instance_id, None, Utc::now(), None)
+                    .await
+                    .unwrap();
+                let e = current.together.expect("a together row under way");
+                serde_json::to_value(EventView::new(&e, &Default::default())).unwrap()
+            }
+        };
+        let event = view().await;
         assert_eq!(event["kind"], json!("custom_together"), "{event}");
         assert_eq!(event["text"], json!("去海边放烟花"), "{event}");
         assert_eq!(event["message_id"], json!(asked), "the user's row");
@@ -4995,7 +4982,7 @@ mod tests {
             now - chrono::Duration::minutes(5),
         )
         .await;
-        let event = effects_event(&pool, session_id, user_id).await;
+        let event = view().await;
         assert_eq!(event["kind"], json!("jogging_together"), "{event}");
         assert_eq!(event.get("text"), Some(&json!(null)), "{event}");
     }

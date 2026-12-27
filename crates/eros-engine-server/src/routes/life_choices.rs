@@ -13,8 +13,8 @@
 //! - `break_up`: an accept makes them `ex`, ends the cold war and lands
 //!   chemistry in tier −1; a decline keeps the status and the cold war,
 //!   starting one if none was on, and drops nothing.
-//! - `sleep_together`: an accept starts an hour of sex together and costs
-//!   nothing; a decline drops chemistry one tier.
+//! - `sleep_together`: an accept starts 30 minutes of sex together and
+//!   costs nothing; a decline drops chemistry one tier.
 //! - `fall_asleep_together`: an accept starts one to four hours asleep
 //!   together and costs nothing; a decline drops chemistry one tier.
 //! - `travel_together`: an accept starts a trip; a decline changes nothing.
@@ -24,9 +24,9 @@
 //!   washing each other or of a hot tub together, in place of the shower or
 //!   the bath under way; a decline changes nothing (spec
 //!   2026-12-22-body-wash-and-hot-tub-together-design.md §4.2).
-//! - `eat_together`: an accept starts an hour of eating together; a decline
-//!   changes nothing.
-//! - `formal_dinner`: an accept starts two to three hours of a formal dinner
+//! - `eat_together`: an accept starts 30 minutes of eating together; a
+//!   decline changes nothing.
+//! - `formal_dinner`: an accept starts 30 minutes of a formal dinner
 //!   together; a decline changes nothing.
 //! - `bail_out`: an accept ends what she was doing and changes nothing else;
 //!   a decline starts twelve hours of `taken_away`, in which she is out of
@@ -55,7 +55,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
 use eros_engine_core::affinity::{Affinity, AffinityLine};
-use eros_engine_core::events::{self, EventKind};
+use eros_engine_core::events::{self, EventKind, Slot};
 use eros_engine_core::persona::CompanionPersona;
 use eros_engine_core::relationship::settle;
 use eros_engine_core::scope::MemoryScope;
@@ -267,8 +267,8 @@ fn invalid_payload(message: String) -> AppError {
 /// when the chemistry tier fell. A decline keeps the status and the cold war,
 /// starting one now if none was on, and costs nothing.
 ///
-/// `sleep_together`: an accept starts a `having_sex_together` incident of one
-/// hour now, costing nothing; an incident under way ends. A decline drops
+/// `sleep_together`: an accept starts a `having_sex_together` incident of 30
+/// minutes now, costing nothing; an incident under way ends. A decline drops
 /// chemistry one tier.
 ///
 /// `fall_asleep_together`: an accept starts an `asleep_together` incident of
@@ -290,11 +290,11 @@ fn invalid_payload(message: String) -> AppError {
 /// costing nothing; an incident under way, the shower or the bath included,
 /// ends. A decline costs nothing and leaves what is under way as it is.
 ///
-/// `eat_together`: an accept starts an `eating_together` incident of one hour
+/// `eat_together`: an accept starts an `eating_together` incident of 30 minutes
 /// now, costing nothing; an incident under way ends. A decline costs nothing.
 ///
 /// `formal_dinner`: an accept starts a `formal_dinner_together` incident of
-/// two to three hours now, costing nothing; an incident under way ends. A
+/// 30 minutes now, costing nothing; an incident under way ends. A
 /// decline costs nothing.
 ///
 /// `bail_out`: an accept ends an incident under way and starts none. A
@@ -744,6 +744,10 @@ async fn resolve_choice(
         prompt_traits,
         audit,
         image,
+        started
+            .as_ref()
+            .map(|(e, _)| e.kind)
+            .filter(|kind| kind.slot() == Slot::Together),
     )
     .await
     {
@@ -765,8 +769,8 @@ async fn resolve_choice(
     })
 }
 
-/// Whether the persona's foreground at `now` is the shower or the bath `kind`
-/// steps up from. A failed read is `false`: the answer is already committed.
+/// Whether the persona is at `now` in the shower or the bath `kind` steps up
+/// from. A failed read is `false`: the answer is already committed.
 async fn steps_up_from_what_she_does(
     state: &AppState,
     instance_id: Uuid,
@@ -778,7 +782,7 @@ async fn steps_up_from_what_she_does(
         .await
     {
         Ok(current) => current
-            .foreground
+            .together
             .is_some_and(|e| step_up_of(e.kind) == Some(kind)),
         Err(e) => {
             tracing::warn!(%instance_id, "reading what she is doing failed: {e}");
@@ -802,6 +806,7 @@ async fn say(
     prompt_traits: Vec<eros_engine_core::types::PromptTrait>,
     audit: Option<eros_engine_core::types::LlmAudit>,
     image: Option<ImageReplyParams>,
+    placed: Option<EventKind>,
 ) -> Result<Greeting, AppError> {
     let locale = UserLocale::resolve(
         req.user_timezone.as_deref(),
@@ -842,6 +847,7 @@ async fn say(
         metadata,
         message_id: None,
         image,
+        placed,
     })
 }
 
@@ -1572,11 +1578,11 @@ mod tests {
     }
 
     /// Spec 2026-12-08-card-v1-6-cooking-treats-and-meal-invitations-
-    /// design.md §4: an accepted meal places an hour of eating together now,
+    /// design.md §4: an accepted meal places 30 minutes of eating together now,
     /// costs nothing and feeds her nothing: no user row, so no need moves and
     /// nothing lingers.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn accepting_a_meal_places_eating_together_for_an_hour(pool: PgPool) {
+    async fn accepting_a_meal_places_eating_together_for_thirty_minutes(pool: PgPool) {
         let mock = companion_mock(Some("走吧！")).await;
         let state = with_companion(test_state(pool.clone()), &mock.uri());
         let s = scene(&pool).await;
@@ -1599,7 +1605,7 @@ mod tests {
         assert_eq!(kind, "eating_together");
         assert_eq!(key, format!("life_choice:{choice}:eating_together"));
         assert_eq!(started_at, now);
-        assert_eq!(ends_at - started_at, Duration::hours(1));
+        assert_eq!(ends_at - started_at, Duration::minutes(30));
         assert_eq!(
             s.row(choice).await,
             ("accepted".into(), Some(now), Some(id))
@@ -1613,10 +1619,11 @@ mod tests {
         );
     }
 
-    /// Spec 2026-12-08-card-v1-6 §4.1: an accepted formal dinner places two
-    /// to three hours of it now and costs nothing.
+    /// Spec 2026-12-08-card-v1-6 §4.1: an accepted formal dinner places it now
+    /// and costs nothing; its cooldown is 30 minutes (spec 2026-12-28-
+    /// together-events-as-a-cooldown-design.md §5).
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn accepting_a_formal_dinner_places_it_for_two_to_three_hours(pool: PgPool) {
+    async fn accepting_a_formal_dinner_places_it_for_thirty_minutes(pool: PgPool) {
         let mock = companion_mock(Some("我去换衣服。")).await;
         let state = with_companion(test_state(pool.clone()), &mock.uri());
         let s = scene(&pool).await;
@@ -1636,8 +1643,7 @@ mod tests {
         let (id, kind, _, _, started_at, ends_at, _) = events[0].clone();
         assert_eq!(kind, "formal_dinner_together");
         assert_eq!(started_at, now);
-        let hours = (ends_at - started_at).num_hours();
-        assert!((2..=3).contains(&hours), "{hours} hours");
+        assert_eq!(ends_at - started_at, Duration::minutes(30));
         assert_eq!(
             s.row(choice).await,
             ("accepted".into(), Some(now), Some(id))
@@ -1786,7 +1792,7 @@ mod tests {
     }
 
     /// An accepted invitation to bed places `having_sex_together`, as the
-    /// user's accepted `sex_together` does: one hour from now, linked to the
+    /// user's accepted `sex_together` does: 30 minutes from now, linked to the
     /// choice and returned as `event`. Her reply reads it as under way, and the
     /// draw no longer reads her as a virgin.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -1812,7 +1818,7 @@ mod tests {
         assert_eq!(kind, "having_sex_together");
         assert_eq!(key, format!("life_choice:{choice}:having_sex_together"));
         assert_eq!(started_at, now);
-        assert_eq!(ends_at - started_at, Duration::hours(1));
+        assert_eq!(ends_at - started_at, Duration::minutes(30));
         assert_eq!(message_id, None);
         assert_eq!(
             s.row(choice).await,
@@ -3467,7 +3473,11 @@ mod tests {
                 .await;
             let system = last_system(&mock).await;
             assert_erotic(&system, EROTIC_LINES[1]);
-            assert!(system.contains(step.doing), "{}: {system}", step.offer);
+            assert!(
+                system.contains(&format!("{}（刚开始）", step.doing)),
+                "{}: {system}",
+                step.offer
+            );
             assert_eq!(s.reply_tone().await.as_deref(), Some("erotic"));
         }
     }
@@ -3650,7 +3660,9 @@ mod tests {
 
     /// The composer reads the shower or bath the answer placed as what she is
     /// doing; her message row carries the marker, the response the payload,
-    /// and the compose audit row is an event picture's.
+    /// and the compose audit row is an event picture's. What it shows her
+    /// wearing is stored (spec 2026-12-28-together-events-as-a-cooldown-
+    /// design.md §7).
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn an_accepted_bath_carries_her_picture(pool: PgPool) {
         let mock = companion_mock(Some("来吧。")).await;
@@ -3691,6 +3703,10 @@ mod tests {
         assert!(payload.contains("[此刻状态]\n"), "{payload}");
         assert!(payload.contains(doing), "{kind}: {payload}");
         assert!(
+            payload.contains("[此刻穿着]\n什么都没穿\n"),
+            "{kind}: {payload}"
+        );
+        assert!(
             payload.contains("AI: 来吧。"),
             "her words end the scene: {payload}"
         );
@@ -3706,6 +3722,10 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!((source.as_str(), status.as_str()), ("event", "ok"));
+        assert_eq!(
+            crate::pipeline::scene::test_support::outfit_row(&pool, s.instance_id).await,
+            Some(("什么都没穿".into(), Some("engine".into()), None))
+        );
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

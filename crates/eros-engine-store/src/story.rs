@@ -1772,8 +1772,8 @@ mod tests {
     }
 
     /// Spec 2026-11-26-more-together-actions-bath-outfit-chemistry-drop-and-
-    /// custom-together-design.md §4: a naked free dive stays in the conversation as
-    /// streaking does; the other five reach her story.
+    /// custom-together-design.md §4: a naked free dive stays in the
+    /// conversation as streaking does; the other five reach her story.
     #[sqlx::test(migrations = "./migrations")]
     async fn life_events_keep_a_free_dive_out_and_take_the_other_five(pool: PgPool) {
         let repo = StoryRepo { pool: &pool };

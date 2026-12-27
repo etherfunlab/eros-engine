@@ -2976,13 +2976,11 @@ mod tests {
         assert!(!payload.contains("洗澡中"), "{payload}");
     }
 
-    /// Spec 2026-11-26-more-together-actions-bath-outfit-chemistry-drop-and-
-    /// custom-together-design.md §5: a group picture during her sauna reads
-    /// the speaker's own scopes from the send, and her seat's chemistry
-    /// (tier 3 here) for the sauna's ladder (spec 2026-12-05-sauna-ladder-
-    /// and-ask-wear-fkk-design.md §4).
+    /// Spec 2026-12-28-together-events-as-a-cooldown-design.md §5, §7: a
+    /// group picture in the cooldown of her sauna reads neither the sauna nor
+    /// its ladder; without a steward she wears what its start turn stored.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn a_group_picture_in_a_sauna_reads_the_speakers_scopes(pool: PgPool) {
+    async fn a_group_picture_in_a_cooldown_wears_her_stored_outfit(pool: PgPool) {
         let verdict = r#"{"speakers":[{"member":"m1","action":"reply_image","inner_state":null,"reply_mode":null,"clothing":null}],"reason":null}"#;
         let mut f = fixture_with(
             pool,
@@ -3005,16 +3003,15 @@ mod tests {
         .execute(&f.pool)
         .await
         .unwrap();
-        sqlx::query(
-            "INSERT INTO engine.companion_affinity \
-               (session_id, user_id, instance_id, intimacy, tension) \
-             SELECT id, user_id, instance_id, 0.5, 0.5 FROM engine.chat_sessions WHERE id = $1 \
-             ON CONFLICT (session_id) DO UPDATE SET intimacy = 0.5, tension = 0.5",
+        crate::pipeline::scene::test_support::seed_outfit(
+            &f.pool,
+            instance_of(&f.pool, f.a).await,
+            "身上只裹着一条浴巾",
+            Some("engine"),
+            None,
+            chrono::Utc::now() - chrono::Duration::minutes(10),
         )
-        .bind(f.a)
-        .execute(&f.pool)
-        .await
-        .unwrap();
+        .await;
         let a_key = f.a.to_string();
         let (s, body) = send(
             &mut f,
@@ -3035,16 +3032,11 @@ mod tests {
             .and_then(|m| m.last())
             .and_then(|m| m["content"].as_str())
             .expect("the composer's user message");
-        // A loose towel for a compatible pair (spec 2026-11-27-together-
-        // action-groups-design.md §7).
         assert!(
-            payload.contains("[此刻穿着]\n身上只松松地裹着一条浴巾\n"),
+            payload.contains("[此刻穿着]\n身上只裹着一条浴巾\n"),
             "{payload}"
         );
-        assert!(
-            payload.contains("[此刻状态]\n和对方一起蒸桑拿\n"),
-            "{payload}"
-        );
+        assert!(!payload.contains("[此刻状态]"), "{payload}");
     }
 
     /// Spec 2026-11-27-passion-group-design.md §7.3: a group picture during
@@ -3096,88 +3088,11 @@ mod tests {
         assert!(!payload.contains("[亲密]"), "{payload}");
     }
 
-    /// Spec 2026-11-27-swim-outfit-ladder-and-fish-together-design.md §4: a
-    /// group picture while she swims reads the speaker's own gender, scopes
-    /// and chemistry.
+    /// Spec 2026-12-28-together-events-as-a-cooldown-design.md §7: a group
+    /// text-and-picture turn in the cooldown of her swim shows her in the
+    /// swimsuit its start turn stored, in the reply and in the picture.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn a_group_picture_while_swimming_reads_the_speakers_swimsuit(pool: PgPool) {
-        let verdict = r#"{"speakers":[{"member":"m1","action":"reply_image","inner_state":null,"reply_mode":null,"clothing":null}],"reason":null}"#;
-        let mut f = fixture_with(
-            pool,
-            Some(director_sse(verdict)),
-            200,
-            None,
-            COMPOSE_TASK,
-            |_| {},
-        )
-        .await;
-        mount_composer(&f._server).await;
-        sqlx::query(
-            "INSERT INTO engine.persona_events \
-               (instance_id, session_id, event_key, kind, started_at, ends_at) \
-             VALUES ($1, $2, 'seed', 'swimming_together', now() - interval '10 minutes', \
-                     now() + interval '50 minutes')",
-        )
-        .bind(instance_of(&f.pool, f.a).await)
-        .bind(f.a)
-        .execute(&f.pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "UPDATE engine.persona_genomes g SET art_metadata = '{\"gender\":\"female\"}'::jsonb \
-             FROM engine.persona_instances pi, engine.chat_sessions s \
-             WHERE s.id = $1 AND pi.id = s.instance_id AND g.id = pi.genome_id",
-        )
-        .bind(f.a)
-        .execute(&f.pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO engine.companion_affinity \
-               (session_id, user_id, instance_id, intimacy, tension) \
-             SELECT id, user_id, instance_id, 0.5, 0.5 FROM engine.chat_sessions WHERE id = $1 \
-             ON CONFLICT (session_id) DO UPDATE SET intimacy = 0.5, tension = 0.5",
-        )
-        .bind(f.a)
-        .execute(&f.pool)
-        .await
-        .unwrap();
-        let a_key = f.a.to_string();
-        let (s, body) = send(
-            &mut f,
-            json!({"content":"拍张照","client_msg_id":"01JGROUPSWIMIMAGESSSSSSSSSG","image":{},
-                   "member_scopes":{a_key:{"affinity_scope":"full"}}}),
-        )
-        .await;
-        assert_eq!(s, StatusCode::OK, "{body}");
-
-        let reqs = f._server.received_requests().await.unwrap();
-        let composer: Value = reqs
-            .iter()
-            .filter_map(|r| serde_json::from_slice::<Value>(&r.body).ok())
-            .find(|b| b["model"] == "composer-model")
-            .expect("the composer ran");
-        let payload = composer["messages"]
-            .as_array()
-            .and_then(|m| m.last())
-            .and_then(|m| m["content"].as_str())
-            .expect("the composer's user message");
-        assert!(
-            payload.contains("[此刻穿着]\nBandeau bikini\n"),
-            "{payload}"
-        );
-        assert!(
-            payload.contains("[此刻状态]\n和对方一起游泳\n"),
-            "{payload}"
-        );
-    }
-
-    /// Spec 2026-12-04-turn-facts-and-scene-state-design.md §4.6: a group
-    /// text-and-picture turn while she swims dresses the picture in the
-    /// speaker's swimsuit and leaves the reply's outfit line as it is: the
-    /// reply names no swimsuit.
-    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn a_group_reply_while_swimming_names_no_swimsuit(pool: PgPool) {
+    async fn a_group_reply_and_picture_wear_her_stored_swimsuit(pool: PgPool) {
         let verdict = r#"{"speakers":[{"member":"m1","action":"reply_text_image","inner_state":null,"reply_mode":null,"clothing":null}],"reason":null}"#;
         let mut f = fixture_with(
             pool,
@@ -3200,25 +3115,15 @@ mod tests {
         .execute(&f.pool)
         .await
         .unwrap();
-        sqlx::query(
-            "UPDATE engine.persona_genomes g SET art_metadata = '{\"gender\":\"female\"}'::jsonb \
-             FROM engine.persona_instances pi, engine.chat_sessions s \
-             WHERE s.id = $1 AND pi.id = s.instance_id AND g.id = pi.genome_id",
+        crate::pipeline::scene::test_support::seed_outfit(
+            &f.pool,
+            instance_of(&f.pool, f.a).await,
+            "Bandeau bikini",
+            Some("engine"),
+            None,
+            chrono::Utc::now() - chrono::Duration::minutes(10),
         )
-        .bind(f.a)
-        .execute(&f.pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO engine.companion_affinity \
-               (session_id, user_id, instance_id, intimacy, tension) \
-             SELECT id, user_id, instance_id, 0.5, 0.5 FROM engine.chat_sessions WHERE id = $1 \
-             ON CONFLICT (session_id) DO UPDATE SET intimacy = 0.5, tension = 0.5",
-        )
-        .bind(f.a)
-        .execute(&f.pool)
-        .await
-        .unwrap();
+        .await;
         let a_key = f.a.to_string();
         let (s, body) = send(
             &mut f,
@@ -3243,8 +3148,10 @@ mod tests {
         let system = chat["messages"][0]["content"]
             .as_str()
             .expect("the reply's system prompt");
-        assert!(!system.contains("此刻的穿着"), "{system}");
-        assert!(!system.contains("Bandeau bikini"), "{system}");
+        assert!(
+            system.contains("- 此刻的穿着：Bandeau bikini\n"),
+            "{system}"
+        );
         let composer = bodies
             .iter()
             .find(|b| b["model"] == "composer-model")
@@ -3260,11 +3167,11 @@ mod tests {
         );
     }
 
-    /// Spec 2026-12-01-ask-wear-design.md §10: a group picture during a swim
-    /// keeps the swimsuit she changed into before the message that placed
-    /// it, over the speaker's ladder, and the row records its `wear`.
+    /// Spec 2026-12-28-together-events-as-a-cooldown-design.md §7: a group
+    /// picture that shows the swimsuit she changed into and swam in records
+    /// its `wear`, so that it is kept into the next swim.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn a_group_picture_inherits_what_she_changed_into(pool: PgPool) {
+    async fn a_group_picture_keeps_the_wear_of_her_stored_outfit(pool: PgPool) {
         let verdict = r#"{"speakers":[{"member":"m1","action":"reply_image","inner_state":null,"reply_mode":null,"clothing":null}],"reason":null}"#;
         let mut f = fixture_with(
             pool,
@@ -3276,58 +3183,15 @@ mod tests {
         )
         .await;
         mount_composer(&f._server).await;
-        let instance = instance_of(&f.pool, f.a).await;
-        let placing: Uuid = sqlx::query_scalar(
-            "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
-             VALUES ($1, 'user', '一起去游泳吧', now() - interval '5 minutes') RETURNING id",
+        crate::pipeline::scene::test_support::seed_outfit(
+            &f.pool,
+            instance_of(&f.pool, f.a).await,
+            "红色连体泳衣",
+            Some("engine"),
+            Some("swimsuit"),
+            chrono::Utc::now() - chrono::Duration::minutes(10),
         )
-        .bind(f.a)
-        .fetch_one(&f.pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO engine.persona_events \
-               (instance_id, session_id, event_key, kind, started_at, ends_at, message_id) \
-             VALUES ($1, $2, 'seed', 'swimming_together', now() - interval '10 minutes', \
-                     now() + interval '50 minutes', $3)",
-        )
-        .bind(instance)
-        .bind(f.a)
-        .bind(placing)
-        .execute(&f.pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO engine.chat_images_events \
-               (source, user_id, instance_id, session_id, status, inputs, attempts, created_at) \
-             VALUES ('chat_reply_image', $1, $2, $3, 'ok', $4, 1, now() - interval '15 minutes')",
-        )
-        .bind(f.user)
-        .bind(instance)
-        .bind(f.a)
-        .bind(json!({"clothing": "红色连体泳衣", "clothing_source": "engine", "wear": "swimsuit"}))
-        .execute(&f.pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "UPDATE engine.persona_genomes g SET art_metadata = '{\"gender\":\"female\"}'::jsonb \
-             FROM engine.persona_instances pi, engine.chat_sessions s \
-             WHERE s.id = $1 AND pi.id = s.instance_id AND g.id = pi.genome_id",
-        )
-        .bind(f.a)
-        .execute(&f.pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO engine.companion_affinity \
-               (session_id, user_id, instance_id, intimacy, tension) \
-             SELECT id, user_id, instance_id, 0.5, 0.5 FROM engine.chat_sessions WHERE id = $1 \
-             ON CONFLICT (session_id) DO UPDATE SET intimacy = 0.5, tension = 0.5",
-        )
-        .bind(f.a)
-        .execute(&f.pool)
-        .await
-        .unwrap();
+        .await;
         let a_key = f.a.to_string();
         let (s, body) = send(
             &mut f,
@@ -3685,17 +3549,15 @@ mod tests {
         }
     }
 
-    /// Spec 2026-12-05-fkk-and-thrill-moves-design.md §6: during an fkk jog
-    /// the speaker's reply shows the cue's clothing half undressed for a
-    /// romance-compatible speaker, on a turn that draws and on one that does
-    /// not, and as it is for a speaker who is not.
+    /// Spec 2026-12-28-together-events-as-a-cooldown-design.md §7: in the
+    /// cooldown of an fkk jog the speaker's reply shows the cue's clothing as
+    /// it is, on a turn that draws and on one that does not.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn a_group_reply_during_an_fkk_jog_half_undresses_her_clothing(pool: PgPool) {
+    async fn a_group_reply_in_an_fkk_jogs_cooldown_shows_her_clothing_as_it_is(pool: PgPool) {
         let half = crate::prompt::half_undressed("运动背心");
-        for (action, compatible, client_msg_id) in [
-            ("reply_text", true, "01JGROUPFKKJOGTEXTFULLSSSG"),
-            ("reply_text_image", true, "01JGROUPFKKJOGIMAGEFULLSSG"),
-            ("reply_text", false, "01JGROUPFKKJOGTEXTBONDSSSG"),
+        for (action, client_msg_id) in [
+            ("reply_text", "01JGROUPFKKJOGTEXTFULLSSSG"),
+            ("reply_text_image", "01JGROUPFKKJOGIMAGEFULLSSG"),
         ] {
             let verdict = format!(
                 r#"{{"speakers":[{{"member":"m1","action":"{action}","inner_state":null,"reply_mode":null,"clothing":"运动背心"}}],"reason":null}}"#
@@ -3731,10 +3593,8 @@ mod tests {
             .execute(&f.pool)
             .await
             .unwrap();
-            let mut body = json!({"content": "在干嘛", "client_msg_id": client_msg_id});
-            if compatible {
-                body["member_scopes"] = json!({f.a.to_string(): {"affinity_scope": "full"}});
-            }
+            let mut body = json!({"content": "在干嘛", "client_msg_id": client_msg_id,
+                   "member_scopes": {f.a.to_string(): {"affinity_scope": "full"}}});
             if action == "reply_text_image" {
                 body["image"] = json!({});
             }
@@ -3760,15 +3620,8 @@ mod tests {
             let system = chat["messages"][0]["content"]
                 .as_str()
                 .expect("the reply's system prompt");
-            if compatible {
-                assert!(
-                    system.contains(&format!("- 此刻的穿着：{half}")),
-                    "{action}: {system}"
-                );
-            } else {
-                assert!(system.contains("- 此刻的穿着：运动背心"), "{system}");
-                assert!(!system.contains(&half), "{system}");
-            }
+            assert!(system.contains("- 此刻的穿着：运动背心"), "{system}");
+            assert!(!system.contains(&half), "{action}: {system}");
         }
     }
 
