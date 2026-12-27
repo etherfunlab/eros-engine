@@ -247,16 +247,14 @@ name of a task the engine does not have.
 ### Reading it
 
 `usage` is stored **unfiltered** — for a non-streamed call, whatever the
-provider sent, `cost` included when the provider sent one. A streamed task
+provider sent, `cost` included when the provider sent one, in `usage` or
+beside it (below). A streamed task
 (the chat reply, the group director, `pde_decision`) stores the parsed usage
 block only: prompt, completion and total tokens, cost, and the provider's two
 token breakdowns, `prompt_tokens_details` and `completion_tokens_details`, as
 sent.
 `OPENROUTER_USAGE_HIDDEN_KEYS` strips keys only on the way out to clients (see
 above); it does not touch what the database keeps.
-
-The engine adds to a stored `usage` in one case: the amounts of a Venice call,
-read later from the billing ledger ([below](#venice-amounts)).
 
 Cost per task for a window. **Never sum `cost` without also counting how many
 rows carried one:**
@@ -285,11 +283,12 @@ stores its parsed usage block) and the engine does not validate its shape, so
 the query has to. `jsonb_typeof(usage->'cost') = 'number'` is false for a JSON null, a
 non-number, a missing key, and a `NULL` `usage` alike.
 
-**`cost` is a provider-dependent key.** OpenRouter returns it inside `usage`,
-and it is the amount charged. Venice direct does not emit it at all: its rows
-get one only with [`VENICE_ADMIN_API_KEY`](#venice-amounts) set, and up to about
-an hour late. A deployment that mixes the two without that key gets `cost` on
-only part of its rows.
+**`cost` is a provider-dependent key.** OpenRouter returns it inside `usage`. Venice
+direct sends the amount beside `usage`, as `"cost": {"usd": …, "diem": …}`, and the engine
+stores the sum of the two portions as `usage.cost`: bundled credits are counted in `usd`,
+and a DIEM counts as a dollar. Both are what the call was charged. Rows that an engine
+before v3.4 wrote for Venice have none, nor has a row of a provider that sends no amount
+in either place.
 
 `priced` is what makes the sum readable: it counts the rows carrying a
 **numeric** cost, which is exactly the set the sum is taken over. A task
@@ -304,42 +303,6 @@ That would make it a second authority on what a call cost, drifting against
 the provider's real pricing with nothing to signal the drift. For unpriced
 rows the provider's dashboard is the authority, and `generation_id` is the
 join key to it — which is what this table exists to give you.
-
-#### Venice amounts
-
-With `VENICE_ADMIN_API_KEY` set, a background task reads Venice's billing ledger
-at start and then every hour, matches its entries to rows by `generation_id`, and
-writes two keys into the row's `usage`:
-
-| Key | What it holds |
-|---|---|
-| `cost` | The call's total in USD, as on an OpenRouter row. DIEM and bundled credits count 1:1. |
-| `billed` | The amount per ledger currency, for example `{"USD": 0.0012}` or `{"BUNDLED_CREDITS": 0.0012}`. |
-
-`cost` is therefore what the call was worth, and `billed` says what it was paid
-with: an amount in bundled credits did not come out of the dollar balance.
-
-- **Which rows.** Those with a `generation_id` and no `cost`, between 10 minutes
-  and 7 days old. A row that already has a `cost` is never written again, and a
-  BYOK row is never one of them.
-- **What stays without an amount.** A row younger than the last read, a row more
-  than 7 days old when the key was first set, and a row of any other provider
-  that sends no `cost`. A failed call that returned no id has no row at all, and
-  image and video entries of the ledger name no request, so neither is counted.
-- **A failed read** writes nothing, logs `venice cost: sweep failed`, and is tried
-  again the next hour.
-- **The client never sees these.** The `done` frame and the log line of the call
-  go out before the amount is known.
-
-What was paid in which currency:
-
-```sql
-SELECT b.key AS currency, count(*) AS calls, sum(b.value::numeric) AS amount
-FROM engine.llm_generations g
-CROSS JOIN LATERAL jsonb_each_text(g.usage->'billed') b
-WHERE g.created_at >= now() - interval '7 days'
-GROUP BY b.key ORDER BY amount DESC;
-```
 
 Reasoning tokens are inside `completion_tokens_details`, under the key
 `reasoning_tokens` where the provider reports them, so what a task spends on
