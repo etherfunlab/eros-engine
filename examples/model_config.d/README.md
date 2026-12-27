@@ -14,7 +14,7 @@ MODEL_CONFIG_PATH= MODEL_CONFIG_DIR=examples/model_config.d eros-engine serve
 | `presets.toml` | `[model_presets]`: model + fallback pairs that task blocks name with `model_preset` |
 | `chat.toml` | `chat_companion` with its `tones`, `styles` and `history_rows`, and the optional `chat_output_filter`, `chat_input_filter`, `chat_voice`, `chat_speech` |
 | `chat_vision.toml` | the optional `chat_vision`, `chat_image_prompt_compose`, `chat_image_edit_compose`, `chat_video_prompt_compose` |
-| `views.toml` | `view_extraction` |
+| `views.toml` | `view_extraction`, `auto_bio` |
 | `memory.toml` | `dreaming_scan`, `arc_rewrite` |
 | `decision.toml` | `pde_decision`, and the optional `chat_product_qa`, `pde_wardrobe`, `pde_scene` |
 | `affinity.toml` | `affinity_evaluation`, `activity_judge`, `affinity_summary`, and the optional `scene_extraction`, `chat_reaction`, `turn_signal` |

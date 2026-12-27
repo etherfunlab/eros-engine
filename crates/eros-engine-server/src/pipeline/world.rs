@@ -125,6 +125,12 @@ const WORLD_BACKGROUND_RULES: &str = "\
 8) 带 current_background 的角色此刻处在该状态中，剧本必须与之一致\
 （例：住院中的角色不会出现在聚会现场）。";
 
+/// Appended only when the payload carries the user's bio (spec
+/// 2026-12-27-auto-bio-design.md §4). Numbered after the relations' 9 and 10.
+const WORLD_BIO_RULES: &str = "\
+11) user_bio 是用户的小传，只用来挑选 TA 会感兴趣、聊得起来的际遇。\
+不要复述它，不要让角色知道用户没告诉过她的事，也不据此编造用户的言行。";
+
 /// SHA-256 lowercase hex of the (already trimmed) custom worldview, and of
 /// the empty string for an owner with none — stored in
 /// world_states.worldview_hash; mismatch ⇒ reset round (spec §3; spec
@@ -411,6 +417,15 @@ async fn direct_world(
         .recent_extracted_memories(owner, WORLD_FEEDBACK_K, only.as_ref())
         .await
         .map_err(|e| format!("memory feedback load failed: {e}"))?;
+    // Read only where bios are kept: without the section a stored one is stale
+    // (spec 2026-12-27-auto-bio-design.md §4).
+    let bio = match state.model_config.bio_settings() {
+        Some(_) => eros_engine_store::user_bio::UserBioRepo { pool: &state.pool }
+            .bio(owner)
+            .await
+            .map_err(|e| format!("bio load failed: {e}"))?,
+        None => None,
+    };
     // A background under way reaches the director straight from the event
     // table, stories or not, reset round or not: a rule drew it.
     let now = chrono::Utc::now();
@@ -450,6 +465,7 @@ async fn direct_world(
         &backgrounds,
         worldview.as_deref(),
         pairs.payload(now),
+        bio.as_deref(),
     );
     let req = ChatRequest {
         model: resolved.model.clone(),
@@ -579,6 +595,8 @@ async fn direct_world(
 /// `backgrounds` holds each persona's background under way, rendered; a
 /// persona in it gains `current_background`, and `WORLD_BACKGROUND_RULES` is
 /// appended when any roster persona is. Empty ⇒ no trace of either.
+/// `bio` is the user's own (`user_bio`), with `WORLD_BIO_RULES`; `None` leaves
+/// no trace of it.
 #[allow(clippy::too_many_arguments)]
 fn director_user_payload(
     seed: &serde_json::Value,
@@ -589,6 +607,7 @@ fn director_user_payload(
     backgrounds: &std::collections::HashMap<Uuid, String>,
     worldview: Option<&str>,
     relationships: Option<serde_json::Value>,
+    bio: Option<&str>,
 ) -> String {
     let is_init = seed.as_object().map(|o| o.is_empty()).unwrap_or(false);
     let mut carries_world = false;
@@ -633,6 +652,9 @@ fn director_user_payload(
     if let Some(relationships) = relationships {
         data["relationships"] = relationships;
     }
+    if let Some(bio) = bio {
+        data["user_bio"] = serde_json::Value::String(bio.to_string());
+    }
     // Relations have rows of their own as soon as there can be one.
     let pairs = roster.len() >= 2;
     let header = match (is_init, pairs) {
@@ -669,6 +691,9 @@ fn director_user_payload(
     }
     if pairs {
         rules.push_str(super::world_pairs::WORLD_PAIRS_RULES);
+    }
+    if bio.is_some() {
+        rules.push_str(WORLD_BIO_RULES);
     }
     format!(
         "{header}\n\n{}\n\n{rules}",
@@ -836,6 +861,7 @@ pub(super) mod tests {
             &std::collections::HashMap::new(),
             Some("现代都市"),
             None,
+            None,
         );
         assert!(init.contains("初始化这个世界"));
         assert!(init.contains("\"previous_seed\": null"));
@@ -850,6 +876,7 @@ pub(super) mod tests {
             None,
             &std::collections::HashMap::new(),
             Some("现代都市"),
+            None,
             None,
         );
         assert!(cont.contains("延续这个世界"));
@@ -875,6 +902,7 @@ pub(super) mod tests {
             &std::collections::HashMap::new(),
             Some("现代都市"),
             None,
+            None,
         );
         assert!(
             !v1.contains("recent_life"),
@@ -892,6 +920,7 @@ pub(super) mod tests {
             Some(&life),
             &std::collections::HashMap::new(),
             Some("现代都市"),
+            None,
             None,
         );
         assert!(v2.contains("recent_life"));
@@ -985,6 +1014,7 @@ pub(super) mod tests {
             &std::collections::HashMap::new(),
             Some("现代都市"),
             None,
+            None,
         );
         assert!(!plain.contains("posts"), "no posts rule for memories-only");
         let town = director_user_payload(
@@ -995,6 +1025,7 @@ pub(super) mod tests {
             None,
             &std::collections::HashMap::new(),
             Some("现代都市"),
+            None,
             None,
         );
         assert!(
@@ -1031,6 +1062,7 @@ pub(super) mod tests {
             &std::collections::HashMap::new(),
             Some("赛博朋克近未来都市"),
             None,
+            None,
         );
         assert!(
             p.contains("\"worldview\""),
@@ -1049,6 +1081,7 @@ pub(super) mod tests {
             &std::collections::HashMap::new(),
             Some("现代都市"),
             None,
+            None,
         );
         assert!(town.contains("6) posts"), "town rule renumbered to 6");
         let mut life = std::collections::HashMap::new();
@@ -1064,6 +1097,7 @@ pub(super) mod tests {
             Some(&life),
             &std::collections::HashMap::new(),
             Some("现代都市"),
+            None,
             None,
         );
         assert!(
@@ -1094,6 +1128,7 @@ pub(super) mod tests {
             None,
             &std::collections::HashMap::new(),
             worldview,
+            None,
             None,
         )
     }
@@ -1227,6 +1262,7 @@ pub(super) mod tests {
             &std::collections::HashMap::new(),
             None,
             None,
+            None,
         );
         assert!(town.contains(&format!("{RULE_5}6) posts")), "{town}");
     }
@@ -1264,6 +1300,7 @@ pub(super) mod tests {
             &std::collections::HashMap::new(),
             Some("现代都市"),
             None,
+            None,
         );
         assert!(!p.contains("current_background"));
         assert!(!p.contains("带 current_background 的角色"));
@@ -1283,6 +1320,7 @@ pub(super) mod tests {
             None,
             &bg,
             Some("现代都市"),
+            None,
             None,
         );
         let d: serde_json::Value = serde_json::from_str(p.split("\n\n").nth(1).unwrap()).unwrap();
@@ -1310,6 +1348,7 @@ pub(super) mod tests {
             Some(&life),
             &bg,
             Some("现代都市"),
+            None,
             None,
         );
         assert_eq!(p.matches("带 current_background 的角色").count(), 1);
@@ -1966,6 +2005,27 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_bio_rides_with_its_rule_and_leaves_no_trace_without_one() {
+        let payload = |bio| {
+            director_user_payload(
+                &serde_json::json!({}),
+                &[],
+                &[],
+                false,
+                None,
+                &std::collections::HashMap::new(),
+                None,
+                None,
+                bio,
+            )
+        };
+        let with = payload(Some("这位用户爱安静。"));
+        assert_eq!(data_of(&with)["user_bio"], "这位用户爱安静。");
+        assert!(with.ends_with(WORLD_BIO_RULES));
+        assert!(!payload(None).contains("user_bio"));
+    }
+
+    #[test]
     fn a_roster_of_two_reads_relations_apart_from_the_seed() {
         let member = |name: &str| RosterEntry {
             instance_id: Uuid::new_v4(),
@@ -1983,6 +2043,7 @@ pub(super) mod tests {
                 &std::collections::HashMap::new(),
                 None,
                 relationships,
+                None,
             )
         };
         let (fresh, later) = (serde_json::json!({}), serde_json::json!({"arc": "一"}));

@@ -291,24 +291,25 @@ pub(crate) fn parse_chat_queue_config(
     }
 }
 
-/// Knobs for the views reader's idle sweeper.
+/// Knobs of a per-user background sweeper: the views reader's and the bio
+/// writer's.
 #[derive(Clone, Debug)]
-pub struct ViewExtractionConfig {
+pub struct SweepConfig {
     /// Sweep interval; `Duration::ZERO` keeps the sweeper from starting.
     pub tick: Duration,
     /// Users claimed per tick.
     pub batch: i64,
 }
 
-/// Pure parser for the `VIEW_EXTRACTION_*` env vars; unparseable values keep
-/// their defaults. A truthy `VIEW_EXTRACTION_DISABLED` (or a zero tick)
-/// disables the sweeper; `batch` is clamped to at least 1.
-pub(crate) fn parse_view_extraction_config(
+/// Pure parser for the `VIEW_EXTRACTION_*` and `AUTO_BIO_*` env vars;
+/// unparseable values keep their defaults. A truthy `*_DISABLED` (or a zero
+/// tick) disables the sweeper; `batch` is clamped to at least 1.
+pub(crate) fn parse_sweep_config(
     disabled: Option<&str>,
     tick_secs: Option<&str>,
     batch: Option<&str>,
-) -> ViewExtractionConfig {
-    ViewExtractionConfig {
+) -> SweepConfig {
+    SweepConfig {
         tick: if parse_bool_flag(disabled) {
             Duration::ZERO
         } else {
@@ -775,7 +776,9 @@ pub struct ServerConfig {
     /// `SUPER_SECRET` and `ADMIN_SECRET`.
     pub masters: MasterSecrets,
     /// Views-reader idle sweeper (`VIEW_EXTRACTION_*` env vars).
-    pub view_extraction: ViewExtractionConfig,
+    pub view_extraction: SweepConfig,
+    /// Bio writer (`AUTO_BIO_*` env vars).
+    pub auto_bio: SweepConfig,
 }
 
 impl ServerConfig {
@@ -905,10 +908,15 @@ impl ServerConfig {
                 std::env::var("ADMIN_SECRET").ok().as_deref(),
                 std::env::var("USER_ERASE_SECRET").ok().as_deref(),
             )?,
-            view_extraction: parse_view_extraction_config(
+            view_extraction: parse_sweep_config(
                 std::env::var("VIEW_EXTRACTION_DISABLED").ok().as_deref(),
                 std::env::var("VIEW_EXTRACTION_TICK_SECS").ok().as_deref(),
                 std::env::var("VIEW_EXTRACTION_BATCH").ok().as_deref(),
+            ),
+            auto_bio: parse_sweep_config(
+                std::env::var("AUTO_BIO_DISABLED").ok().as_deref(),
+                std::env::var("AUTO_BIO_TICK_SECS").ok().as_deref(),
+                std::env::var("AUTO_BIO_BATCH").ok().as_deref(),
             ),
         })
     }
@@ -1596,23 +1604,23 @@ mod tests {
     }
 
     #[test]
-    fn parse_view_extraction_config_defaults_and_disabled() {
-        let d = parse_view_extraction_config(None, None, None);
+    fn parse_sweep_config_defaults_and_disabled() {
+        let d = parse_sweep_config(None, None, None);
         assert_eq!((d.tick, d.batch), (Duration::from_secs(300), 20));
         for flag in ["1", "true"] {
-            let off = parse_view_extraction_config(Some(flag), Some("60"), None);
+            let off = parse_sweep_config(Some(flag), Some("60"), None);
             assert_eq!(off.tick, Duration::ZERO, "{flag}");
         }
-        let on = parse_view_extraction_config(Some("0"), Some("60"), None);
+        let on = parse_sweep_config(Some("0"), Some("60"), None);
         assert_eq!(on.tick, Duration::from_secs(60));
-        let zero = parse_view_extraction_config(None, Some("0"), None);
+        let zero = parse_sweep_config(None, Some("0"), None);
         assert_eq!(zero.tick, Duration::ZERO);
-        let o = parse_view_extraction_config(None, Some("30"), Some("5"));
+        let o = parse_sweep_config(None, Some("30"), Some("5"));
         assert_eq!((o.tick, o.batch), (Duration::from_secs(30), 5));
-        let g = parse_view_extraction_config(None, Some("abc"), Some("x"));
+        let g = parse_sweep_config(None, Some("abc"), Some("x"));
         assert_eq!((g.tick, g.batch), (Duration::from_secs(300), 20));
         for raw in ["0", "-3"] {
-            let c = parse_view_extraction_config(None, None, Some(raw));
+            let c = parse_sweep_config(None, None, Some(raw));
             assert_eq!(c.batch, 1, "{raw}");
         }
     }

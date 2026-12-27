@@ -386,8 +386,8 @@ impl UserViewRepo<'_> {
     }
 
     /// Delete one view of the user and leave its tombstone; the evidence goes
-    /// with the view, and `views_presses_after` is set to this instant. `false`
-    /// when the user has no such view. The user's `user_metadata` row is locked
+    /// with the view, `views_presses_after` is set to this instant and the
+    /// user's bio is cleared. `false` when the user has no such view. The user's `user_metadata` row is locked
     /// first: a run's [`Self::apply`] holds it until it commits, so the delete
     /// lands wholly before a run's writes or wholly after them.
     pub async fn delete_owned(&self, user_id: Uuid, view_id: Uuid) -> Result<bool, sqlx::Error> {
@@ -412,6 +412,7 @@ impl UserViewRepo<'_> {
             .bind(user_id)
             .execute(&mut *tx)
             .await?;
+            crate::user_bio::clear_in_tx(&mut tx, user_id).await?;
         }
         tx.commit().await?;
         Ok(gone)
@@ -694,7 +695,7 @@ fn leveled(rows: &[ReadRow], rule: Option<&Rule>) -> Vec<LeveledView> {
 /// it deletes, so a write made under this lock either lands first and is
 /// deleted, or runs in a later statement, which sees the tombstone. One row is
 /// enough, and holding only one means never waiting on a second.
-async fn hold_against_erase(
+pub(crate) async fn hold_against_erase(
     tx: &mut Transaction<'_, Postgres>,
     user_id: Uuid,
 ) -> Result<(), sqlx::Error> {

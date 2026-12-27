@@ -5,6 +5,7 @@
 
 pub mod activity;
 pub(crate) mod affinity_window;
+pub mod auto_bio;
 pub mod chat_queue;
 pub mod dreaming;
 pub mod group;

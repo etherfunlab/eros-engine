@@ -7,7 +7,8 @@
 //! credential for the streams it reads:
 //!   * insights: `memories/changes`, `insights/deletions`
 //!     (`x-insights-export-secret`)
-//!   * views: `views/changes`, `views/deletions` (`x-views-export-secret`)
+//!   * views: `views/changes`, `views/deletions`, `bios/changes`
+//!     (`x-views-export-secret`)
 //!   * user erase: `users/{user_id}/erase` (`x-user-erase-secret`)
 //!   * genome write: `genomes`, `genomes/{id}` (`x-genome-write-secret`),
 //!     in `routes::genomes`
@@ -35,6 +36,7 @@ use uuid::Uuid;
 use eros_engine_store::erasure::ErasureRepo;
 use eros_engine_store::memory::{MemoryRepo, ProfileMemoryChange};
 use eros_engine_store::row_deletion::RowDeletionRepo;
+use eros_engine_store::user_bio::{BioChange, UserBioRepo};
 use eros_engine_store::user_view::{LeveledView, UserViewRepo};
 
 use crate::byok::admitted_key;
@@ -428,6 +430,88 @@ async fn views_deletions(
     erasures_page(&state, q).await
 }
 
+/// One user's bio as exported.
+#[derive(Serialize, ToSchema)]
+pub struct BioExportRow {
+    pub user_id: Uuid,
+    /// `null`: the bio was cleared, and a mirror drops its copy.
+    pub bio: Option<String>,
+    pub changed_at: DateTime<Utc>,
+}
+
+impl From<BioChange> for BioExportRow {
+    fn from(b: BioChange) -> Self {
+        Self {
+            user_id: b.user_id,
+            bio: b.bio,
+            changed_at: b.changed_at,
+        }
+    }
+}
+
+/// Keyset position. Pass both fields back as `since` + `after_user`.
+#[derive(Serialize, ToSchema)]
+pub struct BioChangesCursor {
+    pub changed_at: DateTime<Utc>,
+    pub user_id: Uuid,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct BioChangesResponse {
+    pub bios: Vec<BioExportRow>,
+    /// Present iff the page is full; `null` means the walk is complete.
+    pub next: Option<BioChangesCursor>,
+}
+
+/// Bios written or cleared since a keyset cursor: one short paragraph per user,
+/// for a downstream service that has to know what kind of person someone is.
+/// A user has one row, which moves to the end whenever their bio is written
+/// again or cleared; the cleared ones come with `bio: null`. A bio is cleared
+/// the moment its user deletes a shared memory or a view, and written again
+/// within minutes when enough is left. It is drawn from the views, so it takes
+/// their secret. A user whose data was erased has no row here, see
+/// `/svc/v1/views/deletions`. `changed_at` is the writing transaction's start,
+/// so re-read with the same overlap the other streams advise.
+#[utoipa::path(
+    get,
+    path = "/svc/v1/bios/changes",
+    tag = "svc",
+    params(ErasuresQuery),
+    responses(
+        (status = 200, body = BioChangesResponse),
+        (status = 403, description = "x-views-export-secret missing or wrong")
+    ),
+    security(("views_export_secret" = []))
+)]
+async fn bios_changes(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    q: Result<Query<ErasuresQuery>, QueryRejection>,
+) -> Result<Json<BioChangesResponse>, AppError> {
+    // Admission before the query error, no DB access before `admit_views`.
+    admit_views(&state, &headers)?;
+    let Query(q) = q.map_err(|e| AppError::BadRequest(e.body_text()))?;
+    let since = q.since.unwrap_or(DateTime::<Utc>::UNIX_EPOCH);
+    let after_user = q.after_user.unwrap_or(Uuid::nil());
+    let limit = clamp_limit(q.limit);
+
+    let rows = UserBioRepo { pool: &state.pool }
+        .list_changes(since, after_user, limit)
+        .await?;
+    let next = if rows.len() as i64 == limit {
+        rows.last().map(|r| BioChangesCursor {
+            changed_at: r.changed_at,
+            user_id: r.user_id,
+        })
+    } else {
+        None
+    };
+    Ok(Json(BioChangesResponse {
+        bios: rows.into_iter().map(BioExportRow::from).collect(),
+        next,
+    }))
+}
+
 /// What one erase call removed, by table. Every covered table is listed, with 0
 /// when it had nothing to do.
 #[derive(Serialize, ToSchema)]
@@ -511,6 +595,7 @@ pub fn router() -> OpenApiRouter<AppState> {
 pub fn views_router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(views_changes))
+        .routes(routes!(bios_changes))
         .routes(routes!(views_deletions))
 }
 
@@ -1204,6 +1289,7 @@ mod tests {
             ("/svc/v1/rows/deletions", "insights_export_secret"),
             ("/svc/v1/views/changes", "views_export_secret"),
             ("/svc/v1/views/deletions", "views_export_secret"),
+            ("/svc/v1/bios/changes", "views_export_secret"),
         ] {
             let op = &api["paths"][path]["get"];
             assert!(op.is_object(), "{path}");
@@ -1321,7 +1407,11 @@ mod tests {
         build_router(state)
     }
 
-    const VIEWS_ROUTES: [&str; 2] = ["/svc/v1/views/changes", "/svc/v1/views/deletions"];
+    const VIEWS_ROUTES: [&str; 3] = [
+        "/svc/v1/views/changes",
+        "/svc/v1/views/deletions",
+        "/svc/v1/bios/changes",
+    ];
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn the_views_subtree_is_unmounted_without_its_secret(pool: sqlx::PgPool) {
@@ -1438,6 +1528,58 @@ mod tests {
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(body["views"], serde_json::json!(expected[2..]));
         assert!(body["next"].is_null());
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn bios_changes_pages_the_written_and_the_cleared(pool: sqlx::PgPool) {
+        let users = [1, 2, 3].map(Uuid::from_u128);
+        for (user, bio, at) in [
+            (users[0], None, Some("2026-12-10T08:00:00Z")),
+            (users[1], Some("爱安静。"), Some("2026-12-10T08:00:00Z")),
+            (users[2], None, None),
+        ] {
+            sqlx::query(
+                "INSERT INTO engine.user_metadata (user_id, bio, bio_changed_at) \
+                 VALUES ($1, $2, $3::timestamptz)",
+            )
+            .bind(user)
+            .bind(bio)
+            .bind(at.map(|at| at.parse::<chrono::DateTime<Utc>>().unwrap()))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let page = |query: String| {
+            let app = app_with_views(test_state(pool.clone()), Some(VIEWS_SECRET), None);
+            async move {
+                let uri = format!("/svc/v1/bios/changes?limit=1{query}");
+                let (status, body) =
+                    get_with(app, &uri, VIEWS_SECRET_HEADER, Some(VIEWS_SECRET)).await;
+                assert_eq!(status, StatusCode::OK, "{body}");
+                body
+            }
+        };
+        let at = "2026-12-10T08:00:00Z";
+        for (query, user, bio) in [
+            (String::new(), users[0], None),
+            (
+                format!("&since={at}&after_user={}", users[0]),
+                users[1],
+                Some("爱安静。"),
+            ),
+        ] {
+            assert_eq!(
+                page(query).await,
+                serde_json::json!({
+                    "bios": [{"user_id": user, "bio": bio, "changed_at": at}],
+                    "next": {"changed_at": at, "user_id": user},
+                })
+            );
+        }
+        assert_eq!(
+            page(format!("&since={at}&after_user={}", users[1])).await,
+            serde_json::json!({"bios": [], "next": null})
+        );
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

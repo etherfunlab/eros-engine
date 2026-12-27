@@ -1062,7 +1062,8 @@ pub(crate) fn test_config() -> crate::state::ServerConfig {
         user_erase: crate::state::UserEraseConfig::default(),
         genome_write: crate::state::GenomeWriteConfig::default(),
         masters: crate::state::MasterSecrets::default(),
-        view_extraction: crate::state::parse_view_extraction_config(None, None, None),
+        view_extraction: crate::state::parse_sweep_config(None, None, None),
+        auto_bio: crate::state::parse_sweep_config(None, None, None),
     }
 }
 
