@@ -2,8 +2,9 @@
 
 - **Date:** 2026-12-28
 - **Status:** Draft, for the owner's approval
-- **Type:** Engine change, for the release after v3.4. No migration, no wire
-  field added or removed; what some fields say changes (§9).
+- **Type:** Engine change, for the release after v3.4. No migration. No wire
+  field changes, but three action names and three event kinds are removed, and
+  what some fields say changes (§9).
 - **Owner:** enriquephl (sole dev)
 - **Builds on:** `2026-11-20-together-actions-state-in-picture-and-genome-routes-design.md`
   (a together action places an event), `2026-11-28-wardrobe-steward-design.md`,
@@ -65,6 +66,10 @@ therefore builds on a picture of the new scene.
   sub-classes, not groups.
 - `sauna_together` is an ordinary general kind. Its clothing keeps the sauna
   ladder of 2026-12-05 and `fkk`. There is no other sauna action.
+- `skinny_dip_together`, `ski_naked_together` and `surf_naked_together` are
+  removed: a swim, a ski or a surf with `fkk` comes to much the same. The other
+  naturism kinds stay as distinct things to do, with a different threshold and
+  a different contrast for her than an everyday activity with `fkk`.
 
 ## 3. Goals, non-goals, anti-goals
 
@@ -77,7 +82,7 @@ her there.
 steward's prompts; dates and trips together; any event of hers that no
 together action places; a new storage for clothes.
 
-**Anti-goals.** She must not be dressed again one picture after a skinny dip.
+**Anti-goals.** She must not be dressed again one picture after a naked swim.
 Nothing that counts together events as history may lose them: her state, the
 "ate together in the last four hours" rule, the bath ask's "not washed since",
 the story director.
@@ -121,12 +126,14 @@ stops seeing these kinds.
 | The event draw | a together row under way blocks every draw, as a foreground does. The insert's own guard already does |
 | Director, secretary | §6 |
 | `[对方]` (partner's gender) | on the start turn as today; later in the cooldown for the kinds of §6, so a partner in the scene is drawn with the right gender |
-| Her asks: `sleep_together` (`HOLDS_BACK_INTIMATE_ASKS`), meals, the bath, bail | held back by either slot, by the same kinds as today |
+| Her asks: `sleep_together` (`HOLDS_BACK_INTIMATE_ASKS`), meals, the bath, bail | held back by either slot, by the same kinds as today but the sauna (§8) |
 | The step up from her bath | the shower or bath in the slot |
 | The tone rolls (`focused`, everyday `erotic`, `drowsy`) | the kind in either slot, so each rolls as it does today |
 | Sleep (arrival, status, the spans she was awake) | either slot counts as something under way |
+| The start turn | the kind it places stands in for whatever is under way in *either* slot, as it replaces the foreground today |
 | Whether an accepted action starts something new (`starts_event`) | the slot of the placed kind |
 | Her offline state, "on a vehicle" | the foreground alone |
+| The judge's `[近期事件]`, the `正在经历` of her greetings and asks | the foreground alone: they no longer name the activity. The judge has the conversation; an event in front of it would be the unconditional rule again |
 
 History readers (her state by `started_at`, the meal and wash rules, the story
 director, `ever`) read rows, not slots, and are unchanged.
@@ -135,9 +142,8 @@ director, `ever`) read rows, not slots, and are unchanged.
 
 A kind is *told to the scene tasks* when its group is outdoor, thrill or
 passion, or it is a water-play kind. Water play is: `swimming_together`,
-`scuba_diving_together`, `surfing_together`, `windsurfing_together`,
-`skinny_dipping_together`, `free_diving_together`, `naked_surfing_together`.
-(The first four are outdoor kinds already.)
+`scuba_diving_together`, `surfing_together`, `windsurfing_together` (outdoor
+kinds already) and `free_diving_together`.
 
 While such a row is under way, `[此刻状态]` in the director's and the
 secretary's payloads carries its label, worded as today with the text and the
@@ -148,11 +154,17 @@ after the start turn.
 The director may leave the activity when the conversation has: its prompt
 already puts what she just said over the state.
 
-On the start turn itself nothing changes for any reader: the kind counts as
-live in the reply (`刚开始`), in the composer's and the steward's
-`[此刻状态]`, and in the emptied `[最近场景]`. Her reply to an accepted ask
-reads the kind it just placed the same way, since the stored row no longer
-shows it as a foreground.
+**The start turn of a user's action** reads as today for every reader: the kind
+counts as live in the reply (`刚开始`) and in the composer's and the steward's
+`[此刻状态]`, `[最近场景]` is emptied, and the secretary, which runs after the
+row is written, is told the kind whatever its group. For a meal or a bath that
+answer is how the place reaches later turns.
+
+**Her reply to an accepted ask of hers** counts the kind it just placed as live
+too, in her words and in her picture. The caller hands it over, since the
+stored row is no longer a foreground. The picture keeps its `[最近场景]`, as
+today: it ends with the line she just said, and no user message says what is
+happening.
 
 ## 7. Clothing
 
@@ -170,8 +182,18 @@ whose half undress is for that turn alone *(owner's ruling of 2026-12-05)*.
 **After the start turn** the engine dresses her for no kind of the slot, and
 `fkk`, the coat and the torn fight are not applied again. The steward is asked,
 with the stored line as `[上次穿着]`. A reply without a new outfit carries a
-stored line the engine wrote, as it carries the steward's, inside the same 45
-minutes.
+stored line the engine wrote, with or without a steward configured, inside the
+same 45 minutes.
+
+**Without a steward** the judge names no clothing on a 1:1 turn, so she would
+be dressed from her appearance one picture after a naked swim. A picture that
+nothing else dresses therefore takes the stored line, when the engine wrote it
+and it is inside the 45 minutes. It comes last, after every other source.
+
+**An outfit the user asked for keeps its `wear`** when the steward's answer is
+the stored line unchanged. `wear` is what lets it into the water: without this,
+a bikini she was asked into and swam in would be lost to the ladder at the next
+hot spring, because one of the swim's pictures came from the steward.
 
 - **`body_washing_together`, `hot_tub_together`:** no engine line on the start
   turn either; the steward is asked.
@@ -179,9 +201,6 @@ minutes.
   changed into, like the hot spring.
 - **`sex_together` with `remain_clothing: true`** asked during a cooldown finds
   no foreground and reads her stored outfit, which is now right.
-
-Without a steward configured, later pictures take the judge's clothing, as any
-picture without an event does.
 
 ## 8. Regrouping
 
@@ -203,7 +222,27 @@ the hot tub, and that they are in water. The `having_sex_together`-only rules
 not hold back `sleep_together`, and it does not count as having washed. It
 keeps the bathing kinds (`showering_together`, `bathing_together`,
 `hot_spring_together`, `naked_hot_spring_together`), the water-play kinds, the
-body wash and the hot tub.
+body wash and the hot tub. Two readers of `is_wet` go on treating the sauna as
+they do now, since its clothing does not change: what she changed into is kept
+into it, and no coat goes over nothing in it.
+
+**The three removed kinds.** The actions `skinny_dip_together`,
+`ski_naked_together`, `surf_naked_together` and the kinds
+`skinny_dipping_together`, `naked_skiing_together`, `naked_surfing_together` go
+from the code.
+
+- A swim, a ski and a surf then have no naturism counterpart, and by the
+  existing rule `fkk` leaves both sides naked in them, for every pair. Today it
+  half undresses a romance-compatible pair and does nothing for any other.
+- With `fkk` they are read as what they are: a swim and a surf by the card's
+  `outdoorsy` (`water` first for a swim), a ski by `risky`, none by
+  `naturism`; the reply takes no emotional tone from the group, and a refusal
+  drops the line of the clothed action.
+- A request that sends a removed action is answered 422, as any unknown one.
+- A stored message with one reads as its clothed action, as a stored
+  `ask_for_dance` reads as `dance_together`. A stored event row of a removed
+  kind reads as no event. There are 12 such messages on the production
+  deployment.
 
 ## 9. What a client sees
 
@@ -214,6 +253,9 @@ body wash and the hot tub.
 - The answer to an accepted ask of hers still carries the event it placed,
   now with a 30-minute `ends_at`. It is not something to show as under way.
 - The event draw answers "nothing" for 30 minutes.
+- The three removed action names are answered 422, and the three kinds are gone
+  from the enums. A client stops sending the actions before the engine is
+  deployed.
 
 A migrating guide says this, and an issue goes to the web repository.
 
@@ -228,6 +270,8 @@ A migrating guide says this, and an issue goes to the web repository.
 - An accepted `eat_together`, `formal_dinner`, `sleep_together` or
   `fall_asleep_together` of hers has no picture, so a `previous` right after
   it may build on the old scene. The judge's prompt decides.
+- A picture by the steward that rewords the outfit she was asked into loses its
+  `wear`, and the next water action takes the ladder.
 - A start turn without a picture stores no outfit, as an accepted `ask_wear`
   without one does.
 - In a group, her picture during a cooldown says nothing of the activity.
@@ -240,6 +284,11 @@ A migrating guide says this, and an issue goes to the web repository.
   until she changes.
 - The partner's gender stays in pictures for the kinds told to the scene
   tasks.
+- `fkk` on a swim, a ski or a surf is naked for every pair, by the existing
+  rule for a kind without a naturism counterpart.
+- The judge is not told of a cooldown.
+- Without a steward, a picture falls back to the line the engine stored; an
+  unchanged outfit keeps its `wear`.
 - The tone rolls and her asks behave during a cooldown as during the event
   today.
 - Streaking, naked hiking and the other naturism kinds on land are not told to
@@ -256,7 +305,9 @@ the guide.
 Tests cover: each kind's slot and length; the draw blocked at 29 minutes and
 open at 31; a new action, sex and falling asleep each ending the row; the
 director and secretary told for a hike and not for a meal; the turn
-after a skinny dip reading 什么都没穿 as `[上次穿着]` with no engine line; an
+after a naked swim reading 什么都没穿 as `[上次穿着]` with no engine line, and
+without a steward still wearing nothing; a swim with `fkk` naked for both kinds
+of pair; a stored `skinny_dip_together` reading as a swim; an
 `ask_wear` during a cooldown surviving the next picture; the step up from her
 bath; meals and washes still counted. Whether the pictures look right is for
 the owner to judge on the test deployment.
