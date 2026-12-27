@@ -36,7 +36,8 @@ pub struct ReactionResponse {
 }
 
 /// A row's reaction as the history routes return it: the user's on an
-/// assistant row, hers on a user row.
+/// assistant row, of a 1:1 session or of a group; hers on a user row of a 1:1
+/// session.
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct ReactionView {
     pub emoji: String,
@@ -133,18 +134,15 @@ pub(crate) async fn clear_reaction_for(
 }
 
 /// The shared checks: the session is the caller's, the message is in it, and
-/// it is an assistant row.
+/// it is an assistant row. A 1:1 session and a group take the same path; in a
+/// group the row is a member's line.
 async fn assistant_row<'a>(
     state: &'a AppState,
     session_id: Uuid,
     message_id: Uuid,
     user_id: Uuid,
 ) -> Result<ChatRepo<'a>, AppError> {
-    let session = require_session_for_user(state, session_id, user_id).await?;
-    // Reactions are a 1:1 feature in v1 (spec 2026-10-12 group chat §7.1).
-    if session.channel == "group" {
-        return Err(AppError::Conflict("wrong_channel".into()));
-    }
+    require_session_for_user(state, session_id, user_id).await?;
     let repo = ChatRepo { pool: &state.pool };
     let row = repo
         .message_by_id_in_session(session_id, message_id)
@@ -167,8 +165,8 @@ pub(crate) fn allowlist_response(allow: Option<&ReactionAllowlist>) -> ReactionA
     path = "/v2/comp/session/{session_id}/message/{message_id}/reaction",
     tag = "companion",
     params(
-        ("session_id" = Uuid, Path, description = "Chat session id"),
-        ("message_id" = Uuid, Path, description = "An assistant message in that session")
+        ("session_id" = Uuid, Path, description = "Chat session id, of a 1:1 session or a group"),
+        ("message_id" = Uuid, Path, description = "An assistant message in that session; in a group, a member's line")
     ),
     request_body = ReactionRequest,
     responses(
@@ -197,8 +195,8 @@ async fn put_reaction(
     path = "/v2/comp/session/{session_id}/message/{message_id}/reaction",
     tag = "companion",
     params(
-        ("session_id" = Uuid, Path, description = "Chat session id"),
-        ("message_id" = Uuid, Path, description = "An assistant message in that session")
+        ("session_id" = Uuid, Path, description = "Chat session id, of a 1:1 session or a group"),
+        ("message_id" = Uuid, Path, description = "An assistant message in that session; in a group, a member's line")
     ),
     responses(
         (status = 204, description = "reaction cleared (or there was none)"),
@@ -299,26 +297,59 @@ mod tests {
         clear_reaction_for(&state, session, a, user).await.unwrap();
     }
 
+    /// A group session takes the same path as a 1:1 one (spec 2026-12-28-
+    /// group-user-reaction-and-claims-released-on-stop-design.md §1).
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn clearing_a_reaction_on_a_group_is_wrong_channel(pool: PgPool) {
+    async fn the_user_reacts_to_a_member_line_in_a_group(pool: PgPool) {
         let user_id = Uuid::new_v4();
         let group = crate::routes::companion::testutil::seed_group_session(&pool, user_id).await;
-        let msg: Uuid = sqlx::query_scalar(
-            "INSERT INTO engine.chat_messages (session_id, role, content) \
-             VALUES ($1, 'assistant', 'x') RETURNING id",
-        )
-        .bind(group)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        let state = crate::routes::companion::test_state(pool.clone());
-        let err = clear_reaction_for(&state, group, msg, user_id)
+        let mut ids = Vec::new();
+        for role in ["user", "assistant"] {
+            ids.push(
+                sqlx::query_scalar::<_, Uuid>(
+                    "INSERT INTO engine.chat_messages (session_id, role, content) \
+                     VALUES ($1, $2, 'x') RETURNING id",
+                )
+                .bind(group)
+                .bind(role)
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+            );
+        }
+        let (mine, line) = (ids[0], ids[1]);
+        let state = test_state(pool.clone());
+
+        let set = set_reaction_for(&state, group, line, user_id, "❤")
+            .await
+            .unwrap();
+        assert_eq!((set.message_id, set.emoji.as_str()), (line, "❤️"));
+        let other = set_reaction_for(&state, group, line, user_id, "🔥")
+            .await
+            .unwrap();
+        assert_eq!(other.emoji, "🔥", "a second emoji replaces the first");
+        clear_reaction_for(&state, group, line, user_id)
+            .await
+            .unwrap();
+        clear_reaction_for(&state, group, line, user_id)
+            .await
+            .unwrap();
+
+        let err = set_reaction_for(&state, group, mine, user_id, "❤")
             .await
             .unwrap_err();
         assert!(
-            matches!(&err, AppError::Conflict(m) if m == "wrong_channel"),
+            matches!(&err, AppError::Conflict(m) if m == "not an assistant message"),
             "{err:?}"
         );
+        assert!(matches!(
+            set_reaction_for(&state, group, line, Uuid::new_v4(), "❤").await,
+            Err(AppError::Forbidden(_))
+        ));
+        assert!(matches!(
+            set_reaction_for(&state, group, line, user_id, "ok").await,
+            Err(AppError::BadRequest(_))
+        ));
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
