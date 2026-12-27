@@ -46,11 +46,9 @@ async fn sweep_once(
     now: DateTime<Utc>,
 ) -> anyhow::Result<u64> {
     let repo = LlmGenerationRepo { pool };
+    let since = now - Duration::days(LOOKBACK_DAYS);
     let settled = now - Duration::minutes(SETTLE_MINUTES);
-    let Some(oldest) = repo
-        .oldest_unpriced(now - Duration::days(LOOKBACK_DAYS), settled)
-        .await?
-    else {
+    let Some(oldest) = repo.oldest_unpriced(since, settled).await? else {
         return Ok(0);
     };
     let start =
@@ -65,7 +63,7 @@ async fn sweep_once(
             billed: serde_json::json!(charge.billed),
         })
         .collect();
-    Ok(repo.price(&charges, settled).await?)
+    Ok(repo.price(&charges, since, settled).await?)
 }
 
 #[cfg(test)]

@@ -80,12 +80,13 @@ impl LlmGenerationRepo<'_> {
     }
 
     /// Write what each generation was charged into its `usage`: `cost` in USD
-    /// and `billed`, the amount per currency. Only rows recorded before
-    /// `until` that carry no `cost` are written, so an id with no row and a
+    /// and `billed`, the amount per currency. Only rows recorded in (`since`,
+    /// `until`) that carry no `cost` are written, so an id with no row and a
     /// priced row change nothing. Returns the number written.
     pub async fn price(
         &self,
         charges: &[PricedGeneration],
+        since: DateTime<Utc>,
         until: DateTime<Utc>,
     ) -> Result<u64, sqlx::Error> {
         let ids: Vec<&str> = charges.iter().map(|c| c.generation_id.as_str()).collect();
@@ -97,12 +98,13 @@ impl LlmGenerationRepo<'_> {
                             || jsonb_build_object('cost', c.cost, 'billed', c.billed) \
                FROM unnest($1::text[], $2::float8[], $3::jsonb[]) \
                     AS c(generation_id, cost, billed) \
-              WHERE g.generation_id = c.generation_id AND g.created_at < $4 \
+              WHERE g.generation_id = c.generation_id AND g.created_at > $4 AND g.created_at < $5 \
                 AND NOT coalesce(g.usage, '{}'::jsonb) ? 'cost'",
         )
         .bind(ids)
         .bind(costs)
         .bind(billed)
+        .bind(since)
         .bind(until)
         .execute(self.pool)
         .await?;
@@ -410,6 +412,7 @@ mod tests {
     async fn a_price_joins_the_usage_and_is_written_once(pool: PgPool) {
         let repo = LlmGenerationRepo { pool: &pool };
         let until = Utc::now() - chrono::Duration::minutes(10);
+        let since = until - chrono::Duration::minutes(1000);
         aged(
             &pool,
             "a",
@@ -420,13 +423,14 @@ mod tests {
         aged(&pool, "b", None, 60).await;
         aged(&pool, "priced", Some(usage()), 60).await;
         aged(&pool, "too-new", None, 5).await;
+        aged(&pool, "too-old", None, 2000).await;
         let charge = |id: &str| PricedGeneration {
             generation_id: id.into(),
             cost: 0.0012,
             billed: serde_json::json!({ "DIEM": 0.0012 }),
         };
-        let charges = ["a", "b", "priced", "too-new", "no-row"].map(charge);
-        assert_eq!(repo.price(&charges, until).await.unwrap(), 2);
+        let charges = ["a", "b", "priced", "too-new", "too-old", "no-row"].map(charge);
+        assert_eq!(repo.price(&charges, since, until).await.unwrap(), 2);
         assert_eq!(
             usage_of(&pool, "a").await.unwrap(),
             serde_json::json!({ "total_tokens": 3, "cost": 0.0012, "billed": { "DIEM": 0.0012 } })
@@ -434,7 +438,8 @@ mod tests {
         assert_eq!(usage_of(&pool, "b").await.unwrap()["cost"], 0.0012);
         assert_eq!(usage_of(&pool, "priced").await.unwrap(), usage());
         assert_eq!(usage_of(&pool, "too-new").await, None);
-        assert_eq!(repo.price(&charges, until).await.unwrap(), 0);
-        assert_eq!(repo.price(&[], until).await.unwrap(), 0);
+        assert_eq!(usage_of(&pool, "too-old").await, None);
+        assert_eq!(repo.price(&charges, since, until).await.unwrap(), 0);
+        assert_eq!(repo.price(&[], since, until).await.unwrap(), 0);
     }
 }

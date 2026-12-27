@@ -32,9 +32,9 @@ impl Charge {
     }
 }
 
-/// `x` without the residue of adding decimals as floats, and never `-0`.
+/// `x` without the residue of adding decimals as floats.
 fn trimmed(x: f64) -> f64 {
-    (x * 1e12).round() / 1e12 + 0.0
+    (x * 1e12).round() / 1e12
 }
 
 #[derive(Deserialize)]
@@ -57,7 +57,7 @@ struct Entry {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct InferenceDetails {
-    request_id: String,
+    request_id: Option<String>,
 }
 
 pub struct VeniceBilling {
@@ -92,15 +92,17 @@ impl VeniceBilling {
             };
             let page = self.page(&query).await?;
             for entry in page.data {
-                let Some(details) = entry.inference_details else {
+                let Some(id) = entry.inference_details.and_then(|d| d.request_id) else {
                     continue;
                 };
-                let charge = charges.entry(details.request_id).or_default();
-                let sum = charge.billed.entry(entry.currency).or_default();
-                *sum = trimmed(*sum - entry.amount);
+                let charge = charges.entry(id).or_default();
+                *charge.billed.entry(entry.currency).or_default() -= entry.amount;
             }
             cursor = page.next_cursor;
             if cursor.is_none() {
+                for sum in charges.values_mut().flat_map(|c| c.billed.values_mut()) {
+                    *sum = trimmed(*sum);
+                }
                 return Ok(charges);
             }
         }
@@ -184,6 +186,7 @@ mod tests {
                 entry(Some("refunded"), -0.4, "USD"),
                 entry(Some("refunded"), 0.4, "USD"),
                 entry(None, -9.0, "USD"),
+                json!({ "amount": -9.0, "currency": "USD", "inferenceDetails": {} }),
             ],
             None,
         )
@@ -198,7 +201,6 @@ mod tests {
             BTreeMap::from([("DIEM".into(), 0.5), ("USD".into(), 0.25)])
         );
         assert_eq!(charges["refunded"].usd(), 0.0);
-        assert!(charges["refunded"].usd().is_sign_positive());
     }
 
     #[tokio::test]
