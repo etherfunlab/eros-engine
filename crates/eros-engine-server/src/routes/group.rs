@@ -1159,6 +1159,12 @@ mod tests {
         )
         .await;
         assert_eq!(s, StatusCode::CONFLICT, "the user's own row: {body}");
+        assert!(
+            body["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("not an assistant message")),
+            "{body}"
+        );
 
         let histories = [
             format!("/comp/chat/{}/history", g.id),
@@ -2679,7 +2685,8 @@ mod tests {
 
     /// Spec 2026-12-28-group-user-reaction-and-claims-released-on-stop-design.md
     /// §1: the speaker reads the user's reactions on the members' lines, her
-    /// own line as 「你说的」 and another member's by name, seated or not.
+    /// own line as 「你说的」 and another member's by name — also one who is not
+    /// seated and whose line has left the history window.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_group_speakers_prompt_carries_the_users_reactions_on_member_lines(pool: PgPool) {
         let verdict = r#"{"speakers":[{"member":"m1","action":"reply_text","inner_state":null,"reply_mode":null,"clothing":null}],"reason":null}"#;
@@ -2694,7 +2701,19 @@ mod tests {
         .execute(&f.pool)
         .await
         .unwrap();
-        for (speaker, content, sent_at, emoji, reacted_at) in [
+        // Enough later lines to push 老王's out of the history window: only
+        // the reaction names her.
+        let filler: Vec<String> = (0..crate::pipeline::handlers::HISTORY_WINDOW)
+            .map(|i| format!("2026-01-01T00:10:{i:02}Z"))
+            .collect();
+        let reacted = [
+            (
+                c,
+                "我先下了",
+                "2026-01-01T00:00:05Z",
+                "👍",
+                "2026-01-01T00:03:00Z",
+            ),
             (
                 f.a,
                 "今晚吃什么",
@@ -2709,14 +2728,10 @@ mod tests {
                 "🔥",
                 "2026-01-01T00:02:00Z",
             ),
-            (
-                c,
-                "我先下了",
-                "2026-01-01T00:00:30Z",
-                "👍",
-                "2026-01-01T00:03:00Z",
-            ),
-        ] {
+        ]
+        .map(|(who, text, at, emoji, reacted_at)| (who, text, at, Some(emoji), Some(reacted_at)));
+        let later = filler.iter().map(|at| (f.b, "嗯", at.as_str(), None, None));
+        for (speaker, content, sent_at, emoji, reacted_at) in reacted.into_iter().chain(later) {
             sqlx::query(
                 "INSERT INTO engine.chat_messages \
                      (session_id, role, content, sent_at, speaker_session_id, \
