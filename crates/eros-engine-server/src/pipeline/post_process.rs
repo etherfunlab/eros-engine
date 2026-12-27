@@ -12,9 +12,11 @@
 //!   crate's `AffinityRepo::persist_with_event` deliberately does not
 //!   touch `ghost_streak`.
 
+use rand::seq::SliceRandom as _;
 use uuid::Uuid;
 
 use eros_engine_core::affinity_window::{button_only, turn_kind, LineTurn, TurnKind};
+use eros_engine_core::group::SMALL_GROUP;
 use eros_engine_core::persona::CompanionPersona;
 use eros_engine_core::types::{ActionPlan, ActionType, Event};
 use eros_engine_llm::openrouter::{ChatMessage, ChatRequest};
@@ -894,10 +896,10 @@ fn group_relationship_memory_content(user_msg: &str) -> String {
 }
 
 /// Post-process for a group turn: no affinity, no feeling clause, no ghost
-/// streak. A group turn leaves the user's line in every seated member's
-/// relationship layer, embedded once and written to no shared row, and each
-/// member's roll for an emoji on the user's message when there is a `reaction`
-/// turn (spec 2026-12-07-group-seven-members-and-group-chat-reaction-design.md
+/// streak. A group turn leaves the user's line in the relationship layer of each
+/// of `members`, embedded once and written to no shared row, and, when there is
+/// a `reaction` turn, a roll for an emoji on the user's message by each of its
+/// members, [`SMALL_GROUP`] of them at most, drawn at random (spec 2026-12-07-group-seven-members-and-group-chat-reaction-design.md
 /// §5). Last, the views reader runs when a batch of the user's lines waits
 /// (spec 2026-12-24-insight-3-0-views-design.md §6.3).
 pub async fn run_group(
@@ -955,11 +957,12 @@ pub async fn run_group(
         let Some(c) = state.model_config.resolve_reaction() else {
             return;
         };
-        let hits = r
+        let hits: Vec<&GroupReactionMember> = r
             .members
-            .iter()
-            .filter(|_| reaction_due(c.probability, rand::random::<f64>()));
-        futures_util::future::join_all(hits.map(|m| {
+            .choose_multiple(&mut rand::thread_rng(), SMALL_GROUP)
+            .filter(|_| reaction_due(c.probability, rand::random::<f64>()))
+            .collect();
+        futures_util::future::join_all(hits.into_iter().map(|m| {
             let (reply, others) = group_reply_lines(&spoken, m.member_session_id);
             let c = &c;
             let (state, user_msg) = (&state, &user_msg);
@@ -5755,6 +5758,25 @@ mod tests {
 
         assert_eq!(reactor_calls(&mock).await, 0);
         assert!(g.reactors(&pool).await.is_empty());
+    }
+
+    /// However many are seated, a turn costs at most this many calls.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn run_group_lets_at_most_seven_members_roll(pool: sqlx::PgPool) {
+        let g = reaction_group(&pool, &["A", "B", "C", "D", "E", "F", "G", "H", "I"]).await;
+        let mock = wiremock::MockServer::start().await;
+        mount_reactor(&mock).await;
+        let spoken = vec![g.speaks(&pool, 0, "早").await];
+
+        g.run(
+            reaction_state(&pool, &mock, "1.0"),
+            spoken,
+            Some(g.reaction_turn()),
+        )
+        .await;
+
+        assert_eq!(reactor_calls(&mock).await, 7);
+        assert_eq!(g.reactors(&pool).await.len(), 7, "seven different members");
     }
 
     /// Without `[tasks.chat_reaction]` nothing rolls and nothing is called.

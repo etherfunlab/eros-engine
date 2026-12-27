@@ -5304,7 +5304,7 @@
               "type": "string",
               "format": "uuid"
             },
-            "description": "1..=3 of the caller's own 1:1 text sessions, in join order."
+            "description": "1..=64 of the caller's own 1:1 text sessions, in join order."
           },
           "title": {
             "type": [
