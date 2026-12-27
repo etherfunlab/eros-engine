@@ -4628,6 +4628,10 @@
             "type": "boolean",
             "description": "Present (always `true`) only on assistant rows whose turn delegated an\nimage to the consumer (`metadata.image` marker recorded) — key-presence\ncontract like `read_at`. Recover the payload via\n`GET /comp/chat/{session_id}/messages/{message_id}/image-request`; a 404\nthere on a flagged row means the composed prompt was never recorded\n(fail-open audit) — genuinely unrecoverable. Spec:\ndocs/superpowers/specs/2026-08-21-image-turn-discovery-design.md."
           },
+          "image_withheld": {
+            "type": "boolean",
+            "description": "Present (always `true`) only on assistant rows whose turn was ruled a\npicture while its request carried no `image` block: she answered with\ntext alone, and no prompt was written. Never beside `image`."
+          },
           "life_choice": {
             "oneOf": [
               {
@@ -5187,6 +5191,10 @@
           "image": {
             "type": "boolean",
             "description": "Present (always `true`) only on assistant rows whose turn delegated an\nimage to the consumer (`metadata.image` marker recorded) — key-presence\ncontract like `read_at`. Recover the payload via the `image-request`\nendpoint; a 404 there on a flagged row means the composed prompt was\nnever recorded (fail-open audit) — genuinely unrecoverable."
+          },
+          "image_withheld": {
+            "type": "boolean",
+            "description": "Present (always `true`) only on assistant rows whose turn was ruled a\npicture while its request carried no `image` block: she answered with\ntext alone, and no prompt was written. Never beside `image`."
           },
           "life_choice": {
             "oneOf": [

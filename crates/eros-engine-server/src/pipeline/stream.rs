@@ -81,6 +81,11 @@ pub enum ProtocolFrame {
         /// The group member speaking this message; absent on 1:1 turns.
         #[serde(skip_serializing_if = "Option::is_none")]
         speaker_session_id: Option<Uuid>,
+        /// The turn was ruled a picture and its request carried no `image`
+        /// block, so she answers with text alone (spec 2026-12-27-withheld-
+        /// picture-flag-design.md). Absent otherwise.
+        #[serde(default, skip_serializing_if = "is_false")]
+        image_withheld: bool,
     },
     Delta {
         message_id: String,
@@ -470,6 +475,7 @@ pub(crate) fn delegated_image_only_frames_with(
             model: None,
             continues_from: None,
             speaker_session_id: None,
+            image_withheld: false,
         },
         ProtocolFrame::Done {
             message_id: message_id.clone(),
@@ -837,6 +843,7 @@ fn drive_chat_burst(
         chain,
         None,
         None,
+        false,
     )
 }
 
@@ -924,6 +931,7 @@ pub(crate) fn drive_chat_burst_for(
     chain: Vec<crate::byok::ChatHop>,
     speaker_session_id: Option<Uuid>,
     tone: Option<eros_engine_core::tone::Tone>,
+    image_withheld: bool,
 ) -> impl futures_util::Stream<Item = ProtocolFrame> + Send + 'static {
     // The reply's tone selects the body rules that name tones; a reply with
     // no tone drawn reads as `default` (spec
@@ -1010,6 +1018,9 @@ pub(crate) fn drive_chat_burst_for(
             if let Some(t) = tone {
                 m.insert("tone".into(), serde_json::json!(t.as_str()));
             }
+            if image_withheld {
+                m.insert(IMAGE_WITHHELD.into(), serde_json::json!(true));
+            }
             if !filter_attempts.is_empty() {
                 m.insert("filter_attempts".into(), serde_json::json!(filter_attempts));
             }
@@ -1070,6 +1081,7 @@ pub(crate) fn drive_chat_burst_for(
                     model: hop_display(hop, display_override.as_ref(), &bare_model_id),
                     continues_from: continues_from.map(ulid_string),
                     speaker_session_id,
+                    image_withheld,
                 };
 
                 // Per-attempt latency observability (spec §4.2). ttft = call →
@@ -1518,6 +1530,7 @@ pub(crate) fn drive_chat_burst_for(
                             chain.len(),
                             &chain_failures,
                             speaker_session_id,
+                            image_withheld,
                         )
                         .await;
                         {
@@ -1555,6 +1568,7 @@ pub(crate) fn drive_chat_burst_for(
                             chain.len(),
                             &chain_failures,
                             speaker_session_id,
+                            image_withheld,
                         )
                         .await
                     };
@@ -1878,6 +1892,7 @@ pub(crate) fn drive_chat_burst_for(
                         model: hop_display(hop, display_override.as_ref(), &bare_model_id),
                         continues_from: None,
                         speaker_session_id,
+                        image_withheld,
                     };
                     // Forward the served usage (a provider can emit a usage block
                     // on an otherwise-empty completion) — same wire contract as the
@@ -1926,6 +1941,7 @@ pub(crate) fn drive_chat_burst_for(
                             chain.len(),
                             &chain_failures,
                             speaker_session_id,
+                            image_withheld,
                         )
                         .await
                     };
@@ -1974,6 +1990,7 @@ pub(crate) fn drive_chat_burst_for(
                 model: hop_display(hop, display_override.as_ref(), &bare_model_id),
                 continues_from: None,
                 speaker_session_id,
+                image_withheld,
             };
 
             // Layer 0: deterministic per-model strip, before client emit, the
@@ -2101,6 +2118,7 @@ pub(crate) fn drive_chat_burst_for(
                                             model: hop_display(hop, display_override.as_ref(), &bare_model_id),
                                             continues_from: None,
                                             speaker_session_id,
+                                            image_withheld,
                                         };
                                     }
                                     FilterEvent::AttemptAborted { had_emitted: false } => {}
@@ -3294,25 +3312,38 @@ fn ruled(unanswered: bool, ask: Option<JudgeAsk>, ruling: Option<&PdeRuling>) ->
     }
 }
 
-/// Whether an image action is possible this turn.
-///
-/// Two independent facts must both hold: the request carries an `image` block
-/// (the consumer signalling "I handle images this turn" — the engine holds no
-/// image configuration and never draws), and `[tasks.chat_image_prompt_compose]`
-/// is configured. The composer became mandatory when the judge stopped writing
-/// seeds (#212): with no seed and no composer, nothing can produce an image
-/// prompt at all.
+/// Whether a turn can be ruled a picture: `[tasks.chat_image_prompt_compose]`
+/// is configured. With no composer nothing can produce an image prompt at all
+/// (#212). The request's `image` block does not decide this: it says whether a
+/// picture ruled on is asked for, and one that is not is withheld
+/// ([`withholds_picture`]).
 ///
 /// The check is the task section's PRESENCE, deliberately not a
 /// `resolve_image_prompt_compose(..)` call: that resolver reaches
 /// `self.resolve(COMPOSE_TASK, None)`, which advances the round-robin model
 /// cursor as a side effect, so calling it merely to answer a capability
 /// question would skew which model later image turns actually pick.
-pub(crate) fn image_capability_available(
-    executor_available: bool,
-    model_config: &eros_engine_llm::model_config::ModelConfig,
-) -> bool {
-    executor_available && model_config.has_task("chat_image_prompt_compose")
+pub(crate) fn pictures_possible(model_config: &eros_engine_llm::model_config::ModelConfig) -> bool {
+    model_config.has_task("chat_image_prompt_compose")
+}
+
+/// Whether a turn ruled `action` answers without its picture: the request has
+/// no `image` block (spec 2026-12-27-withheld-picture-flag-design.md §2). The
+/// turn is then a text reply that carries `image_withheld`.
+pub(crate) fn withholds_picture(action: ActionType, has_image_block: bool) -> bool {
+    !has_image_block && matches!(action, ActionType::ReplyImage | ActionType::ReplyTextImage)
+}
+
+/// The key a withheld picture leaves on the `metadata` of the reply's rows,
+/// written with the row: an async turn's client has nothing else to read.
+pub(crate) const IMAGE_WITHHELD: &str = "image_withheld";
+
+/// Whether a row's `metadata` says its turn withheld a picture.
+pub(crate) fn withheld(metadata: Option<&serde_json::Value>) -> bool {
+    metadata
+        .and_then(|m| m.get(IMAGE_WITHHELD))
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
 }
 
 /// Map the judge's proposed action to the acted `ActionType`, applying the
@@ -3323,7 +3354,7 @@ fn guard_action(
     proposed: PdeAction,
     affinity: &eros_engine_core::affinity::Affinity,
     signals: &eros_engine_core::types::ConversationSignals,
-    image_executor_available: bool,
+    image_possible: bool,
     product_qa_available: bool,
     // An action turn always gets an in-character answer (spec 2026-10-05 §4.4):
     // a refusal is played in the reply, never by going silent or stepping out
@@ -3343,10 +3374,11 @@ fn guard_action(
                 ActionType::ReplyText
             }
         }
-        // Keep the image action when an executor chain exists this turn;
-        // otherwise degrade to text (today's behaviour).
-        PdeAction::ReplyImage if image_executor_available => ActionType::ReplyImage,
-        PdeAction::ReplyTextImage if image_executor_available => ActionType::ReplyTextImage,
+        // Keep the image action where a picture is possible, else degrade to
+        // text. One the request did not ask for is withheld later
+        // (`withholds_picture`).
+        PdeAction::ReplyImage if image_possible => ActionType::ReplyImage,
+        PdeAction::ReplyTextImage if image_possible => ActionType::ReplyTextImage,
         PdeAction::ReplyImage | PdeAction::ReplyTextImage => ActionType::ReplyText,
         PdeAction::ProductQa if product_qa_available => ActionType::ProductQa,
         // Hallucinated / stale-prompt proposal with the task unconfigured (or
@@ -3474,7 +3506,7 @@ fn is_picture_action(action: &eros_engine_core::types::UserAction) -> bool {
 /// 2026-11-08-strip-and-world-setting-design.md §2.2,
 /// 2026-11-19-vehicles-actions-species-design.md §4,
 /// 2026-11-20-together-actions-state-in-picture-and-genome-routes-design.md
-/// §5): an accepted one with an image executor shows her picture after her
+/// §5): an accepted one shows her picture, where one is possible, after her
 /// words, always of her face; any other is text only, even when the judge
 /// proposed a picture. A `date` turn is always text only, whatever her answer
 /// (spec 2026-11-12-activity-sub-session-design.md §4.6), so an accepted one
@@ -3482,7 +3514,7 @@ fn is_picture_action(action: &eros_engine_core::types::UserAction) -> bool {
 fn picture_action(
     event: &eros_engine_core::types::Event,
     plan: &eros_engine_core::types::ActionPlan,
-    image_executor_available: bool,
+    image_possible: bool,
 ) -> Option<ActionType> {
     use eros_engine_core::types::{ActionResponse, Event, UserAction};
     let date = matches!(
@@ -3503,8 +3535,7 @@ fn picture_action(
     {
         return None;
     }
-    let shows =
-        !date && plan.action_response == Some(ActionResponse::Accept) && image_executor_available;
+    let shows = !date && plan.action_response == Some(ActionResponse::Accept) && image_possible;
     let target = if shows {
         ActionType::ReplyTextImage
     } else if matches!(
@@ -4552,9 +4583,11 @@ struct JudgeTranscript {
     /// again (spec 2026-12-07-composer-scene-without-captions-design.md
     /// §4.1).
     scene: String,
-    /// Assistant rows in the window carrying `metadata.image`.
+    /// Assistant rows in the window carrying `metadata.image`, or whose
+    /// picture was withheld: the judge spaces its rulings, not the drawings
+    /// (spec 2026-12-27-withheld-picture-flag-design.md §4).
     images_in_window: usize,
-    /// The newest assistant row in the window is an image turn.
+    /// The newest assistant row in the window is one of them.
     last_assistant_is_image: bool,
 }
 
@@ -4587,10 +4620,11 @@ impl JudgeTranscriptAcc {
             ),
             "assistant" => {
                 let is_image = metadata.and_then(|m| m.get("image")).is_some();
-                if is_image {
+                let ruled = is_image || withheld(metadata);
+                if ruled {
                     self.images_in_window += 1;
                 }
-                self.last_assistant_is_image = is_image;
+                self.last_assistant_is_image = ruled;
                 (
                     "AI",
                     assistant_transcript_line(content, metadata),
@@ -6564,6 +6598,7 @@ async fn build_stream_failure_pseudo_ghost(
     chain_len: usize,
     chain_failures: &[eros_engine_llm::failure::AttemptFailure],
     speaker_session_id: Option<Uuid>,
+    image_withheld: bool,
 ) -> Option<(
     Vec<ProtocolFrame>,
     crate::pipeline::post_process::ProducedMessage,
@@ -6606,6 +6641,9 @@ async fn build_stream_failure_pseudo_ghost(
     meta_map.insert("retries_chat".into(), serde_json::json!(fallback_retries));
     if let Some(t) = tier.as_deref() {
         meta_map.insert("tier".into(), serde_json::json!(t));
+    }
+    if image_withheld {
+        meta_map.insert(IMAGE_WITHHELD.into(), serde_json::json!(true));
     }
     let metadata = Some(serde_json::Value::Object(meta_map));
 
@@ -6658,6 +6696,7 @@ async fn build_stream_failure_pseudo_ghost(
             model: None,
             continues_from: continues_from_ulid.map(ulid_string),
             speaker_session_id,
+            image_withheld,
         },
         ProtocolFrame::Delta {
             message_id: ulid_string(msg_ulid),
@@ -6707,6 +6746,7 @@ async fn build_garble_repaired_replacement(
     chain_len: usize,
     chain_failures: &[eros_engine_llm::failure::AttemptFailure],
     speaker_session_id: Option<Uuid>,
+    image_withheld: bool,
 ) -> (
     Vec<ProtocolFrame>,
     crate::pipeline::post_process::ProducedMessage,
@@ -6732,6 +6772,9 @@ async fn build_garble_repaired_replacement(
     meta_map.insert("retries_chat".into(), serde_json::json!(fallback_retries));
     if let Some(t) = tier.as_deref() {
         meta_map.insert("tier".into(), serde_json::json!(t));
+    }
+    if image_withheld {
+        meta_map.insert(IMAGE_WITHHELD.into(), serde_json::json!(true));
     }
     let metadata = Some(serde_json::Value::Object(meta_map));
 
@@ -6780,6 +6823,7 @@ async fn build_garble_repaired_replacement(
             model: None,
             continues_from: continues_from_ulid.map(ulid_string),
             speaker_session_id,
+            image_withheld,
         },
         ProtocolFrame::Delta {
             message_id: ulid_string(msg_ulid),
@@ -7144,6 +7188,7 @@ pub(crate) fn run_stream_with(
                 model: None,
                 continues_from: None,
                 speaker_session_id: None,
+                image_withheld: false,
             };
             yield ProtocolFrame::Done {
                 message_id: ulid_string(msg_id),
@@ -7249,6 +7294,7 @@ pub(crate) fn run_stream_with(
                 model: None,
                 continues_from: None,
                 speaker_session_id: None,
+                image_withheld: false,
             };
             yield ProtocolFrame::Done {
                 message_id: ulid_string(msg_id),
@@ -7316,14 +7362,13 @@ pub(crate) fn run_stream_with(
         // there is one, and a run with no verdict accepts an open action and
         // attaches no picture of the judge's choosing; a picture an accepted
         // action carries is decided after the plan, as for every turn.
-        // Delegate-only: the chat stream never draws, so image-action
-        // availability keys on the PRESENCE of the request `image` block (the
-        // consumer signalling "I handle images this turn"). The engine holds
-        // no image configuration at all. Image capability = that PLUS a
-        // composer configured to write the prompt (#212).
+        // Delegate-only: the chat stream never draws. A picture can be ruled
+        // on whenever a composer is configured to write its prompt (#212);
+        // the request's `image` block says whether the consumer takes it, and
+        // without one a ruled picture is withheld (spec 2026-12-27-withheld-
+        // picture-flag-design.md §1, §2).
         let req_image = user_msg.image.as_ref();
-        let image_executor_available =
-            image_capability_available(req_image.is_some(), &state.model_config);
+        let image_possible = pictures_possible(&state.model_config);
         // The `legacy` judge, asked on every turn of that mode. Resolving
         // advances the round-robin model cursor, so under `decisions` the
         // judge step resolves it, on a turn that asks something.
@@ -7372,7 +7417,8 @@ pub(crate) fn run_stream_with(
         // picks image actions, so `force_image` and the picture of a photo,
         // strip, ask_dancing or together action turn (spec 2026-11-08 §2.3)
         // are the judge-less image paths.
-        let picture_turn = image_executor_available
+        let picture_turn = image_possible
+            && req_image.is_some()
             && matches!(
                 &input.event,
                 Event::UserMessage {
@@ -7640,7 +7686,7 @@ pub(crate) fn run_stream_with(
                     let ctx = build_pde_ctx_decided(
                         &pde_transcript,
                         &input,
-                        image_executor_available,
+                        image_possible,
                         product_qa_recent.as_deref(),
                         body_state.as_deref(),
                         prior_needs.as_ref(),
@@ -7687,7 +7733,7 @@ pub(crate) fn run_stream_with(
                                 v.action,
                                 &input.affinity,
                                 &input.signals,
-                                image_executor_available,
+                                image_possible,
                                 product_qa_available,
                                 action_turn,
                             );
@@ -7733,7 +7779,7 @@ pub(crate) fn run_stream_with(
                     score_ghosted,
                     action_turn,
                     decided_before_judge.is_some(),
-                    image_executor_available,
+                    image_possible,
                     force_image,
                 );
                 let asked = ask
@@ -7772,7 +7818,7 @@ pub(crate) fn run_stream_with(
                     let base = build_pde_ctx_decided(
                         &pde_transcript,
                         &input,
-                        image_executor_available,
+                        image_possible,
                         None,
                         body_state.as_deref(),
                         prior_needs.as_ref(),
@@ -7856,7 +7902,7 @@ pub(crate) fn run_stream_with(
         // Before the forced-image override, which still wins, except on a
         // date turn: that one never produces a picture (spec 2026-11-12-
         // activity-sub-session-design.md §4.6).
-        if let Some(action) = picture_action(&input.event, &plan, image_executor_available) {
+        if let Some(action) = picture_action(&input.event, &plan, image_possible) {
             let aspect = (action == ActionType::ReplyTextImage
                 && matches!(
                     plan.action_type,
@@ -7872,6 +7918,23 @@ pub(crate) fn run_stream_with(
                 plan.clothing.clone(),
                 eros_engine_core::types::ImageRef::Face,
                 aspect,
+                plan.action_response,
+            );
+        }
+
+        // No `image` block: the picture is withheld and she answers with text
+        // (spec 2026-12-27-withheld-picture-flag-design.md §2). Before the
+        // lines below that write onto the finished plan.
+        let image_withheld = withholds_picture(plan.action_type, req_image.is_some());
+        if image_withheld {
+            plan = pde::plan_for(
+                &input,
+                ActionType::ReplyText,
+                plan.context_hints.clone(),
+                plan.reply_mode,
+                plan.clothing.clone(),
+                eros_engine_core::types::ImageRef::Face,
+                None,
                 plan.action_response,
             );
         }
@@ -8350,6 +8413,7 @@ pub(crate) fn run_stream_with(
                     model: None,
                     continues_from: None,
                     speaker_session_id: None,
+                    image_withheld: false,
                 };
                 yield ProtocolFrame::Done {
                     message_id: ulid_string(msg_id),
@@ -8397,6 +8461,7 @@ pub(crate) fn run_stream_with(
                     model: None,
                     continues_from: None,
                     speaker_session_id: None,
+                    image_withheld: false,
                 };
 
                 // Executor payload: recent product-QA pairs (shared fetch) + question.
@@ -9729,6 +9794,7 @@ pub(crate) fn run_stream_with(
                     chain,
                     None,
                     tone,
+                    image_withheld,
                 );
                 {
                     use futures_util::StreamExt as _;
@@ -10074,6 +10140,7 @@ pub fn replay_stream(
                 model: None,
                 continues_from: None,
                 speaker_session_id: None,
+                image_withheld: false,
             };
             yield ProtocolFrame::Done {
                 message_id: ulid_string(msg_id),
@@ -10116,6 +10183,7 @@ pub fn replay_stream(
                     // A replayed group turn keeps its speakers; 1:1 rows have
                     // none, so their frames carry no speaker.
                     speaker_session_id: row.msg.speaker_session_id,
+                    image_withheld: withheld(row.msg.metadata.as_ref()),
                 };
                 if !row.msg.content.is_empty() {
                     yield ProtocolFrame::Delta {
@@ -10391,6 +10459,7 @@ mod tests {
             model: Some("x-ai/grok-4-fast".into()),
             continues_from: None,
             speaker_session_id: None,
+            image_withheld: false,
         };
         let s = serde_json::to_string(&f).unwrap();
         let v: serde_json::Value = serde_json::from_str(&s).unwrap();
@@ -10413,6 +10482,7 @@ mod tests {
             model: Some("x-ai/grok-4-fast".into()),
             continues_from: Some(prev.clone()),
             speaker_session_id: None,
+            image_withheld: false,
         };
         let v: serde_json::Value = serde_json::to_value(&f).unwrap();
         assert_eq!(v["continues_from"], prev);
@@ -10426,6 +10496,7 @@ mod tests {
             model: None,
             continues_from: None,
             speaker_session_id: None,
+            image_withheld: false,
         };
         let v: serde_json::Value = serde_json::to_value(&f).unwrap();
         assert_eq!(v["type"], "meta");
@@ -10440,6 +10511,7 @@ mod tests {
             model: None,
             continues_from: None,
             speaker_session_id: None,
+            image_withheld: false,
         })
         .unwrap();
         assert_eq!(
@@ -10453,6 +10525,7 @@ mod tests {
             model: None,
             continues_from: None,
             speaker_session_id: Some(s),
+            image_withheld: false,
         })
         .unwrap();
         assert_eq!(grp["speaker_session_id"], s.to_string());
@@ -11675,30 +11748,24 @@ mod tests {
     }
 
     #[test]
-    fn image_capability_requires_a_configured_composer() {
+    fn a_picture_is_possible_with_a_configured_composer() {
         use eros_engine_llm::model_config::ModelConfig;
-        // Executor present (request carries an `image` block) but no composer task.
         let no_composer =
             ModelConfig::from_toml_str("[tasks.chat_companion]\nmodel = \"m\"\n").expect("parses");
         assert!(
-            !image_capability_available(true, &no_composer),
+            !pictures_possible(&no_composer),
             "no composer task ⇒ no image capability: nothing can write a prompt"
         );
-        // Composer configured ⇒ capability follows the executor.
         let with_composer =
             ModelConfig::from_toml_str("[tasks.chat_image_prompt_compose]\nmodel = \"m\"\n")
                 .expect("parses");
-        assert!(image_capability_available(true, &with_composer));
-        assert!(
-            !image_capability_available(false, &with_composer),
-            "no executor ⇒ no capability, unchanged"
-        );
+        assert!(pictures_possible(&with_composer));
         // A variant-shaped filter_prompt is still a configured composer.
         let variants = ModelConfig::from_toml_str(
             "[tasks.chat_image_prompt_compose]\nmodel = \"m\"\nfilter_prompt = { a = \"X\" }\n",
         )
         .expect("parses");
-        assert!(image_capability_available(true, &variants));
+        assert!(pictures_possible(&variants));
     }
 
     #[test]
@@ -34577,26 +34644,31 @@ data: [DONE]\n\n"
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn an_ordinary_turn_is_asked_about_a_picture_only_when_one_is_possible(pool: PgPool) {
         let none = || picture_case(serde_json::json!({"action_response": null, "picture": null}));
-        for case in [
+        let t = run_decisions_turn(
+            &pool,
             DecisionsCase {
                 more_toml: "",
                 ..none()
             },
-            DecisionsCase {
-                image: None,
-                ..none()
-            },
-        ] {
-            let t = run_decisions_turn(&pool, case).await;
-            assert_not_asked(&pool, &t, "reply_text").await;
-            assert_replied(&t.frames);
-        }
+        )
+        .await;
+        assert_not_asked(&pool, &t, "reply_text").await;
+        assert_replied(&t.frames);
 
-        let t = run_decisions_turn(&pool, none()).await;
-        let reqs = t.mock.received_requests().await.unwrap();
-        assert_eq!(judge_calls(&reqs), 1);
-        let payload = judge_payload(&reqs);
-        assert!(payload.ends_with(PICTURE_QUESTION), "{payload}");
+        // The request's `image` block does not decide it (spec 2026-12-27-
+        // withheld-picture-flag-design.md §1).
+        for image in [Some(Default::default()), None] {
+            let t = run_decisions_turn(&pool, DecisionsCase { image, ..none() }).await;
+            let reqs = t.mock.received_requests().await.unwrap();
+            assert_eq!(judge_calls(&reqs), 1);
+            let payload = judge_payload(&reqs);
+            assert!(payload.contains("[图片能力] 本轮可发图=是"), "{payload}");
+            assert!(payload.ends_with(PICTURE_QUESTION), "{payload}");
+            // She sends none: a text turn that withholds nothing.
+            assert_replied(&t.frames);
+            assert_eq!(withheld_metas(&t.frames), [false]);
+            assert!(!stored_withheld(&pool, t.umid).await);
+        }
 
         let t = run_decisions_turn(
             &pool,
@@ -34611,6 +34683,123 @@ data: [DONE]\n\n"
         .await;
         assert_not_asked(&pool, &t, "reply_image").await;
         assert_eq!(meta_action(&t.frames), FrameActionType::ReplyImage);
+    }
+
+    /// `image_withheld` of every `meta` frame.
+    fn withheld_metas(frames: &[ProtocolFrame]) -> Vec<bool> {
+        frames
+            .iter()
+            .filter_map(|f| match f {
+                ProtocolFrame::Meta { image_withheld, .. } => Some(*image_withheld),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Whether the reply's row stores the flag.
+    async fn stored_withheld(pool: &PgPool, umid: Uuid) -> bool {
+        let metadata: serde_json::Value = sqlx::query_scalar(
+            "SELECT metadata FROM engine.chat_messages \
+             WHERE user_message_id = $1 AND role = 'assistant'",
+        )
+        .bind(umid)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        withheld(Some(&metadata))
+    }
+
+    fn composer_calls(reqs: &[wiremock::Request]) -> usize {
+        reqs.iter()
+            .filter(|r| String::from_utf8_lossy(&r.body).contains("\"model\":\"composer\""))
+            .count()
+    }
+
+    /// Spec 2026-12-27-withheld-picture-flag-design.md §2: ruled a picture
+    /// with no `image` block, the turn is a text reply that says so, in either
+    /// shape, and writes no prompt; with the block nothing is withheld.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_ruled_picture_without_an_image_block_is_withheld(pool: PgPool) {
+        for alone in [true, false] {
+            let case = || {
+                picture_case(serde_json::json!({
+                    "action_response": null,
+                    "picture": {"alone": alone, "image_ref": "face", "aspect_ratio": null}
+                }))
+            };
+            let t = run_decisions_turn(
+                &pool,
+                DecisionsCase {
+                    image: None,
+                    ..case()
+                },
+            )
+            .await;
+            assert_replied(&t.frames);
+            assert_eq!(withheld_metas(&t.frames), [true]);
+            assert!(requested_images(&t.frames).is_empty());
+            let reqs = t.mock.received_requests().await.unwrap();
+            assert_eq!(composer_calls(&reqs), 0);
+            assert!(!reply_system(&reqs).contains("[本轮图片]"));
+            assert!(stored_withheld(&pool, t.umid).await);
+            // A replay says what the live stream said.
+            let rows = eros_engine_store::chat::ChatRepo { pool: &pool }
+                .replay_chain(t.umid)
+                .await
+                .unwrap();
+            let state = std::sync::Arc::new(crate::routes::companion::test_state(pool.clone()));
+            let replayed: Vec<ProtocolFrame> = futures_util::StreamExt::collect(replay_stream(
+                state,
+                t.session_id,
+                t.user_id,
+                false,
+                rows,
+            ))
+            .await;
+            assert_eq!(withheld_metas(&replayed), [true]);
+
+            let t = run_decisions_turn(&pool, case()).await;
+            assert_eq!(withheld_metas(&t.frames), [false]);
+            assert_eq!(requested_images(&t.frames).len(), 1);
+            assert!(!stored_withheld(&pool, t.umid).await);
+        }
+    }
+
+    /// An accepted photo is her picture too; a refused one never was.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_photo_without_an_image_block_is_withheld(pool: PgPool) {
+        for (answer, flagged) in [("accept", true), ("refuse", false)] {
+            let t = run_decisions_turn(
+                &pool,
+                DecisionsCase {
+                    action: Some(eros_engine_core::types::UserAction::Photo),
+                    image: None,
+                    ..picture_case(serde_json::json!({"action_response": answer, "picture": null}))
+                },
+            )
+            .await;
+            assert_replied(&t.frames);
+            assert_eq!(action_response_of(&t.frames), answer);
+            assert_eq!(withheld_metas(&t.frames), [flagged], "{answer}");
+            assert_eq!(stored_withheld(&pool, t.umid).await, flagged, "{answer}");
+        }
+    }
+
+    /// Spec 2026-12-27-withheld-picture-flag-design.md §4: the judge counts a
+    /// withheld picture, and its transcript line stays her words.
+    #[test]
+    fn a_withheld_picture_counts_as_one_sent() {
+        let mut acc = JudgeTranscriptAcc::default();
+        acc.push("user", "在吗", None);
+        acc.push(
+            "assistant",
+            "在呀",
+            Some(&serde_json::json!({"image_withheld": true})),
+        );
+        let t = acc.finish();
+        assert_eq!((t.images_in_window, t.last_assistant_is_image), (1, true));
+        assert_eq!(t.transcript, "用户: 在吗\nAI: 在呀");
+        assert_eq!(t.scene, t.transcript);
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

@@ -69,6 +69,11 @@ pub struct BffHistoryEntry {
     /// docs/superpowers/specs/2026-08-21-image-turn-discovery-design.md.
     #[serde(skip_serializing_if = "is_false")]
     pub image: bool,
+    /// Present (always `true`) only on assistant rows whose turn was ruled a
+    /// picture while its request carried no `image` block: she answered with
+    /// text alone, and no prompt was written. Never beside `image`.
+    #[serde(skip_serializing_if = "is_false")]
+    pub image_withheld: bool,
     /// The message this `user` row quoted — the `reply_to_message_id` the
     /// caller sent, already validated to belong to this session, so it always
     /// names another row in the same history page or an older one. Omitted on
@@ -277,6 +282,7 @@ async fn bff_get_history(
                 channel: r.channel,
                 read_at: r.read_at,
                 image: r.image,
+                image_withheld: r.image_withheld,
                 reply_to_message_id: parse_anchor(r.reply_to_message_id),
                 user_message_id: r.user_message_id,
                 action: r.action.as_ref().and_then(
@@ -358,6 +364,7 @@ async fn bff_start_chat(
                 channel: r.channel,
                 read_at: r.read_at,
                 image: r.image,
+                image_withheld: r.image_withheld,
                 reply_to_message_id: parse_anchor(r.reply_to_message_id),
                 user_message_id: r.user_message_id,
                 action: r.action.as_ref().and_then(

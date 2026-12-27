@@ -177,6 +177,9 @@ pub struct ChatMessageSlim {
     /// `(metadata->'image' IS NOT NULL)` so the slim query stays slim.
     /// Spec: docs/superpowers/specs/2026-08-21-image-turn-discovery-design.md.
     pub image: bool,
+    /// The row's `metadata.image_withheld`: its turn was ruled a picture and
+    /// the request carried no `image` block. `false` on every other row.
+    pub image_withheld: bool,
     /// Reply anchor this `user` row quoted, from
     /// `metadata->>'reply_to_message_id'` — the `chat_messages` id the caller
     /// passed as `reply_to_message_id` on send, already validated to live in
@@ -226,6 +229,7 @@ const REPLAY_CHAIN_SQL: &str = "SELECT m.*, g.model AS g_model, g.usage AS g_usa
 const SLIM_COLUMNS: &str = "id, role, content, sent_at, client_msg_id, \
      channel, read_at, reaction, reacted_at, \
      (metadata->'image' IS NOT NULL) AS image, \
+     COALESCE(metadata->'image_withheld' = 'true'::jsonb, false) AS image_withheld, \
      metadata->>'reply_to_message_id' AS reply_to_message_id, \
      metadata->'action' AS action, \
      metadata->>'proactive' AS proactive, \

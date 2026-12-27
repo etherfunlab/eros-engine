@@ -1281,8 +1281,7 @@ async fn plan_event(
     let image = req
         .image
         .filter(|_| {
-            drawn.kind.is_photo()
-                && crate::pipeline::stream::image_capability_available(true, &state.model_config)
+            drawn.kind.is_photo() && crate::pipeline::stream::pictures_possible(&state.model_config)
         })
         .map(ImageReplyParams::from);
 

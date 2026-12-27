@@ -2545,6 +2545,7 @@ pub(crate) fn replay_frames(
             model: None,
             continues_from: None,
             speaker_session_id: None,
+            image_withheld: false,
         },
         ProtocolFrame::Delta {
             message_id,
@@ -2699,8 +2700,7 @@ pub(crate) fn greet_stream(
                                         action_type: FrameActionType::Proactive,
                                         model: hop_display(hop, display.as_ref(), &bare),
                                         continues_from: None,
-                                        speaker_session_id: None,
-                                    };
+                                        speaker_session_id: None, image_withheld: false, };
                                 }
                                 yield ProtocolFrame::Delta {
                                     message_id: message_id.clone(),
@@ -2766,8 +2766,7 @@ pub(crate) fn greet_stream(
                     action_type: FrameActionType::Proactive,
                     model: hop_display(hop, display.as_ref(), &bare),
                     continues_from: None,
-                    speaker_session_id: None,
-                };
+                    speaker_session_id: None, image_withheld: false, };
             }
             if meta_sent && !held.is_empty() {
                 yield ProtocolFrame::Delta {

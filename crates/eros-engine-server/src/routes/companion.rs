@@ -139,6 +139,11 @@ pub struct ChatHistoryEntry {
     /// never recorded (fail-open audit) — genuinely unrecoverable.
     #[serde(skip_serializing_if = "is_false")]
     pub image: bool,
+    /// Present (always `true`) only on assistant rows whose turn was ruled a
+    /// picture while its request carried no `image` block: she answered with
+    /// text alone, and no prompt was written. Never beside `image`.
+    #[serde(skip_serializing_if = "is_false")]
+    pub image_withheld: bool,
     /// The message this `user` row quoted — the `reply_to_message_id` it was
     /// sent with, validated at send time to belong to this session. Omitted on
     /// ordinary turns and on turns whose anchor failed to resolve (those record
@@ -691,6 +696,7 @@ async fn get_history(
             reactions: reactions.remove(&m.id),
             user_message_id: m.user_message_id,
             image: m.metadata.as_ref().and_then(|md| md.get("image")).is_some(),
+            image_withheld: crate::pipeline::stream::withheld(m.metadata.as_ref()),
             sources: WebSourceView::list(m.metadata.as_ref().and_then(|md| md.get("sources"))),
             reply_to_message_id: m
                 .metadata

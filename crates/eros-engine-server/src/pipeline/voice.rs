@@ -1524,6 +1524,7 @@ mod tests {
             channel: None,
             read_at: None,
             image: false,
+            image_withheld: false,
             reply_to_message_id: None,
             action: None,
             proactive: None,
