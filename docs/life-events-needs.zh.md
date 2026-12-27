@@ -70,13 +70,13 @@ engine 的运算之外，所有读取方读到的都是由数值读出的水平�
 没有 `[需求]` 行，回复里没有对应的行，帧和 effects 路由上的 `needs` 为 `null`，事件抽取里没有需求系数，
 语音通话里也没有。
 
-没有模型给这份状态打分。给用户消息定性的是一个标签：默认的 `mode = "decisions"` 下，它在回复之后来自
-[`[tasks.turn_signal]`](model-config.zh.md#tasksturn_signal--用户消息的标签opt-in)；`mode = "legacy"` 下来自判官。
+没有模型给这份状态打分。给用户消息定性的是一个标签，它在回复之后来自
+[`[tasks.turn_signal]`](model-config.zh.md#tasksturn_signal--用户消息的标签opt-in)。
 判官被问到时，在 `[需求]` 行上看到这份状态。`[tasks.turn_signal]` 是 opt-in 任务，不配时不加任何标签。改动状态的是 engine：
 
 | 什么改动它 | 何时生效 | |
 |---|---|---|
-| 用户消息的标签 | 回复之后；`legacy` 下当回合 | [用户消息的标签](#用户消息的标签) |
+| 用户消息的标签 | 回复之后 | [用户消息的标签](#用户消息的标签) |
 | 消息本身和它的时机 | 这一回合 | [消息本身](#消息本身) |
 | 她接受的 give、gift、安抚性的举动或不戴套的一起上床 | 这一回合 | [give 会改动需求](#give-会改动需求) |
 | 夜里睡着时被吵醒 | 这一回合 | [睡眠](#睡眠) |
@@ -84,9 +84,9 @@ engine 的运算之外，所有读取方读到的都是由数值读出的水平�
 | 回到静息、离开的时间、没等到的回复、一夜的睡眠 | 回合之间 | [回合之间的时间](#回合之间的时间) |
 
 - **哪些回合会存。** 在配了判官 prompt 的部署里，每个走到回复那一步的 1:1 文字回合，都把这一回合之后她的状态
-  存在自己那行用户消息上，键为 `metadata.needs`，不管这一回合的结局是回复、图片、按分数掷出的 ghost，还是
-  `legacy` 下判官给出的 ghost 或产品咨询。没问判官或判官失败的回合也照存：消息本身就是一项输入。
-  `decisions` 下存下的状态不含这条消息的标签，标签在回复之后再加上去（见[用户消息的标签](#用户消息的标签)）。写入会等它完成，才开始构建回复。写入失败只记日志，回合带着本来要写的状态继续往下走。
+  存在自己那行用户消息上，键为 `metadata.needs`，不管这一回合的结局是回复、图片还是按分数掷出的 ghost。
+  没问判官或判官失败的回合也照存：消息本身就是一项输入。
+  存下的状态不含这条消息的标签，标签在回复之后再加上去（见[用户消息的标签](#用户消息的标签)）。写入会等它完成，才开始构建回复。写入失败只记日志，回合带着本来要写的状态继续往下走。
 - **什么情况不存。** 因离线或 goodwill 掷骰而沉默的回合、所有群聊和语音回合、`/open` 开场白、事件消息、
   events 路由和生活选择的路由，以及没配判官 prompt 的部署里的每一个回合。
 - **谁的状态。** 角色实例的。读取时跨该实例的所有 session 找最新存下的状态，所以再开一个会话不会让它清零。
@@ -96,21 +96,17 @@ engine 的运算之外，所有读取方读到的都是由数值读出的水平�
   （见[下文](#回合之间的时间)）：安抚平复的是眼前这一刻，不是底下的东西。任何数值都不会低于它的下限：需求是 0.10，
   情绪在 0 到 0.03 之间。
 
-`[需求]` 行背后的状态记在这一回合的决策审计行里，`legacy` 判官的 `signal` 随 verdict 一起记；见
+`[需求]` 行背后的状态记在这一回合的决策审计行里；见
 [llm-audit.zh.md](llm-audit.zh.md#pde-判官的-payload)。
 
 ### 用户消息的标签
 
-`mode = "decisions"` 下，回复之后调用一次
+回复之后调用一次
 [`[tasks.turn_signal]`](model-config.zh.md#tasksturn_signal--用户消息的标签opt-in)，把用户这条消息归成一个标签，
 engine 把它加到这条消息那一行上存的状态里，所以 `[mood]` 从下一回合起变化。它只在她回应了的 1:1 聊天回合上跑，
 约会里的也算；纯按钮回合、只发图不打字、没被回应的回合、群聊和语音回合都不跑。之后用户又发了消息并已存下，
 这个标签就丢弃。这个任务默认不配置，也没有内置 prompt；不配时她的状态只按其余各项变动。各标签的含义写在
 `examples/model_config.toml` 里 `[tasks.turn_signal]` 的示例 prompt 中。
-
-`mode = "legacy"` 下，判官的 JSON 带 `signal`：给这一回合用户消息的一个标签，不给时为 `null`。严格的
-`response_format` 要求这个键必须有，值是十四个标签之一或 `null`。键缺失，或值不在清单里，都按 `null` 处理，
-永远不会让 verdict 失败。
 
 | `signal` | 用户这条消息 | `anxiety` | `dejection` | `irritability` | `fear` | `social` | `emotional` | `elation` | `play` |
 |---|---|---|---|---|---|---|---|---|---|
@@ -272,7 +268,7 @@ BYOC 角色的这几个键在她的卡片上，engine 只在一轮对话里才�
   `high` 的 `indulgence` 点名一样她用的东西，每一轮从值为 `true` 的习惯键里随机挑一个：`smoking` 是很想抽根烟，
   `alcoholic` 是很想喝一杯，`drug` 是很想抽口大麻，`coffee` 是很想喝杯咖啡，`gluttony` 是很想吃顿好的，`sugar` 是很想吃点甜的，`salty` 是很想吃点咸的，`spicy` 是很想吃点辣的，`hotpot` 是很想吃顿火锅，`ice` 是很想吃点冰的，`milk_tea` 是很想喝杯奶茶，`cooking` 是很想下厨做顿饭；没有键为 `true` 时读作很想放纵一下。
 
-  回复按算上了这条消息和她接受的东西之后的状态来写。`decisions` 下，这条消息的标签在回复之后才加上，所以不在其中；`legacy` 下在。
+  回复按算上了这条消息和她接受的东西之后的状态来写。这条消息的标签在回复之后才加上，所以不在其中。
 - **情绪从不说出口。** 每项在 `mid` 或 `high` 的情绪给回复的 `[mood]` 块加一行固定的话，和好感度放进去的那几行并排，
   用同一个标题（绝不在回复里提及），这个水平保持多久就带多久：
 
@@ -288,14 +284,13 @@ BYOC 角色的这几个键在她的卡片上，engine 只在一轮对话里才�
   四项负面情绪里只要有一项在 `mid` 或以上，`elation` 和 `play` 的那两行就不出现，所以这个块不会同时要求两件相反的事。
   这几行不看 affinity scope，两个来源里任何一个有内容，`[mood]` 就渲染。`emotional`、`erotic` 或 `drowsy` 语气的回复没有 `[mood]`，
   一行都不带；`mean` 的回合不带 `irritability` 那一行（见[冷战或心烦的时候](#冷战或心烦的时候)）。
-- **回复长度。** `irritability` 或 `dejection` 为 `high` 时，`[reply_length]` 降一档，和 `legacy` 判官给出 `listen` 时一样。
-  两者不叠加，最低一档仍是最低。
+- **回复长度。** `irritability` 或 `dejection` 为 `high` 时，`[reply_length]` 降一档，最低一档仍是最低。
 - **语气的抽取。** 有两个读她的状态。`emotional` 抽取里的需求系数（×3，只乘一次）在 `emotional` 或 `indulgence` 为 `high` 时成立，
   `anxiety`、`dejection` 或 `fear` 为 `high` 时也成立。`irritability` 为 `high` 时，一个回合可能是 `mean`
   （见[冷战或心烦的时候](#冷战或心烦的时候)）。抽取的规则见
   [model-config.zh.md](model-config.zh.md#tones--聊天语气仅限-chat-任务)。
 - **调用方**在 `body_state` 帧上拿到全部十项水平（`needs`，对象或 `null`）：就是回复写的时候用的那组。
-  每个存状态的文字回合都发这一帧，幂等重放时重发（重放读那一行上存的状态，所以 `decisions` 下标签加上之后会带着它）；没配判官 prompt 时，只有 give 的余效在起作用才发，`needs` 为 `null`。
+  每个存状态的文字回合都发这一帧，幂等重放时重发（重放读那一行上存的状态，所以标签加上之后会带着它）；没配判官 prompt 时，只有 give 的余效在起作用才发，`needs` 为 `null`。
   `GET …/effects` 返回推到调用时刻的水平，第一次存下状态之前或没配判官 prompt 时为 `null`；
   它的 `changes_at` 给出这份响应下一次自己变化的时刻：某项水平的下一次变化、她睡眠的下一个边界、进行中事件的结束，或她下一次月经的开始（见[她的周期](#她的周期)）；`as_of` 是计算它的时刻，
   客户端据此把等待算成一段时长。水平的下一次变化按 15 分钟一步往前找，最多找 72 小时。见
@@ -308,7 +303,7 @@ BYOC 角色的这几个键在她的卡片上，engine 只在一轮对话里才�
 - **看不到的地方：**`/open` 开场白、事件消息、改图和群聊轮次。
 
 engine 用到这份状态的地方有三处：事件抽取的权重（见[下文](#1-需求给种类加权)）、两个语气的抽取和回复长度。
-没有任何 ghost 规则或图片规则读它。不想跟人打交道的角色不会因为规则更容易 ghost；判官被问到时看得到这些水平，`legacy` 下回不回由它决定。
+没有任何 ghost 规则或图片规则读它。不想跟人打交道的角色不会因为规则更容易 ghost；判官被问到时看得到这些水平。
 
 ## 睡眠
 
@@ -585,15 +580,15 @@ prompt；她是什么样的人由写角色的人写进人设，和其他人设�
 为 `false` 时，或者她的 `diet` 为 `true` 而递的是 `food`、`cuisine`、`dessert` 或 `ice_treat` 时，engine 在判官运行之前掷一次。节食单独说了算：
 `gluttony`、`sugar` 或 `ice` 为 `true` 也不豁免一道菜、一份甜点或一份冰品；不管哪条理由成立，一轮只掷一次。`soup` 和所有饮品（包括 `milk_tea`）不受节食影响。三次里有一次，这一轮照常进行。其余情况她这一次不收：
 
-- `mode = "legacy"` 下，判官的 `[用户动作]` 一行末尾加上 `，这次你不会收下`，判官的 `inner_state` 就按拒收来写；这一行只陈述结果，不给理由。`decisions` 下，规则或掷骰已经定了的动作不问判官；
-- 不管判官怎么答，生效的回应都是 `refuse`；没有 LLM 判官时也一样。
+- 规则或掷骰已经定了的动作不问判官；
+- 生效的回应是 `refuse`，没有 LLM 判官时也一样。
 
 此后它就是一次普通的拒绝：`action_response` 帧和存下的 `response` 都是 `refuse`，这次 give 不留余效，bond 线最多降一档
-（见[被拒绝的动作](affinity-model.zh.md#被拒绝的动作)），回复也按拒收来写。`legacy` 下判官自己的回答留在它的审计 payload 里。
-习惯键为 `true` 或不写时从不掷，`diet` 为 `false` 或不写时也不掷，其他物品也不掷。被重新驱动的回合会重新掷一次，就像判官也会重新判一次。
+（见[被拒绝的动作](affinity-model.zh.md#被拒绝的动作)），回复也按拒收来写。
+习惯键为 `true` 或不写时从不掷，`diet` 为 `false` 或不写时也不掷，其他物品也不掷。被重新驱动的回合会重新掷一次。
 
 `smoke_together`、`smoke_weed_together` 或 `drink_together` 也这样掷，按一次给 1 份 `cigarette`、`herb` 或 `alcohol` 的 give，
-看 `smoking`、`drug` 或 `alcoholic` 键；`treat_meal`、`ask_treat_meal`、`bbq_together` 或 `seafood_together` 按一次给 1 份 `cuisine` 的 give，看 `gluttony` 和 `diet`；`treat_milk_tea` 或 `ask_treat_milk_tea` 按一次给 1 份 `milk_tea` 的 give，看 `milk_tea` 键，节食不管它；`hotpot_together` 看 `hotpot` 键、`diet` 和 `fear_heat`，`cook_together` 看 `cooking` 键和 `diet`（`gluttony` 两个都不管）；`ask_treat_meal` 或 `ask_treat_milk_tea` 还看 `loves_money`。不管几条理由成立都只掷一次（见[她爱什么、不爱什么](#她爱什么不爱什么)）。被拒时 `legacy` 判官的 `[用户动作]` 一行末尾改为 `，这次你不会答应`，降一档的是 chemistry 线，不是 bond；
+看 `smoking`、`drug` 或 `alcoholic` 键；`treat_meal`、`ask_treat_meal`、`bbq_together` 或 `seafood_together` 按一次给 1 份 `cuisine` 的 give，看 `gluttony` 和 `diet`；`treat_milk_tea` 或 `ask_treat_milk_tea` 按一次给 1 份 `milk_tea` 的 give，看 `milk_tea` 键，节食不管它；`hotpot_together` 看 `hotpot` 键、`diet` 和 `fear_heat`，`cook_together` 看 `cooking` 键和 `diet`（`gluttony` 两个都不管）；`ask_treat_meal` 或 `ask_treat_milk_tea` 还看 `loves_money`。不管几条理由成立都只掷一次（见[她爱什么、不爱什么](#她爱什么不爱什么)）。被拒时降一档的是 chemistry 线，不是 bond；
 但 `smoke_weed_together` 是刺激组动作，被拒时降 bond。其他动作都不掷。
 
 ### 关联系数
@@ -777,7 +772,7 @@ prompt；她是什么样的人由写角色的人写进人设，和其他人设�
 | 其他 | 不掷 |
 
 只有不带用户动作的 1:1 文字回合会掷，掷出 `emotional` 的回合仍是 `emotional`。`focused` 的回复保留聊天历史、`[user_profile]`、
-记忆和关系（`[relationship]`、`[mood]`、`legacy` 判官的 `[inner_state]`）；去掉 `[feelings]` 和 `[emotional_context]`，限定为
+记忆和关系（`[relationship]`、`[mood]`）；去掉 `[feelings]` 和 `[emotional_context]`，限定为
 不超过 40 字，没有匹配的[聊天风格](model-config.zh.md#风格)时还限定为一句。不掷每轮的 nudge 骰子：`[this_turn]` 只放这一行，别的都没有：
 
 ```
@@ -906,7 +901,7 @@ chemistry 在档 4 及以上。有一条不满足，消息就和没有这个键�
   仍然列出这段离线。
 - **强制出图的轮次**（`image.force = true`），永远是出图。
 
-文字轮次也可能照样得到回复：这段关系的 [goodwill](affinity-model.zh.md#goodwill) 高于 0 时，engine 掷一次，以 `0.5 × goodwill` 的概率放行。放行的轮次按正常轮次处理；`mode = "legacy"` 下回复本身也可能是 ghost；它的 `正在经历` 一行仍然列出这段离线，所以她是以正在忙的口吻回复。
+文字轮次也可能照样得到回复：这段关系的 [goodwill](affinity-model.zh.md#goodwill) 高于 0 时，engine 掷一次，以 `0.5 × goodwill` 的概率放行。放行的轮次按正常轮次处理；它的 `正在经历` 一行仍然列出这段离线，所以她是以正在忙的口吻回复。
 
 ghosting 开关关闭时，已经在进行的一段不会让任何轮次沉默；轮次走正常路径，`正在经历` 一行仍然列出它。`/open` 在它持续期间仍然不返回问候。其余机制见
 [ghost-mechanics.zh.md](ghost-mechanics.zh.md#engine-强制的-ghost)。
@@ -1143,14 +1138,14 @@ composer 照着她的话画（见 [api-reference](api-reference.zh.md#post-v2com
 
 | 键的取值 | 掷的结果 | 之后 |
 |---|---|---|
-| `love` | 三次里两次她答应 | `legacy` 判官的 `[用户动作]` 行以 `，这次你会答应` 结尾，生效的回应是 `accept`，不管判官怎么答 |
+| `love` | 三次里两次她答应 | 生效的回应是 `accept`，不问判官 |
 | `love` | 三次里一次 | 由判官决定 |
-| `dislike` | 三次里两次她拒绝 | 这一行以 `，这次你不会答应` 结尾，生效的回应是 `refuse`，不管判官怎么答，也不管有没有 LLM 判官 |
+| `dislike` | 三次里两次她拒绝 | 生效的回应是 `refuse`，不问判官，有没有 LLM 判官都一样 |
 | `dislike` | 三次里一次 | 由判官决定 |
 | `neutral`，或没有这个键 | 不掷 | 由判官决定 |
 
-这一行只陈述结果，不给理由。此后它就是一次普通的接受或拒绝：接受照常写入事件、回图；拒绝按该动作被拒的代价算（打赌和牌局被拒没有代价），
-什么都不写入。`legacy` 下判官自己的回答留在它的审计 payload 里。被重新驱动的回合会重新掷。`smoke_weed_together` 先掷 `drug` 的习惯（见[角色设置](#角色设置)），
+此后它就是一次普通的接受或拒绝：接受照常写入事件、回图；拒绝按该动作被拒的代价算（打赌和牌局被拒没有代价），
+什么都不写入。被重新驱动的回合会重新掷。`smoke_weed_together` 先掷 `drug` 的习惯（见[角色设置](#角色设置)），
 它没有拒绝时才掷 `risky`。她的世界也排在前面：在没有 `fighting_together` 的世界里（`atlantis` 也是），`fight_together` 不管 `fighting` 怎么写都在判官之前被拒，
 而她照样会切磋，因为 `spar_together` 每个世界都适用。`no_firearms` 里递来的 `gun`、`atlantis` 里递来的 `knife` 或 `gun`，以及她的世界不让穿的款式的 `ask_wear` 也一样：
 都在 `loves_money`、`naturism`、`risky` 或 `underwear` 掷骰之前被拒（见[世界规则](#世界规则)）。`dance`、`naturism`、`risky` 和 `outdoorsy` 不进任何 prompt：希望「爱跳舞」带进她说话的角色，要在人设里自己写明。`bet`、`underwear`、`fighting`、`camping`、`sea_activities`、`water`、`jewelry`、`loves_money`、`loves_stealing`、`fear_cold` 和 `fear_heat` 各给她的回复 prompt 加一句（见[角色卡](eros-character/eros-character-v1.7.6.md#the-trait-sentences)），掷的时候和其他键一样读。
@@ -1158,7 +1153,7 @@ composer 照着她的话画（见 [api-reference](api-reference.zh.md#post-v2com
 
 不戴套的 `sex_together` 掷的是同一掷，用的是 `risky` 和卡上的 `is_virgin` 合成的一个取值（见[激情组](#激情组)）。
 
-没有被规则拒掉、喜好掷骰也没有定下来的动作，在判官之前还要再掷一次，掷的是这段关系的 [goodwill](affinity-model.zh.md#goodwill)（她怎么看用户这个人）与用户的 [fame](affinity-model.zh.md#fame)（他的动作在所有角色那里被接受得怎样）之和：令 `net = 0.3 × goodwill + 0.3 × fame`，高于 0 时，她以 `net` 的概率答应；低于 0 时，她以 `|net|` 的概率拒绝；其余由判官决定。`fkk` 确实让这一对脱了衣服的回合和每个 `sex_together` 只读 goodwill，不读 fame。前者高于 0 时答应的概率是 `0.6 × goodwill`，低于 0 时拒绝的概率是 `0.3 × (−goodwill)`。性向相容的一对发来的不戴套的 `sex_together`，答应的概率是 `0.6 × max(goodwill, 0)` 加上 bond 从第 3 档起的加成，不看 goodwill 的正负（见 [goodwill](affinity-model.zh.md#goodwill)）。其余的 `sex_together`，戴套的在内，高于 0 时以 `0.3 × goodwill` 答应，低于 0 时以 `0.3 × (−goodwill)` 拒绝。定下来的结果像喜好掷骰一样进 `legacy` 判官的 `[用户动作]` 行，拒绝的代价就是这个动作被拒的代价。`break_up` 和 `propose` 只由判官决定。
+没有被规则拒掉、喜好掷骰也没有定下来的动作，在判官之前还要再掷一次，掷的是这段关系的 [goodwill](affinity-model.zh.md#goodwill)（她怎么看用户这个人）与用户的 [fame](affinity-model.zh.md#fame)（他的动作在所有角色那里被接受得怎样）之和：令 `net = 0.3 × goodwill + 0.3 × fame`，高于 0 时，她以 `net` 的概率答应；低于 0 时，她以 `|net|` 的概率拒绝；其余由判官决定。`fkk` 确实让这一对脱了衣服的回合和每个 `sex_together` 只读 goodwill，不读 fame。前者高于 0 时答应的概率是 `0.6 × goodwill`，低于 0 时拒绝的概率是 `0.3 × (−goodwill)`。性向相容的一对发来的不戴套的 `sex_together`，答应的概率是 `0.6 × max(goodwill, 0)` 加上 bond 从第 3 档起的加成，不看 goodwill 的正负（见 [goodwill](affinity-model.zh.md#goodwill)）。其余的 `sex_together`，戴套的在内，高于 0 时以 `0.3 × goodwill` 答应，低于 0 时以 `0.3 × (−goodwill)` 拒绝。定下来的动作和喜好掷骰定下的一样不再问判官，拒绝的代价就是这个动作被拒的代价。`break_up` 和 `propose` 只由判官决定。
 
 **怕冷和怕热。** 怕不是一种单独的取值：它挪动读这个动作的那个取值，一个动作只掷一次，不会掷两次。
 
@@ -1175,11 +1170,11 @@ composer 照着她的话画（见 [api-reference](api-reference.zh.md#post-v2com
 ### 请她自己脱
 
 `ask_strip` 是 `strip` 动作的被动态：用户请她脱衣服，她自己动手。它的规则全部照 `strip`：性向不相容的一对在判官之前就被拒
-（`legacy` 判官的这一行以 `，这次你不会答应` 结尾；[chemistry 到第 5 档时不拒](#chemistry-到第-5-档的一对)），其余先掷 [goodwill](affinity-model.zh.md#goodwill)，掷骰没定下来的由判官决定，被拒降 chemistry，开着 `emotional` 语气时她的回复用它，
+（[chemistry 到第 5 档时不拒](#chemistry-到第-5-档的一对)），其余先掷 [goodwill](affinity-model.zh.md#goodwill)，掷骰没定下来的由判官决定，被拒降 chemistry，开着 `emotional` 语气时她的回复用它，
 被接受且有合成器时回她的图。它不写事件，也不是 `erotic` 语气的固定时刻。在 `unclothed` 里它和 `strip` 一样
 在判官之前就被拒，不付任何代价（见[没有衣服的世界](#没有衣服的世界)）。
 
-被接受时脱到哪一步由这一对的 chemistry 档位决定，写成她这一轮的穿着，进回复也进图，盖过 `legacy` 判官的 `clothing` 和指定的 `outfit`：
+被接受时脱到哪一步由这一对的 chemistry 档位决定，写成她这一轮的穿着，进回复也进图，盖过指定的 `outfit`：
 
 | chemistry 档位 | 她这一轮的穿着 |
 |---|---|
@@ -1253,7 +1248,7 @@ bond 线和她的需求。性向不相容的一对只有在第 5 档才过得了
 | 一般组 | 由判官决定 |
 | 天然组 | 没有性向门槛；判官之前 [`naturism` 键](#她爱什么不爱什么)会掷一次；语气开启时她的回复用 `emotional`，接受、拒绝都一样 |
 | 刺激组 | 判官之前 `risky` 键会掷一次 |
-| 激情组 | 性向不相容的一对和 `strip` 一样在判官之前被拒，不管判官怎么答，也不管有没有 LLM 判官（[chemistry 到第 5 档时不拒](#chemistry-到第-5-档的一对)）；此外没有任何办法越过这道门槛（`ignore_orientation` 只属于 `sex_together`）；语气开启时她的回复用 `emotional` |
+| 激情组 | 性向不相容的一对和 `strip` 一样在判官之前被拒，不问判官，有没有 LLM 判官都一样（[chemistry 到第 5 档时不拒](#chemistry-到第-5-档的一对)）；此外没有任何办法越过这道门槛（`ignore_orientation` 只属于 `sex_together`）；语气开启时她的回复用 `emotional` |
 
 **`underwear` 键。** 角色卡的 `underwear` 为 `love` 或 `dislike` 时，`underwear` 或 `lingerie` 的 `ask_wear` 在判官之前按它掷一次
 （见[她爱什么、不爱什么](#她爱什么不爱什么)）：`underwear` 用它代替 `naturism`，所以这个款式只掷一次，不会掷两次；`lingerie` 先过激情组的门槛，门槛先拒。
@@ -1276,7 +1271,7 @@ bond 线和她的需求。性向不相容的一对只有在第 5 档才过得了
 
 `leaf` 是身上只用几片树叶遮着、别的什么都没有；`leaves` 是树叶做的衣服。
 判官那一行写明两种回答各自的意思：`[用户动作] 对方想让你换上女仆装（accept：换上；refuse：不换）`，`topless` 是
-`（accept：上身脱光，下身不动；refuse：不脱）`，`leaf` 是 `（accept：只用几片树叶遮着；refuse：不换）`。`legacy` 下，判官之前就有规则定了结果时，这一行以 `，这次你不会答应` 或 `，这次你会答应` 结尾。
+`（accept：上身脱光，下身不动；refuse：不脱）`，`leaf` 是 `（accept：只用几片树叶遮着；refuse：不换）`。判官之前就有规则或掷骰定了结果的请求不问判官。
 
 **图。** 被接受时，如果请求带 `image`、部署配了合成器，这一回合是出图回合，和被接受的 `ask_dancing` 一样：先是她的话，再是一条
 `image_request`。不满足时只回文字，之后什么都不变。那张图里她的 `[此刻穿着]` 照这次请求写，盖过正在进行的事件（泡澡时的
@@ -1295,16 +1290,16 @@ composer 自己定。她穿什么：
 | `towel` | 性向相容的一对是 身上只松松地裹着一条浴巾，否则是 身上只裹着一条浴巾。不问服装管家 | 相同 |
 | `leaf` | 不论哪一对，都是 身上只用几片树叶遮着。不问服装管家 | 相同 |
 | `topless` | 服装管家的答案；它从 `[上次穿着]` 读她原来穿的 | 上身什么都没穿，下半身还是原来的：{她上一张图的穿着}；上一张图本身就是 `topless` 时，照用那张图的那一句；没有上一张图，或那张图穿着一格为空时，上身什么都没穿 |
-| `favorite`，或不带款式 | 服装管家的答案 | `（无）`；`legacy` 下，判官写了 `clothing` 时用它 |
+| `favorite`，或不带款式 | 服装管家的答案 | `（无）` |
 | 其余款式 | 服装管家的答案 | 款式的措辞；自定义的名字带引号，「{name}」 |
 
 她的上一张图是这一回合之前 45 分钟内、穿着一格有内容或带着 `wear` 的那些图里她最新的一张，不管是谁定的穿着，为事件画的图也算（见[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)）。
 所以换上女仆装之后再 `topless`，下半身还是女仆装；这一句对任何性别都一样。服装管家整条链都没给出答案时，退回右边那一栏，只是 `favorite`
-和不带款式时是 `（无）`：开启服装管家时不使用 `legacy` 判官的 `clothing`。
+和不带款式时是 `（无）`。
 
 **她在那一轮的回复。** 被接受的请求也给她回复的穿着一行定穿着，不论有没有图；那一轮不带之前的穿着。不开服装管家时，这一行是右边那一栏，
 右边写 `（无）` 的就没有这一行。开启服装管家时，不问服装管家的那几行用左边那一栏，其余几行用右边那一栏，只是 `favorite`
-和不带款式时没有这一行：不使用 `legacy` 判官的 `clothing`，服装管家的答案只进图。
+和不带款式时没有这一行：服装管家的答案只进图。
 
 **解开一半。** `ask_wear` 带 `fkk: true`，是请她把那一身穿成解开一半的样子（见[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)）。
 它要性向相容的一对，或 [chemistry 到第 5 档的一对](#chemistry-到第-5-档的一对)；其他的一对、以及 `topless` 和 `leaf`，这个键被忽略，请求照不带它的来。
@@ -1344,8 +1339,7 @@ composer 自己定。她穿什么：
 
 1. 引擎为这一轮定的穿着，和任何一轮一样：没有衣服的世界、激情组动作、水里或裸体事件，以及怕冷的角色披着的外套；
 2. 她存下的穿着，存于 45 分钟之内且不是空白，不论是谁给她穿的；
-3. `legacy` 判官的 `clothing`；
-4. 服装管家的回答，在一张会问到服装管家的图上。
+3. 服装管家的回答，在一张会问到服装管家的图上。
 
 底子是存下的那身穿着时不问服装管家，所以这一轮她的衣服不会变。底子里已经有这句话的，保持原样；没有底子时这一轮不为配饰写穿着。
 解开一半和撕破的那一行照常套在整行上。和 `ask_wear` 不同，这一轮保留 `[最近场景]` 和前景事件的 fkk 注记，合成器和服装管家的 `[此刻状态]` 末尾加上
@@ -1370,7 +1364,7 @@ composer 自己定。她穿什么：
 （见[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)）。另有六十四种一起做的动作，请她和用户一起做别的事（见下表）；除了 `sex_together`（见[激情组](#激情组)）和两种跳舞 `dance_together`、`dance_naked_together`（见[舞风](#舞风)），都不带自己的字段；这三种的字段全部可选。
 `custom_together` 请她做用户用话说出来的事（见[用用户自己的话一起做](#用用户自己的话一起做)）。每个一起做的动作都属于一个组，engine 怎么处理它，由它所在的组和它是不是在水里做来决定（见[一起做的动作的分组](#一起做的动作的分组)）。
 和任何动作一样，由判官决定。在判官之前，
-性向不相容的一对发来的 `sex_together` 和 `strip` 一样被判为拒绝，除非它带 `ignore_orientation`，或这一对的 [chemistry 到了第 5 档](#chemistry-到第-5-档的一对)：不管判官怎么答，也不管有没有 LLM 判官，她都拒绝。
+性向不相容的一对发来的 `sex_together` 和 `strip` 一样被判为拒绝，除非它带 `ignore_orientation`，或这一对的 [chemistry 到了第 5 档](#chemistry-到第-5-档的一对)：不问判官，有没有 LLM 判官，她都拒绝。
 这样的一对在第 5 档以下发来的 `body_wash_together` 或 `hot_tub_together` 同样如此，没有字段能越过这道门槛；
 机器角色（见[角色设置](#角色设置)）收到的 `toilet_together` 同样如此，
 写入的事件不属于她那个世界（见[她的世界](#她的世界)）的动作也一样：她的世界没有对应事件时收到的 `fight_together`、`cycle_together`、`disco_together`、`hot_tub_together`、`view_house_together`、`high_speed_rail_together`、`internet_cafe_together` 或 `buy_car_together`，以及没有厕所的 `no_toilets` 里的 `toilet_together`（见[世界规则](#世界规则)）；没有武器的 `atlantis` 没有 `fighting_together`。
@@ -1379,8 +1373,8 @@ composer 自己定。她穿什么：
 被拒时什么都不写，按[被拒的代价](#被拒的代价)那张表降线，只是 `quarrel_together` 被拒时哪条线都不降；她的世界排除掉的动作、经期掷骰拒掉的动作（见下）、因她所乘的交通工具而被拒的动作（见[交通工具](#交通工具)）被拒时哪条线都不降；她自己提出的 `bathe_together`（[一起洗澡](#一起洗澡)）读这些动作写下的事件：被接受的 `sex_together` 写下的 `having_sex_together` 正是让她提出的东西，那次上床之后开始的在水里的种类算洗过了，之后她就不提。它的冷却一样都不读。她的 `eat_together` 和 `formal_dinner` 的冷却同样不读这些动作；两种请求都在这些动作写下的事件进行期间等着，`eat_together` 还要等任何一顿一起吃的饭开始满 4 小时，不论是谁提的、在角色的哪个 session 里（见[一起吃饭或吃正式大餐](#一起吃饭或吃正式大餐)）。
 
 她的经期里（见[她的周期](#她的周期)），上面的规则没有拒掉的 `sex_together`，以及事件在水里的一起做的动作（`swim_together`、`scuba_dive_together`、`surf_together`、`windsurf_together`、`hot_spring_together`、
-`sauna_together`、`shower_together`、`bath_together`、`body_wash_together`、`hot_tub_together`、`skinny_dip_together`、`free_dive_together`、`surf_naked_together`、`hot_spring_naked_together`），要在判官之前掷一次。三次里有两次她拒绝，不管判官怎么答，也不管有没有 LLM 判官：
-`legacy` 判官的 `[用户动作]` 一行末尾加上 `，这次你不会答应`，这次拒绝什么都不写，哪条线都不降。其余那一次照平常交给判官，
+`sauna_together`、`shower_together`、`bath_together`、`body_wash_together`、`hot_tub_together`、`skinny_dip_together`、`free_dive_together`、`surf_naked_together`、`hot_spring_naked_together`），要在判官之前掷一次。三次里有两次她拒绝，不问判官，有没有 LLM 判官都一样：
+这次拒绝什么都不写，哪条线都不降。其余那一次照平常交给判官，
 判官判的拒绝照常付代价。月经推迟时不掷。
 
 被接受的动作让她进入一个事件，与存下的回答在同一个事务里写入：
@@ -1601,7 +1595,7 @@ composer 自己定。她穿什么：
 | 她的回复用 `emotional` 语气（语气开启时） | 否，`quarrel_together` 除外 | 是 | 否 | 否 | 是 |
 | chemistry 下降时结束（[见下](#亲密事件提前结束)） | 否 | 是，`showering_together` 和 `bathing_together` 除外 | 否 | 否 | 是 |
 | 进故事导演读的事件 | 是，`asleep_together` 和 `custom_together` 除外 | 否 | 是，`using_toilet_together` 除外 | 是 | 否 |
-| 图里的 `[此刻穿着]`（[见下](#她在水里穿什么)） | 温泉、桑拿由 engine 写，或用她事先换上的那一身；其余用 `legacy` 判官的，开启服装管家时用服装管家的 | 什么都没穿；在陆地上，怕冷的角色[外面披一件外套](#那件外套) | 用 `legacy` 判官的，开启服装管家时用服装管家的 | 游泳、潜水、冲浪、帆板和日光浴由 engine 写，或用她事先换上的那一身；其余用 `legacy` 判官的，开启服装管家时用服装管家的 | 什么都没穿，或按动作写；怕冷的角色[外面披一件外套](#那件外套)，带 `remain_clothing: true` 时是她本来就披着的那件 |
+| 图里的 `[此刻穿着]`（[见下](#她在水里穿什么)） | 温泉、桑拿由 engine 写，或用她事先换上的那一身；其余用服装管家的，没开服装管家时是 `（无）` | 什么都没穿；在陆地上，怕冷的角色[外面披一件外套](#那件外套) | 用服装管家的，没开服装管家时是 `（无）` | 游泳、潜水、冲浪、帆板和日光浴由 engine 写，或用她事先换上的那一身；其余用服装管家的，没开服装管家时是 `（无）` | 什么都没穿，或按动作写；怕冷的角色[外面披一件外套](#那件外套)，带 `remain_clothing: true` 时是她本来就披着的那件 |
 | 动作上的 `fkk: true`（[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)） | 解开一半或两人都不穿 | 忽略 | 解开一半或两人都不穿 | 解开一半或两人都不穿 | 带 `remain_clothing: true` 的 `sex_together`：她原来穿的那一身解开一半（[见下](#激情组)） |
 
 前两行、三个喜好键和[被拒的代价](#被拒的代价)读的是动作的分组，所以对 `ask_wear` 同样成立，只是它的激情组门槛没有
@@ -1649,7 +1643,7 @@ composer 自己定。她穿什么：
 engine 不自带任何名称：客户端每次请求时传它想要的那个，engine 只把它带进提示词和图里，别处不用。像
 `{"type": "sex_together", "name": "姿势甲", "active": "persona"}` 这样的例子里，`"姿势甲"` 只是占位。
 
-- **门槛。** 性向不相容的一对发来的 `sex_together` 和 `strip` 一样在判官之前被拒，除非 `ignore_orientation` 为 `true`；这时 `legacy` 判官的 `[用户动作]` 一行末尾是 `，这次你不会答应`。[chemistry 到第 5 档时不拒](#chemistry-到第-5-档的一对)。
+- **门槛。** 性向不相容的一对发来的 `sex_together` 和 `strip` 一样在判官之前被拒，除非 `ignore_orientation` 为 `true`。[chemistry 到第 5 档时不拒](#chemistry-到第-5-档的一对)。
 - **被拒时**（包括门槛上的拒绝），带了名称的降 bond 和 chemistry，没带的降 chemistry（见[被拒的代价](#被拒的代价)）。`ignore_orientation` 不改变这一点。
 - **不戴套。** `protection: false` 时，请求里写明了不戴套，并且要读两个角色卡键：`risky` 和 `is_virgin` 合成一个取值，
   在判官之前掷[她爱什么、不爱什么](#她爱什么不爱什么)的那一掷。
@@ -1677,7 +1671,7 @@ engine 不自带任何名称：客户端每次请求时传它想要的那个，e
   掷的是表里的那一掷和普通的 goodwill 掷骰。
 - **谁主动。** 给了 `active` 就按它。否则看这一回合的 `user_gender` 和角色的 `art_metadata.gender`：男性用户、女性角色，用户主动；女性用户、男性角色，角色主动；其余情形用户主动。用到时才推算，从不存下。
 - **文字。** 历史、判官和回复读到的动作标记是 想和你上床，带名称时是 想和你上床：「{name}」；不戴套时是 想和你上床，不戴套 或
-  想和你上床，不戴套：「{name}」，掷出的结果在 `legacy` 判官那一行上接在它后面（`[用户动作] 对方想和你上床，不戴套，这次你会答应`）。戴套时不写任何字。1:1 聊天的图里 `[此刻状态]` 读作 和对方上床：「{name}」；
+  想和你上床，不戴套：「{name}」。戴套时不写任何字。1:1 聊天的图里 `[此刻状态]` 读作 和对方上床：「{name}」；
   `正在经历` 和判官的 `[近期事件]` 读作不带名称的 和对方上床，事件视图的 `text` 为 `null`：名称不从这些地方离开 engine。
 - **存在哪。** 动作存在用户那条消息上，和 `custom_together` 的文字一样：`metadata.action` 存着纯文本的名称、`active`、`remain_clothing`、`ignore_orientation`，以及只在为 `false` 时才存的 `protection`，没有任何列或表另存一份。
   用户的 `sex_together` 写下的 `having_sex_together` 行指向那条消息（`message_id`），所以事件持续期间每张 1:1 的图都读同一个名称和穿着。
@@ -1741,8 +1735,8 @@ engine 不自带任何名称：客户端每次请求时传它想要的那个，e
 以及 `ask_massage`，即用户请她给用户按摩（标记是 想让你帮忙按摩）。这五种都不带字段，不写事件，也不是出图回合。
 `strip`、`kiss` 和 `hug_from_behind` 不带这个属性；`strip` 有自己的门槛，规则相同，[`ask_strip`](#请她自己脱) 用的是同一道门槛。
 
-- **门槛。** 性向不相容的一对发来的这类动作，和 `sex_together` 一样在判官之前被拒，不管判官怎么答，也不管有没有 LLM 判官；
-  `legacy` 判官的 `[用户动作]` 一行末尾是 `，这次你不会答应`。[chemistry 到第 5 档时不拒](#chemistry-到第-5-档的一对)；此外没有任何办法越过这道门槛：`ignore_orientation` 只属于 `sex_together`。被拒时降 chemistry，和被判官拒绝一样。
+- **门槛。** 性向不相容的一对发来的这类动作，和 `sex_together` 一样在判官之前被拒，不问判官，有没有 LLM 判官都一样。
+  [chemistry 到第 5 档时不拒](#chemistry-到第-5-档的一对)；此外没有任何办法越过这道门槛：`ignore_orientation` 只属于 `sex_together`。被拒时降 chemistry，和被判官拒绝一样。
 - **她的回复。** 被接受时，她的回复是 `erotic` 语气的一个固定时刻（见[她想要你的时候](#她想要你的时候)）。被拒，或没掷中、某个条件不满足时，
   回复和没有 `tones.erotic` 时一样：部署的 [`tones.emotional`](model-config.zh.md#tones--聊天语气仅限-chat-任务) 大于 0 时，`french_kiss`、`tease` 和 `touch` 用 `emotional`，接受、拒绝都一样；
   `lick` 和 `ask_massage` 没有自己的语气。
@@ -1783,7 +1777,7 @@ chemistry 第 3 档的性向相容的一对来读：
 
 ### 她在水里穿什么
 
-图的前景是下面这些种类时，engine 自己写合成器的 `[此刻穿着]`，盖过 `legacy` 判官的 `clothing` 和指定的 `outfit`：
+图的前景是下面这些种类时，engine 自己写合成器的 `[此刻穿着]`，盖过指定的 `outfit`：
 
 | 前景 | `[此刻穿着]` |
 |---|---|
@@ -1821,7 +1815,7 @@ chemistry 第 3 档的性向相容的一对来读：
 | 第 5 档，0.95 以下 | `swim briefs` |
 | 0.95 及以上 | 什么都没穿 |
 
-性向不相容的一对：女性角色是 `plain one-piece swimsuit`，男性角色是 `board shorts`，第 5 档以下不看 chemistry；到第 5 档，穿性向相容的第 3 档那一行（见 [chemistry 到第 5 档的一对](#chemistry-到第-5-档的一对)）。其他 `gender` 或没写：游泳时什么都不写，合成器读 `legacy` 判官的穿着，开启[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)时读服装管家的；
+性向不相容的一对：女性角色是 `plain one-piece swimsuit`，男性角色是 `board shorts`，第 5 档以下不看 chemistry；到第 5 档，穿性向相容的第 3 档那一行（见 [chemistry 到第 5 档的一对](#chemistry-到第-5-档的一对)）。其他 `gender` 或没写：游泳时什么都不写，合成器读[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)的穿着，没开服装管家时是 `（无）`；
 泡温泉时裹一条浴巾，性向相容的一对裹得松松的。
 
 **桑拿的阶梯**看这一对是否性向相容和 chemistry 档位，不分 `gender`：
@@ -1845,7 +1839,7 @@ chemistry 第 3 档的性向相容的一对来读：
   （见 [chemistry 到第 5 档的一对](#chemistry-到第-5-档的一对)）。
 - **哪些图。** 聊天流水线在这些事件进行期间画的每一张图：被接受这一轮自己的图（正在写入的种类算进行中），事件持续期间之后的每张图，
   以及约会里被接受这一轮的图（那里这个种类只是这一回合她的状态）。
-- **合成器的这一格和她的回复。** 1:1 聊天回合里，这一行也是她回复的穿着一行，事件的每一轮都是，不论画不画图；群聊发言人的回复和事件消息的文字仍用它们自己的。`legacy` 判官的 `clothing` 和她的衣柜都不动，合成器的审计行在 `inputs.clothing` 里记下发出去的穿着。这一行不存为她的穿着：45 分钟内，之后的回复带的是事件之前的穿着（见[带入的那一行](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)），服装管家的 `[上次穿着]` 也读它，除非有一张图留着的是她换上的那一身（见下），那一身会存下。
+- **合成器的这一格和她的回复。** 1:1 聊天回合里，这一行也是她回复的穿着一行，事件的每一轮都是，不论画不画图；群聊发言人的回复和事件消息的文字仍用它们自己的。她的衣柜不动，合成器的审计行在 `inputs.clothing` 里记下发出去的穿着。这一行不存为她的穿着：45 分钟内，之后的回复带的是事件之前的穿着（见[带入的那一行](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)），服装管家的 `[上次穿着]` 也读它，除非有一张图留着的是她换上的那一身（见下），那一身会存下。
   别的种类不适用，被用户的 `fkk` 脱了的、和她的 `doing_makeup` 或 `changing_clothes` 除外：她自己的 `showering`、`bathing`，以及其余一起做的种类，仍然是「状态为准」。
 
 #### 她先换了衣服
@@ -2362,14 +2356,14 @@ chemistry 第 3 档的性向相容的一对来读：
 在这里也不会抽到，所以四个跟衣服有关的生活事件都不会出现。
 
 **她什么都不穿。** 每张图，不论 1:1 回合的、群聊发言人的还是事件消息的，都以 什么都没穿 作为 engine 的那一行，盖过其他所有来源：
-请求的 `outfit`、`legacy` 判官的 `clothing`、正在进行的事件，以及服装管家，它从来不会被问到。每个带穿着一行的回复 prompt 都读作
+请求的 `outfit`、正在进行的事件，以及服装管家，它从来不会被问到。每个带穿着一行的回复 prompt 都读作
 `- 此刻的穿着：什么都没穿`，群聊发言人的和她主动发的消息也一样。engine 写的其他行都不适用：没有泳装和桑拿的阶梯，
 没有浴巾，没有外套，没有解开一半，没有带进水里的那一身，带 `remain_clothing: true` 的 `sex_together` 也没有可保留的穿着；
 用户的 `fkk` 不改变她穿什么。图的审计行记下 什么都没穿，`clothing_source` 为 `engine`；她存下的穿着保持原样，
 和 engine 写的每一行一样。
 
 **用户不能提的请求。** `ask_wear`（带不带款式都算）、`strip`、`ask_strip` 和 `kind: clothing` 的 `gift`，都在判官之前被拒，
-不管判官怎么答，也不管有没有 LLM 判官，而且不付任何代价，和她的世界没有的一起做的动作一样；`legacy` 判官的 `[用户动作]` 行以拒绝的结果结尾。
+不问判官，有没有 LLM 判官都一样，而且不付任何代价，和她的世界没有的一起做的动作一样。
 `give` 不会被拒：没有哪种 give 的物品是衣服。
 
 **天然组。** 在这个世界里 `naturism` 键不管任何动作：天然组的一起做的动作不掷喜好，由判官决定。她的怕照样起作用：
@@ -2406,7 +2400,7 @@ chemistry 第 3 档的性向相容的一对来读：
 | `atlantis` | 武器 | `fighting_together` 永远不适用，所以用户的 `fight_together` 在判官之前被拒，不付任何代价；递来 `knife` 或 `gun` 的 `give` 也一样。切磋和打猎照旧 |
 | `no_underwear`、`no_outerwear`、`leaf_clothes` | 某几类衣服 | 见下面给服装管家的那一行 |
 
-世界拒掉的 give，不管判官怎么答、有没有 LLM 判官都是拒绝：`legacy` 判官的 `[用户动作]` 行以 `，这次你不会收下` 结尾，实际生效的回应是 `refuse`，这次 give 不留任何东西，也不降任何一条线。在 `no_firearms` 里 `knife` 照常能送，两个世界里别的物品也都照常。只有 `no_toilets` 没有厕所：`paleolithic`、`rainforest` 和 `dawn_of_creation` 照样有。
+世界拒掉的 give 不问判官，有没有 LLM 判官都一样：实际生效的回应是 `refuse`，这次 give 不留任何东西，也不降任何一条线。在 `no_firearms` 里 `knife` 照常能送，两个世界里别的物品也都照常。只有 `no_toilets` 没有厕所：`paleolithic`、`rainforest` 和 `dawn_of_creation` 照样有。
 
 **世界对角色卡键的读法。**
 
@@ -2431,7 +2425,7 @@ chemistry 第 3 档的性向相容的一对来读：
 | `leaf_clothes` | 这个世界的衣服只有树叶做的 | `leaves`、`leaf` |
 | nature 大类的地点，以及 `nature` | 她生活在大自然里：穿着耐用、方便干活，跟着天气和时令走 | 每个款式 |
 
-- **拒绝。** 请她换一个没留下的款式的 `ask_wear`，在判官之前被拒，不管判官怎么答，也不管有没有 LLM 判官，而且不付任何代价：`legacy` 判官的 `[用户动作]` 行以 `，这次你不会答应` 结尾，款式所在分组的门槛和掷骰都轮不到。不带款式的请求从不被穿衣规矩拒绝。`custom` 在 `no_outerwear` 和 `leaf_clothes` 里被拒，在 `no_underwear` 里可以。
+- **拒绝。** 请她换一个没留下的款式的 `ask_wear`，在判官之前被拒，不问判官，有没有 LLM 判官都一样，而且不付任何代价；款式所在分组的门槛和掷骰都轮不到。不带款式的请求从不被穿衣规矩拒绝。`custom` 在 `no_outerwear` 和 `leaf_clothes` 里被拒，在 `no_underwear` 里可以。
 - **`no_underwear` 里的 `underwear` 键。** 这个键读的两种请求，`underwear` 和 `lingerie`，都先被世界拒掉，轮不到掷骰；服装管家的 `[穿衣倾向]` 不写这个键的那一行，她的回复 prompt 也不说这个键的那句话。只有 `no_underwear` 去掉它们：在 `no_outerwear` 和 `leaf_clothes` 里，两处都照常读这个键。
 - **这一行不碰的东西。** `strip`、`ask_strip` 和送衣服的 `gift` 和别的世界一样。这一行不改写之前存下的穿着，也不改卡上自己的 `clothing` 文字。不开服装管家时，没有哪一行给她定穿着，拒绝照样成立。
 - **`unclothed`。** 她的世界里有它时，根本不问服装管家，每个 `ask_wear` 都被拒（见[没有衣服的世界](#没有衣服的世界)）。
@@ -2861,7 +2855,7 @@ engine 不接收性别或性取向，也不判断谁会被谁吸引。
 被拒的不算；她已经提出、还在等回答的请求保持原样，照常被回答或过期。问过一起睡的一对，等状态够了，照样可能被问上床。
 
 **用户的 `propose` 和 `break_up`。** 两者都不带字段，也不是一起做的动作：不写事件，本身也不是出图回合。在判官之前，状态不是 `dating`、`fwb`
-或 `situationship` 时用户的 `propose` 被拒，状态不可分手时用户的 `break_up` 被拒；这样的拒绝什么都不发生，`legacy` 下判官会被告知结果。
+或 `situationship` 时用户的 `propose` 被拒，状态不可分手时用户的 `break_up` 被拒；这样的拒绝什么都不发生，也不问判官。
 其余由判官决定：`propose` 被接受，这一对成为 `engaged`；`break_up` 被接受，这一对成为 `ex`、冷战结束，chemistry 落进第 −1 档（见[下文](#分手的代价)），被拒绝则状态不变、没有冷战时开始冷战。
 被拒都不降档。判官失败的回合和其他动作一样按接受处理，状态照样挪动。状态在保存回答的那个事务里挪动，落在这一轮的 session 上，约会里则落在发出邀约的那个 session 上。BYOC 实例上什么状态都不挪动：
 用户的 `propose` 在任何状态下都交给判官，什么都不挪动；`break_up` 一律被拒。用户可以再提，每次都由判官决定。

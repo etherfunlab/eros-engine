@@ -228,7 +228,7 @@ GROUP BY model ORDER BY calls DESC;
 ```
 
 **Full task vocabulary.** Every `[tasks.*]` key that makes a chat-completion
-call now writes here: `chat_companion`, `chat_voice`, `chat_speech`, `chat_product_qa`,
+call now writes here: `chat_companion`, `chat_voice`, `chat_speech`,
 `chat_input_filter`, `chat_output_filter`, `chat_vision`,
 `chat_image_prompt_compose`, `chat_image_edit_compose`, `chat_video_prompt_compose`, `pde_decision`,
 `pde_wardrobe`, `pde_scene`, `group_director`, `affinity_evaluation`, `affinity_summary`, `activity_judge`, `scene_extraction`, `chat_reaction`, `turn_signal`,
@@ -406,18 +406,11 @@ separately billed, so each is the intended unit. A row nothing points at is
 normal and is often the most useful row in the table: it is spend that
 appears nowhere else.
 
-That holds on every arm. The voice arm, the product-QA arm and the standalone
+That holds on every arm. The voice arm and the standalone
 compose endpoint's streaming mode each keep a working `generation_id` that
 only ever holds one candidate's metadata, so they record an abandoned
 candidate at the point the next one would overwrite it, and record the last
 candidate before any early return that would otherwise skip it.
-
-One case looks like an exception and is not: when a product-QA chain is spent
-and a canned `error_handling` phrase is served instead, the generation is in
-`llm_generations` with its real usage, while the persisted `chat_messages`
-row carries `generation_id` as `NULL`. Both are deliberate. The call was billed, so it is audited; the message's content came
-from a phrase table, not from that call, so attributing it would poison
-reconciliation.
 
 ## App-attribution headers
 
@@ -483,7 +476,7 @@ as shown above.
   `chat_messages.metadata.image` keeps its existing `compose_*` keys plus a
   `compose_event_id` pointer into `chat_images_events`) — see the `usage`
   filtering note above. Since migration `0059`, every one of the calls
-  above — plus `chat_voice`, `chat_product_qa`, `chat_input_filter`,
+  above — plus `chat_voice`, `chat_input_filter`,
   `chat_output_filter`, `chat_reaction`, `turn_signal`, and the background tasks that wrote none of the above
   (`world_director`, `world_stories_director`, `world_comment`, `world_reply`,
   `dreaming_scan`, `arc_rewrite`) — also lands one row in `engine.llm_generations`; see [LLM
@@ -670,11 +663,11 @@ the same vocabulary already carried as `ChatRequest.task` (which scopes
 `[[providers.<name>.body]]` rules and is never sent to the provider) and
 already keying per-task model resolution — not a new discriminator, and
 strictly finer than one would have been: it separates `chat_companion` from
-`chat_voice` from `chat_product_qa`.
+`chat_voice`.
 
 | `task` | Table | Row |
 |---|---|---|
-| `chat_companion` / `chat_voice` / `chat_product_qa` | `chat_messages` | assistant |
+| `chat_companion` / `chat_voice` | `chat_messages` | assistant |
 | `chat_output_filter` | `chat_messages` | assistant |
 | `chat_input_filter` | `chat_messages` | **user** |
 | `chat_vision` | `chat_vision_events` | — |
@@ -964,13 +957,13 @@ One row per image-carrying chat turn **that reaches the
 text-reply path**, recording the `chat_vision` describe call. A turn with no
 image writes nothing — "carries an image" is the denominator, and a text turn
 is not a missed describe. Neither does a turn that never reaches the
-text-reply path at all: a ghosted turn, one routed to `product_qa`, or an
-image-only reply all skip this write, because the describe never runs on
+text-reply path at all: a ghosted turn or an
+image-only reply skips this write, because the describe never runs on
 those paths either (running one on a ghost turn would waste a paid call).
 Computing a describe success rate off this table means treating
 "image-carrying turns that reached the text-reply path" as the denominator,
-not every image-carrying turn — a query that doesn't exclude ghosted /
-product_qa / image-only turns will overstate coverage.
+not every image-carrying turn — a query that doesn't exclude ghosted and
+image-only turns will overstate coverage.
 
 The row is written where the describe runs: before the reply, or in post-process
 after the reply when the reply model was handed the picture itself
@@ -1053,18 +1046,11 @@ as the tables of `0092` are.
 
 ### PDE judge payload
 
-`engine.companion_decision_events` records how a 1:1 turn was decided. Which turns
-have a row depends on [`[tasks.pde_decision] mode`](model-config.md#taskspde_decision--opt-in-llm-pde-judge):
-
-| `mode` | Rows |
-|---|---|
-| `"decisions"` (default) | One for every 1:1 turn that gets past the offline ghost and the [goodwill ghost](ghost-mechanics.md#ghosting-on-goodwill), with or without a judge prompt |
-| `"legacy"` | One per judge run; none without a judge prompt |
-
-Under `decisions` the table therefore grows by one row for every such turn, judge or
-not. It has no pruning policy.
-
-`status`, `payload` and `generation_id` of a `decisions` row:
+`engine.companion_decision_events` records how a 1:1 turn was decided. Every 1:1 turn
+that gets past the offline ghost and the
+[goodwill ghost](ghost-mechanics.md#ghosting-on-goodwill) writes one row, with or without a
+[judge prompt](model-config.md#taskspde_decision--opt-in-llm-pde-judge). The table has no
+pruning policy.
 
 | Turn | `status` | `payload` |
 |---|---|---|
@@ -1077,14 +1063,10 @@ not. It has no pruning policy.
 and proposes no action. A turn the [score roll](ghost-mechanics.md#the-roll) left
 unanswered is a `not_asked` row with `action = 'ghost'`.
 
-A `legacy` row holds the judge's proposal in `proposed_action`, and in `payload` the
-verdict object plus `"reasoning"`. A verdict includes `"signal"` when the judge gave
-one: the label it read the user's message as, one of `affectionate`, `playful`,
-`vulnerable`, `reassuring`, `cold`, `conflict`, `distant`, `struggling`, `hostile`,
-`fear_separation`, `fear_death`, `fear_concern`, `fear_general` and `neutral`; a
-`null`, or a value outside the list, leaves the key out.
+Rows of versions before v3.4 can hold the judge's proposal in `proposed_action`, and in
+`payload` a verdict object with other keys, `signal` among them.
 
-A run that gave no answer keeps the same shapes under both modes:
+A run that gave no answer:
 
 | Outcome | `payload` |
 |---|---|
@@ -1093,8 +1075,8 @@ A run that gave no answer keeps the same shapes under both modes:
 | No content (failures only), with reasoning | `{"reasoning": "…"}` |
 | No content, no reasoning | NULL |
 
-**`inputs`** is the state the engine computed for the turn and the rolls it made,
-under both modes. Of the keys below, the judge's prompt carries `needs` alone.
+**`inputs`** is the state the engine computed for the turn and the rolls it made.
+Of the keys below, the judge's prompt carries `needs` alone.
 
 | Key | Present | Meaning |
 |---|---|---|
@@ -1104,13 +1086,13 @@ under both modes. Of the keys below, the judge's prompt carries `needs` alone.
 | `fame` | On a turn that carries an action | The user's [fame](affinity-model.md#fame) at the start of the turn. On an action that is neither lifted nor a `sex_together`, `goodwill_roll` reports the one roll goodwill and fame share. |
 | `accept_chance` | On an action whose goodwill roll ran lifted (an `fkk` that undresses the pair, or unprotected sex from a compatible pair) | The chance that roll accepted with. |
 | `refuse_chance` | On an action whose taste roll ran softened | The chance that roll refused with. |
-| `ghost_chance`, `ghost_roll` | On a turn rolled for silence, `decisions` only | The configured chance, and the outcome: `ghost` or `reply`. |
+| `ghost_chance`, `ghost_roll` | On a turn rolled for silence | The configured chance, and the outcome: `ghost` or `reply`. |
 
 The affinity tiers, bond, chemistry, the raw axes, `relationship_status` and
 `cold_war` are on every row beside them.
 
 **Who settled an action** is on the user's row in `chat_messages`, not in this
-table: `metadata.action.decided_by`, beside `response`, under both modes. The first
+table: `metadata.action.decided_by`, beside `response`. The first
 that holds, in this order:
 
 | `decided_by` | The answer came from |
@@ -1176,8 +1158,8 @@ no policy, so on Supabase only the owner and `service_role` reach it.
 - **A director row** is written for each call a turn joins: a 1:1 chat turn
   that went on to a reply or a picture. Its `payload` together with the
   `filter_prompt` is the whole request, so a call can be replayed against
-  another prompt. A turn that ended without a reply or a picture (a ghost, a
-  product-QA answer, an error) cancels the call and writes no row, so a
+  another prompt. A turn that ended without a reply or a picture (a ghost,
+  an error) cancels the call and writes no row, so a
   `pde_scene` row in `engine.llm_generations` can have no scene row beside it.
   The director's failed attempts also reach the turn's `final` frame, after
   the judge's.

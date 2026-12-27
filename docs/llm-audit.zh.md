@@ -199,7 +199,7 @@ GROUP BY model ORDER BY calls DESC;
 ```
 
 **完整的任务词表。** 每一个会发起 chat-completion 调用的 `[tasks.*]` key
-现在都会写这张表：`chat_companion`、`chat_voice`、`chat_speech`、`chat_product_qa`、
+现在都会写这张表：`chat_companion`、`chat_voice`、`chat_speech`、
 `chat_input_filter`、`chat_output_filter`、`chat_vision`、
 `chat_image_prompt_compose`、`chat_image_edit_compose`、`chat_video_prompt_compose`、`pde_decision`、
 `pde_wardrobe`、`pde_scene`、`group_director`、`affinity_evaluation`、`affinity_summary`、`activity_judge`、`scene_extraction`、`chat_reaction`、`turn_signal`、
@@ -406,7 +406,7 @@ material 会直接拒绝加载，而不是像以前那样在构造时 warn-and-d
   `chat_messages.metadata.image` 仍保留现有的 `compose_*` 键，只是多加了一个
   指向 `chat_images_events` 的 `compose_event_id` 指针）——参见上面 `usage`
   过滤那节。自
-  migration `0059` 起，上面这些调用——加上 `chat_voice`、`chat_product_qa`、
+  migration `0059` 起，上面这些调用——加上 `chat_voice`、
   `chat_input_filter`、`chat_output_filter`、`chat_reaction`、`turn_signal`，以及此前一行都不写的后台任务（`world_director`、
   `world_stories_director`、`world_comment`、`world_reply`、`dreaming_scan`、`arc_rewrite`）——现在也都会在 `engine.llm_generations` 里各落一行；见上面的
   [LLM 生成记录表](#llm-生成记录表)。
@@ -567,11 +567,11 @@ trigger 谓词，写法与 `filter_triggers` 相同，trigger 没有谓词时是
 它就是既有的 `[tasks.*]` 配置 key——同一套词表已经作为 `ChatRequest.task`
 存在（它限定 `[[providers.<name>.body]]` 规则的作用范围，从不发给供应商），
 也已经在为每个 task 解析模型——不是新造的判别符，而且比新造的
-更细：它能区分 `chat_companion`、`chat_voice` 和 `chat_product_qa`。
+更细：它能区分 `chat_companion` 和 `chat_voice`。v3.4 之前的行里还有 `chat_product_qa`。
 
 | `task` | 表 | 行 |
 |---|---|---|
-| `chat_companion` / `chat_voice` / `chat_product_qa` | `chat_messages` | assistant |
+| `chat_companion` / `chat_voice` | `chat_messages` | assistant |
 | `chat_output_filter` | `chat_messages` | assistant |
 | `chat_input_filter` | `chat_messages` | **user** |
 | `chat_vision` | `chat_vision_events` | — |
@@ -803,11 +803,11 @@ CHECK 里——事后收窄 CHECK 要过一次 migration，而这个仓库的一
 每一个带图片、**并且走到了文字回复路径**的聊天轮次一行，
 记录这次 `chat_vision` describe 调用。没有图片的轮次不写任何行——
 「带图片」是分母，文字轮次不算一次「漏掉的 describe」。压根没走到文字
-回复路径的轮次同样不写：被 ghost 掉的轮次、路由去 `product_qa` 的轮次、
+回复路径的轮次同样不写：被 ghost 掉的轮次、
 纯图片回复的轮次都会跳过这次写入——因为 describe 在这些路径上本来就不会
 跑（在 ghost 轮次上跑一次 describe 只是白白多花一次调用的钱）。用这张表
 算 describe 成功率时，分母要按「走到了文字回复路径的带图轮次」算，不是
-所有带图轮次——不排除掉 ghost / product_qa / 纯图片回复轮次的查询会高估
+所有带图轮次——不排除掉 ghost / 纯图片回复轮次的查询会高估
 覆盖率。
 
 这一行在 describe 运行的地方写：回复之前；或者当图片直接交给了回话模型
@@ -873,17 +873,10 @@ post-process 里。后一种轮次的用户行带 `metadata.image_seen: true`。
 
 ### PDE 判官的 payload
 
-`engine.companion_decision_events` 记录一个 1:1 回合是怎么决定的。哪些回合有行，取决于
-[`[tasks.pde_decision] mode`](model-config.zh.md#taskspde_decision--opt-in-llm-pde-判断器)：
+`engine.companion_decision_events` 记录一个 1:1 回合是怎么决定的。每个越过离线 ghost 和
+[goodwill ghost](ghost-mechanics.zh.md#因-goodwill-而-ghost) 的 1:1 回合一行，有没有判官 prompt 都一样。它没有配套的清理策略。
 
-| `mode` | 行 |
-|---|---|
-| `"decisions"`（默认） | 每个越过离线 ghost 和 [goodwill ghost](ghost-mechanics.zh.md#因-goodwill-而-ghost) 的 1:1 回合一行，有没有判官 prompt 都一样 |
-| `"legacy"` | 判官每次运行一行；没有判官 prompt 时没有行 |
-
-所以在 `decisions` 下，每个这样的回合都让这张表多一行，不论有没有判官。它没有配套的清理策略。
-
-`decisions` 行的 `status`、`payload` 和 `generation_id`：
+行的 `status`、`payload` 和 `generation_id`：
 
 | 这一轮 | `status` | `payload` |
 |---|---|---|
@@ -895,10 +888,7 @@ post-process 里。后一种轮次的用户行带 `metadata.image_seen: true`。
 `NULL`：判官回答的是一个问题，不提议动作。[按分数掷骰](ghost-mechanics.zh.md#掷骰)后没有得到回复的回合，是一行
 `action = 'ghost'` 的 `not_asked`。
 
-`legacy` 的行在 `proposed_action` 里存判官的提议，`payload` 是裁决对象加上 `"reasoning"`。判官给出标签时，裁决里有
-`"signal"`：判官把用户这条消息读成了什么，取值为 `affectionate`、`playful`、`vulnerable`、`reassuring`、`cold`、`conflict`、`distant`、`struggling`、`hostile`、`fear_separation`、`fear_death`、`fear_concern`、`fear_general`、`neutral` 之一；判官给的是 `null` 或表外的值时不带这个键。
-
-没拿到回答的运行，两种 `mode` 下形状相同：
+没拿到回答的运行：
 
 | 结果 | `payload` |
 |---|---|
@@ -907,7 +897,7 @@ post-process 里。后一种轮次的用户行带 `metadata.image_seen: true`。
 | 没有内容（只有失败），有推理 | `{"reasoning": "…"}` |
 | 没有内容，没有推理 | NULL |
 
-**`inputs`** 是引擎为这一轮算出的状态和掷过的骰子，两种 `mode` 都有。下面这些键里，判官的 prompt 只带 `needs`。
+**`inputs`** 是引擎为这一轮算出的状态和掷过的骰子。下面这些键里，判官的 prompt 只带 `needs`。
 
 | 键 | 何时出现 | 含义 |
 |---|---|---|
@@ -917,12 +907,11 @@ post-process 里。后一种轮次的用户行带 `metadata.image_seen: true`。
 | `fame` | 带动作的回合 | 回合开始时用户的 [fame](affinity-model.zh.md#fame)。动作既不带加成、也不是 `sex_together` 时，`goodwill_roll` 报告的是 goodwill 与 fame 合掷的那一掷。 |
 | `accept_chance` | goodwill 掷骰带加成的动作回合（`fkk` 确实让这一对脱了衣服，或性向相容的一对不戴套） | 那一掷接受的概率。 |
 | `refuse_chance` | 喜好掷骰被软化的动作回合 | 那一掷拒绝的概率。 |
-| `ghost_chance`、`ghost_roll` | 为沉默掷过骰的回合，仅 `decisions` | 配置的概率，以及结果：`ghost` 或 `reply`。 |
+| `ghost_chance`、`ghost_roll` | 为沉默掷过骰的回合 | 配置的概率，以及结果：`ghost` 或 `reply`。 |
 
 亲密度档位、bond、chemistry、六个原始轴、`relationship_status` 和 `cold_war` 也在每一行的 `inputs` 里。
 
-**动作由谁定下**不在这张表里，在 `chat_messages` 的用户行上：`metadata.action.decided_by`，与 `response` 并列，两种
-`mode` 都写。按下面的顺序取第一个成立的：
+**动作由谁定下**不在这张表里，在 `chat_messages` 的用户行上：`metadata.action.decided_by`，与 `response` 并列。按下面的顺序取第一个成立的：
 
 | `decided_by` | 答案来自 |
 |---|---|
@@ -971,7 +960,7 @@ GROUP BY 1 ORDER BY actions DESC;
 
 索引：`(instance_id, created_at DESC)`；`session_id`、`message_id`、`generation_id` 各一个。开了行级安全、没有任何 policy，所以在 Supabase 上只有 owner 和 `service_role` 能碰到它。
 
-- **director 行**：一轮汇合了的每次调用写一行，即走到了回复或图片的 1:1 聊天回合。它的 `payload` 加上 `filter_prompt` 就是整个请求，可以拿另一份提示词重放。一轮没有回复也没有图片就结束时（ghost、产品问答、出错），调用被取消，不写行，所以 `engine.llm_generations` 里一行 `pde_scene` 旁边可以没有场景行。场景主管失败的尝试也会进这一轮的 `final` 帧，排在判官的之后。
+- **director 行**：一轮汇合了的每次调用写一行，即走到了回复或图片的 1:1 聊天回合。它的 `payload` 加上 `filter_prompt` 就是整个请求，可以拿另一份提示词重放。一轮没有回复也没有图片就结束时（ghost、出错），调用被取消，不写行，所以 `engine.llm_generations` 里一行 `pde_scene` 旁边可以没有场景行。场景主管失败的尝试也会进这一轮的 `final` 帧，排在判官的之后。
 - **secretary 行**：整条链结束时写，而且只在 session 仍然有效时写：链跑着的时候 session 被归档或用户被抹除，就没有这一行。带地方的答案在同一个事务里存作她所在的地方，所以两者任一写失败就一起丢。没有答案的行，以及 `scene` 为空的 `ok` 行（秘书回答了 `（无）`），都不动存下的地方。它失败的尝试只留在这一行上。
 - **这一轮的图**：场景主管定了场景的那一轮，它的图在 `chat_images_events` 里的那一行以 `inputs.place` 记下场景；场景主管没给出答案的那一轮，它的图有从之前带过来的地方时，以 `inputs.last_place` 记下。开始一件一起做的事而没拿到 `after` 的那一轮，它的图两样都不记。
 

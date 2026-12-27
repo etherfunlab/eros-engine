@@ -271,7 +271,7 @@ per relationship and reads forward from it.
 
 A scan reads at most **60** rows after the cursor: the user and assistant rows
 of the pair's non-archived text and voice sessions, in time order, never
-product-QA rows and never a date's sub-session. They go to the model as one transcript, a line per row
+the product-QA rows of versions before v3.4 and never a date's sub-session. They go to the model as one transcript, a line per row
 stamped `[#n YYYY-MM-DD HH:MM]` in the user's timezone (the last valid one a
 text turn of the relationship carried; UTC without one). Voice assistant rows
 lose their TTS audio tags first. A user row that carried an action shows its
