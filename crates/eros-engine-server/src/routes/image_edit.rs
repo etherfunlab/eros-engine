@@ -60,7 +60,9 @@ use crate::pipeline::stream::{
 };
 use crate::pipeline::{record_generation, GenerationRecord};
 use crate::routes::companion::{require_session_for_user, validate_prompt_traits, PromptTraitDto};
-use crate::routes::companion_stream::aspect_ratio_supported;
+use crate::routes::companion_stream::{
+    aspect_ratio_supported, folded_style_text, validate_style_text,
+};
 use crate::routes::persona::compose_chain_exhausted;
 use crate::state::AppState;
 
@@ -80,6 +82,11 @@ pub struct ImageEditRequest {
     #[serde(default)]
     #[schema(value_type = Option<String>)]
     pub style: Option<StyleKey>,
+    /// The style in the user's own words, at most 300 characters: the composer
+    /// reads it in place of `style`, and the finished prompt leaves out the
+    /// preset's sentence. Blank counts as absent.
+    #[serde(default)]
+    pub style_text: Option<String>,
     /// Same allow-list as the chat path. Defaults to the source turn's
     /// `aspect_ratio`.
     #[serde(default)]
@@ -263,6 +270,7 @@ fn validate(req: &ImageEditRequest) -> Result<(), AppError> {
             "instruction exceeds 4096 chars".into(),
         ));
     }
+    validate_style_text(req.style_text.as_deref())?;
     if let Some(ar) = req.aspect_ratio.as_deref() {
         if !aspect_ratio_supported(ar) {
             return Err(AppError::Unprocessable("unsupported aspect_ratio".into()));
@@ -771,10 +779,15 @@ async fn edit_image(
             .map(str::to_owned)
     });
     let style_key = req.style.unwrap_or_default();
-    let style_str = serde_json::to_value(style_key)
-        .ok()
-        .and_then(|v| v.as_str().map(String::from))
-        .unwrap_or_else(|| "realistic".to_string());
+    let style_text = folded_style_text(req.style_text.as_deref());
+    // The user's own words leave the preset out of the finished prompt.
+    let preset = style_text.is_none().then_some(style_key);
+    let style_str = style_text.unwrap_or_else(|| {
+        serde_json::to_value(style_key)
+            .ok()
+            .and_then(|v| v.as_str().map(String::from))
+            .unwrap_or_else(|| "realistic".to_string())
+    });
     let instruction = req.instruction.trim().to_string();
 
     let resolved = state
@@ -839,7 +852,7 @@ async fn edit_image(
         ));
     };
 
-    let composed_prompt = compose_image_prompt(style_key, &persona, &outcome.prompt);
+    let composed_prompt = compose_image_prompt(preset, &persona, &outcome.prompt);
     let compose_event_id = record_compose_event(
         &state.pool,
         ImageComposeEventInsert {
@@ -1402,6 +1415,66 @@ mod tests {
                 mid,
                 &token,
                 json!({"instruction": "换套衣服", "aspect_ratio": "7:3"}),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    /// Spec 2026-12-29-image-style-text-design.md: the user's own words are
+    /// the composer's style and leave the preset out of the finished prompt.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn image_edit_takes_a_style_in_the_users_own_words(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let genome_id = seed_genome(&pool, "Aria").await;
+        let instance_id = seed_instance(&pool, genome_id, user_id).await;
+        let session_id = seed_session(&pool, user_id, instance_id).await;
+        let (_, mid) = seed_image_turn(&pool, session_id).await;
+        let mock = MockServer::start().await;
+        mount_editor(&mock).await;
+        let state = with_composer(test_state(pool.clone()), &mock.uri(), EDIT_TASK_TOML);
+        let mut app = build_router(state);
+        let token = mint_test_jwt(user_id);
+        let anime = eros_engine_llm::model_config::style_preset(StyleKey::Anime);
+
+        for (text, slot, preset) in [("水彩\n淡色", "水彩 淡色", false), (" ", "anime", true)]
+        {
+            let (status, body) = send_request(
+                &mut app,
+                edit_req(
+                    session_id,
+                    mid,
+                    &token,
+                    json!({"instruction": "换套衣服", "style": "anime", "style_text": text}),
+                ),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "body={body}");
+            let decoded = String::from_utf8(
+                base64::engine::general_purpose::STANDARD
+                    .decode(body["composed_prompt"].as_str().unwrap())
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(decoded.contains(anime), preset, "{decoded}");
+            assert!(decoded.contains("EDITED SUBJECT"), "{decoded}");
+            let reqs = mock.received_requests().await.unwrap();
+            let sent: serde_json::Value =
+                serde_json::from_slice(&reqs.last().unwrap().body).unwrap();
+            let payload = sent["messages"][1]["content"].as_str().unwrap();
+            assert!(
+                payload.contains(&format!("[风格]\n{slot}\n\n[画幅]")),
+                "{payload}"
+            );
+        }
+
+        let (status, _) = send_request(
+            &mut app,
+            edit_req(
+                session_id,
+                mid,
+                &token,
+                json!({"instruction": "换套衣服", "style_text": "彩".repeat(301)}),
             ),
         )
         .await;
