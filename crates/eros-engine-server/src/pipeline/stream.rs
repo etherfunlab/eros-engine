@@ -8490,7 +8490,7 @@ pub(crate) fn run_stream_with(
                             locale_bg,
                             secretary_bg,
                             Some(reaction_bg),
-                            arrival.woken,
+                            arrival,
                         )
                         .await;
                     });
@@ -9136,7 +9136,7 @@ pub(crate) fn run_stream_with(
                         locale_bg,
                         secretary_bg,
                         Some(reaction_bg),
-                        arrival.woken,
+                        arrival,
                     )
                     .await;
                 });
@@ -36159,7 +36159,7 @@ data: [DONE]\n\n"
                 &[],
                 None,
                 false,
-                false,
+                Default::default(),
                 eros_engine_core::affinity_window::TurnKind::Typed,
             )
             .await;
