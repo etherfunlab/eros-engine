@@ -3959,6 +3959,82 @@
       }
     },
     "/world/town/{user_id}/posts/{post_id}/comments": {
+      "get": {
+        "tags": [
+          "world_town"
+        ],
+        "summary": "The whole thread of a post in the user's town, newest first.",
+        "operationId": "get_thread",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "description": "Owner user id (must equal JWT sub)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "post_id",
+            "in": "path",
+            "description": "Target post id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, default 20, max 50",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque keyset cursor from the previous page's next_cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "malformed cursor"
+          },
+          "401": {
+            "description": "missing or invalid bearer"
+          },
+          "403": {
+            "description": "user_id does not match JWT"
+          },
+          "404": {
+            "description": "post not visible to this user"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      },
       "post": {
         "tags": [
           "world_town"
@@ -4032,7 +4108,7 @@
         "tags": [
           "world_roster"
         ],
-        "summary": "The personas in the user's world and whether each one's life is advancing.\nUnenrolled users get an empty list, not an error.",
+        "summary": "The personas in the user's world, whether each one's life is advancing, and\nwhether the world between them is. Unenrolled users get an empty list, not\nan error.",
         "operationId": "get_roster",
         "parameters": [
           {
@@ -6238,17 +6314,24 @@
           "author_name",
           "content",
           "published_at",
-          "comments"
+          "comments",
+          "comment_count"
         ],
         "properties": {
           "author_name": {
             "type": "string"
           },
+          "comment_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many comments the post has."
+          },
           "comments": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/FeedCommentDto"
-            }
+            },
+            "description": "The 20 newest comments, oldest first."
           },
           "content": {
             "type": "string"
@@ -8831,6 +8914,28 @@
           }
         }
       },
+      "ThreadResponse": {
+        "type": "object",
+        "required": [
+          "comments"
+        ],
+        "properties": {
+          "comments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FeedCommentDto"
+            },
+            "description": "Newest first."
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Present when another page may exist; feed it back as `cursor`."
+          }
+        }
+      },
       "TurnLabelChangesDto": {
         "type": "object",
         "description": "Per-turn tier transition across the two lines, read from the stored\n`companion_affinity_events.label_changes` JSONB.",
@@ -9449,6 +9554,7 @@
       "WorldRosterResponse": {
         "type": "object",
         "required": [
+          "world_advancing",
           "personas"
         ],
         "properties": {
@@ -9458,6 +9564,10 @@
               "$ref": "#/components/schemas/WorldPersonaDto"
             },
             "description": "The most recently chatted-with first."
+          },
+          "world_advancing": {
+            "type": "boolean",
+            "description": "The world between the personas moves on now: the user is enrolled, the\nworld director runs, and the user was active inside its activity\nwindow, when it has one. `false` is a pause, which the next chat or\ntown comment ends."
           }
         }
       }

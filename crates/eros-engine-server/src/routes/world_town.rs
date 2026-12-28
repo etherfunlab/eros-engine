@@ -18,14 +18,42 @@ use crate::auth::middleware::AuthUser;
 use crate::error::AppError;
 use crate::state::AppState;
 
-const FEED_LIMIT_DEFAULT: i64 = 20;
-const FEED_LIMIT_MAX: i64 = 50;
+const PAGE_LIMIT_DEFAULT: i64 = 20;
+const PAGE_LIMIT_MAX: i64 = 50;
+/// Comments of a post the feed embeds; the thread route reads the rest.
+const FEED_THREAD_COMMENTS: i64 = 20;
 const COMMENT_MAX_CHARS: usize = 1000;
 
 #[derive(Debug, Deserialize)]
-pub struct FeedQuery {
+pub struct PageQuery {
     pub limit: Option<i64>,
     pub cursor: Option<String>,
+}
+
+/// The keyset of a newest-first page: the time and id of its last row.
+type Cursor = (DateTime<Utc>, Uuid);
+
+impl PageQuery {
+    fn read(&self) -> Result<(i64, Option<Cursor>), AppError> {
+        let limit = self
+            .limit
+            .unwrap_or(PAGE_LIMIT_DEFAULT)
+            .clamp(1, PAGE_LIMIT_MAX);
+        let cursor = self
+            .cursor
+            .as_deref()
+            .map(|raw| {
+                parse_cursor(raw).ok_or_else(|| AppError::BadRequest("malformed cursor".into()))
+            })
+            .transpose()?;
+        Ok((limit, cursor))
+    }
+}
+
+/// The `next_cursor` of a page: present when it is full, so another may exist.
+fn next_cursor<T>(page: &[T], limit: i64, key: impl Fn(&T) -> Cursor) -> Option<String> {
+    let (at, id) = key(page.last()?);
+    (page.len() as i64 == limit).then(|| format!("{}|{id}", at.to_rfc3339()))
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -45,13 +73,24 @@ pub struct FeedPostDto {
     pub author_name: String,
     pub content: String,
     pub published_at: DateTime<Utc>,
+    /// The 20 newest comments, oldest first.
     pub comments: Vec<FeedCommentDto>,
+    /// How many comments the post has.
+    pub comment_count: i64,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct FeedResponse {
     pub user_id: Uuid,
     pub posts: Vec<FeedPostDto>,
+    /// Present when another page may exist; feed it back as `cursor`.
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ThreadResponse {
+    /// Newest first.
+    pub comments: Vec<FeedCommentDto>,
     /// Present when another page may exist; feed it back as `cursor`.
     pub next_cursor: Option<String>,
 }
@@ -71,7 +110,7 @@ fn comment_dto(c: FeedComment) -> FeedCommentDto {
     }
 }
 
-/// Cursor wire format: `<published_at RFC3339>|<post uuid>`.
+/// Cursor wire format: `<time RFC3339>|<row uuid>`.
 fn parse_cursor(raw: &str) -> Option<(DateTime<Utc>, Uuid)> {
     let (ts, id) = raw.rsplit_once('|')?;
     let ts = DateTime::parse_from_rfc3339(ts).ok()?.with_timezone(&Utc);
@@ -102,44 +141,30 @@ fn parse_cursor(raw: &str) -> Option<(DateTime<Utc>, Uuid)> {
 async fn get_feed(
     State(state): State<AppState>,
     Path(user_id): Path<Uuid>,
-    Query(q): Query<FeedQuery>,
+    Query(q): Query<PageQuery>,
     Extension(AuthUser(jwt_user)): Extension<AuthUser>,
 ) -> Result<Json<FeedResponse>, AppError> {
     if user_id != jwt_user {
         return Err(AppError::Forbidden("not your data".into()));
     }
-    let limit = q
-        .limit
-        .unwrap_or(FEED_LIMIT_DEFAULT)
-        .clamp(1, FEED_LIMIT_MAX);
-    let cursor = match q.cursor.as_deref() {
-        None => None,
-        Some(raw) => {
-            Some(parse_cursor(raw).ok_or_else(|| AppError::BadRequest("malformed cursor".into()))?)
-        }
-    };
+    let (limit, cursor) = q.read()?;
     let repo = WorldTownRepo { pool: &state.pool };
     let posts = repo.feed_page(user_id, limit, cursor).await?;
-    let next_cursor = (posts.len() as i64 == limit).then(|| {
-        let last = posts.last().expect("non-empty when len == limit");
-        format!("{}|{}", last.published_at.to_rfc3339(), last.post_id)
-    });
+    let next_cursor = next_cursor(&posts, limit, |p| (p.published_at, p.post_id));
     let ids: Vec<Uuid> = posts.iter().map(|p| p.post_id).collect();
-    let mut comments = repo.list_comments_for_posts(&ids).await?;
+    let mut threads = repo.threads(&ids, FEED_THREAD_COMMENTS).await?;
     let posts = posts
         .into_iter()
         .map(|p| {
-            let thread: Vec<FeedCommentDto> = comments
-                .extract_if(.., |c| c.post_id == p.post_id)
-                .map(comment_dto)
-                .collect();
+            let thread = threads.remove(&p.post_id).unwrap_or_default();
             FeedPostDto {
                 post_id: p.post_id,
                 instance_id: p.instance_id,
                 author_name: p.author_name,
                 content: p.content,
                 published_at: p.published_at,
-                comments: thread,
+                comments: thread.comments.into_iter().map(comment_dto).collect(),
+                comment_count: thread.total,
             }
         })
         .collect();
@@ -147,6 +172,47 @@ async fn get_feed(
         user_id,
         posts,
         next_cursor,
+    }))
+}
+
+/// The whole thread of a post in the user's town, newest first.
+#[utoipa::path(
+    get,
+    path = "/world/town/{user_id}/posts/{post_id}/comments",
+    tag = "world_town",
+    params(
+        ("user_id" = Uuid, Path, description = "Owner user id (must equal JWT sub)"),
+        ("post_id" = Uuid, Path, description = "Target post id"),
+        ("limit" = Option<i64>, Query, description = "Page size, default 20, max 50"),
+        ("cursor" = Option<String>, Query,
+            description = "Opaque keyset cursor from the previous page's next_cursor")
+    ),
+    responses(
+        (status = 200, body = ThreadResponse),
+        (status = 400, description = "malformed cursor"),
+        (status = 401, description = "missing or invalid bearer"),
+        (status = 403, description = "user_id does not match JWT"),
+        (status = 404, description = "post not visible to this user")
+    ),
+    security(("bearer" = []))
+)]
+async fn get_thread(
+    State(state): State<AppState>,
+    Path((user_id, post_id)): Path<(Uuid, Uuid)>,
+    Query(q): Query<PageQuery>,
+    Extension(AuthUser(jwt_user)): Extension<AuthUser>,
+) -> Result<Json<ThreadResponse>, AppError> {
+    if user_id != jwt_user {
+        return Err(AppError::Forbidden("not your data".into()));
+    }
+    let (limit, cursor) = q.read()?;
+    let comments = WorldTownRepo { pool: &state.pool }
+        .thread_page(user_id, post_id, limit, cursor)
+        .await?
+        .ok_or_else(|| AppError::NotFound("post not found".into()))?;
+    Ok(Json(ThreadResponse {
+        next_cursor: next_cursor(&comments, limit, |c| (c.created_at, c.comment_id)),
+        comments: comments.into_iter().map(comment_dto).collect(),
     }))
 }
 
@@ -198,7 +264,7 @@ async fn create_comment(
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(get_feed))
-        .routes(routes!(create_comment))
+        .routes(routes!(get_thread, create_comment))
 }
 
 #[cfg(test)]
@@ -311,6 +377,8 @@ mod tests {
         assert_eq!(page2[1]["content"], "post 99");
         assert_eq!(page2[1]["comments"][0]["content"], "hi");
         assert!(page2[1]["comments"][0]["author_instance_id"].is_null());
+        assert_eq!(page2[1]["comment_count"], 1);
+        assert_eq!(page2[0]["comment_count"], 0);
 
         // Malformed cursor ⇒ 400.
         let req = Request::builder()
@@ -320,6 +388,78 @@ mod tests {
             .unwrap();
         let (status, _) = send_request(&mut app, req).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_long_thread_is_cut_in_the_feed_and_whole_on_its_route(pool: PgPool) {
+        let owner = Uuid::new_v4();
+        let inst = seed_town(&pool, owner).await;
+        let post = seed_published_post(&pool, owner, inst, 0).await;
+        sqlx::query(
+            "INSERT INTO engine.world_post_comments (post_id, content, created_at) \
+             SELECT $1, 'c' || i, now() - make_interval(mins => 30 - i) \
+             FROM generate_series(1, 25) i",
+        )
+        .bind(post)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let mut app = build_router(test_state(pool));
+        let mut get = async |path: String, jwt: Uuid| {
+            let req = Request::builder()
+                .uri(format!("/world/town/{path}"))
+                .header(
+                    header::AUTHORIZATION,
+                    format!("Bearer {}", mint_test_jwt(jwt)),
+                )
+                .body(Body::empty())
+                .unwrap();
+            send_request(&mut app, req).await
+        };
+        let texts = |comments: &serde_json::Value| -> Vec<String> {
+            let list = comments.as_array().unwrap().iter();
+            list.map(|c| c["content"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        let run = |range: Vec<i32>| -> Vec<String> {
+            range.into_iter().map(|i| format!("c{i}")).collect()
+        };
+
+        let (_, body) = get(format!("{owner}/feed"), owner).await;
+        assert_eq!(body["posts"][0]["comment_count"], 25);
+        assert_eq!(
+            texts(&body["posts"][0]["comments"]),
+            run((6..=25).collect())
+        );
+
+        let thread = format!("{owner}/posts/{post}/comments");
+        let (status, body) = get(thread.clone(), owner).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(texts(&body["comments"]), run((6..=25).rev().collect()));
+        let cursor = body["next_cursor"]
+            .as_str()
+            .unwrap()
+            .replace('+', "%2B")
+            .replace('|', "%7C");
+        let (_, body) = get(format!("{thread}?cursor={cursor}"), owner).await;
+        assert_eq!(texts(&body["comments"]), run((1..=5).rev().collect()));
+        assert!(body["next_cursor"].is_null());
+
+        for (path, jwt, want) in [
+            (
+                format!("{thread}?cursor=garbage"),
+                owner,
+                StatusCode::BAD_REQUEST,
+            ),
+            (thread.clone(), Uuid::new_v4(), StatusCode::FORBIDDEN),
+            (
+                format!("{owner}/posts/{}/comments", Uuid::new_v4()),
+                owner,
+                StatusCode::NOT_FOUND,
+            ),
+        ] {
+            assert_eq!(get(path, jwt).await.0, want);
+        }
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

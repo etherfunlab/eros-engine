@@ -233,6 +233,12 @@ async fn run_server() -> Result<()> {
     // [tasks.world_director] is absent/blank (spec §2.1).
     tokio::spawn(crate::pipeline::world::sweeper(state.clone()));
 
+    // World Stories sweeper, a loop of its own so that a slow world round does
+    // not hold the stories up. Inert where the director's is, and when
+    // WORLD_STORIES_DISABLED is set or [tasks.world_stories_director] is
+    // absent/blank.
+    tokio::spawn(crate::pipeline::story::sweeper(state.clone()));
+
     // World Town sweeper (posts feed). Inert when the world subsystem is off,
     // WORLD_TOWN_DISABLED is set, or [tasks.world_director] is absent — no
     // posts can exist without the director (town spec §3).
@@ -513,6 +519,11 @@ async fn build_state(cfg: &ServerConfig, with_auth: bool) -> Result<AppState> {
             .validate_world_prompts(!cfg.world.town_disabled, !cfg.world.stories_disabled)
         {
             anyhow::bail!(msg);
+        }
+        if !cfg.world.town_disabled {
+            if let Err(msg) = model_config.validate_thread_comments() {
+                anyhow::bail!(msg);
+            }
         }
     }
     if let Err(msg) = model_config.validate_group_director_prompt() {

@@ -25,7 +25,7 @@ pub(super) const WORLD_TASK: &str = "world_director";
 /// (spec §2.6). Not a real auth UUID; cannot collide with a real user.
 pub(crate) const WORLD_AUDIT_USER: &str = "11111111-1111-1111-1111-111111111112";
 /// Max owners claimed per tick.
-pub(super) const WORLD_PICK_BATCH: i64 = 5;
+const WORLD_PICK_BATCH: i64 = 5;
 /// Claim considered crashed after this (spec §2.2).
 pub(super) const WORLD_CLAIM_STALE: std::time::Duration = std::time::Duration::from_secs(1800);
 /// Roster cap per world (spec §2.3): the most recently chatted-with win, warn
@@ -190,16 +190,6 @@ pub async fn sweeper(state: AppState) {
         retention_days = resolved.retention_days,
         "world sweeper starting"
     );
-    let stories = if state.config.world.stories_disabled {
-        tracing::info!("world stories disabled (WORLD_STORIES_DISABLED)");
-        None
-    } else {
-        let r = state.model_config.resolve_world_stories_director();
-        if r.is_none() {
-            tracing::info!("world_stories_director not configured — stories inert");
-        }
-        r
-    };
     let mut tick = tokio::time::interval(tick_interval);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -209,18 +199,34 @@ pub async fn sweeper(state: AppState) {
             Ok(n) => tracing::info!(processed = n, "world: director rounds completed"),
             Err(e) => tracing::warn!("world: round scan failed: {e}"),
         }
-        if let Some(s) = &stories {
-            match super::story::run_stories_scan(&state, s).await {
-                Ok(0) => {}
-                Ok(n) => tracing::info!(processed = n, "world: story rounds completed"),
-                Err(e) => tracing::warn!("world: story scan failed: {e}"),
-            }
-        }
     }
 }
 
-/// One tick: backfill + claim + per-owner rounds. Per-owner failures release
-/// that owner's claim and continue with the rest.
+/// How long after an owner's last activity their world goes on; `None`: for
+/// good.
+fn active_window(resolved: &ResolvedWorldDirector) -> Option<std::time::Duration> {
+    resolved
+        .active_window_hours
+        .map(|h| std::time::Duration::from_secs(u64::from(h) * 3600))
+}
+
+/// Whether the owner's world moves on now: they are enrolled, the sweeper runs
+/// director rounds, and they are inside its activity gate, when it has one.
+pub(crate) async fn advancing(state: &AppState, owner: Uuid) -> Result<bool, sqlx::Error> {
+    let world = &state.config.world;
+    if world.disabled || world.tick.is_zero() {
+        return Ok(false);
+    }
+    let Some(resolved) = state.model_config.resolve_world_director() else {
+        return Ok(false);
+    };
+    WorldRepo { pool: &state.pool }
+        .owner_advancing(owner, active_window(&resolved))
+        .await
+}
+
+/// One tick: backfill, claim, and the claimed owners' rounds side by side. A
+/// failed round releases its own owner's claim and no other.
 async fn run_round(
     state: &AppState,
     resolved: &ResolvedWorldDirector,
@@ -234,21 +240,22 @@ async fn run_round(
             WORLD_CLAIM_STALE,
             WORLD_PICK_BATCH,
             &worldview_sha256_hex(""),
+            active_window(resolved),
         )
         .await?;
-    let mut count = 0;
-    for (owner, token) in owners {
-        match direct_world(state, resolved, owner, token).await {
-            Ok(()) => count += 1,
-            Err(e) => {
-                tracing::warn!(%owner, "world: director round failed: {e}");
-                if let Err(re) = repo.release_claim(owner, token).await {
-                    tracing::warn!(%owner, "world: release_claim failed: {re}");
-                }
-            }
+    let repo = &repo;
+    let rounds = owners.into_iter().map(|(owner, token)| async move {
+        let Err(e) = direct_world(state, resolved, owner, token).await else {
+            return true;
+        };
+        tracing::warn!(%owner, "world: director round failed: {e}");
+        if let Err(re) = repo.release_claim(owner, token).await {
+            tracing::warn!(%owner, "world: release_claim failed: {re}");
         }
-    }
-    Ok(count)
+        false
+    });
+    let done = futures_util::future::join_all(rounds).await;
+    Ok(done.into_iter().filter(|ok| *ok).count())
 }
 
 /// The request again, on the fallback model after the one that `served` it
@@ -1439,6 +1446,7 @@ pub(super) mod tests {
                 std::time::Duration::from_secs(1800),
                 5,
                 &worldview_sha256_hex(""),
+                None,
             )
             .await
             .unwrap();
@@ -1581,6 +1589,7 @@ pub(super) mod tests {
                 std::time::Duration::from_secs(1800),
                 5,
                 &worldview_sha256_hex(""),
+                None,
             )
             .await
             .unwrap();
@@ -1914,6 +1923,74 @@ pub(super) mod tests {
         (done, seed, failed)
     }
 
+    /// `good` after `DIRECTOR_DELAY` to every director call, and no JSON to one
+    /// whose payload says 坏.
+    pub(in crate::pipeline) async fn slow_director(
+        state: &mut AppState,
+        good: &str,
+    ) -> wiremock::MockServer {
+        use wiremock::matchers::body_string_contains;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let mock = MockServer::start().await;
+        let answer = |content: &str| {
+            ResponseTemplate::new(200)
+                .set_delay(DIRECTOR_DELAY)
+                .set_body_json(serde_json::json!({
+                    "id": "g", "model": "a/m",
+                    "choices": [{"message": {"content": content}}],
+                }))
+        };
+        Mock::given(body_string_contains("坏"))
+            .respond_with(answer("not json"))
+            .with_priority(1)
+            .mount(&mock)
+            .await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(answer(good))
+            .mount(&mock)
+            .await;
+        state.openrouter = std::sync::Arc::new(
+            eros_engine_llm::openrouter::OpenRouterClient::with_base_url(
+                "k".into(),
+                format!("{}/api/v1/chat/completions", mock.uri()),
+            ),
+        );
+        mock
+    }
+
+    pub(in crate::pipeline) const DIRECTOR_DELAY: std::time::Duration =
+        std::time::Duration::from_secs(2);
+
+    /// Four owners claimed at once take one director's time, not four, and the
+    /// one whose round fails gives back its own claim alone.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_claimed_batch_runs_side_by_side(pool: sqlx::PgPool) {
+        let mut owners = Vec::new();
+        for _ in 0..4 {
+            owners.push(enrolled_persona(&pool).await.0);
+        }
+        let failing = owners[1];
+        sqlx::query("INSERT INTO engine.world_worldviews (owner_uid, content) VALUES ($1, '坏')")
+            .bind(failing)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (mut state, _unused) = director_state(&pool, WORLD_TASK, &[], &[]).await;
+        let _mock = slow_director(&mut state, GOOD_WORLD).await;
+        let resolved = state.model_config.resolve_world_director().unwrap();
+        let started = std::time::Instant::now();
+        assert_eq!(run_round(&state, &resolved).await.unwrap(), 3);
+        assert!(started.elapsed() < DIRECTOR_DELAY * 2);
+        let failed: Vec<(Uuid, i32)> = sqlx::query_as(
+            "SELECT owner_uid, failed_rounds FROM engine.world_states \
+             WHERE failed_rounds > 0 OR claimed_at IS NOT NULL OR last_run_at IS NULL",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(failed, [(failing, 1)]);
+    }
+
     const GOOD_WORLD: &str = r#"{"seed": {"arc": "一"}, "personas": []}"#;
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -2211,6 +2288,7 @@ pub(super) mod tests {
                 std::time::Duration::from_secs(1800),
                 5,
                 &worldview_sha256_hex(""),
+                None,
             )
             .await
             .unwrap();
@@ -2327,6 +2405,7 @@ pub(super) mod tests {
                 std::time::Duration::from_secs(1800),
                 5,
                 &worldview_sha256_hex(""),
+                None,
             )
             .await
             .unwrap();
@@ -2470,6 +2549,7 @@ pub(super) mod tests {
                 std::time::Duration::from_secs(1800),
                 5,
                 &worldview_sha256_hex(""),
+                None,
             )
             .await
             .unwrap();
@@ -2618,6 +2698,7 @@ pub(super) mod tests {
                 std::time::Duration::from_secs(1800),
                 5,
                 &worldview_sha256_hex(""),
+                None,
             )
             .await
             .unwrap();

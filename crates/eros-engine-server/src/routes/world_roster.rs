@@ -27,12 +27,18 @@ pub struct WorldPersonaDto {
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct WorldRosterResponse {
+    /// The world between the personas moves on now: the user is enrolled, the
+    /// world director runs, and the user was active inside its activity
+    /// window, when it has one. `false` is a pause, which the next chat or
+    /// town comment ends.
+    pub world_advancing: bool,
     /// The most recently chatted-with first.
     pub personas: Vec<WorldPersonaDto>,
 }
 
-/// The personas in the user's world and whether each one's life is advancing.
-/// Unenrolled users get an empty list, not an error.
+/// The personas in the user's world, whether each one's life is advancing, and
+/// whether the world between them is. Unenrolled users get an empty list, not
+/// an error.
 #[utoipa::path(
     get,
     path = "/world/{user_id}/roster",
@@ -63,7 +69,11 @@ async fn get_roster(
             advancing,
         })
         .collect();
-    Ok(Json(WorldRosterResponse { personas }))
+    let world_advancing = crate::pipeline::world::advancing(&state, user_id).await?;
+    Ok(Json(WorldRosterResponse {
+        world_advancing,
+        personas,
+    }))
 }
 
 pub fn router() -> OpenApiRouter<AppState> {
@@ -141,8 +151,8 @@ mod tests {
         .unwrap();
     }
 
-    fn roster(ids: [Uuid; 3], newest_advances: bool) -> serde_json::Value {
-        serde_json::json!({ "personas": [
+    fn roster(ids: [Uuid; 3], newest_advances: bool, world: bool) -> serde_json::Value {
+        serde_json::json!({ "world_advancing": world, "personas": [
             { "instance_id": ids[2], "advancing": newest_advances },
             { "instance_id": ids[1], "advancing": false },
             { "instance_id": ids[0], "advancing": false },
@@ -158,7 +168,7 @@ mod tests {
         enroll(&pool, owner, true).await;
         let (status, body) = get(state(&pool, DIRECTORS), owner, owner).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(body, roster(ids, true));
+        assert_eq!(body, roster(ids, true, true));
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -175,8 +185,13 @@ mod tests {
             &pool,
             "[tasks.world_director]\nmodel=\"m\"\nfilter_prompt=\"p\"\n",
         );
-        for s in [off, no_world, no_tick, no_director] {
-            assert_eq!(get(s, owner, owner).await.1, roster(ids, false));
+        for (s, world) in [
+            (off, true),
+            (no_world, false),
+            (no_tick, false),
+            (no_director, true),
+        ] {
+            assert_eq!(get(s, owner, owner).await.1, roster(ids, false, world));
         }
         sqlx::query("UPDATE engine.world_enrollments SET stories_enabled = false")
             .execute(&pool)
@@ -184,7 +199,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             get(state(&pool, DIRECTORS), owner, owner).await.1,
-            roster(ids, false),
+            roster(ids, false, true),
             "the owner's own switch"
         );
     }
@@ -194,7 +209,30 @@ mod tests {
         let (owner, _) = seed_owner(&pool).await;
         let (status, body) = get(state(&pool, DIRECTORS), owner, owner).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(body, serde_json::json!({ "personas": [] }));
+        assert_eq!(
+            body,
+            serde_json::json!({ "world_advancing": false, "personas": [] })
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_world_pauses_outside_the_directors_window(pool: PgPool) {
+        let (owner, _) = seed_owner(&pool).await;
+        enroll(&pool, owner, false).await;
+        let gated = || {
+            state(
+                &pool,
+                "[tasks.world_director]\nmodel=\"m\"\nfilter_prompt=\"p\"\n\
+                 active_window_hours=24\n",
+            )
+        };
+        let advancing = async || get(gated(), owner, owner).await.1["world_advancing"].clone();
+        assert_eq!(advancing().await, true);
+        sqlx::query("UPDATE engine.chat_sessions SET last_active_at = now() - interval '25 hours'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(advancing().await, false);
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

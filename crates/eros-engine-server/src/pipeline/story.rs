@@ -4,7 +4,7 @@
 //! Per claimed instance: one structured LLM round — persona canon + current
 //! insight + recent events + affinity snapshot + 7d chat evidence → full
 //! insight replacement + digest + life events (1:1 embedded as recall
-//! memories). Runs as the second phase of the world sweeper tick.
+//! memories). Runs on a sweeper loop of its own.
 
 use serde::Deserialize;
 use uuid::Uuid;
@@ -24,13 +24,12 @@ pub(super) const STORY_TASK: &str = "world_stories_director";
 /// Sentinel OpenRouter `user` for story-subsystem calls. dreaming=…111,
 /// world=…112 — stories continue the sequence for per-subsystem attribution.
 pub(crate) const STORY_AUDIT_USER: &str = "11111111-1111-1111-1111-111111111113";
-pub(super) const STORY_PICK_BATCH: i64 = 8;
+const STORY_PICK_BATCH: i64 = 8;
 pub(super) const STORY_CLAIM_STALE: std::time::Duration = std::time::Duration::from_secs(1800);
-// A full batch at the default deadline, two tries each, ends inside the
-// stale-claim window.
+// A round at the default deadline, two tries, ends inside the stale-claim
+// window.
 const _: () = assert!(
-    STORY_PICK_BATCH as u64
-        * super::world::DIRECTOR_TRIES
+    super::world::DIRECTOR_TRIES
         * eros_engine_llm::model_config::DEFAULT_WORLD_DIRECTOR_TIMEOUT_SECS
         < STORY_CLAIM_STALE.as_secs()
 );
@@ -478,12 +477,48 @@ pub(crate) fn running_window(state: &AppState) -> Option<std::time::Duration> {
     Some(active_window(&resolved))
 }
 
-/// One tick's story phase: backfill + claim + per-instance rounds.
-/// Per-instance failures release that claim and continue.
-pub(crate) async fn run_stories_scan(
+/// Run forever; spawn once at boot. Inert where [`running_window`] is `None`.
+pub async fn sweeper(state: AppState) {
+    if running_window(&state).is_none() {
+        tracing::info!(
+            stories_disabled = state.config.world.stories_disabled,
+            "world stories are off or not configured — story sweeper inert"
+        );
+        return;
+    }
+    let Some(resolved) = state.model_config.resolve_world_stories_director() else {
+        return;
+    };
+    let tick_interval = state.config.world.tick;
+    tracing::info!(
+        ?tick_interval,
+        interval_hours = resolved.interval_hours,
+        active_window_hours = resolved.active_window_hours,
+        "story sweeper starting"
+    );
+    let mut tick = tokio::time::interval(tick_interval);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tick.tick().await;
+        match run_stories_scan(&state, &resolved).await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!(processed = n, "story: rounds completed"),
+            Err(e) => tracing::warn!("story: scan failed: {e}"),
+        }
+    }
+}
+
+/// One tick: backfill, claim, and the claimed personas' rounds side by side. A
+/// failed round releases its own claim and no other.
+async fn run_stories_scan(
     state: &AppState,
     resolved: &ResolvedWorldStories,
 ) -> Result<usize, sqlx::Error> {
+    // A round reads the owner's `world_states` row, which the world sweeper
+    // may not have written yet.
+    eros_engine_store::world::WorldRepo { pool: &state.pool }
+        .ensure_states_for_enrollments()
+        .await?;
     let repo = StoryRepo { pool: &state.pool };
     repo.ensure_insight_rows().await?;
     let interval = std::time::Duration::from_secs(u64::from(resolved.interval_hours) * 3600);
@@ -495,19 +530,21 @@ pub(crate) async fn run_stories_scan(
             STORY_PICK_BATCH,
         )
         .await?;
-    let mut count = 0;
-    for (instance, owner, token) in claimed {
-        match direct_story(state, resolved, instance, owner, token).await {
-            Ok(()) => count += 1,
-            Err(e) => {
-                tracing::warn!(%owner, %instance, "story: round failed: {e}");
-                if let Err(re) = repo.release_claim(instance, token).await {
-                    tracing::warn!(%instance, "story: release_claim failed: {re}");
-                }
+    let repo = &repo;
+    let rounds = claimed
+        .into_iter()
+        .map(|(instance, owner, token)| async move {
+            let Err(e) = direct_story(state, resolved, instance, owner, token).await else {
+                return true;
+            };
+            tracing::warn!(%owner, %instance, "story: round failed: {e}");
+            if let Err(re) = repo.release_claim(instance, token).await {
+                tracing::warn!(%instance, "story: release_claim failed: {re}");
             }
-        }
-    }
-    Ok(count)
+            false
+        });
+    let done = futures_util::future::join_all(rounds).await;
+    Ok(done.into_iter().filter(|ok| *ok).count())
 }
 
 /// One instance's round (spec §3.3-§3.4). Any Err ⇒ caller releases the claim;
@@ -1582,6 +1619,46 @@ mod tests {
         .await
         .unwrap();
         (done, digest, failed, generations(pool, STORY_TASK).await)
+    }
+
+    /// The personas of a batch side by side, and with no `world_states` row
+    /// yet: the scan runs apart from the world sweeper that writes it.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_claimed_batch_of_stories_runs_side_by_side(pool: sqlx::PgPool) {
+        use crate::pipeline::world::tests::{
+            director_state, enrolled_persona, slow_director, DIRECTOR_DELAY,
+        };
+        let mut personas = Vec::new();
+        for _ in 0..4 {
+            personas.push(enrolled_persona(&pool).await.1);
+        }
+        let failing = personas[1];
+        sqlx::query(
+            "UPDATE engine.persona_genomes SET name = '坏' \
+             WHERE id = (SELECT genome_id FROM engine.persona_instances WHERE id = $1)",
+        )
+        .bind(failing)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("DELETE FROM engine.world_states")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (mut state, _unused) = director_state(&pool, STORY_TASK, &[], &[]).await;
+        let _mock = slow_director(&mut state, GOOD_STORY).await;
+        let resolved = state.model_config.resolve_world_stories_director().unwrap();
+        let started = std::time::Instant::now();
+        assert_eq!(run_stories_scan(&state, &resolved).await.unwrap(), 3);
+        assert!(started.elapsed() < DIRECTOR_DELAY * 2);
+        let failed: Vec<(Uuid, i32)> = sqlx::query_as(
+            "SELECT instance_id, failed_rounds FROM engine.persona_story_insights \
+             WHERE failed_rounds > 0 OR claimed_at IS NOT NULL OR last_run_at IS NULL",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(failed, [(failing, 1)]);
     }
 
     const GOOD_STORY: &str = r#"{"insight": {}, "digest": "近况", "events": []}"#;

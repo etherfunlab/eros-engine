@@ -8,6 +8,7 @@
 
 use chrono::{DateTime, Utc};
 use sqlx::PgPool;
+use std::collections::HashMap;
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -28,6 +29,29 @@ pub struct FeedComment {
     pub author_name: Option<String>,
     pub content: String,
     pub created_at: DateTime<Utc>,
+}
+
+/// A post's comments as a reader is given them.
+#[derive(Debug, Clone, Default)]
+pub struct Thread {
+    /// The newest of them, oldest first.
+    pub comments: Vec<FeedComment>,
+    /// How many the post has.
+    pub total: i64,
+}
+
+impl Thread {
+    /// How many comments are older than those carried.
+    pub fn earlier(&self) -> i64 {
+        self.total - self.comments.len() as i64
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct ThreadRow {
+    #[sqlx(flatten)]
+    comment: FeedComment,
+    total: i64,
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -122,24 +146,81 @@ impl<'a> WorldTownRepo<'a> {
         .await
     }
 
-    /// All comments for a page of posts, thread order (spec §4: threads are
-    /// small by construction; no comment pagination in v1).
-    pub async fn list_comments_for_posts(
+    /// The threads of `post_ids`, each with its `newest` newest comments. A
+    /// post with no comments is not in the map.
+    pub async fn threads(
         &self,
         post_ids: &[Uuid],
-    ) -> Result<Vec<FeedComment>, sqlx::Error> {
+        newest: i64,
+    ) -> Result<HashMap<Uuid, Thread>, sqlx::Error> {
+        let rows: Vec<ThreadRow> = sqlx::query_as(
+            "SELECT c.id AS comment_id, c.post_id, c.author_instance_id, \
+                    pg.name AS author_name, c.content, c.created_at, n.total \
+             FROM unnest($1::uuid[]) AS p(id) \
+             CROSS JOIN LATERAL ( \
+                 SELECT count(*) AS total FROM engine.world_post_comments \
+                 WHERE post_id = p.id) n \
+             CROSS JOIN LATERAL ( \
+                 SELECT * FROM engine.world_post_comments \
+                 WHERE post_id = p.id ORDER BY created_at DESC, id DESC LIMIT $2) c \
+             LEFT JOIN engine.persona_instances pi ON pi.id = c.author_instance_id \
+             LEFT JOIN engine.persona_genomes pg ON pg.id = pi.genome_id \
+             ORDER BY c.post_id, c.created_at, c.id",
+        )
+        .bind(post_ids)
+        .bind(newest)
+        .fetch_all(self.pool)
+        .await?;
+        let mut threads: HashMap<Uuid, Thread> = HashMap::new();
+        for row in rows {
+            let thread = threads.entry(row.comment.post_id).or_default();
+            thread.total = row.total;
+            thread.comments.push(row.comment);
+        }
+        Ok(threads)
+    }
+
+    /// One keyset page of a post's comments, newest first. `None`: the post is
+    /// not one the owner's feed shows.
+    pub async fn thread_page(
+        &self,
+        owner_uid: Uuid,
+        post_id: Uuid,
+        limit: i64,
+        cursor: Option<(DateTime<Utc>, Uuid)>,
+    ) -> Result<Option<Vec<FeedComment>>, sqlx::Error> {
+        let visible: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM engine.world_posts p \
+             JOIN engine.world_enrollments we \
+               ON we.owner_uid = p.owner_uid AND we.town_enabled \
+             WHERE p.id = $1 AND p.owner_uid = $2 AND p.published_at IS NOT NULL)",
+        )
+        .bind(post_id)
+        .bind(owner_uid)
+        .fetch_one(self.pool)
+        .await?;
+        if !visible {
+            return Ok(None);
+        }
+        let (cur_ts, cur_id) = cursor.unzip();
         sqlx::query_as(
             "SELECT c.id AS comment_id, c.post_id, c.author_instance_id, \
                     pg.name AS author_name, c.content, c.created_at \
              FROM engine.world_post_comments c \
              LEFT JOIN engine.persona_instances pi ON pi.id = c.author_instance_id \
              LEFT JOIN engine.persona_genomes pg ON pg.id = pi.genome_id \
-             WHERE c.post_id = ANY($1) \
-             ORDER BY c.post_id, c.created_at",
+             WHERE c.post_id = $1 \
+               AND ($2::timestamptz IS NULL OR (c.created_at, c.id) < ($2, $3)) \
+             ORDER BY c.created_at DESC, c.id DESC \
+             LIMIT $4",
         )
-        .bind(post_ids)
+        .bind(post_id)
+        .bind(cur_ts)
+        .bind(cur_id)
+        .bind(limit)
         .fetch_all(self.pool)
         .await
+        .map(Some)
     }
 
     /// Insert a user comment (author NULL, source NULL) after validating the
@@ -754,10 +835,106 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-        let thread = repo.list_comments_for_posts(&[post]).await.unwrap();
-        assert_eq!(thread.len(), 2);
-        assert_eq!(thread[0].content, "第一次评论");
-        assert_eq!(thread[1].author_name.as_deref(), Some("Aria"));
+        let thread = repo
+            .threads(&[post], 20)
+            .await
+            .unwrap()
+            .remove(&post)
+            .unwrap();
+        assert_eq!((thread.total, thread.earlier()), (2, 0));
+        assert_eq!(thread.comments[0].content, "第一次评论");
+        assert_eq!(thread.comments[1].author_name.as_deref(), Some("Aria"));
+    }
+
+    /// `n` user comments on `post`, a minute apart, the last one newest.
+    async fn seed_comments(pool: &PgPool, post: Uuid, n: i32) {
+        sqlx::query(
+            "INSERT INTO engine.world_post_comments (post_id, content, created_at) \
+             SELECT $1, 'c' || i, now() - make_interval(mins => $2 - i) \
+             FROM generate_series(1, $2) i",
+        )
+        .bind(post)
+        .bind(n)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    fn contents(comments: &[FeedComment]) -> Vec<&str> {
+        comments.iter().map(|c| c.content.as_str()).collect()
+    }
+
+    #[sqlx::test]
+    async fn threads_carry_the_newest_comments_and_the_total(pool: PgPool) {
+        let (owner, inst) = seed_town_owner(&pool).await;
+        let long = seed_post(&pool, owner, inst, "long", true).await;
+        let short = seed_post(&pool, owner, inst, "short", true).await;
+        let silent = seed_post(&pool, owner, inst, "silent", true).await;
+        seed_comments(&pool, long, 5).await;
+        seed_comments(&pool, short, 1).await;
+        let threads = WorldTownRepo { pool: &pool }
+            .threads(&[long, short, silent], 3)
+            .await
+            .unwrap();
+        assert_eq!(contents(&threads[&long].comments), ["c3", "c4", "c5"]);
+        assert_eq!((threads[&long].total, threads[&long].earlier()), (5, 2));
+        assert_eq!(contents(&threads[&short].comments), ["c1"]);
+        assert_eq!(threads[&short].earlier(), 0);
+        assert!(!threads.contains_key(&silent));
+    }
+
+    #[sqlx::test]
+    async fn thread_pages_run_newest_first_through_equal_times(pool: PgPool) {
+        let (owner, inst) = seed_town_owner(&pool).await;
+        let post = seed_post(&pool, owner, inst, "hello", true).await;
+        let draft = seed_post(&pool, owner, inst, "draft", false).await;
+        seed_comments(&pool, post, 5).await;
+        // Three of them at one time: the id alone tells them apart.
+        sqlx::query(
+            "UPDATE engine.world_post_comments SET created_at = now() - interval '1 hour' \
+             WHERE content IN ('c1', 'c2', 'c3')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let repo = WorldTownRepo { pool: &pool };
+        let mut seen = Vec::new();
+        let mut cursor = None;
+        loop {
+            let page = repo
+                .thread_page(owner, post, 2, cursor)
+                .await
+                .unwrap()
+                .unwrap();
+            let Some(last) = page.last() else { break };
+            cursor = Some((last.created_at, last.comment_id));
+            seen.extend(page.into_iter().map(|c| c.content));
+        }
+        assert_eq!(seen[..2], ["c5", "c4"]);
+        seen.sort();
+        assert_eq!(
+            seen,
+            ["c1", "c2", "c3", "c4", "c5"],
+            "none twice, none lost"
+        );
+
+        // Not the caller's, and not published yet.
+        for (user, post) in [(Uuid::new_v4(), post), (owner, draft)] {
+            assert!(repo
+                .thread_page(user, post, 2, None)
+                .await
+                .unwrap()
+                .is_none());
+        }
+        sqlx::query("UPDATE engine.world_enrollments SET town_enabled = false")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(repo
+            .thread_page(owner, post, 2, None)
+            .await
+            .unwrap()
+            .is_none());
     }
 
     #[sqlx::test]

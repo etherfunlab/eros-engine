@@ -1114,15 +1114,22 @@ pub struct TaskConfig {
     /// reply scan so its cost is independent of total post count (issue #176).
     #[serde(default)]
     pub reply_window_secs: Option<u64>,
-    /// world_stories_director-only: activity gate — a story instance is only
-    /// claimed when its (owner, instance) chatted within this many hours.
-    /// Default 72, floor 1.
+    /// The activity gate of the two directors, in hours, floor 1. On
+    /// `[tasks.world_stories_director]` a persona is claimed only when the
+    /// user chatted with her inside it (default 72); on
+    /// `[tasks.world_director]` an owner only when they chatted or commented
+    /// inside it (absent ⇒ no gate).
     #[serde(default)]
     pub active_window_hours: Option<u32>,
     /// world_stories_director-only: chat/affinity evidence window in days fed
     /// to each story round. Default 7, floor 1.
     #[serde(default)]
     pub context_days: Option<u32>,
+    /// `[tasks.world_comment]` and `[tasks.world_reply]` only: how many of a
+    /// post's newest comments the model reads. See
+    /// [`ModelConfig::validate_thread_comments`].
+    #[serde(default)]
+    pub thread_comments: Option<u32>,
     /// Chat tones the engine draws per turn. Read ONLY on
     /// `[tasks.chat_companion]`; task-level, no per-tier override, like
     /// `input_filter`. Absent ⇒ no turn draws. See `Tones`.
@@ -1770,6 +1777,12 @@ pub struct ResolvedPde {
 /// nobody waits for the reply and a slow model can take a minute.
 pub const DEFAULT_WORLD_DIRECTOR_TIMEOUT_SECS: u64 = 100;
 
+/// The comments of a post a town task reads when `thread_comments` is absent.
+const DEFAULT_THREAD_COMMENTS: u32 = 20;
+
+/// The largest `thread_comments` boot accepts.
+const MAX_THREAD_COMMENTS: u32 = 100;
+
 /// The wait for a streamed response to open when
 /// `[tasks.chat_companion].open_timeout_secs` is absent.
 const DEFAULT_OPEN_TIMEOUT_SECS: u64 = 20;
@@ -1958,6 +1971,8 @@ pub struct ResolvedWorldDirector {
     pub structured_output: bool,
     pub interval_hours: u32,
     pub retention_days: u32,
+    /// `None`: every owner gets a round, however long gone.
+    pub active_window_hours: Option<u32>,
     /// Optional sampling knobs from the task block (issue #246).
     pub sampling: Sampling,
 }
@@ -1975,6 +1990,7 @@ pub struct ResolvedWorldComment {
     pub retry_depth: u32,
     pub structured_output: bool,
     pub round_secs: u64,
+    pub thread_comments: u32,
     /// Optional sampling knobs from the task block (issue #246).
     pub sampling: Sampling,
 }
@@ -1993,6 +2009,7 @@ pub struct ResolvedWorldReply {
     pub thread_cooldown_secs: u64,
     pub daily_cap: u32,
     pub reply_window_secs: u64,
+    pub thread_comments: u32,
     /// Optional sampling knobs from the task block (issue #246).
     pub sampling: Sampling,
 }
@@ -2817,6 +2834,7 @@ impl ModelConfig {
             "world_director" | "world_stories_director" => {
                 Some(DEFAULT_WORLD_DIRECTOR_TIMEOUT_SECS)
             }
+            "world_comment" | "world_reply" => Some(300),
             _ => None,
         }
     }
@@ -3846,6 +3864,7 @@ impl ModelConfig {
             // not a meaningful "run continuously" setting.
             interval_hours: task_cfg.interval_hours.unwrap_or(24).max(1),
             retention_days: task_cfg.retention_days.unwrap_or(30),
+            active_window_hours: task_cfg.active_window_hours.map(|h| h.max(1)),
             sampling: m.sampling,
         })
     }
@@ -3869,6 +3888,7 @@ impl ModelConfig {
             retry_depth: m.retry_depth,
             structured_output: task_cfg.structured_output.unwrap_or(true),
             round_secs: task_cfg.round_secs.unwrap_or(3600).max(60),
+            thread_comments: task_cfg.thread_comments.unwrap_or(DEFAULT_THREAD_COMMENTS),
             sampling: m.sampling,
         })
     }
@@ -3915,8 +3935,27 @@ impl ModelConfig {
             thread_cooldown_secs: task_cfg.thread_cooldown_secs.unwrap_or(600),
             daily_cap: task_cfg.daily_cap.unwrap_or(20),
             reply_window_secs,
+            thread_comments: task_cfg.thread_comments.unwrap_or(DEFAULT_THREAD_COMMENTS),
             sampling: m.sampling,
         })
+    }
+
+    /// Boot check of `thread_comments` on the two town tasks.
+    pub fn validate_thread_comments(&self) -> Result<(), String> {
+        for task in ["world_comment", "world_reply"] {
+            let Some(n) = self.tasks.get(task).and_then(|t| t.thread_comments) else {
+                continue;
+            };
+            if !(1..=MAX_THREAD_COMMENTS).contains(&n) {
+                return Err(format!(
+                    "[tasks.{task}].thread_comments = {n} is out of range \
+                     1..={MAX_THREAD_COMMENTS}; eros-engine refuses to boot. Remove the key \
+                     (the default is {DEFAULT_THREAD_COMMENTS}) or set a number of comments in \
+                     range."
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Resolve the world-stories bundle. `None` when
@@ -7483,6 +7522,8 @@ filter_prompt = "   "
             ("chat_video_prompt_compose", 120),
             ("world_director", 100),
             ("world_stories_director", 100),
+            ("world_comment", 300),
+            ("world_reply", 300),
         ] {
             assert_eq!(
                 ModelConfig::default_timeout_secs(task),
@@ -7490,9 +7531,9 @@ filter_prompt = "   "
                 "{task}"
             );
         }
-        assert_eq!(ModelConfig::default_timeout_secs("world_comment"), None);
+        assert_eq!(ModelConfig::default_timeout_secs("no_such_task"), None);
         let empty = ModelConfig::from_toml_str("").unwrap();
-        assert_eq!(empty.task_timeout("world_comment"), None);
+        assert_eq!(empty.task_timeout("no_such_task"), None);
     }
 
     #[test]
@@ -7506,7 +7547,7 @@ filter_prompt = "   "
         assert_eq!(cfg.task_timeout("pde_wardrobe"), secs(40));
         assert_eq!(cfg.task_timeout("world_reply"), secs(7));
         assert_eq!(cfg.task_timeout("chat_vision"), secs(15));
-        assert_eq!(cfg.task_timeout("world_comment"), None);
+        assert_eq!(cfg.task_timeout("no_such_task"), None);
     }
 
     #[test]
@@ -10367,6 +10408,7 @@ output_regex = [ { models = ["x/y"], pattern = '[' } ]
         assert_eq!(r.model, "w/m");
         assert_eq!(r.director_prompt, "direct the world");
         assert_eq!(r.interval_hours, 24, "spec default");
+        assert_eq!(r.active_window_hours, None, "no gate unless asked for");
         assert_eq!(r.retention_days, 30, "spec default");
         assert!(r.structured_output, "defaults on");
 
@@ -10388,6 +10430,16 @@ output_regex = [ { models = ["x/y"], pattern = '[' } ]
         .unwrap();
         let r = cfg.resolve_world_director().unwrap();
         assert_eq!(r.interval_hours, 1, "0 must be floored to 1");
+
+        for (hours, want) in [(0, 1), (72, 72)] {
+            let cfg = ModelConfig::from_toml_str(&format!(
+                "[tasks.world_director]\nmodel = \"w/m\"\nfilter_prompt = \"p\"\n\
+                 active_window_hours = {hours}\n"
+            ))
+            .unwrap();
+            let r = cfg.resolve_world_director().unwrap();
+            assert_eq!(r.active_window_hours, Some(want));
+        }
     }
 
     #[test]
@@ -10501,6 +10553,48 @@ output_regex = [ { models = ["x/y"], pattern = '[' } ]
         )
         .unwrap();
         assert_eq!(cfg.resolve_world_reply().unwrap().reply_window_secs, 131);
+    }
+
+    #[test]
+    fn thread_comments_defaults_to_twenty_and_is_checked() {
+        let cfg = |task: &str, line: &str| {
+            ModelConfig::from_toml_str(&format!(
+                "[tasks.{task}]\nmodel = \"w/m\"\nfilter_prompt = \"p\"\n{line}\n"
+            ))
+            .unwrap()
+        };
+        let read = |task: &str, line: &str| match task {
+            "world_comment" => {
+                cfg(task, line)
+                    .resolve_world_comment()
+                    .unwrap()
+                    .thread_comments
+            }
+            _ => {
+                cfg(task, line)
+                    .resolve_world_reply()
+                    .unwrap()
+                    .thread_comments
+            }
+        };
+        for task in ["world_comment", "world_reply"] {
+            assert_eq!(read(task, ""), 20);
+            assert_eq!(cfg(task, "").validate_thread_comments(), Ok(()));
+            for n in [1, 100] {
+                let line = format!("thread_comments = {n}");
+                assert_eq!(read(task, &line), n);
+                assert_eq!(cfg(task, &line).validate_thread_comments(), Ok(()));
+            }
+            for n in [0, 101] {
+                let err = cfg(task, &format!("thread_comments = {n}"))
+                    .validate_thread_comments()
+                    .unwrap_err();
+                assert!(
+                    err.contains(&format!("[tasks.{task}].thread_comments = {n}")),
+                    "{err}"
+                );
+            }
+        }
     }
 
     #[test]
