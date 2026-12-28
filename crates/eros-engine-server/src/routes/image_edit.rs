@@ -1096,7 +1096,7 @@ async fn edit_image(
                 &[],
                 user_locale.timezone,
                 on_date,
-                false,
+                Default::default(),
                 eros_engine_core::affinity_window::TurnKind::Typed,
             )
             .await;

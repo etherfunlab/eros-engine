@@ -60,7 +60,7 @@ use eros_engine_core::relationship::{
     status_ask_streak, wants_break_up, RelationshipStatus, StatusAsk, COLD_WAR_WINDOW,
 };
 use eros_engine_core::scope::{romance_compatible, AffinityScope, MemoryScope};
-use eros_engine_core::sleep;
+use eros_engine_core::sleep::{self, Arrival};
 use eros_engine_store::activity::ActivityRepo;
 use eros_engine_store::affinity::{AffinityRepo, JudgedEndpoints};
 use eros_engine_store::chat::ChatRepo;
@@ -445,7 +445,7 @@ pub(crate) async fn maybe_ask(
     instance_id: Uuid,
     persona: &CompanionPersona,
     user_message_id: Option<Uuid>,
-    woken: bool,
+    arrival: Arrival,
 ) {
     let mut affinity = match load_decayed(state, session_id).await {
         Ok(Some(a)) => a,
@@ -473,9 +473,9 @@ pub(crate) async fn maybe_ask(
     let cold_war_started = !was_cold && a.relationship.cold_war();
     // Woken in the night she asks for nothing else (spec
     // 2026-12-20-need-system-2-0-design.md §11.4).
-    if woken {
+    if arrival.woken {
         if !cold_war_started {
-            if let Err(e) = try_angry(state, session_id, user_id, a, her, true).await {
+            if let Err(e) = try_angry(state, session_id, user_id, a, her, arrival.wakes).await {
                 tracing::warn!(%session_id, "angry ask failed: {e}");
             }
         }
@@ -826,10 +826,11 @@ fn angry_chance(goodwill: f64, bond_tier: u8) -> f64 {
 /// [`angry_chance`] (spec 2026-12-29-angry-sex-unprotected-ask-and-two-
 /// together-actions-design.md §5.2, §5.4). The cause is the first that holds
 /// of: a bad event started in the last [`ANGRY_EVENT_MINUTES`], drawn by the
-/// event's id; feelings that turned bad on this turn; and being woken by a
-/// user she has no taste for, both drawn by the user message's id. Her state
-/// is read only when that draw comes under the chance.
-async fn angry_enough(affinity: &Affinity, her: &Her<'_>, woken: bool) -> Result<bool, AppError> {
+/// event's id; feelings that turned bad on this turn; and a message
+/// that `wakes` her from a user she has no taste for, both drawn by the user
+/// message's id. Her state is read only when that draw comes under the
+/// chance.
+async fn angry_enough(affinity: &Affinity, her: &Her<'_>, wakes: bool) -> Result<bool, AppError> {
     let chance = angry_chance(affinity.goodwill, affinity.bond_tier());
     let bad_event = (EventRepo {
         pool: &her.state.pool,
@@ -851,7 +852,7 @@ async fn angry_enough(affinity: &Affinity, her: &Her<'_>, woken: bool) -> Result
         return Ok(false);
     }
     Ok(
-        (woken && affinity.chem_tier_signed() <= ANGRY_WOKEN_MAX_CHEM)
+        (wakes && affinity.chem_tier_signed() <= ANGRY_WOKEN_MAX_CHEM)
             || her.feelings_turned_bad().await,
     )
 }
@@ -869,11 +870,11 @@ async fn try_angry(
     user_id: Uuid,
     affinity: &Affinity,
     her: &Her<'_>,
-    woken: bool,
+    wakes: bool,
 ) -> Result<(), AppError> {
     let now = Utc::now();
     let (instance_id, persona) = (her.instance_id, her.persona);
-    if !angry_enough(affinity, her, woken).await? {
+    if !angry_enough(affinity, her, wakes).await? {
         return Ok(());
     }
     let chat = ChatRepo { pool: &state.pool };
@@ -2048,7 +2049,7 @@ mod tests {
                 &[],
                 None,
                 false,
-                false,
+                Default::default(),
                 TurnKind::Typed,
             )
             .await;
@@ -2060,6 +2061,16 @@ mod tests {
 
         /// [`Self::turn`] for a message that woke her.
         async fn woken_turn(&self, state: &AppState, text: &str) {
+            let arrival = Arrival {
+                wakes: true,
+                woken: true,
+                costs: true,
+            };
+            self.arriving_turn(state, text, arrival).await;
+        }
+
+        /// [`Self::turn`] for a message that found her as `arrival` says.
+        async fn arriving_turn(&self, state: &AppState, text: &str, arrival: Arrival) {
             let umid = self.user_row(self.session_id, text).await;
             run_affinity_turn(
                 state,
@@ -2078,7 +2089,7 @@ mod tests {
                 &[],
                 None,
                 false,
-                true,
+                arrival,
                 TurnKind::Typed,
             )
             .await;
@@ -6122,6 +6133,23 @@ mod tests {
         }
     }
 
+    /// The later messages of the run that woke her are no cause of their own:
+    /// only the one that woke her is.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_later_message_of_the_waking_run_is_no_cause(pool: PgPool) {
+        let mock = mock_llm(PATIENT, Some(ANGRY_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        let s = sure_scene(&pool, -0.1).await;
+        let follows = Arrival {
+            woken: true,
+            ..Default::default()
+        };
+        s.arriving_turn(&state, SEEN, follows).await;
+        assert!(s.kinds().await.is_empty());
+        s.woken_turn(&state, SEEN).await;
+        assert_eq!(s.pending_variants().await, vec![asked(Some("angry"))]);
+    }
+
     /// Three of the four negative feelings high, on the turn that made them
     /// so, read from her state alone.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
@@ -7421,7 +7449,7 @@ mod tests {
             s.instance_id,
             &s.persona,
             None,
-            false,
+            Default::default(),
         )
         .await;
         assert_eq!(s.kinds().await, vec![pending("travel_together")]);

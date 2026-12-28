@@ -18,6 +18,7 @@ use uuid::Uuid;
 use eros_engine_core::affinity_window::{button_only, turn_kind, LineTurn, TurnKind};
 use eros_engine_core::group::SMALL_GROUP;
 use eros_engine_core::persona::CompanionPersona;
+use eros_engine_core::sleep::Arrival;
 use eros_engine_core::types::{ActionPlan, ActionType, Event};
 use eros_engine_llm::openrouter::{ChatMessage, ChatRequest};
 use eros_engine_store::affinity::{AffinityRepo, WindowedTurn};
@@ -104,7 +105,7 @@ pub async fn run(
         user_locale,
         None,
         None,
-        false,
+        Default::default(),
     )
     .await;
 }
@@ -166,9 +167,9 @@ pub async fn run_with(
     user_locale: crate::holiday::UserLocale,
     secretary: Option<SecretaryTurn>,
     reaction: Option<ReactionTurn>,
-    // The turn's message woke her (spec 2026-12-20-need-system-2-0-design.md
-    // §11.4): she raises no ask on it.
-    woken: bool,
+    // How the turn's message found her: on a woken turn she raises no ask but
+    // one out of temper (spec 2026-12-20-need-system-2-0-design.md §11.4).
+    arrival: Arrival,
 ) {
     // The archive endpoint can land between the turn and this detached task —
     // the entry check documented on `session_still_live`.
@@ -463,7 +464,7 @@ pub async fn run_with(
                 instance_id,
                 &persona,
                 user_message_id,
-                woken,
+                arrival,
             )
             .await;
         }
@@ -714,7 +715,7 @@ pub(crate) async fn run_affinity_turn(
     tier_drop: &'static [eros_engine_core::affinity::AffinityLine],
     journal_tz: Option<chrono_tz::Tz>,
     activity_turn: bool,
-    woken: bool,
+    arrival: Arrival,
     kind: TurnKind,
 ) {
     let judged = judge_affinity_turn(
@@ -745,7 +746,7 @@ pub(crate) async fn run_affinity_turn(
             instance_id,
             persona,
             user_message_id,
-            woken,
+            arrival,
         )
         .await;
     }
@@ -3281,7 +3282,7 @@ mod tests {
             &[],
             None,
             false,
-            false,
+            Default::default(),
             TurnKind::Typed,
         )
         .await;
@@ -4602,7 +4603,7 @@ mod tests {
             tier_drop,
             None,
             false,
-            false,
+            Default::default(),
             if tier_drop.is_empty() {
                 TurnKind::Typed
             } else {
@@ -4877,7 +4878,7 @@ mod tests {
             Default::default(),
             secretary,
             None,
-            false,
+            Default::default(),
         )
         .await;
     }
@@ -5291,7 +5292,7 @@ mod tests {
                 user_image: None,
                 pending_image: None,
             }),
-            false,
+            Default::default(),
         )
         .await;
     }
@@ -5362,7 +5363,7 @@ mod tests {
             Default::default(),
             None,
             reaction,
-            false,
+            Default::default(),
         )
         .await;
         // Every chat completion, whatever model it names: these configs give
@@ -5578,7 +5579,7 @@ mod tests {
                 Default::default(),
                 None,
                 chat(),
-                false,
+                Default::default(),
             )
             .await;
             let asked: i64 = sqlx::query_scalar(
@@ -6499,7 +6500,7 @@ model = "chs/m"
                 },
                 None,
                 t.on_date,
-                false,
+                Default::default(),
                 turn_kind(t.action.as_ref(), t.content, response),
             )
             .await;
@@ -6899,7 +6900,7 @@ model = "chs/m"
             &[],
             None,
             false,
-            false,
+            Default::default(),
             TurnKind::Typed,
         )
         .await;
