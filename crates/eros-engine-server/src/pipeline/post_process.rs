@@ -2493,9 +2493,9 @@ mod tests {
             tier_drop_for(&naked_spring, &refused(true), Setting::Modern),
             [] as [AffinityLine; 0]
         );
-        let streak = with_action(UserAction::StreakTogether);
+        let naked_hike = with_action(UserAction::HikeNakedTogether);
         assert_eq!(
-            tier_drop_for(&streak, &refused(false), Setting::Modern),
+            tier_drop_for(&naked_hike, &refused(false), Setting::Modern),
             [AffinityLine::Bond, AffinityLine::Chemistry]
         );
     }

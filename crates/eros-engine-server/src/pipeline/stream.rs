@@ -15609,7 +15609,7 @@ data: [DONE]\n\n";
             &pool,
             instance_id,
             session_id,
-            "streaking_together",
+            "naked_hiking_together",
             20,
             -10,
             None,
@@ -17290,9 +17290,31 @@ data: [DONE]\n\n";
     }
 
     /// Spec 2026-11-27-together-action-groups-design.md §5.3: a refused
-    /// streak, the nude counterpart of a jog, drops bond and chemistry.
+    /// naked hike, the naturism counterpart of a hike, drops bond and
+    /// chemistry.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn a_refused_streak_drops_bond_and_chemistry(pool: PgPool) {
+    async fn a_refused_naked_hike_drops_bond_and_chemistry(pool: PgPool) {
+        let (frames, _, umid) = run_together_turn(
+            &pool,
+            eros_engine_core::types::UserAction::HikeNakedTogether,
+            Some("refuse"),
+            true,
+            &[],
+            true,
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "refuse");
+        assert!(events_of_kind(&pool, "naked_hiking_together")
+            .await
+            .is_empty());
+        let (context, _) = turn_affinity_row(&pool, umid).await;
+        assert_eq!(context["tier_drop"], "both", "{context}");
+    }
+
+    /// Spec 2026-12-29-angry-sex-unprotected-ask-and-two-together-actions-
+    /// design.md §7: a refused streak drops bond alone, as a thrill does.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_refused_streak_drops_bond(pool: PgPool) {
         let (frames, _, umid) = run_together_turn(
             &pool,
             eros_engine_core::types::UserAction::StreakTogether,
@@ -17305,7 +17327,7 @@ data: [DONE]\n\n";
         assert_eq!(action_response_of(&frames), "refuse");
         assert!(events_of_kind(&pool, "streaking_together").await.is_empty());
         let (context, _) = turn_affinity_row(&pool, umid).await;
-        assert_eq!(context["tier_drop"], "both", "{context}");
+        assert_eq!(context["tier_drop"], "bond", "{context}");
     }
 
     /// Spec 2026-11-27-together-action-groups-design.md §5.1: an

@@ -217,7 +217,6 @@ pub enum EventKindDto {
     CookingTogether,
     FormalDinnerTogether,
     SparringTogether,
-    QuarrelingTogether,
     CarBuyingTogether,
     CampingTogether,
     BarbecuingTogether,
@@ -398,7 +397,6 @@ impl From<EventKindDto> for EventKind {
             EventKindDto::DrinkingMilkTeaTogether => EventKind::DrinkingMilkTeaTogether,
             EventKindDto::CookingTogether => EventKind::CookingTogether,
             EventKindDto::SparringTogether => EventKind::SparringTogether,
-            EventKindDto::QuarrelingTogether => EventKind::QuarrelingTogether,
             EventKindDto::CarBuyingTogether => EventKind::CarBuyingTogether,
             EventKindDto::CampingTogether => EventKind::CampingTogether,
             EventKindDto::BarbecuingTogether => EventKind::BarbecuingTogether,
@@ -566,7 +564,6 @@ impl From<EventKind> for EventKindDto {
             EventKind::DrinkingMilkTeaTogether => EventKindDto::DrinkingMilkTeaTogether,
             EventKind::CookingTogether => EventKindDto::CookingTogether,
             EventKind::SparringTogether => EventKindDto::SparringTogether,
-            EventKind::QuarrelingTogether => EventKindDto::QuarrelingTogether,
             EventKind::CarBuyingTogether => EventKindDto::CarBuyingTogether,
             EventKind::CampingTogether => EventKindDto::CampingTogether,
             EventKind::BarbecuingTogether => EventKindDto::BarbecuingTogether,
@@ -3522,7 +3519,6 @@ mod tests {
     fn the_six_together_kinds_of_this_batch_are_placed_kinds_on_the_wire() {
         for (kind, wire) in [
             (EventKind::SparringTogether, "sparring_together"),
-            (EventKind::QuarrelingTogether, "quarreling_together"),
             (EventKind::CarBuyingTogether, "car_buying_together"),
             (EventKind::CampingTogether, "camping_together"),
             (EventKind::BarbecuingTogether, "barbecuing_together"),

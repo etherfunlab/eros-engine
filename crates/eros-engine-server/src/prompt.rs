@@ -1416,7 +1416,6 @@ pub(crate) fn action_phrase(a: &UserAction) -> String {
         UserAction::AskTreatMilkTea => "想让你请客喝奶茶".into(),
         UserAction::CookTogether => "想和你一起下厨".into(),
         UserAction::SparTogether => "想和你切磋".into(),
-        UserAction::QuarrelTogether => "想和你吵架".into(),
         UserAction::BuyCarTogether => "想和你一起买车".into(),
         UserAction::CampTogether => "想和你一起露营".into(),
         UserAction::BbqTogether => "想和你一起烧烤".into(),
@@ -1961,7 +1960,6 @@ pub(crate) fn event_label(kind: eros_engine_core::events::EventKind) -> &'static
         CookingTogether => "和对方一起下厨",
         FormalDinnerTogether => "和对方一起吃正式大餐",
         SparringTogether => "和对方切磋",
-        QuarrelingTogether => "和对方吵架",
         CarBuyingTogether => "和对方一起买车",
         CampingTogether => "和对方一起露营",
         BarbecuingTogether => "和对方一起烧烤",
@@ -2951,7 +2949,7 @@ impl WaterWear {
 /// picture's turn starts or the event under way, over the judge's clothing
 /// and a named outfit (spec 2026-11-27-together-action-groups-design.md §7;
 /// spec 2026-12-28-together-events-as-a-cooldown-design.md §7): any naturism
-/// kind and sex, nothing on; a swim or a hot spring, the swimsuit of her
+/// kind, a streak and sex, nothing on; a swim or a hot spring, the swimsuit of her
 /// gender, compatibility, virginity and chemistry tier (spec 2026-11-27-
 /// swim-outfit-ladder-and-fish-together-design.md §4), a hot spring falling
 /// back to the towel, loose for a compatible pair, where the ladder writes
@@ -2964,8 +2962,8 @@ pub(crate) fn water_clothing(
     use eros_engine_core::events::{
         ActionGroup,
         EventKind::{
-            HotSpringTogether, SaunaTogether, ScubaDivingTogether, SunbathingTogether,
-            SurfingTogether, SwimmingTogether, WindsurfingTogether,
+            HotSpringTogether, SaunaTogether, ScubaDivingTogether, StreakingTogether,
+            SunbathingTogether, SurfingTogether, SwimmingTogether, WindsurfingTogether,
         },
     };
     let towel = || Some(towel_line(wear.romance_compatible));
@@ -2974,6 +2972,9 @@ pub(crate) fn water_clothing(
         // Sex left the naturism group (spec 2026-11-27-passion-group-design.md
         // §7): nothing on unless a 1:1 picture's action says otherwise.
         eros_engine_core::events::EventKind::HavingSexTogether => Some("什么都没穿"),
+        // A thrill, as bare as a naturism kind (spec 2026-12-29-angry-sex-
+        // unprotected-ask-and-two-together-actions-design.md §7).
+        StreakingTogether => Some("什么都没穿"),
         SwimmingTogether => swimsuit(wear, true),
         // Dressed as a swim, though dry (spec 2026-12-06-together-actions-
         // dances-items-habits-and-lucky-color-design.md §2.1).
@@ -15052,7 +15053,6 @@ mod tests {
         use eros_engine_core::events::EventKind;
         for (a, marker) in [
             (UserAction::SparTogether, "想和你切磋"),
-            (UserAction::QuarrelTogether, "想和你吵架"),
             (UserAction::BuyCarTogether, "想和你一起买车"),
             (UserAction::CampTogether, "想和你一起露营"),
             (UserAction::BbqTogether, "想和你一起烧烤"),
@@ -15062,7 +15062,6 @@ mod tests {
         }
         for (k, label) in [
             (EventKind::SparringTogether, "和对方切磋"),
-            (EventKind::QuarrelingTogether, "和对方吵架"),
             (EventKind::CarBuyingTogether, "和对方一起买车"),
             (EventKind::CampingTogether, "和对方一起露营"),
             (EventKind::BarbecuingTogether, "和对方一起烧烤"),

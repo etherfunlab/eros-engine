@@ -600,8 +600,6 @@ pub fn event_deltas(kind: EventKind) -> Vec<Delta> {
         ],
         HavingSexTogether => &[(Emotional, -0.15), (Anxiety, -0.10), (Elation, 0.20)],
         AsleepTogether => &[(Emotional, -0.15), (Anxiety, -0.10)],
-        // A quarrel the two play out is a story, not a mood.
-        QuarrelingTogether => &[],
         k if k.together_group() == Some(ActionGroup::Outdoor) => {
             &[(Outing, -0.25), (Social, -0.10), (Elation, 0.10)]
         }
@@ -1588,7 +1586,7 @@ mod tests {
                 assert_eq!(event_deltas(kind), [(Social, -0.10)], "{kind:?}");
             }
             // A quarrel is only a story, and most kinds move nothing.
-            for kind in [QuarrelingTogether, Reading, Busy, BusinessTrip, Period] {
+            for kind in [Reading, Busy, BusinessTrip, Period] {
                 assert!(event_deltas(kind).is_empty(), "{kind:?}");
             }
         }

@@ -382,14 +382,12 @@ pub enum EventKind {
     /// her `formal_dinner` (spec 2026-12-08-card-v1-6-cooking-treats-and-
     /// meal-invitations-design.md §4.1).
     FormalDinnerTogether,
-    /// She and the user spar, quarrel, buy a car, camp, barbecue or hunt:
-    /// written when she accepts the user's `spar_together`,
-    /// `quarrel_together`, `buy_car_together`, `camp_together`,
-    /// `bbq_together` or `hunt_together` (spec 2026-12-09-world-classes-six-
-    /// together-actions-leaf-makeup-thunder-design.md §4). A car is bought
-    /// only in a world that has it (§4.3).
+    /// She and the user spar, buy a car, camp, barbecue or hunt: written when
+    /// she accepts the user's `spar_together`, `buy_car_together`,
+    /// `camp_together`, `bbq_together` or `hunt_together` (spec 2026-12-09-
+    /// world-classes-six-together-actions-leaf-makeup-thunder-design.md §4).
+    /// A car is bought only in a world that has it (§4.3).
     SparringTogether,
-    QuarrelingTogether,
     CarBuyingTogether,
     CampingTogether,
     BarbecuingTogether,
@@ -554,7 +552,7 @@ impl EventKind {
     ];
 
     /// Kinds the writers place directly, never drawn: parsed and stored, not in `ALL`.
-    pub const SPECIAL: [EventKind; 69] = [
+    pub const SPECIAL: [EventKind; 68] = [
         EventKind::TakingSpace,
         EventKind::FellOut,
         EventKind::TakenAway,
@@ -611,7 +609,6 @@ impl EventKind {
         EventKind::CookingTogether,
         EventKind::FormalDinnerTogether,
         EventKind::SparringTogether,
-        EventKind::QuarrelingTogether,
         EventKind::CarBuyingTogether,
         EventKind::CampingTogether,
         EventKind::BarbecuingTogether,
@@ -635,9 +632,8 @@ impl EventKind {
     /// chemistry-drop-and-custom-together-design.md §6; spec 2026-11-27-
     /// together-action-groups-design.md §5.1). A test pins it to
     /// `together_group`.
-    pub const ENDS_ON_CHEMISTRY_DROP: [EventKind; 12] = [
+    pub const ENDS_ON_CHEMISTRY_DROP: [EventKind; 11] = [
         EventKind::HavingSexTogether,
-        EventKind::StreakingTogether,
         EventKind::FreeDivingTogether,
         EventKind::NakedHorseRidingTogether,
         EventKind::NakedYogaTogether,
@@ -859,7 +855,6 @@ impl EventKind {
             EventKind::CookingTogether => "cooking_together",
             EventKind::FormalDinnerTogether => "formal_dinner_together",
             EventKind::SparringTogether => "sparring_together",
-            EventKind::QuarrelingTogether => "quarreling_together",
             EventKind::CarBuyingTogether => "car_buying_together",
             EventKind::CampingTogether => "camping_together",
             EventKind::BarbecuingTogether => "barbecuing_together",
@@ -977,7 +972,6 @@ impl EventKind {
             | DrinkingMilkTeaTogether
             | CookingTogether
             | SparringTogether
-            | QuarrelingTogether
             | CarBuyingTogether
             | BarbecuingTogether
             | EatingSeafoodTogether
@@ -1136,9 +1130,11 @@ impl EventKind {
     /// The group of a kind a together action places (spec 2026-11-27-
     /// together-action-groups-design.md §4.1; spec 2026-12-05-fkk-and-thrill-
     /// moves-design.md §4). The thrill group holds the adventure, crime, play
-    /// with fire, fight, toilet, weed and ski kinds, and the disco,
+    /// with fire, fight, toilet, weed and ski kinds, the disco,
     /// rock-climbing and mushroom kinds (spec 2026-12-06-together-actions-
-    /// dances-items-habits-and-lucky-color-design.md §2); the outdoor
+    /// dances-items-habits-and-lucky-color-design.md §2), and a streak, bare
+    /// as a naturism kind is (spec 2026-12-29-angry-sex-unprotected-ask-and-
+    /// two-together-actions-design.md §7); the outdoor
     /// group holds swim, scuba dive, surf and windsurf and fourteen kinds done
     /// on land (spec 2026-12-14-outdoor-group-design.md §2). The naturism
     /// counterparts of outdoor kinds (free diving, naked hiking and the
@@ -1152,7 +1148,6 @@ impl EventKind {
             HavingSexTogether | BodyWashingTogether | HotTubTogether => Some(ActionGroup::Sex),
             ShoweringTogether
             | BathingTogether
-            | StreakingTogether
             | FreeDivingTogether
             | NakedHorseRidingTogether
             | NakedYogaTogether
@@ -1172,7 +1167,8 @@ impl EventKind {
             | RockClimbingTogether
             | EatingMushroomsTogether
             | SparringTogether
-            | HuntingTogether => Some(ActionGroup::Thrill),
+            | HuntingTogether
+            | StreakingTogether => Some(ActionGroup::Thrill),
             SwimmingTogether | ScubaDivingTogether | SurfingTogether | WindsurfingTogether
             | WalkingTogether | JoggingTogether | WorkingOutTogether | YogaTogether
             | CyclingTogether | HikingTogether | HorseRidingTogether | FishingTogether
@@ -1194,7 +1190,6 @@ impl EventKind {
             | DrinkingMilkTeaTogether
             | CookingTogether
             | FormalDinnerTogether
-            | QuarrelingTogether
             | CarBuyingTogether
             | EatingSeafoodTogether
             | AtInternetCafeTogether => Some(ActionGroup::General),
@@ -1224,8 +1219,9 @@ impl EventKind {
         )
     }
 
-    /// The general kind a nude kind is the naked version of (spec 2026-11-27
-    /// §4.3). `None` for every other kind.
+    /// The clothed kind this one is the naked version of (spec 2026-11-27
+    /// §4.3): a jog for a streak, and one each for the naturism kinds that
+    /// have it. `None` for every other kind.
     pub fn clothed_counterpart(self) -> Option<EventKind> {
         use EventKind::*;
         match self {
@@ -1242,9 +1238,9 @@ impl EventKind {
         }
     }
 
-    /// Whether a naturism-group kind is the naked version of this one: the
-    /// kinds `clothed_counterpart` returns.
-    pub fn has_naturism_counterpart(self) -> bool {
+    /// Whether another kind is the naked version of this one: the kinds
+    /// `clothed_counterpart` returns.
+    pub fn has_naked_counterpart(self) -> bool {
         EventKind::SPECIAL
             .into_iter()
             .any(|k| k.clothed_counterpart() == Some(self))
@@ -1265,9 +1261,9 @@ impl EventKind {
 
     /// How far a user's `fkk` undresses this together kind (spec
     /// 2026-12-05-fkk-and-thrill-moves-design.md §6). `None` without `fkk`,
-    /// for a kind no together action places and for the naturism and passion
-    /// groups, which are bare or intimate already. A kind with a naturism
-    /// counterpart goes half-and-half when the pair is romance-compatible and
+    /// for a kind no together action places, for the naturism and passion
+    /// groups, which are bare or intimate already, and for a streak, bare as
+    /// they are. A kind with a naked counterpart goes half-and-half when the pair is romance-compatible and
     /// stays clothed otherwise; every other kind has both of them bare.
     pub fn undressed_by_fkk(self, fkk: bool, romance_compatible: bool) -> Option<Undress> {
         if !fkk {
@@ -1275,7 +1271,8 @@ impl EventKind {
         }
         match self.together_group()? {
             ActionGroup::Nude | ActionGroup::Sex => None,
-            _ if self.has_naturism_counterpart() => romance_compatible.then_some(Undress::Half),
+            _ if self == EventKind::StreakingTogether => None,
+            _ if self.has_naked_counterpart() => romance_compatible.then_some(Undress::Half),
             _ => Some(Undress::Naked),
         }
     }
@@ -1558,7 +1555,6 @@ fn rule(kind: EventKind) -> Rule {
         | CookingTogether
         | FormalDinnerTogether
         | SparringTogether
-        | QuarrelingTogether
         | CarBuyingTogether
         | CampingTogether
         | BarbecuingTogether
@@ -5060,7 +5056,7 @@ mod tests {
         assert!(!EventKind::ALL.contains(&TakingSpace));
         assert!(!EventKind::ALL.contains(&FellOut));
         assert_eq!(EventKind::ALL.len(), 92);
-        assert_eq!(EventKind::SPECIAL.len(), 69);
+        assert_eq!(EventKind::SPECIAL.len(), 68);
         for k in EventKind::SPECIAL {
             assert_eq!(serde_json::to_value(k).unwrap(), k.as_str());
             assert_eq!(EventKind::parse(k.as_str()), Some(k));
@@ -7652,7 +7648,6 @@ mod tests {
             EventKind::ENDS_ON_CHEMISTRY_DROP,
             [
                 HavingSexTogether,
-                StreakingTogether,
                 FreeDivingTogether,
                 NakedHorseRidingTogether,
                 NakedYogaTogether,
@@ -7750,8 +7745,14 @@ mod tests {
             Some(ActionGroup::Sex),
             "spec 2026-11-27-passion-group-design.md §4"
         );
-        for (nude, clothed) in pairs {
-            assert_eq!(nude.together_group(), Some(ActionGroup::Nude));
+        for (naked, clothed) in pairs {
+            // A streak is a thrill (spec 2026-12-29-angry-sex-unprotected-
+            // ask-and-two-together-actions-design.md §7).
+            let group = match naked {
+                StreakingTogether => ActionGroup::Thrill,
+                _ => ActionGroup::Nude,
+            };
+            assert_eq!(naked.together_group(), Some(group), "{naked:?}");
             // Hot spring, dancing and massage are general
             // (spec 2026-12-05-fkk-and-thrill-moves-design.md §4); every
             // other clothed counterpart is in the outdoor group (spec
@@ -7781,6 +7782,37 @@ mod tests {
             assert_eq!(k.together_group(), Some(ActionGroup::Outdoor), "{k:?}");
         }
         assert_eq!(FreeDivingTogether.together_group(), Some(ActionGroup::Nude));
+    }
+
+    /// Spec 2026-12-29-angry-sex-unprotected-ask-and-two-together-actions-
+    /// design.md §7: a streak reads as a thrill, bare all the same, and is no
+    /// naturism kind to anything that asks.
+    #[test]
+    fn a_streak_is_a_thrill() {
+        assert_eq!(
+            StreakingTogether.together_group(),
+            Some(ActionGroup::Thrill)
+        );
+        assert_eq!(
+            StreakingTogether.clothed_counterpart(),
+            Some(JoggingTogether)
+        );
+        for compatible in [true, false] {
+            assert_eq!(StreakingTogether.undressed_by_fkk(true, compatible), None);
+        }
+        assert_eq!(
+            JoggingTogether.undressed_by_fkk(true, true),
+            Some(Undress::Half)
+        );
+        assert!(StreakingTogether.told_to_scene());
+        assert!(!EventKind::ENDS_ON_CHEMISTRY_DROP.contains(&StreakingTogether));
+    }
+
+    /// Spec 2026-12-29-angry-sex-unprotected-ask-and-two-together-actions-
+    /// design.md §6: a stored quarrel is no event.
+    #[test]
+    fn a_stored_quarrel_together_is_no_kind() {
+        assert_eq!(EventKind::parse("quarreling_together"), None);
     }
 
     /// Spec 2026-12-14-outdoor-group-design.md §2: the eighteen kinds of the
@@ -7824,7 +7856,6 @@ mod tests {
             EatingTogether,
             DrinkingMilkTeaTogether,
             CookingTogether,
-            QuarrelingTogether,
             CarBuyingTogether,
             EatingSeafoodTogether,
             OnHighSpeedRailTogether,
@@ -9838,10 +9869,10 @@ mod tests {
     }
 
     #[test]
-    fn the_naturism_counterparts_are_the_nine() {
+    fn the_kinds_with_a_naked_counterpart_are_the_nine() {
         let have: Vec<_> = EventKind::SPECIAL
             .into_iter()
-            .filter(|k| k.has_naturism_counterpart())
+            .filter(|k| k.has_naked_counterpart())
             .collect();
         assert_eq!(have.len(), 9);
         for k in [
@@ -9855,9 +9886,9 @@ mod tests {
             MassagingTogether,
             CatchingFishTogether,
         ] {
-            assert!(k.has_naturism_counterpart(), "{k:?}");
+            assert!(k.has_naked_counterpart(), "{k:?}");
         }
-        assert!(!WindsurfingTogether.has_naturism_counterpart());
+        assert!(!WindsurfingTogether.has_naked_counterpart());
     }
 
     /// Spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
@@ -9903,8 +9934,8 @@ mod tests {
                 assert_eq!(lasts(kind, roll), lasts(model, roll), "{kind:?}");
             }
             assert_eq!(
-                kind.has_naturism_counterpart(),
-                model.has_naturism_counterpart(),
+                kind.has_naked_counterpart(),
+                model.has_naked_counterpart(),
                 "{kind:?}"
             );
             for compatible in [true, false] {
@@ -10023,7 +10054,7 @@ mod tests {
                 assert_eq!(lasts(kind, roll), lasts(model, roll), "{kind:?}");
             }
             assert_eq!(kind.clothed_counterpart(), None);
-            assert!(!kind.has_naturism_counterpart(), "{kind:?}");
+            assert!(!kind.has_naked_counterpart(), "{kind:?}");
             for compatible in [true, false] {
                 assert_eq!(
                     kind.undressed_by_fkk(true, compatible),
@@ -10054,14 +10085,13 @@ mod tests {
     /// thunder-design.md §4.1: placed, never drawn, each as a kind of its
     /// group and length.
     #[test]
-    fn the_six_together_kinds_of_this_batch_mirror_their_models() {
+    fn the_five_together_kinds_of_this_batch_mirror_their_models() {
         for (kind, model, wire) in [
             (
                 SparringTogether,
                 PlayingWithFireTogether,
                 "sparring_together",
             ),
-            (QuarrelingTogether, WalkingTogether, "quarreling_together"),
             (
                 CarBuyingTogether,
                 HouseViewingTogether,
@@ -10078,11 +10108,9 @@ mod tests {
             assert_eq!(kind.as_str(), wire);
             assert_eq!(EventKind::parse(wire), Some(kind));
             assert!(EventKind::SPECIAL.contains(&kind) && !EventKind::ALL.contains(&kind));
-            // A quarrel stays general and a barbecue is in the outdoor group;
-            // the walk and the hotpot they mirror are the other way round
-            // (spec 2026-12-14-outdoor-group-design.md §2).
+            // A barbecue is in the outdoor group; the hotpot it mirrors is
+            // general (spec 2026-12-14-outdoor-group-design.md §2).
             let group = match kind {
-                QuarrelingTogether => Some(ActionGroup::General),
                 BarbecuingTogether => Some(ActionGroup::Outdoor),
                 _ => model.together_group(),
             };
@@ -10096,7 +10124,7 @@ mod tests {
                 assert_eq!(lasts(kind, roll), lasts(model, roll), "{kind:?}");
             }
             assert_eq!(kind.clothed_counterpart(), None);
-            assert!(!kind.has_naturism_counterpart(), "{kind:?}");
+            assert!(!kind.has_naked_counterpart(), "{kind:?}");
             for compatible in [true, false] {
                 assert_eq!(
                     kind.undressed_by_fkk(true, compatible),
@@ -10110,9 +10138,10 @@ mod tests {
         for k in [SparringTogether, HuntingTogether] {
             assert_eq!(k.together_group(), Some(ActionGroup::Thrill), "{k:?}");
         }
-        for k in [QuarrelingTogether, CarBuyingTogether] {
-            assert_eq!(k.together_group(), Some(ActionGroup::General), "{k:?}");
-        }
+        assert_eq!(
+            CarBuyingTogether.together_group(),
+            Some(ActionGroup::General)
+        );
         for k in [CampingTogether, BarbecuingTogether] {
             assert_eq!(k.together_group(), Some(ActionGroup::Outdoor), "{k:?}");
         }
@@ -10155,7 +10184,7 @@ mod tests {
                 assert_eq!(lasts(kind, roll), lasts(model, roll), "{kind:?}");
             }
             assert_eq!(kind.clothed_counterpart(), None);
-            assert!(!kind.has_naturism_counterpart(), "{kind:?}");
+            assert!(!kind.has_naked_counterpart(), "{kind:?}");
             for compatible in [true, false] {
                 assert_eq!(
                     kind.undressed_by_fkk(true, compatible),
@@ -11193,7 +11222,7 @@ mod tests {
         assert_eq!(TakenAway.as_str(), "taken_away");
         assert_eq!(EventKind::parse("taken_away"), Some(TakenAway));
         assert!(EventKind::SPECIAL.contains(&TakenAway) && !EventKind::ALL.contains(&TakenAway));
-        assert_eq!(EventKind::SPECIAL.len(), 69);
+        assert_eq!(EventKind::SPECIAL.len(), 68);
         assert_eq!(TakenAway.category(), EventCategory::Mid);
         assert_eq!(TakenAway.slot(), Slot::Foreground);
         assert_eq!(TakenAway.place(), Place::Neutral);
