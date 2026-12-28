@@ -673,19 +673,25 @@ impl EventRepo<'_> {
     /// The kinds and start times of the instance's events started after
     /// `after` and no later than `until`, across its sessions, oldest first:
     /// what a fold of her state from `after` to `until` takes in (spec
-    /// 2026-12-20-need-system-2-0-design.md §8.3). A row whose kind this
-    /// version does not know is skipped.
+    /// 2026-12-20-need-system-2-0-design.md §8.3). The last field says that an
+    /// ask of hers to bed without protection placed the event, whichever its
+    /// variant (spec 2026-12-29-angry-sex-unprotected-ask-and-two-together-
+    /// actions-design.md §5.6). A row whose kind this version does not know is
+    /// skipped.
     pub async fn started_between(
         &self,
         instance_id: Uuid,
         after: DateTime<Utc>,
         until: DateTime<Utc>,
-    ) -> Result<Vec<(EventKind, DateTime<Utc>)>, sqlx::Error> {
-        let rows: Vec<(String, DateTime<Utc>)> = sqlx::query_as(
-            "SELECT kind, started_at \
-               FROM engine.persona_events \
-              WHERE instance_id = $1 AND started_at > $2 AND started_at <= $3 \
-              ORDER BY started_at, id",
+    ) -> Result<Vec<(EventKind, DateTime<Utc>, bool)>, sqlx::Error> {
+        let rows: Vec<(String, DateTime<Utc>, bool)> = sqlx::query_as(
+            "SELECT e.kind, e.started_at, \
+                    EXISTS (SELECT 1 FROM engine.life_choices c \
+                             WHERE c.event_id = e.id AND c.status = 'accepted' \
+                               AND c.variant IS NOT NULL) \
+               FROM engine.persona_events e \
+              WHERE e.instance_id = $1 AND e.started_at > $2 AND e.started_at <= $3 \
+              ORDER BY e.started_at, e.id",
         )
         .bind(instance_id)
         .bind(after)
@@ -694,7 +700,7 @@ impl EventRepo<'_> {
         .await?;
         Ok(rows
             .into_iter()
-            .filter_map(|(kind, at)| Some((EventKind::parse(&kind)?, at)))
+            .filter_map(|(kind, at, unprotected)| Some((EventKind::parse(&kind)?, at, unprotected)))
             .collect())
     }
 
@@ -1310,11 +1316,52 @@ mod tests {
         assert_eq!(
             got,
             [
-                (EventKind::ExMessage, at("2026-10-01T09:30:00Z")),
-                (EventKind::GotLost, at("2026-10-01T10:00:00Z")),
+                (EventKind::ExMessage, at("2026-10-01T09:30:00Z"), false),
+                (EventKind::GotLost, at("2026-10-01T10:00:00Z"), false),
             ],
             "after the first instant, up to and including the last, oldest first"
         );
+    }
+
+    /// Spec 2026-12-29-angry-sex-unprotected-ask-and-two-together-actions-
+    /// design.md §5.6: only an accepted ask with a variant flags its event.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn started_between_flags_sex_asked_for_without_protection(pool: PgPool) {
+        let started = t("2026-10-01T10:00:00Z");
+        for (variant, status, flagged) in [
+            (Some("unprotected"), "accepted", true),
+            (Some("angry"), "accepted", true),
+            (None, "accepted", false),
+            (Some("angry"), "ignored", false),
+        ] {
+            let (_, instance, session) = instance_and_session(&pool).await;
+            sqlx::query(
+                "WITH placed AS (INSERT INTO engine.persona_events \
+                     (instance_id, session_id, event_key, kind, started_at, ends_at) \
+                 VALUES ($1, $2, 'k', 'having_sex_together', $3, $3 + interval '30 minutes') \
+                 RETURNING id) \
+                 INSERT INTO engine.life_choices \
+                     (session_id, kind, status, variant, asked_at, event_id) \
+                 SELECT $2, 'sleep_together', $4, $5, $3, id FROM placed",
+            )
+            .bind(instance)
+            .bind(session)
+            .bind(started)
+            .bind(status)
+            .bind(variant)
+            .execute(&pool)
+            .await
+            .unwrap();
+            let got = EventRepo { pool: &pool }
+                .started_between(instance, started - chrono::Duration::minutes(1), started)
+                .await
+                .unwrap();
+            assert_eq!(
+                got,
+                [(EventKind::HavingSexTogether, started, flagged)],
+                "{variant:?} {status}"
+            );
+        }
     }
 
     #[sqlx::test(migrations = "./migrations")]

@@ -962,9 +962,12 @@ async fn fold_rating(
             .started_between(instance_id, r.rated_at, at)
             .await?
             .into_iter()
-            .map(|(kind, at)| eros_engine_core::drives::Timed {
-                at,
-                deltas: needs::event_deltas(kind),
+            .map(|(kind, at, unprotected)| {
+                let mut deltas = needs::event_deltas(kind);
+                if unprotected {
+                    deltas.extend_from_slice(needs::UNPROTECTED_SEX);
+                }
+                eros_engine_core::drives::Timed { at, deltas }
             })
             .filter(|input| !input.deltas.is_empty())
             .collect();
@@ -8072,6 +8075,57 @@ mod tests {
         let l = eros_engine_core::needs::levels(&got.state);
         assert_eq!(l.feelings.irritability, NeedLevel::Mid);
         assert_eq!(l.feelings.fear, NeedLevel::Low);
+    }
+
+    /// Spec 2026-12-29-angry-sex-unprotected-ask-and-two-together-actions-
+    /// design.md §5.6: sex her ask with a variant placed adds to `play` what
+    /// the user's own without protection does.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn load_state_folds_sex_without_protection_as_more_play(pool: PgPool) {
+        use eros_engine_core::drives::{apply_deltas, Dim};
+        let mut play = Vec::new();
+        for variant in [None, Some("unprotected"), Some("angry")] {
+            let owner = Uuid::new_v4();
+            let instance_id = seed_persona_instance(&pool, owner).await;
+            let session_id =
+                crate::routes::companion::testutil::seed_session(&pool, owner, instance_id).await;
+            rated_row(&pool, session_id, "2026-10-01T00:00:00Z", "low").await;
+            sqlx::query(
+                "WITH placed AS (INSERT INTO engine.persona_events \
+                     (instance_id, session_id, event_key, kind, started_at, ends_at) \
+                 VALUES ($1, $2, 'k', 'having_sex_together', '2026-10-01T00:10:00Z', \
+                         '2026-10-01T00:40:00Z') RETURNING id) \
+                 INSERT INTO engine.life_choices \
+                     (session_id, kind, status, variant, asked_at, event_id) \
+                 SELECT $2, 'sleep_together', 'accepted', $3, '2026-10-01T00:10:00Z', id \
+                   FROM placed",
+            )
+            .bind(instance_id)
+            .bind(session_id)
+            .bind(variant)
+            .execute(&pool)
+            .await
+            .unwrap();
+            // At the event's own instant, so that nothing decays after it.
+            let got = load_state(
+                &pool,
+                instance_id,
+                None,
+                "2026-10-01T00:10:00Z".parse().unwrap(),
+                Default::default(),
+                None,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            play.push(got.state);
+        }
+        let mut want = play[0].clone();
+        apply_deltas(&mut want, eros_engine_core::needs::UNPROTECTED_SEX);
+        assert!(want.base.get(Dim::Play) > play[0].base.get(Dim::Play));
+        for state in &play[1..] {
+            assert!((state.base.get(Dim::Play) - want.base.get(Dim::Play)).abs() < 1e-9);
+        }
     }
 
     // ─── build_emotional_reply_request (spec 2026-11-12-chat-tone-emotional-design.md §4) ───

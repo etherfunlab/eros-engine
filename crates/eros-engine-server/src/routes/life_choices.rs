@@ -55,14 +55,16 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
 use eros_engine_core::affinity::{Affinity, AffinityLine};
-use eros_engine_core::events::{self, EventKind, Slot};
+use eros_engine_core::events::{self, EventKind, Setting, Slot};
 use eros_engine_core::persona::CompanionPersona;
 use eros_engine_core::relationship::settle;
 use eros_engine_core::scope::MemoryScope;
 use eros_engine_store::affinity::{AffinityRepo, RelationshipCause};
 use eros_engine_store::chat::ChatRepo;
 use eros_engine_store::events::{EventRepo, NewEvent};
-use eros_engine_store::life_choices::{LifeChoiceKind, LifeChoiceRecord, LifeChoiceRepo};
+use eros_engine_store::life_choices::{
+    LifeChoiceKind, LifeChoiceRecord, LifeChoiceRepo, SleepVariant,
+};
 use std::collections::HashMap;
 
 use crate::auth::middleware::AuthUser;
@@ -607,6 +609,7 @@ async fn resolve_choice(
     // An accepted break-up lands chemistry in tier −1 in that same write
     // (spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
     // §2).
+    let variant = choice.sleep_variant();
     let mut break_up_chem_fell = false;
     if let Some(ask) = kind.status_ask() {
         let from = AffinityRepo::relationship_for_update_in_tx(&mut tx, session_id)
@@ -626,9 +629,12 @@ async fn resolve_choice(
         .await?
         .chem_fell;
     }
-    // The lines a decline costs; an accept costs none.
+    // The lines a decline costs; an accept costs none, nor does turning down
+    // an ask she made out of temper (spec 2026-12-29-angry-sex-unprotected-
+    // ask-and-two-together-actions-design.md §5.5).
     let lines: Option<&[AffinityLine]> = match (kind, req.response) {
         (_, LifeChoiceAnswer::Accept) => None,
+        _ if variant == Some(SleepVariant::Angry) => None,
         (
             LifeChoiceKind::SleepTogether
             | LifeChoiceKind::FallAsleepTogether
@@ -704,6 +710,9 @@ async fn resolve_choice(
         },
     };
 
+    let no_contraception = crate::prompt::persona_traits(&persona)
+        .setting
+        .contains(Setting::NoContraception);
     let cue = match (kind, &started) {
         (LifeChoiceKind::TravelTogether, Some((_, lasts))) => LifeChoiceCue::TravelAgreed {
             hours: lasts.num_hours(),
@@ -717,6 +726,13 @@ async fn resolve_choice(
                 && !steps_up_from_what_she_does(state, instance_id, kind, now).await =>
         {
             LifeChoiceCue::StepUpDeclinedLate
+        }
+        _ if variant == Some(SleepVariant::Angry) => LifeChoiceCue::AngryAnswered {
+            accepted,
+            no_contraception,
+        },
+        _ if variant == Some(SleepVariant::Unprotected) && accepted => {
+            LifeChoiceCue::UnprotectedAgreed { no_contraception }
         }
         (kind, _) => LifeChoiceCue::Answered { kind, accepted },
     };
@@ -3559,6 +3575,154 @@ mod tests {
             .unwrap();
         assert_as_today(&last_system(&mock).await);
         assert_eq!(s.reply_tone().await, None, "no scope named");
+    }
+
+    // ── Her asks with a variant (spec 2026-12-29-angry-sex-unprotected-ask-and-two-together-actions-design.md §4, §5) ──
+
+    impl Scene {
+        /// A pending `sleep_together` ask of `variant`; returns its id.
+        async fn ask_variant(&self, variant: &str) -> Uuid {
+            sqlx::query_scalar(
+                "INSERT INTO engine.life_choices (session_id, kind, variant, asked_at) \
+                 VALUES ($1, 'sleep_together', $2, $3) RETURNING id",
+            )
+            .bind(self.session_id)
+            .bind(variant)
+            .bind(recent(30))
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+        }
+    }
+
+    /// A yes places the same event for either; the reply alone says what it
+    /// is, by her worlds, and the response does not. A yes to an angry one
+    /// ends no cold war.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_yes_to_a_variant_is_told_in_her_reply_alone(pool: PgPool) {
+        let mock = companion_mock(Some("好呀。")).await;
+        let state = with_companion(test_state(pool.clone()), &mock.uri());
+        for (variant, setting, cue) in [
+            (
+                "unprotected",
+                None,
+                "（对方答应了你的邀请，你们这次不戴套。）",
+            ),
+            (
+                "unprotected",
+                Some("no_contraception"),
+                "（对方答应了你的邀请，你们这次想来得粗暴、激烈一点。）",
+            ),
+            (
+                "angry",
+                None,
+                "（对方答应了。你火气还没消，你们现在就上床，这次不戴套。）",
+            ),
+            (
+                "angry",
+                Some("no_contraception"),
+                "（对方答应了。你火气还没消，你们现在就上床。）",
+            ),
+        ] {
+            let s = scene(&pool).await;
+            if let Some(world) = setting {
+                s.set_art(json!({"setting": world})).await;
+            }
+            let cold_war = (variant == "angry").then(|| recent(60));
+            s.set_status("dating", cold_war).await;
+            let choice = s.ask_variant(variant).await;
+            let out = s
+                .respond(&state, choice, LifeChoiceAnswer::Accept, recent(0))
+                .await
+                .unwrap();
+
+            let events = s.events().await;
+            assert_eq!(events.len(), 1);
+            assert_eq!(events[0].1, "having_sex_together");
+            assert_eq!(s.row(choice).await.2, Some(events[0].0));
+            assert_eq!(s.relationship().await, ("dating".to_string(), cold_war));
+            assert!(s.drops().await.is_empty());
+            let c = calls(&mock).await;
+            assert_eq!(last_user_turn(c.last().unwrap()), json!(cue));
+            let wire = serde_json::to_string(&out).unwrap();
+            assert!(!wire.contains("variant"), "{wire}");
+            assert!(!wire.contains(variant), "{wire}");
+        }
+    }
+
+    /// Turning the `unprotected` ask down is turning her ask down, cue and
+    /// cost; turning an `angry` one down costs nothing.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_no_to_a_variant(pool: PgPool) {
+        let mock = companion_mock(Some(HURT)).await;
+        let state = with_companion(test_state(pool.clone()), &mock.uri());
+        for (variant, cue, tiers, drops) in [
+            ("unprotected", SLEEP_DECLINE_CUE, (3, 3), 1),
+            ("angry", "（对方没有答应，你的火气还没消。）", (3, 4), 0),
+        ] {
+            let s = scene(&pool).await;
+            let choice = s.ask_variant(variant).await;
+            let before = (s.axes().await, s.affinity_event_count().await);
+            let out = s
+                .respond(&state, choice, LifeChoiceAnswer::Decline, recent(0))
+                .await
+                .unwrap();
+            assert_eq!(out.status, "declined");
+            assert!(s.events().await.is_empty(), "{variant}");
+            assert_eq!(s.tiers().await, tiers, "{variant}");
+            assert_eq!(s.drops().await.len(), drops, "{variant}");
+            if drops == 0 {
+                assert_eq!((s.axes().await, s.affinity_event_count().await), before);
+            }
+            let c = calls(&mock).await;
+            assert_eq!(last_user_turn(c.last().unwrap()), json!(cue));
+        }
+    }
+
+    /// The yes to an `unprotected` ask is an erotic moment; both answers to an
+    /// `angry` one are `emotional`, never `erotic`.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_tone_of_the_reply_to_a_variant(pool: PgPool) {
+        let mock = companion_mock(Some("好呀。")).await;
+        use LifeChoiceAnswer::{Accept, Decline};
+        for (tones, variant, response, want) in [
+            (
+                "{ emotional = 1.0, erotic = 1.0 }",
+                "unprotected",
+                Accept,
+                Some("erotic"),
+            ),
+            (
+                "{ emotional = 1.0, erotic = 1.0 }",
+                "unprotected",
+                Decline,
+                None,
+            ),
+            (
+                "{ emotional = 1.0, erotic = 1.0 }",
+                "angry",
+                Accept,
+                Some("emotional"),
+            ),
+            (
+                "{ emotional = 1.0, erotic = 1.0 }",
+                "angry",
+                Decline,
+                Some("emotional"),
+            ),
+            ("{ erotic = 1.0 }", "angry", Accept, None),
+            ("{ erotic = 1.0 }", "angry", Decline, None),
+        ] {
+            let state = with_tones(with_companion(test_state(pool.clone()), &mock.uri()), tones);
+            let s = scene(&pool).await;
+            let choice = s.ask_variant(variant).await;
+            s.respond_scoped(&state, choice, response).await;
+            assert_eq!(
+                s.reply_tone().await.as_deref(),
+                want,
+                "{variant} under {tones}"
+            );
+        }
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

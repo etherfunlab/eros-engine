@@ -294,7 +294,7 @@ pub async fn run_with(
             plan.image_caption.as_deref(),
         );
 
-        run_affinity_turn(
+        judge_affinity_turn(
             &state,
             turn.relationship,
             user_id,
@@ -311,10 +311,9 @@ pub async fn run_with(
             tier_drop,
             user_locale.timezone,
             activity_turn,
-            woken,
             kind,
         )
-        .await;
+        .await
     };
 
     // A picture the reply model was handed is described here, once, now that
@@ -451,14 +450,26 @@ pub async fn run_with(
         .await;
     };
 
-    tokio::join!(
-        fut_memory,
-        fut_affinity,
-        fut_scene,
-        fut_reaction,
-        fut_signal,
-        fut_describe
-    );
+    // Her asks read the state the turn left her in, which the label is part
+    // of (spec 2026-12-29-angry-sex-unprotected-ask-and-two-together-actions-
+    // design.md §5.2): once both are written, and waiting for nothing else.
+    let fut_asks = async {
+        let (judged, ()) = tokio::join!(fut_affinity, fut_signal);
+        if judged {
+            super::life_choice::maybe_ask(
+                &state,
+                turn.relationship,
+                user_id,
+                instance_id,
+                &persona,
+                user_message_id,
+                woken,
+            )
+            .await;
+        }
+    };
+
+    tokio::join!(fut_memory, fut_asks, fut_scene, fut_reaction, fut_describe);
 
     // The relationship's scan may run here once enough turns wait; this task
     // is already off the reply path.
@@ -500,15 +511,17 @@ fn secretary_reply(produced: &[ProducedMessage], image_caption: Option<&str>) ->
 /// endpoint's opt-in `evaluate_affinity`; the caller owns building
 /// `eval_text` (see `affinity_eval_text`), choosing the scope, and passing the
 /// persona (a blank name skips the eval) and the user's timezone, which dates
-/// the tier rows the persist journals. After the persist, a judged turn may
-/// make her put a life choice to the user (`life_choice::maybe_ask`).
+/// the tier rows the persist journals. `true` when the turn was judged and
+/// written: the caller then lets her put a life choice to the user
+/// (`life_choice::maybe_ask`), once everything else of the turn that moves her
+/// state is written too.
 ///
 /// An `activity_turn` belongs to a date, which settlement scores (spec
 /// 2026-11-12-activity-sub-session-design.md §4.6): it persists as a skipped
 /// evaluation (`activity`) with no rule nudges. `kind` is what the turn counts
 /// as toward the lines' windows (spec 2026-12-24-affinity-52-design.md §4.1).
 #[allow(clippy::too_many_arguments)] // each arg is a distinct per-turn concern
-pub(crate) async fn run_affinity_turn(
+pub(crate) async fn judge_affinity_turn(
     state: &AppState,
     session_id: Uuid,
     user_id: Uuid,
@@ -525,9 +538,8 @@ pub(crate) async fn run_affinity_turn(
     tier_drop: &'static [eros_engine_core::affinity::AffinityLine],
     journal_tz: Option<chrono_tz::Tz>,
     activity_turn: bool,
-    woken: bool,
     kind: TurnKind,
-) {
+) -> bool {
     // Semantic eval gate: Reply turns only, with a non-trivial user message
     // and a non-empty produced assistant message (or image_caption proxy for
     // reply_image). Other actions (Proactive / Ghost) keep rule-only deltas
@@ -679,8 +691,53 @@ pub(crate) async fn run_affinity_turn(
         summarize_feeling(state, session_id, persona_name, affinity_scope, client_id).await;
     }
 
-    // Last, so the ask's own generation never delays the feeling clause.
-    if committed.is_some() && judged {
+    committed.is_some() && judged
+}
+
+/// [`judge_affinity_turn`], and her life choices after it: the pass of a turn
+/// that nothing else runs beside.
+#[allow(clippy::too_many_arguments)] // each arg is a distinct per-turn concern
+pub(crate) async fn run_affinity_turn(
+    state: &AppState,
+    session_id: Uuid,
+    user_id: Uuid,
+    instance_id: Uuid,
+    persona: &CompanionPersona,
+    action: ActionType,
+    user_msg: &str,
+    eval_text: &str,
+    rule_deltas: eros_engine_core::affinity::AffinityDeltas,
+    affinity_scope: eros_engine_core::scope::AffinityScope,
+    user_message_id: Option<Uuid>,
+    client_id: Option<&str>,
+    action_turn: bool,
+    tier_drop: &'static [eros_engine_core::affinity::AffinityLine],
+    journal_tz: Option<chrono_tz::Tz>,
+    activity_turn: bool,
+    woken: bool,
+    kind: TurnKind,
+) {
+    let judged = judge_affinity_turn(
+        state,
+        session_id,
+        user_id,
+        instance_id,
+        persona,
+        action,
+        user_msg,
+        eval_text,
+        rule_deltas,
+        affinity_scope,
+        user_message_id,
+        client_id,
+        action_turn,
+        tier_drop,
+        journal_tz,
+        activity_turn,
+        kind,
+    )
+    .await;
+    if judged {
         super::life_choice::maybe_ask(
             state,
             session_id,
@@ -5392,6 +5449,148 @@ mod tests {
         assert_eq!((calls, needs), (0, at_rest_snapshot()), "outside chat");
         let (calls, needs) = signal_turn(&pool, SIGNAL_SECTION, words, chat()).await;
         assert_eq!((calls, needs), (0, at_rest_snapshot()), "no judge prompt");
+    }
+
+    /// Her asks read the state the turn left her in (spec 2026-12-29-angry-
+    /// sex-unprotected-ask-and-two-together-actions-design.md §5.2): the label
+    /// that turns her third feeling bad is written before she is asked about,
+    /// however late it comes; without one the asks run on the state as it was.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn her_asks_wait_for_the_label(pool: sqlx::PgPool) {
+        use eros_engine_core::drives::{Dim, State};
+        let config = format!(
+            "{SIGNAL_JUDGE}{SIGNAL_SECTION}\
+             [tasks.affinity_evaluation]\nmodel = \"scorer\"\n\
+             [tasks.chat_companion]\nmodel = \"companion\"\n"
+        );
+        for (label, irritability, asks) in [
+            (Some("conflict"), 0.60, 1),
+            (Some("neutral"), 0.60, 0),
+            (None, 0.60, 0),
+            (None, 0.90, 1),
+        ] {
+            let (owner, instance, session) = text_relationship(&pool).await;
+            sqlx::query(
+                "INSERT INTO engine.chat_messages (session_id, role, content, metadata, sent_at) \
+                 SELECT $1, 'user', '嗯', jsonb_build_object('needs', $2::jsonb), \
+                        now() - interval '1 hour' \
+                   FROM generate_series(1, 50)",
+            )
+            .bind(session)
+            .bind(eros_engine_core::needs::snapshot_json(
+                &State::at_rest(0),
+                &Default::default(),
+            ))
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO engine.chat_messages (session_id, role, content, metadata) \
+                 VALUES ($1, 'assistant', '嗯', $2)",
+            )
+            .bind(session)
+            .bind(serde_json::json!({
+                "memory_scope": "full",
+                "affinity_scope":
+                    serde_json::to_value(eros_engine_core::scope::AffinityScope::chemistry())
+                        .unwrap(),
+            }))
+            .execute(&pool)
+            .await
+            .unwrap();
+            AffinityRepo { pool: &pool }
+                .load_or_create(session, owner, instance)
+                .await
+                .unwrap();
+            // Bond 5 and goodwill 1: the draw is always won.
+            sqlx::query(
+                "UPDATE engine.companion_affinity \
+                    SET trust = 0.95, intrigue = 0.95, goodwill = 1, updated_at = now() \
+                  WHERE session_id = $1",
+            )
+            .bind(session)
+            .execute(&pool)
+            .await
+            .unwrap();
+            let umid: Uuid = sqlx::query_scalar(
+                "INSERT INTO engine.chat_messages (session_id, role, content) \
+                 VALUES ($1, 'user', '你怎么又这样') RETURNING id",
+            )
+            .bind(session)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            let mut left = State::at_rest(0);
+            for (dim, value) in [
+                (Dim::Anxiety, 0.9),
+                (Dim::Dejection, 0.9),
+                (Dim::Irritability, irritability),
+            ] {
+                left.base.set(dim, value);
+            }
+            ChatRepo { pool: &pool }
+                .set_needs(
+                    umid,
+                    &eros_engine_core::needs::snapshot_json(&left, &Default::default()),
+                )
+                .await
+                .unwrap();
+
+            let mock = wiremock::MockServer::start().await;
+            let verdict = r#"{"warmth":2,"trust":{"grade":0,"direction":"up"},"intimacy":{"grade":0,"direction":"up"},"intrigue":{"grade":0,"direction":"up"},"tension":{"grade":0,"direction":"up"},"patience":3,"reason":"嗯"}"#;
+            let labelled = match label {
+                Some(l) => secretary_answers(&format!("{{\"signal\":\"{l}\"}}"))
+                    .set_delay(std::time::Duration::from_millis(300)),
+                None => wiremock::ResponseTemplate::new(500),
+            };
+            for (model, answer) in [
+                ("signaller", labelled),
+                ("scorer", secretary_answers(verdict)),
+                ("companion", secretary_answers("来不来")),
+            ] {
+                wiremock::Mock::given(wiremock::matchers::path("/api/v1/chat/completions"))
+                    .and(wiremock::matchers::body_string_contains(format!(
+                        "\"model\":\"{model}\""
+                    )))
+                    .respond_with(answer)
+                    .mount(&mock)
+                    .await;
+            }
+            let mut state = secretary_state(&pool, &mock);
+            state.model_config = std::sync::Arc::new(ModelConfig::from_toml_str(&config).unwrap());
+            let mut persona = persona_named("Aria");
+            persona.instance_id = instance;
+            persona.instance.id = instance;
+            let produced = vec![ProducedMessage {
+                message_id: seed_assistant_message(&pool, session).await,
+                full_text: "我没有。".into(),
+                action: ActionType::ReplyText,
+            }];
+            run_with(
+                state,
+                session,
+                owner,
+                instance,
+                persona,
+                user_turn("你怎么又这样", umid),
+                reply_plan(),
+                produced,
+                Default::default(),
+                None,
+                chat(),
+                false,
+            )
+            .await;
+            let asked: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM engine.life_choices \
+                  WHERE session_id = $1 AND variant = 'angry'",
+            )
+            .bind(session)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(asked, asks, "{label:?} from irritability {irritability}");
+        }
     }
 
     /// `run` is the image-edit endpoint's entrance: it carries no reaction turn.

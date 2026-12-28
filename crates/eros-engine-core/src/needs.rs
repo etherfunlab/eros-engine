@@ -478,8 +478,11 @@ pub fn give_deltas(item: GivenItem) -> &'static [Delta] {
 }
 
 /// Sex together asked without protection, accepted: she is taken to want it.
-/// `protection` is on the action, not on the event, so the row is here.
-const UNPROTECTED_SEX: &[Delta] = &[(Dim::Play, 0.20)];
+/// `protection` is on the action, not on the event, so the row is here; it is
+/// also what an accepted ask of hers without protection adds to its event
+/// (spec 2026-12-29-angry-sex-unprotected-ask-and-two-together-actions-
+/// design.md §5.6).
+pub const UNPROTECTED_SEX: &[Delta] = &[(Dim::Play, 0.20)];
 
 /// What `action`, accepted, does on its own turn (§7.3): a give, a gift, a
 /// comforting gesture, or sex together without protection. Nothing for any
@@ -542,6 +545,15 @@ pub fn wants(want: Want, returned: &State, left: &State, habits: Habits) -> bool
                 && negative().all(|dim| level(left, dim) == NeedLevel::Low)
         }
     }
+}
+
+/// How many of the four negative feelings are `high`.
+pub fn bad_feelings(state: &State) -> usize {
+    Dim::ALL
+        .into_iter()
+        .filter(|dim| dim.is_negative())
+        .filter(|dim| drives::level(*dim, state.base.get(*dim)) == NeedLevel::High)
+        .count()
 }
 
 /// The item a together kind stands for a give of, as `UserAction::consumed`
@@ -1588,6 +1600,27 @@ mod tests {
             // A quarrel is only a story, and most kinds move nothing.
             for kind in [Reading, Busy, BusinessTrip, Period] {
                 assert!(event_deltas(kind).is_empty(), "{kind:?}");
+            }
+        }
+
+        #[test]
+        fn bad_feelings_counts_the_high_negative_ones() {
+            use Dim::*;
+            let mut state = State::at_rest(0);
+            assert_eq!(bad_feelings(&state), 0);
+            // A need or a positive feeling is not one, however high.
+            for dim in [Social, Play, Elation] {
+                state.base.set(dim, 1.0);
+            }
+            assert_eq!(bad_feelings(&state), 0);
+            for (n, dim) in [Anxiety, Dejection, Irritability, Fear]
+                .into_iter()
+                .enumerate()
+            {
+                state.base.set(dim, 0.45);
+                assert_eq!(bad_feelings(&state), n, "{dim:?} at mid");
+                state.base.set(dim, 0.90);
+                assert_eq!(bad_feelings(&state), n + 1, "{dim:?} at high");
             }
         }
 
