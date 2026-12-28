@@ -12174,7 +12174,18 @@ data: [DONE]\n\n";
         .collect()
         .await;
 
-        let reqs = mock.received_requests().await.expect("recorded requests");
+        // The composer's calls only: the mock server is pooled, and another
+        // test's background call can land on it.
+        let reqs = mock
+            .received_requests()
+            .await
+            .expect("recorded requests")
+            .into_iter()
+            .filter(|r| {
+                serde_json::from_slice::<serde_json::Value>(&r.body)
+                    .is_ok_and(|b| b["model"] == "composer")
+            })
+            .collect();
         (reqs, frames)
     }
 
