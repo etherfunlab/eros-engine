@@ -4295,6 +4295,7 @@ mod tests {
                 std::time::Duration::from_secs(1800),
                 5,
                 &crate::pipeline::world::worldview_sha256_hex(""),
+                None,
             )
             .await
             .unwrap();

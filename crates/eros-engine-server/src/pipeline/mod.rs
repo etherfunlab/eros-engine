@@ -131,18 +131,19 @@ pub(crate) fn validate_claim_bound_deadlines(
             scan_claim_stale.as_secs(),
             "relationship scan",
         ),
-        // The sweeper claims a whole batch at once and works through it.
+        // The jobs of a claimed batch run side by side, so one job's tries
+        // are what a claim has to outlast.
         (
             story::STORY_TASK,
-            story::STORY_PICK_BATCH as u64 * world::DIRECTOR_TRIES,
+            world::DIRECTOR_TRIES,
             story::STORY_CLAIM_STALE.as_secs(),
-            "story batch",
+            "story round",
         ),
         (
             world::WORLD_TASK,
-            world::WORLD_PICK_BATCH as u64 * world::DIRECTOR_TRIES,
+            world::DIRECTOR_TRIES,
             world::WORLD_CLAIM_STALE.as_secs(),
-            "world batch",
+            "world round",
         ),
         (
             ACTIVITY_JUDGE_TASK,
@@ -891,24 +892,16 @@ mod claim_deadline_tests {
         }
     }
 
-    /// Eight stories, two tries each, inside 1800 s.
+    /// One round, two tries, inside 1800 s.
     #[test]
-    fn a_story_director_deadline_that_overruns_the_batch_window_refuses_boot() {
-        let err = refusal("world_stories_director", 113);
-        for part in ["[tasks.world_stories_director]", "113", "1800", "112"] {
-            assert!(err.contains(part), "{part}: {err}");
+    fn a_director_deadline_that_overruns_a_rounds_claim_refuses_boot() {
+        for task in ["world_stories_director", "world_director"] {
+            let err = refusal(task, 900);
+            for part in [&format!("[tasks.{task}]"), "900", "1800", "899"] {
+                assert!(err.contains(part), "{part}: {err}");
+            }
+            accepts(task, 899);
         }
-        accepts("world_stories_director", 112);
-    }
-
-    /// Five owners, two tries each, inside 1800 s.
-    #[test]
-    fn a_world_director_deadline_that_overruns_the_batch_window_refuses_boot() {
-        let err = refusal("world_director", 180);
-        for part in ["[tasks.world_director]", "180", "1800", "179"] {
-            assert!(err.contains(part), "{part}: {err}");
-        }
-        accepts("world_director", 179);
     }
 
     #[test]

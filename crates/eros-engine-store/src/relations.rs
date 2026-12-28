@@ -565,7 +565,7 @@ mod tests {
             .await
             .unwrap();
         let repo = crate::world::WorldRepo { pool };
-        let (_, token) = repo.claim_due(HOUR, HOUR, 5, "h").await.unwrap()[0];
+        let (_, token) = repo.claim_due(HOUR, HOUR, 5, "h", None).await.unwrap()[0];
         if lose {
             sqlx::query("UPDATE engine.world_states SET claimed_at = NULL")
                 .execute(pool)

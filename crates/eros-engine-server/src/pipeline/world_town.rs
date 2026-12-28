@@ -7,6 +7,8 @@
 //! idempotent, a lost comment round catches up next hour, and a lost reply
 //! retries after its cooldown.
 
+use std::collections::HashMap;
+
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -14,7 +16,7 @@ use eros_engine_llm::model_config::{ResolvedWorldComment, ResolvedWorldReply};
 use eros_engine_llm::openrouter::{ChatMessage, ChatRequest};
 use eros_engine_store::relations::{RelationRepo, RelationRow};
 use eros_engine_store::world::WorldRepo;
-use eros_engine_store::world_town::{FeedComment, FeedPost, ReplyCandidate, WorldTownRepo};
+use eros_engine_store::world_town::{FeedPost, ReplyCandidate, Thread, WorldTownRepo};
 
 use super::world::WORLD_AUDIT_USER;
 use crate::state::AppState;
@@ -205,8 +207,8 @@ async fn run_comment_round(
         return Ok(());
     }
     let post_ids: Vec<Uuid> = posts.iter().map(|p| p.post_id).collect();
-    let comments = repo
-        .list_comments_for_posts(&post_ids)
+    let threads = repo
+        .threads(&post_ids, i64::from(resolved.thread_comments))
         .await
         .map_err(|e| format!("threads load failed: {e}"))?;
 
@@ -220,7 +222,7 @@ async fn run_comment_round(
         &seed,
         &roster,
         &posts,
-        &comments,
+        &threads,
         worldview.as_deref(),
         &relations,
     );
@@ -344,9 +346,11 @@ async fn run_reply(
         return Ok(());
     };
     let thread = repo
-        .list_comments_for_posts(&[cand.post_id])
+        .threads(&[cand.post_id], i64::from(resolved.thread_comments))
         .await
-        .map_err(|e| format!("thread load failed: {e}"))?;
+        .map_err(|e| format!("thread load failed: {e}"))?
+        .remove(&cand.post_id)
+        .unwrap_or_default();
     // The world the post's author's card names (spec 2026-12-10-card-v1-7-
     // composite-worlds-world-system-follows-the-card-and-four-keys-design.md
     // §3.1).
@@ -419,7 +423,23 @@ async fn run_reply(
     Ok(())
 }
 
-/// Round payload: seed + roster (valid author ids) + posts with threads.
+/// A thread as a town payload lists it, oldest first.
+fn thread_json(thread: &Thread) -> serde_json::Value {
+    thread
+        .comments
+        .iter()
+        .map(|c| {
+            serde_json::json!({
+                "author": c.author_name.clone().unwrap_or_else(|| "user".into()),
+                "content": c.content,
+            })
+        })
+        .collect()
+}
+
+/// Round payload: seed + roster (valid author ids) + posts with threads; a
+/// post with more comments than its thread carries says how many as
+/// `earlier_comments`.
 /// `worldview` is the owner's custom text, absent from the data for an owner
 /// with none; a persona whose card names a world carries it as `world` (spec
 /// 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-card-and-
@@ -430,7 +450,7 @@ fn comment_round_payload(
     seed: &serde_json::Value,
     roster: &[eros_engine_store::world::RosterEntry],
     posts: &[FeedPost],
-    comments: &[FeedComment],
+    threads: &HashMap<Uuid, Thread>,
     worldview: Option<&str>,
     relations: &[RelationRow],
 ) -> String {
@@ -450,26 +470,22 @@ fn comment_round_payload(
             p
         })
         .collect();
+    let empty = Thread::default();
     let posts_json: Vec<serde_json::Value> = posts
         .iter()
         .map(|p| {
-            let thread: Vec<serde_json::Value> = comments
-                .iter()
-                .filter(|c| c.post_id == p.post_id)
-                .map(|c| {
-                    serde_json::json!({
-                        "author": c.author_name.clone().unwrap_or_else(|| "user".into()),
-                        "content": c.content,
-                    })
-                })
-                .collect();
-            serde_json::json!({
+            let thread = threads.get(&p.post_id).unwrap_or(&empty);
+            let mut post = serde_json::json!({
                 "post_id": p.post_id,
                 "author_instance_id": p.instance_id,
                 "author": p.author_name,
                 "content": p.content,
-                "comments": thread,
-            })
+                "comments": thread_json(thread),
+            });
+            if thread.earlier() > 0 {
+                post["earlier_comments"] = thread.earlier().into();
+            }
+            post
         })
         .collect();
     let mut data = serde_json::json!({
@@ -502,32 +518,27 @@ fn comment_round_payload(
 
 /// Reply payload: the responder speaks as the post's author. `world` is the
 /// world the author's card names, carried as `post.world`; the thread's other
-/// authors carry none. `worldview` is the owner's custom text, absent from
+/// authors carry none, and `earlier_comments` says how many comments are older
+/// than the thread. `worldview` is the owner's custom text, absent from
 /// the data for an owner with none (spec 2026-12-10-card-v1-7-composite-
 /// worlds-world-system-follows-the-card-and-four-keys-design.md §3.1, §3.2).
 /// `relations` are the author's own `[acquaintances]` lines.
 fn reply_payload(
     seed: &serde_json::Value,
     post: &FeedPost,
-    thread: &[FeedComment],
+    thread: &Thread,
     worldview: Option<&str>,
     world: Option<&str>,
     relations: &[String],
 ) -> String {
-    let thread_json: Vec<serde_json::Value> = thread
-        .iter()
-        .map(|c| {
-            serde_json::json!({
-                "author": c.author_name.clone().unwrap_or_else(|| "user".into()),
-                "content": c.content,
-            })
-        })
-        .collect();
     let mut data = serde_json::json!({
         "seed": seed,
         "post": { "author": post.author_name, "content": post.content },
-        "thread": thread_json,
+        "thread": thread_json(thread),
     });
+    if thread.earlier() > 0 {
+        data["earlier_comments"] = thread.earlier().into();
+    }
     if let Some(worldview) = worldview {
         data["worldview"] = serde_json::Value::String(worldview.to_string());
     }
@@ -935,7 +946,14 @@ mod tests {
 
     #[test]
     fn comment_payload_carries_worldview_and_rule() {
-        let p = comment_round_payload(&serde_json::json!({}), &[], &[], &[], Some("武侠江湖"), &[]);
+        let p = comment_round_payload(
+            &serde_json::json!({}),
+            &[],
+            &[],
+            &HashMap::new(),
+            Some("武侠江湖"),
+            &[],
+        );
         assert!(p.contains("\"worldview\""));
         assert!(p.contains("武侠江湖"));
         assert!(p.contains("必须符合 worldview"), "worldview rule appended");
@@ -957,7 +975,7 @@ mod tests {
         let p = reply_payload(
             &serde_json::json!({}),
             &post,
-            &[],
+            &Thread::default(),
             Some("武侠江湖"),
             None,
             &[],
@@ -1000,7 +1018,7 @@ mod tests {
             ),
         ];
         let post = post_by("Aria", "开店了");
-        let comment = FeedComment {
+        let comment = eros_engine_store::world_town::FeedComment {
             comment_id: Uuid::new_v4(),
             post_id: post.post_id,
             author_instance_id: None,
@@ -1008,6 +1026,11 @@ mod tests {
             content: "恭喜".into(),
             created_at: chrono::Utc::now(),
         };
+        let thread = Thread {
+            comments: vec![comment],
+            total: 1,
+        };
+        let threads = HashMap::from([(post.post_id, thread.clone())]);
         let seed = serde_json::json!({"arc": "a"});
         let personas: Vec<serde_json::Value> = roster
             .iter()
@@ -1036,7 +1059,7 @@ mod tests {
                 &seed,
                 &roster,
                 std::slice::from_ref(&post),
-                std::slice::from_ref(&comment),
+                &threads,
                 Some("现代都市"),
                 &[]
             ),
@@ -1056,7 +1079,7 @@ mod tests {
             reply_payload(
                 &seed,
                 &post,
-                std::slice::from_ref(&comment),
+                &thread,
                 Some("现代都市"),
                 None,
                 &[]
@@ -1066,6 +1089,72 @@ mod tests {
                 serde_json::to_string_pretty(&data).unwrap()
             )
         );
+    }
+
+    /// Both town tasks read a post's newest `thread_comments`, in order, and
+    /// how many are older.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_long_thread_reaches_the_models_cut(pool: sqlx::PgPool) {
+        let (owner, author, _) = seed_town_world(&pool).await;
+        let post: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.world_posts \
+                 (owner_uid, instance_id, content, scheduled_at, published_at) \
+             VALUES ($1, $2, '新拉花', now(), now()) RETURNING id",
+        )
+        .bind(owner)
+        .bind(author)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO engine.world_post_comments (post_id, content, created_at) \
+             SELECT $1, 'c' || i, now() - make_interval(mins => 10 - i) \
+             FROM generate_series(1, 5) i",
+        )
+        .bind(post)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "g", "model": "w/r",
+                "choices": [{"message": {"content": "{\"comments\": []}"}}],
+            })))
+            .expect(2)
+            .mount(&mock)
+            .await;
+        let toml = "[tasks.world_comment]\nmodel=\"w/r\"\nfilter_prompt=\"c\"\n\
+                    thread_comments=2\n\
+                    [tasks.world_reply]\nmodel=\"w/r\"\nfilter_prompt=\"r\"\n\
+                    thread_comments=3\n";
+        let state = town_test_state(pool.clone(), &mock.uri(), toml);
+        let round = state.model_config.resolve_world_comment().unwrap();
+        run_comment_round(&state, &round, owner).await.unwrap();
+        let reply = state.model_config.resolve_world_reply().unwrap();
+        let cand = ReplyCandidate {
+            post_id: post,
+            owner_uid: owner,
+            author_instance_id: author,
+        };
+        run_reply(&state, &reply, &cand).await.unwrap();
+
+        let reqs = mock.received_requests().await.unwrap();
+        let payload = |n: usize| {
+            let body: serde_json::Value = serde_json::from_slice(&reqs[n].body).unwrap();
+            data_of(body["messages"][1]["content"].as_str().unwrap())
+        };
+        let said = |cs: &[&str]| -> serde_json::Value {
+            cs.iter()
+                .map(|c| serde_json::json!({"author": "user", "content": c}))
+                .collect()
+        };
+        let d = payload(0);
+        assert_eq!(d["posts"][0]["comments"], said(&["c4", "c5"]));
+        assert_eq!(d["posts"][0]["earlier_comments"], 3);
+        let d = payload(1);
+        assert_eq!(d["thread"], said(&["c3", "c4", "c5"]));
+        assert_eq!(d["earlier_comments"], 2);
     }
 
     #[test]
@@ -1089,7 +1178,7 @@ mod tests {
             philia: None,
         };
         let seed = serde_json::json!({});
-        let p = comment_round_payload(&seed, &roster, &[], &[], None, &[row]);
+        let p = comment_round_payload(&seed, &roster, &[], &HashMap::new(), None, &[row]);
         assert_eq!(
             data_of(&p)["relationships"],
             serde_json::json!([{
@@ -1098,7 +1187,14 @@ mod tests {
             }])
         );
         let post = post_by("Aria", "开店了");
-        let p = reply_payload(&seed, &post, &[], None, None, &["Rin：姐妹。".into()]);
+        let p = reply_payload(
+            &seed,
+            &post,
+            &Thread::default(),
+            None,
+            None,
+            &["Rin：姐妹。".into()],
+        );
         assert_eq!(
             data_of(&p)["relationships"],
             serde_json::json!(["Rin：姐妹。"])
@@ -1128,7 +1224,7 @@ mod tests {
         };
         let seed = serde_json::json!({});
 
-        let p = comment_round_payload(&seed, &roster, &[], &[], Some("武侠江湖"), &[]);
+        let p = comment_round_payload(&seed, &roster, &[], &HashMap::new(), Some("武侠江湖"), &[]);
         assert_eq!(worlds(&p)["worldview"], "武侠江湖");
         let rules = format!(
             "{}；角色自带的 world 是她出身的世界，与 worldview 冲突时以 worldview 为准。",
@@ -1140,12 +1236,12 @@ mod tests {
         let by_card = format!(
             "{head}4) 每个角色评论的语气与内容必须符合她自己的 world，没有 world 的角色生活在现代，不得出现与其冲突的时代或科技元素。"
         );
-        let p = comment_round_payload(&seed, &roster, &[], &[], None, &[]);
+        let p = comment_round_payload(&seed, &roster, &[], &HashMap::new(), None, &[]);
         assert!(worlds(&p).get("worldview").is_none());
         assert!(!p.contains("worldview"), "{p}");
         assert!(p.ends_with(&format!("\n\n{by_card}")), "{p}");
         // Without a custom worldview the wording does not wait for a `world`.
-        let p = comment_round_payload(&seed, &roster[..1], &[], &[], None, &[]);
+        let p = comment_round_payload(&seed, &roster[..1], &[], &HashMap::new(), None, &[]);
         assert!(p.ends_with(&format!("\n\n{by_card}")), "{p}");
     }
 
@@ -1157,7 +1253,14 @@ mod tests {
         let seed = serde_json::json!({});
         const HEAD: &str = "你是贴文作者「Aria」。用户（author 为 user 的留言）在你的贴文下留了言，请以作者身份自然回应最近的用户留言。只输出评论正文，一两句话，口语化，";
 
-        let p = reply_payload(&seed, &post, &[], Some("武侠江湖"), Some("奇幻"), &[]);
+        let p = reply_payload(
+            &seed,
+            &post,
+            &Thread::default(),
+            Some("武侠江湖"),
+            Some("奇幻"),
+            &[],
+        );
         let d = data_of(&p);
         assert_eq!(d["post"]["world"], "奇幻");
         assert_eq!(d["worldview"], "武侠江湖");
@@ -1169,7 +1272,7 @@ mod tests {
         );
 
         for world in [Some("酒池肉林的商朝 + 没有衣服存在的纪元"), None] {
-            let p = reply_payload(&seed, &post, &[], None, world, &[]);
+            let p = reply_payload(&seed, &post, &Thread::default(), None, world, &[]);
             let d = data_of(&p);
             assert!(d.get("worldview").is_none());
             assert_eq!(d["post"].get("world").and_then(|w| w.as_str()), world);

@@ -59,6 +59,21 @@ async fn has_world_on<'e>(
     Ok(has.unwrap_or(false))
 }
 
+/// The activity gate, for a query with the owner's enrollment as `we` and the
+/// oldest activity that counts in the parameter `since`, NULL for no gate: one
+/// of their sessions that is not archived was active, or they commented in the
+/// town.
+fn owner_active_sql(since: &str) -> String {
+    format!(
+        "({since}::timestamptz IS NULL \
+          OR EXISTS (SELECT 1 FROM engine.chat_sessions cs \
+                     WHERE cs.user_id = we.owner_uid AND NOT cs.archived \
+                       AND cs.last_active_at > {since}) \
+          OR EXISTS (SELECT 1 FROM engine.world_posts p \
+                     WHERE p.owner_uid = we.owner_uid AND p.last_user_comment_at > {since}))"
+    )
+}
+
 pub struct WorldRepo<'a> {
     pub pool: &'a PgPool,
 }
@@ -92,6 +107,8 @@ impl<'a> WorldRepo<'a> {
     /// every tick). Same
     /// statement shape as the dreaming picker: concurrent sweepers see
     /// disjoint sets.
+    /// With `active_within`, an owner whose last activity
+    /// ([`owner_active_sql`]) is older is left alone, whatever makes them due.
     /// A content-identical touch (trigger only bumps `updated_at` on real
     /// change, see Task 1) still costs at most one extra normal round —
     /// `mark_ran`/`persist_round` advance `last_run_at` past it, so it
@@ -106,13 +123,16 @@ impl<'a> WorldRepo<'a> {
         stale: Duration,
         batch: i64,
         no_worldview_hash: &str,
+        active_within: Option<Duration>,
     ) -> Result<Vec<(Uuid, DateTime<Utc>)>, sqlx::Error> {
         let now = Utc::now();
         let due_cutoff: DateTime<Utc> =
             now - chrono::Duration::from_std(interval).unwrap_or_default();
         let stale_cutoff: DateTime<Utc> =
             now - chrono::Duration::from_std(stale).unwrap_or_default();
-        sqlx::query_as(
+        let active_cutoff =
+            active_within.map(|w| now - chrono::Duration::from_std(w).unwrap_or_default());
+        sqlx::query_as(&format!(
             "UPDATE engine.world_states SET claimed_at = now() \
              WHERE owner_uid IN ( \
                  SELECT ws.owner_uid FROM engine.world_states ws \
@@ -129,16 +149,19 @@ impl<'a> WorldRepo<'a> {
                                   AND pi.status = 'active'))) \
                    AND (ws.claimed_at IS NULL OR ws.claimed_at < $2) \
                    AND (ws.retry_after IS NULL OR ws.retry_after <= now()) \
+                   AND {} \
                  ORDER BY ws.last_run_at ASC NULLS FIRST \
                  LIMIT $3 \
                  FOR UPDATE OF ws SKIP LOCKED \
              ) \
              RETURNING owner_uid, claimed_at",
-        )
+            owner_active_sql("$5")
+        ))
         .bind(due_cutoff)
         .bind(stale_cutoff)
         .bind(batch)
         .bind(no_worldview_hash)
+        .bind(active_cutoff)
         .fetch_all(self.pool)
         .await
     }
@@ -323,6 +346,26 @@ impl<'a> WorldRepo<'a> {
         .bind(owner_uid)
         .bind(cutoff)
         .fetch_all(self.pool)
+        .await
+    }
+
+    /// Whether the owner is enrolled and inside `active_within`, the activity
+    /// gate of [`Self::claim_due`]; without a gate, whether they are enrolled.
+    pub async fn owner_advancing(
+        &self,
+        owner_uid: Uuid,
+        active_within: Option<Duration>,
+    ) -> Result<bool, sqlx::Error> {
+        let cutoff =
+            active_within.map(|w| Utc::now() - chrono::Duration::from_std(w).unwrap_or_default());
+        sqlx::query_scalar(&format!(
+            "SELECT EXISTS (SELECT 1 FROM engine.world_enrollments we \
+             WHERE we.owner_uid = $1 AND {})",
+            owner_active_sql("$2")
+        ))
+        .bind(owner_uid)
+        .bind(cutoff)
+        .fetch_one(self.pool)
         .await
     }
 
@@ -704,7 +747,10 @@ mod tests {
         enroll(&pool, owner).await;
         repo.ensure_states_for_enrollments().await.unwrap();
 
-        let claimed = repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW).await.unwrap();
+        let claimed = repo
+            .claim_due(DAY, STALE, 5, NO_WORLDVIEW, None)
+            .await
+            .unwrap();
         assert_eq!(
             claimed.iter().map(|(o, _)| *o).collect::<Vec<_>>(),
             vec![owner],
@@ -712,7 +758,10 @@ mod tests {
         );
 
         // Immediately re-claiming yields nothing (claimed_at is fresh).
-        let again = repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW).await.unwrap();
+        let again = repo
+            .claim_due(DAY, STALE, 5, NO_WORLDVIEW, None)
+            .await
+            .unwrap();
         assert!(again.is_empty(), "fresh claim must block re-claim");
     }
 
@@ -751,8 +800,113 @@ mod tests {
         .await
         .unwrap();
 
-        let claimed = repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW).await.unwrap();
+        let claimed = repo
+            .claim_due(DAY, STALE, 5, NO_WORLDVIEW, None)
+            .await
+            .unwrap();
         assert!(claimed.is_empty(), "orphan + not-due must both be skipped");
+    }
+
+    /// The activity gate: a chat or a town comment inside the window lets an
+    /// owner be claimed, an archived session and a persona's comment do not.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn the_activity_gate_leaves_a_gone_owner_unclaimed(pool: PgPool) {
+        const WINDOW: Option<Duration> = Some(Duration::from_secs(72 * 3600));
+        let repo = WorldRepo { pool: &pool };
+        let [chatting, gone, archived, commenting, commented_on] =
+            std::array::from_fn(|_| Uuid::new_v4());
+        for (owner, hours, is_archived) in [
+            (chatting, 71, false),
+            (gone, 73, false),
+            (archived, 1, true),
+            (commenting, 73, false),
+            (commented_on, 73, false),
+        ] {
+            enroll(&pool, owner).await;
+            sqlx::query(
+                "INSERT INTO engine.chat_sessions (user_id, archived, last_active_at) \
+                 VALUES ($1, $2, now() - make_interval(hours => $3))",
+            )
+            .bind(owner)
+            .bind(is_archived)
+            .bind(hours)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        sqlx::query("UPDATE engine.world_enrollments SET town_enabled = true")
+            .execute(&pool)
+            .await
+            .unwrap();
+        for owner in [commenting, commented_on] {
+            let instance = seed_instance(&pool, owner, "A", "active").await;
+            let post: Uuid = sqlx::query_scalar(
+                "INSERT INTO engine.world_posts \
+                     (owner_uid, instance_id, content, scheduled_at, published_at) \
+                 VALUES ($1, $2, 'p', now(), now()) RETURNING id",
+            )
+            .bind(owner)
+            .bind(instance)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            if owner == commenting {
+                crate::world_town::WorldTownRepo { pool: &pool }
+                    .insert_user_comment(owner, post, "hi")
+                    .await
+                    .unwrap()
+                    .expect("a published post takes the comment");
+            } else {
+                sqlx::query(
+                    "INSERT INTO engine.world_post_comments \
+                         (post_id, author_instance_id, source, content) \
+                     VALUES ($1, $2, 'round', 'hi')",
+                )
+                .bind(post)
+                .bind(instance)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+        }
+        repo.ensure_states_for_enrollments().await.unwrap();
+
+        for (owner, want) in [
+            (chatting, true),
+            (gone, false),
+            (archived, false),
+            (commenting, true),
+            (commented_on, false),
+            (Uuid::new_v4(), false),
+        ] {
+            assert_eq!(repo.owner_advancing(owner, WINDOW).await.unwrap(), want);
+        }
+        assert!(repo.owner_advancing(gone, None).await.unwrap());
+        assert!(!repo.owner_advancing(Uuid::new_v4(), None).await.unwrap());
+
+        let claim = async |window| {
+            let claimed = repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW, window).await;
+            let mut owners: Vec<Uuid> = claimed.unwrap().into_iter().map(|(o, _)| o).collect();
+            owners.sort();
+            owners
+        };
+        let mut active = vec![chatting, commenting];
+        active.sort();
+        assert_eq!(claim(WINDOW).await, active);
+
+        // Back again: claimed at once, for one round.
+        sqlx::query("UPDATE engine.chat_sessions SET last_active_at = now() WHERE user_id = $1")
+            .bind(gone)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(claim(WINDOW).await, [gone]);
+        assert!(claim(WINDOW).await.is_empty());
+
+        // No gate: whoever is left.
+        let mut left = vec![archived, commented_on];
+        left.sort();
+        assert_eq!(claim(None).await, left);
     }
 
     /// Spec 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-
@@ -769,7 +923,7 @@ mod tests {
         repo.ensure_states_for_enrollments().await.unwrap();
 
         let mut claimed: Vec<Uuid> = repo
-            .claim_due(DAY, STALE, 5, NO_WORLDVIEW)
+            .claim_due(DAY, STALE, 5, NO_WORLDVIEW, None)
             .await
             .unwrap()
             .into_iter()
@@ -780,7 +934,7 @@ mod tests {
         want.sort();
         assert_eq!(claimed, want, "never-run owners are due, worldview or not");
         assert!(
-            repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW)
+            repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW, None)
                 .await
                 .unwrap()
                 .is_empty(),
@@ -806,7 +960,7 @@ mod tests {
     }
 
     async fn claimed_owners(repo: &WorldRepo<'_>) -> Vec<Uuid> {
-        repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW)
+        repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW, None)
             .await
             .unwrap()
             .into_iter()
@@ -908,7 +1062,7 @@ mod tests {
         .await
         .unwrap();
         assert!(repo
-            .claim_due(DAY, STALE, 5, NO_WORLDVIEW)
+            .claim_due(DAY, STALE, 5, NO_WORLDVIEW, None)
             .await
             .unwrap()
             .is_empty());
@@ -916,7 +1070,10 @@ mod tests {
         // Touch the worldview (trigger bumps updated_at past last_run_at)
         // ⇒ due ahead of the interval (spec §3: change lands within one tick).
         set_worldview(&pool, owner, "科幻星际").await;
-        let claimed = repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW).await.unwrap();
+        let claimed = repo
+            .claim_due(DAY, STALE, 5, NO_WORLDVIEW, None)
+            .await
+            .unwrap();
         assert_eq!(
             claimed.iter().map(|(o, _)| *o).collect::<Vec<_>>(),
             vec![owner],
@@ -1059,7 +1216,10 @@ mod tests {
         .await
         .unwrap();
 
-        let claimed = repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW).await.unwrap();
+        let claimed = repo
+            .claim_due(DAY, STALE, 5, NO_WORLDVIEW, None)
+            .await
+            .unwrap();
         assert_eq!(
             claimed.iter().map(|(o, _)| *o).collect::<Vec<_>>(),
             vec![owner],
@@ -1101,7 +1261,10 @@ mod tests {
         repo.ensure_states_for_enrollments().await.unwrap();
 
         for (n, minutes) in [15, 30, 60, 120, 240, 360, 360].into_iter().enumerate() {
-            let (_, token) = repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW).await.unwrap()[0];
+            let (_, token) = repo
+                .claim_due(DAY, STALE, 5, NO_WORLDVIEW, None)
+                .await
+                .unwrap()[0];
             repo.release_claim(owner, token).await.unwrap();
             assert_eq!(
                 wait_state(&pool, owner).await,
@@ -1124,10 +1287,16 @@ mod tests {
         enroll_without_worldview(&pool, owner).await;
         repo.ensure_states_for_enrollments().await.unwrap();
         let fail = || async {
-            let (_, token) = repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW).await.unwrap()[0];
+            let (_, token) = repo
+                .claim_due(DAY, STALE, 5, NO_WORLDVIEW, None)
+                .await
+                .unwrap()[0];
             repo.release_claim(owner, token).await.unwrap();
             end_wait(&pool, owner).await;
-            repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW).await.unwrap()[0].1
+            repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW, None)
+                .await
+                .unwrap()[0]
+                .1
         };
 
         let token = fail().await;
@@ -1170,7 +1339,10 @@ mod tests {
         enroll(&pool, owner).await;
         repo.ensure_states_for_enrollments().await.unwrap();
 
-        let claimed = repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW).await.unwrap();
+        let claimed = repo
+            .claim_due(DAY, STALE, 5, NO_WORLDVIEW, None)
+            .await
+            .unwrap();
         let (_o, token1) = claimed[0];
 
         // Simulate a reclaim by a newer sweeper: bump claimed_at forward.
@@ -1204,7 +1376,10 @@ mod tests {
         let owner = Uuid::new_v4();
         enroll(&pool, owner).await;
         repo.ensure_states_for_enrollments().await.unwrap();
-        let claimed = repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW).await.unwrap();
+        let claimed = repo
+            .claim_due(DAY, STALE, 5, NO_WORLDVIEW, None)
+            .await
+            .unwrap();
         let (_o, token) = claimed[0];
 
         repo.mark_ran(owner, token).await.unwrap();
@@ -1219,7 +1394,7 @@ mod tests {
         assert!(claimed.is_none());
         // And it's no longer due under a 24h interval.
         assert!(repo
-            .claim_due(DAY, STALE, 5, NO_WORLDVIEW)
+            .claim_due(DAY, STALE, 5, NO_WORLDVIEW, None)
             .await
             .unwrap()
             .is_empty());
@@ -1383,6 +1558,7 @@ mod tests {
                 Duration::from_secs(1800),
                 5,
                 NO_WORLDVIEW,
+                None,
             )
             .await
             .unwrap();
@@ -1459,7 +1635,10 @@ mod tests {
         repo.ensure_states_for_enrollments().await.unwrap();
         let instance = seed_instance(&pool, owner, "P", "active").await;
         let wv_at = worldview_updated_at(&pool, owner).await;
-        let claimed = repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW).await.unwrap();
+        let claimed = repo
+            .claim_due(DAY, STALE, 5, NO_WORLDVIEW, None)
+            .await
+            .unwrap();
         let (_o, token1) = claimed[0];
 
         // A newer sweeper reclaims this owner (simulating WORLD_CLAIM_STALE
@@ -1537,7 +1716,10 @@ mod tests {
         .await
         .unwrap();
         sqlx::query(sql).bind(owner).execute(pool).await.unwrap();
-        let (_, token) = repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW).await.unwrap()[0];
+        let (_, token) = repo
+            .claim_due(DAY, STALE, 5, NO_WORLDVIEW, None)
+            .await
+            .unwrap()[0];
         repo.persist_round(
             owner,
             &serde_json::json!({"arc": "a"}),
@@ -1645,7 +1827,10 @@ mod tests {
 
         ran_with_hash(&pool, owner, "25 hours", Some("oldhash")).await;
         let wv_at = worldview_updated_at(&pool, owner).await;
-        let claimed = repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW).await.unwrap();
+        let claimed = repo
+            .claim_due(DAY, STALE, 5, NO_WORLDVIEW, None)
+            .await
+            .unwrap();
         let (_o, token) = claimed[0];
         let frags = vec![FragmentInsert {
             instance_id: inst,
@@ -1742,7 +1927,10 @@ mod tests {
         .bind(owner).bind(inst).execute(&pool).await.unwrap();
 
         let wv_at = worldview_updated_at(&pool, owner).await;
-        let claimed = repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW).await.unwrap();
+        let claimed = repo
+            .claim_due(DAY, STALE, 5, NO_WORLDVIEW, None)
+            .await
+            .unwrap();
         let (_o, token) = claimed[0];
         repo.persist_round(
             owner,
@@ -1794,7 +1982,10 @@ mod tests {
         .bind(owner).bind(inst).execute(&pool).await.unwrap();
         ran_with_hash(&pool, owner, "25 hours", Some("oldhash")).await;
         let wv_at = worldview_updated_at(&pool, owner).await;
-        let claimed = repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW).await.unwrap();
+        let claimed = repo
+            .claim_due(DAY, STALE, 5, NO_WORLDVIEW, None)
+            .await
+            .unwrap();
         let (_o, token1) = claimed[0];
         // A newer sweeper reclaims mid-round.
         sqlx::query(
@@ -1846,7 +2037,10 @@ mod tests {
         enroll(&pool, owner).await;
         repo.ensure_states_for_enrollments().await.unwrap();
         let inst = seed_instance(&pool, owner, "P", "active").await;
-        let claimed = repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW).await.unwrap();
+        let claimed = repo
+            .claim_due(DAY, STALE, 5, NO_WORLDVIEW, None)
+            .await
+            .unwrap();
         let (_o, token) = claimed[0];
         // The stale value: what a caller would have read at round start,
         // BEFORE the downstream update below.
@@ -1910,7 +2104,10 @@ mod tests {
         // The point of the fix: last_run_at was never advanced, so the
         // owner is immediately due again under the touch-dueness rule —
         // no waiting out DAY-length interval.
-        let reclaimed = repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW).await.unwrap();
+        let reclaimed = repo
+            .claim_due(DAY, STALE, 5, NO_WORLDVIEW, None)
+            .await
+            .unwrap();
         assert_eq!(
             reclaimed.iter().map(|(o, _)| *o).collect::<Vec<_>>(),
             vec![owner],
@@ -1964,7 +2161,10 @@ mod tests {
         };
 
         // Still no row: the first round commits, and stamps hash and era.
-        let (_, token) = repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW).await.unwrap()[0];
+        let (_, token) = repo
+            .claim_due(DAY, STALE, 5, NO_WORLDVIEW, None)
+            .await
+            .unwrap()[0];
         round(NO_WORLDVIEW, None, token).await.unwrap();
         let (version, hash, set_at) = state().await;
         assert_eq!(version, 2);
@@ -1978,12 +2178,18 @@ mod tests {
         // A text written mid-round: the round that read no row aborts, and
         // the owner is due at the next scan.
         ran_with_hash(&pool, owner, "25 hours", Some(NO_WORLDVIEW)).await;
-        let (_, token) = repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW).await.unwrap()[0];
+        let (_, token) = repo
+            .claim_due(DAY, STALE, 5, NO_WORLDVIEW, None)
+            .await
+            .unwrap()[0];
         set_worldview(&pool, owner, "古代仙侠").await;
         assert!(round("stale", None, token).await.is_err());
         assert_eq!(state().await.1.as_deref(), Some(NO_WORLDVIEW));
         repo.release_claim(owner, token).await.unwrap();
-        let (_, token) = repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW).await.unwrap()[0];
+        let (_, token) = repo
+            .claim_due(DAY, STALE, 5, NO_WORLDVIEW, None)
+            .await
+            .unwrap()[0];
 
         // The row deleted mid-round: the round that read it aborts too, and
         // the owner stays due by its hash.
@@ -1992,7 +2198,10 @@ mod tests {
             .await
             .unwrap();
         ran_with_hash(&pool, owner, "25 hours", Some("hash-of-a-custom-text")).await;
-        let (_, token) = repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW).await.unwrap()[0];
+        let (_, token) = repo
+            .claim_due(DAY, STALE, 5, NO_WORLDVIEW, None)
+            .await
+            .unwrap()[0];
         sqlx::query("DELETE FROM engine.world_worldviews WHERE owner_uid = $1")
             .bind(owner)
             .execute(&pool)
@@ -2044,6 +2253,7 @@ mod tests {
                 std::time::Duration::from_secs(1800),
                 5,
                 NO_WORLDVIEW,
+                None,
             )
             .await
             .unwrap();
@@ -2149,7 +2359,10 @@ mod tests {
         let b = seed_instance(&pool, owner, "B", "active").await;
         let today = Utc::now().date_naive();
         let wv_at = worldview_updated_at(&pool, owner).await;
-        let claimed = repo.claim_due(DAY, STALE, 5, NO_WORLDVIEW).await.unwrap();
+        let claimed = repo
+            .claim_due(DAY, STALE, 5, NO_WORLDVIEW, None)
+            .await
+            .unwrap();
         let (_o, token) = claimed[0];
 
         let frags = vec![
