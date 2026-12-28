@@ -1666,10 +1666,10 @@ mod tests {
     }
 
     /// Spec 2026-11-23-twelve-together-actions-and-propose-design.md §4.3:
-    /// bed, streaking, the toilet and sleeping together stay out of her
-    /// story; the other eight together kinds reach it.
+    /// bed, the toilet and sleeping together stay out of her story; the other
+    /// nine together kinds reach it.
     #[sqlx::test(migrations = "./migrations")]
-    async fn life_events_take_eight_of_the_twelve_together_kinds(pool: PgPool) {
+    async fn life_events_take_nine_of_the_twelve_together_kinds(pool: PgPool) {
         let repo = StoryRepo { pool: &pool };
         let owner = Uuid::new_v4();
         let inst = seed_instance(&pool, owner, "A", "active").await;
@@ -1718,6 +1718,7 @@ mod tests {
                 "smoking_together",
                 "smoking_weed_together",
                 "stargazing_together",
+                "streaking_together",
                 "walking_together",
                 "yoga_together",
             ]
@@ -1834,7 +1835,6 @@ mod tests {
             EventKind::ShoweringTogether,
             EventKind::BathingTogether,
             EventKind::HavingSexTogether,
-            EventKind::StreakingTogether,
             EventKind::FreeDivingTogether,
             EventKind::NakedHorseRidingTogether,
             EventKind::NakedYogaTogether,

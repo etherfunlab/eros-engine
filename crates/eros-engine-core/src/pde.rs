@@ -2460,7 +2460,7 @@ mod tests {
                 ..PersonaTraits::default()
             }),
             (UserAction::StreakTogether, |t| PersonaTraits {
-                naturism: t,
+                risky: t,
                 ..PersonaTraits::default()
             }),
             (UserAction::AdventureTogether, |t| PersonaTraits {
@@ -3200,7 +3200,6 @@ mod tests {
                 for a in [UserAction::AdventureTogether, UserAction::HuntTogether] {
                     assert_eq!(taste_of(&a, &p), Some(risky), "{a:?} {fighting:?}");
                 }
-                assert_eq!(taste_of(&UserAction::QuarrelTogether, &p), None);
             }
         }
         let lover = PersonaTraits {
@@ -3441,7 +3440,11 @@ mod tests {
         assert!(no_roll(&UserAction::SunbatheTogether, &p));
 
         // Thrill and naturism actions done outdoors read their own group's key.
-        for a in [UserAction::SkiTogether, UserAction::RockClimbTogether] {
+        for a in [
+            UserAction::SkiTogether,
+            UserAction::RockClimbTogether,
+            UserAction::StreakTogether,
+        ] {
             let p = PersonaTraits {
                 risky: Love,
                 ..ind.clone()
@@ -3449,7 +3452,7 @@ mod tests {
             assert_eq!(taste_of(&a, &p), Some(Love), "{a:?}");
             assert_eq!(taste_of(&a, &out), Some(Neutral), "{a:?}");
         }
-        for a in [UserAction::StreakTogether, UserAction::YogaNakedTogether] {
+        for a in [UserAction::HikeNakedTogether, UserAction::YogaNakedTogether] {
             let p = PersonaTraits {
                 naturism: Love,
                 ..ind.clone()
@@ -3598,7 +3601,6 @@ mod tests {
         }
         for a in [
             UserAction::SparTogether,
-            UserAction::QuarrelTogether,
             UserAction::CampTogether,
             UserAction::BbqTogether,
             UserAction::HuntTogether,

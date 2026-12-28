@@ -630,7 +630,6 @@ fn plain_kind_cue(
         | FormalDinnerTogether
         | OnHighSpeedRailTogether
         | SparringTogether
-        | QuarrelingTogether
         | CarBuyingTogether
         | CampingTogether
         | BarbecuingTogether

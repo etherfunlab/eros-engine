@@ -4,7 +4,7 @@
 
 use chrono::{DateTime, Utc};
 use eros_engine_core::cycle::{self, CycleRows};
-use eros_engine_core::events::{self, ActionGroup, EventKind, Health, PastEvent, Slot};
+use eros_engine_core::events::{self, EventKind, Health, PastEvent, Slot};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -645,8 +645,8 @@ impl EventRepo<'_> {
     /// Whether the instance has a together event the user asked for with
     /// `fkk`, under way or ended after `since` (spec 2026-12-27-internet-cafe-
     /// weak-health-two-keys-avoidant-focus-design.md §2). `fkk` counts as
-    /// [`EventRecord::fkk`] does, and never on a naturism or a passion kind,
-    /// which take none.
+    /// [`EventRecord::fkk`] does, and never on a kind it undresses nobody for
+    /// (`EventKind::undressed_by_fkk`).
     pub async fn undressed_since(
         &self,
         instance_id: Uuid,
@@ -665,10 +665,7 @@ impl EventRepo<'_> {
         .await?;
         Ok(rows.into_iter().any(|(kind, raw)| {
             EventKind::parse(&kind).is_some_and(|kind| {
-                !matches!(
-                    kind.together_group(),
-                    None | Some(ActionGroup::Nude | ActionGroup::Sex)
-                ) && action_placing(raw, kind).is_some()
+                kind.undressed_by_fkk(true, true).is_some() && action_placing(raw, kind).is_some()
             })
         }))
     }
@@ -2384,6 +2381,13 @@ mod tests {
                 true,
                 None,
             ),
+            (
+                12,
+                json!({"type": "streak_together", "fkk": true, "response": "accept"}),
+                StreakingTogether,
+                true,
+                None,
+            ),
         ] {
             let (_, i, s) = instance_and_session(&pool).await;
             let repo = EventRepo { pool: &pool };
@@ -2428,13 +2432,17 @@ mod tests {
             let by_key = repo.by_key(s, &key).await.unwrap().expect("written");
             assert_eq!(by_key.fkk, want_fkk, "case {n}");
             assert_eq!(by_key.text.as_deref(), want_text, "case {n}");
-            // A passion or a naturism row never counts, whatever it carries (spec
-            // 2026-12-27-internet-cafe-weak-health-two-keys-avoidant-focus-
-            // design.md §2), and one that ended by `since` is past.
+            // A passion or a naturism row never counts, nor a streak, whatever
+            // it carries (spec 2026-12-27-internet-cafe-weak-health-two-keys-
+            // avoidant-focus-design.md §2), and one that ended by `since` is past.
             let undressed = repo.undressed_since(i, t("2026-10-01T10:59:59Z")).await;
             assert_eq!(
                 undressed.unwrap(),
-                want_fkk && !matches!(kind, HavingSexTogether | FreeDivingTogether),
+                want_fkk
+                    && !matches!(
+                        kind,
+                        HavingSexTogether | FreeDivingTogether | StreakingTogether
+                    ),
                 "case {n}"
             );
             let past = repo.undressed_since(i, t("2026-10-01T11:00:00Z")).await;

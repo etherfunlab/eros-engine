@@ -374,15 +374,13 @@ pub enum UserAction {
     AskTreatMeal,
     AskTreatMilkTea,
     CookTogether,
-    /// The user asks her to spar, quarrel, buy a car, camp, barbecue or hunt
-    /// with them (spec 2026-12-09-world-classes-six-together-actions-leaf-
+    /// The user asks her to spar, buy a car, camp, barbecue or hunt with them (spec 2026-12-09-world-classes-six-together-actions-leaf-
     /// makeup-thunder-design.md §4). Sparring and hunting are thrill, the
     /// other four general; camping is an outdoor action, the barbecue a
     /// habit action as `treat_meal`, the quarrel an emotional scene whose
     /// refusal costs nothing, and a car is bought only in a world that has
     /// it.
     SparTogether,
-    QuarrelTogether,
     BuyCarTogether,
     CampTogether,
     BbqTogether,
@@ -589,7 +587,6 @@ impl UserAction {
                     | UserAction::BreakUp
                     | UserAction::Threaten
                     | UserAction::Tip { .. }
-                    | UserAction::QuarrelTogether
             )
     }
 
@@ -699,7 +696,6 @@ impl UserAction {
             }
             UserAction::CookTogether => Some(EventKind::CookingTogether),
             UserAction::SparTogether => Some(EventKind::SparringTogether),
-            UserAction::QuarrelTogether => Some(EventKind::QuarrelingTogether),
             UserAction::BuyCarTogether => Some(EventKind::CarBuyingTogether),
             UserAction::CampTogether => Some(EventKind::CampingTogether),
             UserAction::BbqTogether => Some(EventKind::BarbecuingTogether),
@@ -821,7 +817,6 @@ impl UserAction {
             | UserAction::AskTreatMilkTea
             | UserAction::CookTogether
             | UserAction::SparTogether
-            | UserAction::QuarrelTogether
             | UserAction::BuyCarTogether
             | UserAction::CampTogether
             | UserAction::BbqTogether
@@ -957,16 +952,15 @@ impl UserAction {
     /// which a body wash and a hot tub together are not), or a jog, a hike, a
     /// fishing trip, a bike ride or a horse ride, which she may turn down only
     /// for not caring for the outdoors. Both lines: the naturism counterpart
-    /// of one of those outdoor five (a streak, a naked hike, a naked ride,
-    /// catching fish naked), and a `sex_together` that names its act (spec
+    /// of one of those outdoor five (a naked hike, a naked ride, catching fish
+    /// naked), and a `sex_together` that names its act (spec
     /// 2026-11-27-passion-group-design.md §6). An `ask_wear` is turned down
     /// on the line of its group: bond in the thrill group (`topless`),
     /// chemistry otherwise (spec 2026-12-01-ask-wear-design.md §5). Romance
     /// (`chemistry`): every other physical gesture. None: a tip (spec
     /// 2026-10-11 §6), seeing through a bluff, a threat or a trick (spec
     /// 2026-11-08 §2.2), turning down a date, a proposal, a break-up, a
-    /// challenge, a bet or a quarrel (spec 2026-12-09-world-classes-six-
-    /// together-actions-leaf-makeup-thunder-design.md §4.2), a game of
+    /// challenge or a bet, a game of
     /// mahjong or poker or a cooking challenge (spec
     /// 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
     /// §5).
@@ -984,8 +978,7 @@ impl UserAction {
             | UserAction::PlayMahjong
             | UserAction::PlayPoker
             | UserAction::ChallengeCooking
-            | UserAction::Date { .. }
-            | UserAction::QuarrelTogether => &[],
+            | UserAction::Date { .. } => &[],
             UserAction::Give { .. } | UserAction::Gift { .. } => &[Bond],
             // A named passion act (spec 2026-11-27-passion-group-design.md §6).
             UserAction::SexTogether { name: Some(_), .. } => &[Bond, Chemistry],
@@ -2039,8 +2032,9 @@ mod tests {
                 UserAction::JogTogether | UserAction::RideHorseTogether => &[AffinityLine::Bond],
                 // Spec 2026-12-05-fkk-and-thrill-moves-design.md §4: thrill.
                 UserAction::ToiletTogether | UserAction::SmokeWeedTogether => &[AffinityLine::Bond],
-                // Spec 2026-11-27-together-action-groups-design.md §5.3.
-                UserAction::StreakTogether => &[AffinityLine::Bond, AffinityLine::Chemistry],
+                // Spec 2026-12-29-angry-sex-unprotected-ask-and-two-together-
+                // actions-design.md §7: a thrill.
+                UserAction::StreakTogether => &[AffinityLine::Bond],
                 // Bathing together carries no sexual meaning.
                 UserAction::ShowerTogether
                 | UserAction::BathTogether
@@ -2066,17 +2060,16 @@ mod tests {
     }
 
     /// Spec 2026-11-23-twelve-together-actions-and-propose-design.md §4.2,
-    /// §7: of the thirteen, bed, streaking and a proposal are charged.
+    /// §7: of the thirteen, bed and a proposal are charged; a streak, a
+    /// thrill, is not (spec 2026-12-29-angry-sex-unprotected-ask-and-two-
+    /// together-actions-design.md §7).
     #[test]
-    fn sex_streaking_and_a_proposal_speak_emotionally() {
-        for a in [
-            UserAction::sex_together(),
-            UserAction::StreakTogether,
-            UserAction::Propose,
-        ] {
+    fn sex_and_a_proposal_speak_emotionally() {
+        for a in [UserAction::sex_together(), UserAction::Propose] {
             assert!(a.speaks_emotionally(), "{a:?}");
         }
         for a in [
+            UserAction::StreakTogether,
             UserAction::ToiletTogether,
             UserAction::SmokeTogether,
             UserAction::FallAsleepTogether,
@@ -2311,8 +2304,7 @@ mod tests {
             UserAction::FarmTogether,
             UserAction::CatchFishTogether,
         ];
-        const BOTH: [UserAction; 4] = [
-            UserAction::StreakTogether,
+        const BOTH: [UserAction; 3] = [
             UserAction::HikeNakedTogether,
             UserAction::RideHorseNakedTogether,
             UserAction::CatchFishNakedTogether,
@@ -2752,21 +2744,21 @@ mod tests {
         );
     }
 
-    const NUDE_ACTIONS: [UserAction; 11] = [
+    const NUDE_ACTIONS: [UserAction; 10] = [
         UserAction::CatchFishNakedTogether,
         UserAction::FreeDiveTogether,
         UserAction::dance_naked_together(),
         UserAction::MassageNakedTogether,
         UserAction::ShowerTogether,
         UserAction::BathTogether,
-        UserAction::StreakTogether,
         UserAction::RideHorseNakedTogether,
         UserAction::YogaNakedTogether,
         UserAction::HikeNakedTogether,
         UserAction::HotSpringNakedTogether,
     ];
 
-    const THRILL_ACTIONS: [UserAction; 7] = [
+    const THRILL_ACTIONS: [UserAction; 8] = [
+        UserAction::StreakTogether,
         UserAction::AdventureTogether,
         UserAction::CommitCrimeTogether,
         UserAction::PlayWithFireTogether,
@@ -4263,18 +4255,13 @@ mod tests {
     /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
     /// thunder-design.md §4.
     #[test]
-    fn the_six_together_actions_of_this_batch() {
+    fn the_five_together_actions_of_this_batch() {
         use crate::events::{EventKind, Undress};
         for (a, wire, kind) in [
             (
                 UserAction::SparTogether,
                 "spar_together",
                 EventKind::SparringTogether,
-            ),
-            (
-                UserAction::QuarrelTogether,
-                "quarrel_together",
-                EventKind::QuarrelingTogether,
             ),
             (
                 UserAction::BuyCarTogether,
@@ -4313,11 +4300,7 @@ mod tests {
                     "{a:?}"
                 );
             }
-            assert_eq!(
-                a.speaks_emotionally(),
-                a == UserAction::QuarrelTogether,
-                "{a:?}"
-            );
+            assert!(!a.speaks_emotionally(), "{a:?}");
             let consumed = (a == UserAction::BbqTogether).then_some((GivenItem::Cuisine, 1));
             assert_eq!(a.consumed(), consumed, "{a:?}");
         }
@@ -4331,7 +4314,6 @@ mod tests {
         for a in [UserAction::BuyCarTogether, UserAction::BbqTogether] {
             assert_eq!(a.refusal_lines(), &[AffinityLine::Chemistry], "{a:?}");
         }
-        assert_eq!(UserAction::QuarrelTogether.refusal_lines(), &[]);
     }
 
     /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-

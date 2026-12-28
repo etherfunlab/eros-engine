@@ -231,7 +231,6 @@ pub enum UserActionKind {
     AskTreatMilkTea,
     CookTogether,
     SparTogether,
-    QuarrelTogether,
     BuyCarTogether,
     CampTogether,
     BbqTogether,
@@ -501,18 +500,18 @@ impl From<DateDurationDto> for eros_engine_core::types::DateDuration {
 /// `adventure_together`, `commit_crime_together`, `play_with_fire_together`,
 /// `fight_together`, `toilet_together`, `smoke_weed_together`, `ski_together`,
 /// `disco_together`, `rock_climb_together`, `mushroom_together`,
-/// `spar_together`, `hunt_together` and an `ask_wear` of style `topless`, the
+/// `spar_together`, `hunt_together`, `streak_together` and an `ask_wear` of style `topless`, the
 /// water actions `scuba_dive_together`, `surf_together` and
 /// `windsurf_together`, the bathing actions `shower_together`, `bath_together`,
 /// `hot_spring_together` and `sauna_together`, and `jog_together`,
 /// `hike_together`, `fish_together`, `cycle_together`, `ride_horse_together`,
 /// `camp_together`, `farm_together` and `catch_fish_together` → bond;
-/// `streak_together`, `hike_naked_together`, `ride_horse_naked_together`,
+/// `hike_naked_together`, `ride_horse_naked_together`,
 /// `catch_fish_naked_together` and a `sex_together` with a `name` → bond and
 /// chemistry; every other physical or custom action, `body_wash_together` and
 /// `hot_tub_together` among them → chemistry); a refused `tip`, `bluff`,
 /// `threaten`, `trick`, `date`, `propose`, `break_up`, `challenge`, `bet`,
-/// `play_mahjong`, `play_poker`, `challenge_cooking` or `quarrel_together`
+/// `play_mahjong`, `play_poker` or `challenge_cooking`
 /// costs nothing. An accepted `gift` joins the persona's items or wardrobe. A
 /// `date` asks her out; accepted, it runs in a session of its own for its
 /// `duration`, and nothing else is sent to the persona's text sessions
@@ -991,7 +990,6 @@ impl UserActionDto {
             UserActionKind::AskTreatMilkTea => UserAction::AskTreatMilkTea,
             UserActionKind::CookTogether => UserAction::CookTogether,
             UserActionKind::SparTogether => UserAction::SparTogether,
-            UserActionKind::QuarrelTogether => UserAction::QuarrelTogether,
             UserActionKind::BuyCarTogether => UserAction::BuyCarTogether,
             UserActionKind::CampTogether => UserAction::CampTogether,
             UserActionKind::BbqTogether => UserAction::BbqTogether,
@@ -6745,6 +6743,20 @@ mod validate_payload_tests {
         }
     }
 
+    /// Spec 2026-12-29-angry-sex-unprotected-ask-and-two-together-actions-
+    /// design.md §6: it is not taken in, and a stored one is an action this
+    /// version does not know.
+    #[test]
+    fn quarrel_together_is_not_an_action() {
+        let raw = serde_json::json!({ "type": "quarrel_together" });
+        assert!(serde_json::from_value::<UserActionDto>(raw.clone()).is_err());
+        assert!(serde_json::from_value::<UserAction>(raw).is_err());
+        let stored = serde_json::json!({ "type": "quarrel_together", "response": "accept" });
+        assert!(UserActionView::from_metadata_action(&stored).is_none());
+        let meta = serde_json::json!({ "action": stored });
+        assert_eq!(crate::prompt::action_from_metadata(Some(&meta)), None);
+    }
+
     /// Spec 2026-12-28-together-events-as-a-cooldown-design.md §8.
     #[test]
     fn a_stored_removed_naturism_action_reads_back_as_its_clothed_one() {
@@ -6902,17 +6914,12 @@ mod validate_payload_tests {
     /// Spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
     /// thunder-design.md §4.1.
     #[test]
-    fn the_six_together_actions_of_this_batch_map_one_to_one() {
+    fn the_five_together_actions_of_this_batch_map_one_to_one() {
         for (wire, kind, want) in [
             (
                 "spar_together",
                 UserActionKind::SparTogether,
                 UserAction::SparTogether,
-            ),
-            (
-                "quarrel_together",
-                UserActionKind::QuarrelTogether,
-                UserAction::QuarrelTogether,
             ),
             (
                 "buy_car_together",
