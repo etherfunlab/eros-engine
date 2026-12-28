@@ -169,9 +169,39 @@ impl LifeChoiceKind {
     }
 }
 
+/// What sets a `sleep_together` ask apart from the ordinary one (spec
+/// 2026-12-29-angry-sex-unprotected-ask-and-two-together-actions-design.md
+/// §3): the stored `variant`. Either is sex without protection. No response
+/// carries it: the user learns it from what she says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SleepVariant {
+    /// The ordinary ask of a closer pair, one step further.
+    Unprotected,
+    /// Out of temper.
+    Angry,
+}
+
+impl SleepVariant {
+    /// The string stored in `engine.life_choices.variant`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Unprotected => "unprotected",
+            Self::Angry => "angry",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "unprotected" => Some(Self::Unprotected),
+            "angry" => Some(Self::Angry),
+            _ => None,
+        }
+    }
+}
+
 /// A choice's columns, in `LifeChoiceRecord` order.
 const COLUMNS: &str = "id, session_id, kind, status, tier_gap, asked_at, resolved_at, \
-                       message_id, event_id";
+                       message_id, event_id, variant";
 
 /// One choice. `message_id` is the message that asked it, `event_id` the event
 /// an answer placed: an accept's (a separation, a trip, a shower or a bath,
@@ -192,9 +222,16 @@ pub struct LifeChoiceRecord {
     pub resolved_at: Option<DateTime<Utc>>,
     pub message_id: Option<Uuid>,
     pub event_id: Option<Uuid>,
+    /// [`SleepVariant`]; `None` for an ordinary ask and every other kind.
+    pub variant: Option<String>,
 }
 
 impl LifeChoiceRecord {
+    /// What sets a `sleep_together` ask apart, if anything does.
+    pub fn sleep_variant(&self) -> Option<SleepVariant> {
+        self.variant.as_deref().and_then(SleepVariant::parse)
+    }
+
     /// When the choice lapses: derived, never stored.
     pub fn expires_at(&self) -> DateTime<Utc> {
         self.asked_at + Duration::hours(i64::from(PENDING_HOURS))
@@ -239,6 +276,21 @@ impl LifeChoiceRepo<'_> {
         anchor_seen: Option<DateTime<Utc>>,
         message: &ProactiveInsert,
     ) -> Result<Option<LifeChoiceRecord>, sqlx::Error> {
+        self.insert_ask_as(session_id, kind, None, tier_gap, anchor_seen, message)
+            .await
+    }
+
+    /// [`Self::insert_ask`] of a `variant`, which `sleep_together` alone can
+    /// carry (0112).
+    pub async fn insert_ask_as(
+        &self,
+        session_id: Uuid,
+        kind: LifeChoiceKind,
+        variant: Option<SleepVariant>,
+        tier_gap: Option<i16>,
+        anchor_seen: Option<DateTime<Utc>>,
+        message: &ProactiveInsert,
+    ) -> Result<Option<LifeChoiceRecord>, sqlx::Error> {
         let mut tx = self.pool.begin().await?;
         // The lock's key is the session's instance, a column that never
         // changes, so reading it ahead of the lock is safe.
@@ -278,8 +330,8 @@ impl LifeChoiceRepo<'_> {
         .await?;
         let choice = sqlx::query_as::<_, LifeChoiceRecord>(&format!(
             "INSERT INTO engine.life_choices \
-               (session_id, kind, tier_gap, asked_at, message_id) \
-             VALUES ($1, $2, $3, $4, $5) \
+               (session_id, kind, tier_gap, asked_at, message_id, variant) \
+             VALUES ($1, $2, $3, $4, $5, $6) \
              RETURNING {COLUMNS}"
         ))
         .bind(session_id)
@@ -287,6 +339,7 @@ impl LifeChoiceRepo<'_> {
         .bind(tier_gap)
         .bind(sent_at)
         .bind(message.id)
+        .bind(variant.map(SleepVariant::as_str))
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -414,8 +467,34 @@ impl LifeChoiceRepo<'_> {
     /// or a pending ask does not settle it. Nor is it asked once she accepted
     /// the user's own ask of it ([`LifeChoiceKind::user_ask`]), in the session
     /// or in a date's sub-session of it (spec 2026-11-23-twelve-together-
-    /// actions-and-propose-design.md §6, §7).
+    /// actions-and-propose-design.md §6, §7). An `angry` ask settles nothing
+    /// (spec 2026-12-29-angry-sex-unprotected-ask-and-two-together-actions-
+    /// design.md §4).
     pub async fn settled(
+        &self,
+        session_id: Uuid,
+        kind: LifeChoiceKind,
+    ) -> Result<bool, sqlx::Error> {
+        if self.settled_by_her_ask(session_id, kind).await? {
+            return Ok(true);
+        }
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM engine.chat_messages m \
+                             WHERE m.session_id IN (SELECT $1::uuid UNION ALL \
+                                       SELECT d.sub_session_id FROM engine.activities d \
+                                        WHERE d.session_id = $1) \
+                               AND m.role = 'user' \
+                               AND m.metadata -> 'action' ->> 'type' = $2 \
+                               AND m.metadata -> 'action' ->> 'response' = 'accept')",
+        )
+        .bind(session_id)
+        .bind(kind.user_ask())
+        .fetch_one(self.pool)
+        .await
+    }
+
+    /// [`Self::settled`] by an ask of hers alone, whatever the user asked.
+    pub async fn settled_by_her_ask(
         &self,
         session_id: Uuid,
         kind: LifeChoiceKind,
@@ -423,18 +502,68 @@ impl LifeChoiceRepo<'_> {
         sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM engine.life_choices \
                              WHERE session_id = $1 AND kind = $2 \
+                               AND variant IS DISTINCT FROM 'angry' \
+                               AND status IN ('accepted', 'ignored'))",
+        )
+        .bind(session_id)
+        .bind(kind.as_str())
+        .fetch_one(self.pool)
+        .await
+    }
+
+    /// Whether her `unprotected` ask has had its answer in the session: one
+    /// was accepted or ignored, or she accepted the user's `sex_together`
+    /// without protection, in the session or in a date's sub-session of it
+    /// (spec 2026-12-29-angry-sex-unprotected-ask-and-two-together-actions-
+    /// design.md §4).
+    pub async fn unprotected_settled(&self, session_id: Uuid) -> Result<bool, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM engine.life_choices \
+                             WHERE session_id = $1 AND variant = 'unprotected' \
                                AND status IN ('accepted', 'ignored')) \
                  OR EXISTS (SELECT 1 FROM engine.chat_messages m \
                              WHERE m.session_id IN (SELECT $1::uuid UNION ALL \
                                        SELECT d.sub_session_id FROM engine.activities d \
                                         WHERE d.session_id = $1) \
                                AND m.role = 'user' \
-                               AND m.metadata -> 'action' ->> 'type' = $3 \
+                               AND m.metadata -> 'action' ->> 'type' = 'sex_together' \
+                               AND m.metadata -> 'action' -> 'protection' = 'false' \
                                AND m.metadata -> 'action' ->> 'response' = 'accept')",
         )
         .bind(session_id)
-        .bind(kind.as_str())
-        .bind(kind.user_ask())
+        .fetch_one(self.pool)
+        .await
+    }
+
+    /// Whether an ordinary `sleep_together` ask of hers, one with no variant,
+    /// was ever accepted, in any session of the instance.
+    pub async fn ordinary_sleep_accepted(&self, instance_id: Uuid) -> Result<bool, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM engine.life_choices c \
+                              JOIN engine.chat_sessions s ON s.id = c.session_id \
+                             WHERE s.instance_id = $1 AND c.kind = 'sleep_together' \
+                               AND c.variant IS NULL AND c.status = 'accepted')",
+        )
+        .bind(instance_id)
+        .fetch_one(self.pool)
+        .await
+    }
+
+    /// Whether she asked an `angry` ask in any session of the instance at or
+    /// after `since`, whatever became of it.
+    pub async fn angry_asked_since(
+        &self,
+        instance_id: Uuid,
+        since: DateTime<Utc>,
+    ) -> Result<bool, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM engine.life_choices c \
+                              JOIN engine.chat_sessions s ON s.id = c.session_id \
+                             WHERE s.instance_id = $1 AND c.variant = 'angry' \
+                               AND c.asked_at >= $2)",
+        )
+        .bind(instance_id)
+        .bind(since)
         .fetch_one(self.pool)
         .await
     }
@@ -636,6 +765,7 @@ mod tests {
             resolved_at: (status != "pending").then(|| asked_at + Duration::minutes(1)),
             message_id: None,
             event_id: None,
+            variant: None,
         }
     }
 
@@ -1180,6 +1310,237 @@ mod tests {
             .settled(session, LifeChoiceKind::Propose)
             .await
             .unwrap());
+    }
+
+    /// A `sleep_together` ask of `variant` in `status`, asked at `asked_at`.
+    async fn seed_sleep(
+        pool: &PgPool,
+        session: Uuid,
+        variant: Option<SleepVariant>,
+        status: &str,
+        asked_at: DateTime<Utc>,
+    ) {
+        sqlx::query(
+            "INSERT INTO engine.life_choices (session_id, kind, status, variant, asked_at) \
+             VALUES ($1, 'sleep_together', $2, $3, $4)",
+        )
+        .bind(session)
+        .bind(status)
+        .bind(variant.map(SleepVariant::as_str))
+        .bind(asked_at)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    /// 0112: `variant` is `unprotected` or `angry`, and on `sleep_together`
+    /// alone.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_variant_is_one_of_two_and_only_on_sleep_together(pool: PgPool) {
+        let (_, _, session) = instance_and_session(&pool).await;
+        for (kind, variant, fits) in [
+            ("sleep_together", "unprotected", true),
+            ("sleep_together", "angry", true),
+            ("sleep_together", "gentle", false),
+            ("propose", "angry", false),
+        ] {
+            let put = sqlx::query(
+                "INSERT INTO engine.life_choices (session_id, kind, status, variant, asked_at) \
+                 VALUES ($1, $2, 'declined', $3, now())",
+            )
+            .bind(session)
+            .bind(kind)
+            .bind(variant)
+            .execute(&pool)
+            .await;
+            assert_eq!(put.is_ok(), fits, "{kind} {variant}");
+        }
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn insert_ask_as_stores_the_variant(pool: PgPool) {
+        let repo = LifeChoiceRepo { pool: &pool };
+        for variant in [
+            None,
+            Some(SleepVariant::Unprotected),
+            Some(SleepVariant::Angry),
+        ] {
+            let (_, _, session) = instance_and_session(&pool).await;
+            let asked = repo
+                .insert_ask_as(
+                    session,
+                    LifeChoiceKind::SleepTogether,
+                    variant,
+                    None,
+                    None,
+                    &ask_message("来吗"),
+                )
+                .await
+                .unwrap()
+                .expect("asked");
+            assert_eq!(asked.sleep_variant(), variant);
+        }
+    }
+
+    /// Spec 2026-12-29-angry-sex-unprotected-ask-and-two-together-actions-
+    /// design.md §4: what settles the ordinary ask, what of it is hers alone,
+    /// and what settles the `unprotected` one.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn each_sleep_ask_is_settled_by_its_own(pool: PgPool) {
+        let repo = LifeChoiceRepo { pool: &pool };
+        let sleep = LifeChoiceKind::SleepTogether;
+        let (unprotected, angry) = (Some(SleepVariant::Unprotected), Some(SleepVariant::Angry));
+        for (variant, status, ordinary, further) in [
+            (None, "accepted", true, false),
+            (None, "ignored", true, false),
+            (None, "declined", false, false),
+            (None, "pending", false, false),
+            (unprotected, "accepted", true, true),
+            (unprotected, "ignored", true, true),
+            (unprotected, "declined", false, false),
+            (angry, "accepted", false, false),
+            (angry, "ignored", false, false),
+        ] {
+            let (_, _, session) = instance_and_session(&pool).await;
+            seed_sleep(&pool, session, variant, status, Utc::now()).await;
+            let case = format!("{variant:?} {status}");
+            assert_eq!(
+                repo.settled(session, sleep).await.unwrap(),
+                ordinary,
+                "{case}"
+            );
+            assert_eq!(
+                repo.settled_by_her_ask(session, sleep).await.unwrap(),
+                ordinary,
+                "{case}"
+            );
+            assert_eq!(
+                repo.unprotected_settled(session).await.unwrap(),
+                further,
+                "{case}"
+            );
+        }
+
+        // The user's own, in the session and in a date's sub-session of it.
+        for (action, ordinary, further) in [
+            (
+                json!({"type": "sex_together", "protection": true, "response": "accept"}),
+                true,
+                false,
+            ),
+            (
+                json!({"type": "sex_together", "response": "accept"}),
+                true,
+                false,
+            ),
+            (
+                json!({"type": "sex_together", "protection": false, "response": "accept"}),
+                true,
+                true,
+            ),
+            (
+                json!({"type": "sex_together", "protection": false, "response": "refuse"}),
+                false,
+                false,
+            ),
+        ] {
+            for on_a_date in [false, true] {
+                let (owner, instance, session) = instance_and_session(&pool).await;
+                let at = if on_a_date {
+                    let sub = ChatRepo { pool: &pool }
+                        .create_session(owner, instance)
+                        .await
+                        .unwrap()
+                        .id;
+                    sqlx::query(
+                        "INSERT INTO engine.activities \
+                             (session_id, sub_session_id, duration, place, content) \
+                         VALUES ($1, $2, 'short', '海边', '看海')",
+                    )
+                    .bind(session)
+                    .bind(sub)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+                    sub
+                } else {
+                    session
+                };
+                seed_user_action(&pool, at, action.clone()).await;
+                let case = format!("{action} on a date: {on_a_date}");
+                assert_eq!(
+                    repo.settled(session, sleep).await.unwrap(),
+                    ordinary,
+                    "{case}"
+                );
+                assert!(
+                    !repo.settled_by_her_ask(session, sleep).await.unwrap(),
+                    "{case}"
+                );
+                assert_eq!(
+                    repo.unprotected_settled(session).await.unwrap(),
+                    further,
+                    "{case}"
+                );
+            }
+        }
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn ordinary_sleep_accepted_reads_every_session_and_no_variant(pool: PgPool) {
+        let repo = LifeChoiceRepo { pool: &pool };
+        for (variant, status, want) in [
+            (None, "accepted", true),
+            (None, "ignored", false),
+            (None, "declined", false),
+            (Some(SleepVariant::Unprotected), "accepted", false),
+            (Some(SleepVariant::Angry), "accepted", false),
+        ] {
+            let (owner, instance, _) = instance_and_session(&pool).await;
+            let (_, stranger, _) = instance_and_session(&pool).await;
+            let sibling = ChatRepo { pool: &pool }
+                .create_session(owner, instance)
+                .await
+                .unwrap()
+                .id;
+            seed_sleep(&pool, sibling, variant, status, Utc::now()).await;
+            assert_eq!(
+                repo.ordinary_sleep_accepted(instance).await.unwrap(),
+                want,
+                "{variant:?} {status}"
+            );
+            assert!(!repo.ordinary_sleep_accepted(stranger).await.unwrap());
+        }
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn angry_asked_since_counts_any_answer_in_any_session(pool: PgPool) {
+        let repo = LifeChoiceRepo { pool: &pool };
+        let since: DateTime<Utc> = "2026-12-20T12:00:00Z".parse().unwrap();
+        let earlier = since - Duration::seconds(1);
+        let angry = Some(SleepVariant::Angry);
+        for (variant, status, asked_at, want) in [
+            (angry, "declined", since, true),
+            (angry, "ignored", since, true),
+            (angry, "accepted", since, true),
+            (angry, "pending", since, true),
+            (angry, "accepted", earlier, false),
+            (Some(SleepVariant::Unprotected), "accepted", since, false),
+            (None, "accepted", since, false),
+        ] {
+            let (owner, instance, _) = instance_and_session(&pool).await;
+            let sibling = ChatRepo { pool: &pool }
+                .create_session(owner, instance)
+                .await
+                .unwrap()
+                .id;
+            seed_sleep(&pool, sibling, variant, status, asked_at).await;
+            assert_eq!(
+                repo.angry_asked_since(instance, since).await.unwrap(),
+                want,
+                "{variant:?} {status} {asked_at}"
+            );
+        }
     }
 
     #[sqlx::test(migrations = "./migrations")]

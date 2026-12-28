@@ -855,6 +855,7 @@ mod tests {
                 resolved_at: None,
                 message_id: None,
                 event_id: None,
+                variant: None,
             },
             asked: asked.map(str::to_string),
             separation_hours,

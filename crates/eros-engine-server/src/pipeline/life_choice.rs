@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The life choices on the pipeline side: when a judged turn starts or ends a
-//! cold war, or makes her ask to break up, to confess, to become partners,
-//! to marry, to sleep together or fall asleep together, to bathe, to step
+//! cold war, or makes her ask to break up, for sex out of temper, to confess,
+//! to become partners, to marry, to sleep together or fall asleep together,
+//! to bathe, to step
 //! that bath up to a body wash or a hot tub, to go away together, or to be
 //! bailed out after an arrest; her generated words; and the growth scale of a
 //! cold war.
 //! The answer, its costs and the ignore path live in the resolution route and
 //! the turn entry.
+//!
+//! Her ask to bed has two variants the user is not told of: for a closer
+//! pair it is without protection, and out of temper it is `angry`
+//! ([`try_angry`]).
 //!
 //! Her asks to eat, to a formal dinner, to travel, to bed, to fall asleep
 //! together and to bathe together wait until her state says she wants the
@@ -34,6 +39,8 @@
 //! docs/superpowers/specs/2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-windsurf-five-life-events-served-model-and-card-v1-7-3-design.md
 //! §10.2; her state, her wants, her card's clock, her bedtime and her bath
 //! ask: docs/superpowers/specs/2026-12-22-life-choices-2-0-design.md §6–§8;
+//! the two variants: docs/superpowers/specs/2026-12-29-angry-sex-unprotected-
+//! ask-and-two-together-actions-design.md §4, §5;
 //! the step up from her bath:
 //! docs/superpowers/specs/2026-12-22-body-wash-and-hot-tub-together-design.md
 //! §4.1.
@@ -44,7 +51,8 @@ use uuid::Uuid;
 
 use eros_engine_core::affinity::{Affinity, AffinityLine};
 use eros_engine_core::drives::State;
-use eros_engine_core::events::EventKind;
+use eros_engine_core::events::{EventKind, Taste};
+use eros_engine_core::goodwill::drop_relief;
 use eros_engine_core::needs::{self, Habits, Want};
 use eros_engine_core::persona::CompanionPersona;
 use eros_engine_core::relationship::{
@@ -57,7 +65,7 @@ use eros_engine_store::activity::ActivityRepo;
 use eros_engine_store::affinity::{AffinityRepo, JudgedEndpoints};
 use eros_engine_store::chat::ChatRepo;
 use eros_engine_store::events::{EventRecord, EventRepo};
-use eros_engine_store::life_choices::{LifeChoiceKind, LifeChoiceRepo};
+use eros_engine_store::life_choices::{LifeChoiceKind, LifeChoiceRepo, SleepVariant};
 
 use crate::byoc::LoadedInstance;
 use crate::error::AppError;
@@ -125,6 +133,24 @@ const FORMAL_DINNER_COOLDOWN_DAYS: i64 = 14;
 /// `bail_out`: minutes after a `police_encounter` started in which she can
 /// still say she was arrested.
 const BAIL_WINDOW_MINUTES: i64 = 60;
+/// Her `unprotected` ask: the bond tier it needs.
+const UNPROTECTED_MIN_BOND_TIER: u8 = 3;
+/// Her `unprotected` ask: the chemistry tier it needs, one above the ordinary
+/// ask's; a partner's is one higher again, as the ordinary one's is.
+const UNPROTECTED_MIN_CHEM_TIER: u8 = 4;
+/// Her `angry` ask: the messages the two must have sent each other before it.
+const ANGRY_AFTER_MESSAGES: i64 = 50;
+/// Her `angry` ask: days after one, whatever became of it, before the next.
+const ANGRY_COOLDOWN_DAYS: i64 = 3;
+/// Her `angry` ask: minutes after a bad event started in which it is a cause.
+const ANGRY_EVENT_MINUTES: i64 = 60;
+/// Her `angry` ask: how many of the four negative feelings must be `high`.
+const ANGRY_FEELINGS: usize = 3;
+/// Her `angry` ask: the highest signed chemistry tier at which being woken is
+/// a cause.
+const ANGRY_WOKEN_MAX_CHEM: i8 = -1;
+/// Her `angry` ask: the chance before what goodwill and the bond add.
+const ANGRY_CHANCE: f64 = 0.25;
 /// How far before the turn's message the run it belongs to is looked for.
 /// A run longer than that is read from its oldest message inside the
 /// lookback.
@@ -191,6 +217,12 @@ impl<'a> Her<'a> {
     /// Whether she wants `want` ([`HerState::wants`]), her state read on
     /// the first call.
     async fn wants(&self, want: Want) -> bool {
+        self.read()
+            .await
+            .wants(want, crate::prompt::persona_habits(self.persona))
+    }
+
+    async fn read(&self) -> &HerState {
         self.read
             .get_or_init(|| {
                 her_state(
@@ -202,7 +234,38 @@ impl<'a> Her<'a> {
                 )
             })
             .await
-            .wants(want, crate::prompt::persona_habits(self.persona))
+    }
+
+    /// Whether the turn is the one that left at least [`ANGRY_FEELINGS`] of
+    /// her negative feelings `high`: they are now, and were not as the turn's
+    /// message found her. `false` without a state or a user row, or when the
+    /// earlier read finds nothing or fails.
+    async fn feelings_turned_bad(&self) -> bool {
+        let Some(umid) = self.user_message_id else {
+            return false;
+        };
+        let HerState::Read { left, .. } = self.read().await else {
+            return false;
+        };
+        if needs::bad_feelings(left) < ANGRY_FEELINGS {
+            return false;
+        }
+        let before = load_state(
+            &self.state.pool,
+            self.instance_id,
+            Some(umid),
+            self.now,
+            crate::prompt::persona_habits(self.persona),
+            crate::prompt::persona_sleeper(self.persona),
+        )
+        .await;
+        match before {
+            Ok(before) => before.is_some_and(|b| needs::bad_feelings(&b.state) < ANGRY_FEELINGS),
+            Err(e) => {
+                tracing::warn!(instance_id = %self.instance_id, "her state read failed: {e}");
+                false
+            }
+        }
     }
 }
 
@@ -362,7 +425,9 @@ async fn separated(
 
 /// After a judged turn's affinity committed: start or end a cold war, then
 /// put a choice to the user when the relationship calls for one: a break-up
-/// in a cold war, a confession or a partnership, then the warm asks (spec
+/// in a cold war, sex out of temper ([`try_angry`]; not on the turn that
+/// started the cold war, whose message is the only thing she says), a
+/// confession or a partnership, then the warm asks (spec
 /// 2026-11-23-affinity-50 §7.2). That is §7.2's order although `propose`
 /// runs inside [`try_romance`], after `confess` and `partner_up`: its
 /// `asked_from` set is disjoint from theirs, so no status lets it and either
@@ -390,6 +455,7 @@ pub(crate) async fn maybe_ask(
             return;
         }
     };
+    let was_cold = affinity.relationship.cold_war();
     match try_cold_war(state, session_id, user_id, instance_id, persona, &affinity).await {
         Ok(false) => {}
         Ok(true) => match load_decayed(state, session_id).await {
@@ -402,13 +468,19 @@ pub(crate) async fn maybe_ask(
         },
         Err(e) => tracing::warn!(%session_id, "cold war check failed: {e}"),
     }
-    // Woken in the night she asks for nothing (spec
-    // 2026-12-20-need-system-2-0-design.md §11.4).
-    if woken {
-        return;
-    }
     let her = &Her::new(state, instance_id, user_message_id, persona, Utc::now());
     let a = &affinity;
+    let cold_war_started = !was_cold && a.relationship.cold_war();
+    // Woken in the night she asks for nothing else (spec
+    // 2026-12-20-need-system-2-0-design.md §11.4).
+    if woken {
+        if !cold_war_started {
+            if let Err(e) = try_angry(state, session_id, user_id, a, her, true).await {
+                tracing::warn!(%session_id, "angry ask failed: {e}");
+            }
+        }
+        return;
+    }
     // An ask written by one check is pending, which closes the runway for
     // the next. The arrest goes first: it has an hour.
     if let Err(e) = try_bail(state, session_id, user_id, instance_id, persona).await {
@@ -416,6 +488,11 @@ pub(crate) async fn maybe_ask(
     }
     if let Err(e) = try_break_up(state, session_id, user_id, instance_id, persona, a).await {
         tracing::warn!(%session_id, "break-up ask failed: {e}");
+    }
+    if !cold_war_started {
+        if let Err(e) = try_angry(state, session_id, user_id, a, her, false).await {
+            tracing::warn!(%session_id, "angry ask failed: {e}");
+        }
     }
     if let Err(e) = try_confess(state, session_id, user_id, instance_id, persona, a).await {
         tracing::warn!(%session_id, "confession failed: {e}");
@@ -603,6 +680,7 @@ async fn try_bail(
 
     let cue = LifeChoiceCue::Ask {
         kind: LifeChoiceKind::BailOut,
+        variant: None,
         anchor_seen: choices.streak_anchor(session_id).await?,
     };
     if speak(
@@ -718,6 +796,7 @@ async fn try_break_up(
 
     let cue = LifeChoiceCue::Ask {
         kind: LifeChoiceKind::BreakUp,
+        variant: None,
         anchor_seen: since,
     };
     if speak(
@@ -732,6 +811,105 @@ async fn try_break_up(
     .await?
     {
         tracing::info!(%session_id, "she asked to break up");
+    }
+    Ok(())
+}
+
+/// The chance of an `angry` ask once its cause is there: [`ANGRY_CHANCE`]
+/// plus the share that goodwill and the bond take off a refusal's chemistry
+/// drop, at most 1.
+fn angry_chance(goodwill: f64, bond_tier: u8) -> f64 {
+    (ANGRY_CHANCE + drop_relief(goodwill, bond_tier, AffinityLine::Chemistry)).min(1.0)
+}
+
+/// Whether she has a cause for an `angry` ask and its draw comes under
+/// [`angry_chance`] (spec 2026-12-29-angry-sex-unprotected-ask-and-two-
+/// together-actions-design.md §5.2, §5.4). The cause is the first that holds
+/// of: a bad event started in the last [`ANGRY_EVENT_MINUTES`], drawn by the
+/// event's id; feelings that turned bad on this turn; and being woken by a
+/// user she has no taste for, both drawn by the user message's id. Her state
+/// is read only when that draw comes under the chance.
+async fn angry_enough(affinity: &Affinity, her: &Her<'_>, woken: bool) -> Result<bool, AppError> {
+    let chance = angry_chance(affinity.goodwill, affinity.bond_tier());
+    let bad_event = (EventRepo {
+        pool: &her.state.pool,
+    })
+    .recent(
+        her.instance_id,
+        her.now - Duration::minutes(ANGRY_EVENT_MINUTES),
+    )
+    .await?
+    .into_iter()
+    .find(|e| EventKind::BAD_EVENTS.contains(&e.kind) && e.started_at <= her.now);
+    if let Some(event) = bad_event {
+        return Ok(fixed_draw(event.id) < chance);
+    }
+    if her
+        .user_message_id
+        .is_none_or(|id| fixed_draw(id) >= chance)
+    {
+        return Ok(false);
+    }
+    Ok(
+        (woken && affinity.chem_tier_signed() <= ANGRY_WOKEN_MAX_CHEM)
+            || her.feelings_turned_bad().await,
+    )
+}
+
+/// She asks for sex out of temper (spec 2026-12-29-angry-sex-unprotected-ask-
+/// and-two-together-actions-design.md §5): [`angry_enough`], a
+/// romance-compatible pair that has
+/// exchanged more than [`ANGRY_AFTER_MESSAGES`] messages, no such ask of hers
+/// in the last [`ANGRY_COOLDOWN_DAYS`], and neither her period nor the water
+/// or the bed ([`intimate_now`]). It reads no status, no warmth, no want and
+/// no card key, and a cold war does not hold it back.
+async fn try_angry(
+    state: &AppState,
+    session_id: Uuid,
+    user_id: Uuid,
+    affinity: &Affinity,
+    her: &Her<'_>,
+    woken: bool,
+) -> Result<(), AppError> {
+    let now = Utc::now();
+    let (instance_id, persona) = (her.instance_id, her.persona);
+    if !angry_enough(affinity, her, woken).await? {
+        return Ok(());
+    }
+    let chat = ChatRepo { pool: &state.pool };
+    match chat.latest_scopes(session_id).await? {
+        Some((_, scope)) if romance_compatible(scope) => {}
+        _ => return Ok(()),
+    }
+    let choices = LifeChoiceRepo { pool: &state.pool };
+    if choices
+        .angry_asked_since(instance_id, now - Duration::days(ANGRY_COOLDOWN_DAYS))
+        .await?
+        || on_period(state, instance_id, persona, now).await?
+        || intimate_now(state, instance_id, now).await?
+        || chat.messages_with_user(instance_id, user_id).await? <= ANGRY_AFTER_MESSAGES
+        || !runway_clear(state, session_id, instance_id, now).await?
+    {
+        return Ok(());
+    }
+
+    let cue = LifeChoiceCue::Ask {
+        kind: LifeChoiceKind::SleepTogether,
+        variant: Some(SleepVariant::Angry),
+        anchor_seen: choices.streak_anchor(session_id).await?,
+    };
+    if speak(
+        state,
+        session_id,
+        user_id,
+        instance_id,
+        persona,
+        now,
+        Occasion::LifeChoice(cue),
+    )
+    .await?
+    {
+        tracing::info!(%session_id, "she asked for sex out of temper");
     }
     Ok(())
 }
@@ -783,6 +961,7 @@ async fn try_confess(
 
     let cue = LifeChoiceCue::Ask {
         kind: LifeChoiceKind::Confess,
+        variant: None,
         anchor_seen: since,
     };
     if speak(
@@ -840,6 +1019,7 @@ async fn try_partner_up(
 
     let cue = LifeChoiceCue::Ask {
         kind: LifeChoiceKind::PartnerUp,
+        variant: None,
         anchor_seen: since,
     };
     if speak(
@@ -922,7 +1102,9 @@ async fn intimate_now(
 /// the water or in bed (spec 2026-11-26-more-together-actions-bath-outfit-
 /// chemistry-drop-and-custom-together-design.md §7, [`intimate_now`]); the
 /// kind stays unsettled, so the ask only waits. Either sleep ask waits until
-/// `her` wants bed (spec 2026-12-22-life-choices-2-0-design.md §7.4), and
+/// `her` wants bed (spec 2026-12-22-life-choices-2-0-design.md §7.4); for a
+/// closer pair `sleep_together` is the `unprotected` one ([`sleep_settled`]);
+/// and
 /// `fall_asleep_together` also until her card's clock is within an hour of
 /// her bedtime (§7.5): never for a card with no valid `timezone`. A proposal
 /// reads neither.
@@ -957,17 +1139,12 @@ async fn try_romance(
     let judged = (AffinityRepo { pool: &state.pool })
         .last_judged_endpoints(session_id, since, PROPOSE_WINDOW)
         .await?;
-    let Some(kind) = romantic_kind(
+    let Some((kind, variant)) = romantic_kind(
         affinity.chem_tier(),
         affinity.bond_tier(),
         affinity.relationship.status,
         &judged,
-        choices
-            .settled(session_id, LifeChoiceKind::SleepTogether)
-            .await?,
-        choices
-            .settled(session_id, LifeChoiceKind::FallAsleepTogether)
-            .await?,
+        sleep_settled(state, session_id, instance_id, persona).await?,
         choices
             .settled_since(
                 session_id,
@@ -1003,6 +1180,7 @@ async fn try_romance(
 
     let cue = LifeChoiceCue::Ask {
         kind,
+        variant,
         anchor_seen: since,
     };
     if speak(
@@ -1021,6 +1199,44 @@ async fn try_romance(
     Ok(())
 }
 
+/// Which of her sleep asks are closed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct SleepSettled {
+    ordinary: bool,
+    unprotected: bool,
+    fall_asleep: bool,
+}
+
+/// Which of her sleep asks are closed in the session (spec 2026-12-29-angry-
+/// sex-unprotected-ask-and-two-together-actions-design.md §4): the settled
+/// ones, and the `unprotected` one for a card that dislikes risk, or that is a
+/// virgin's and has had no ordinary ask accepted yet. On a virgin's card the
+/// user's own `sex_together` does not settle the ordinary ask, which is her
+/// only way to the other.
+async fn sleep_settled(
+    state: &AppState,
+    session_id: Uuid,
+    instance_id: Uuid,
+    persona: &CompanionPersona,
+) -> Result<SleepSettled, AppError> {
+    let choices = LifeChoiceRepo { pool: &state.pool };
+    let traits = crate::prompt::persona_traits(persona);
+    let sleep = LifeChoiceKind::SleepTogether;
+    Ok(SleepSettled {
+        ordinary: if traits.is_virgin {
+            choices.settled_by_her_ask(session_id, sleep).await?
+        } else {
+            choices.settled(session_id, sleep).await?
+        },
+        unprotected: traits.risky == Taste::Dislike
+            || choices.unprotected_settled(session_id).await?
+            || (traits.is_virgin && !choices.ordinary_sleep_accepted(instance_id).await?),
+        fall_asleep: choices
+            .settled(session_id, LifeChoiceKind::FallAsleepTogether)
+            .await?,
+    })
+}
+
 /// The kind the window qualifies for, `propose` first (spec 2026-10-30
 /// §4.3, spec 2026-11-23-affinity-50 §7.1–§7.3). `endpoints` newest first:
 /// the judged turns after the streak anchor, at most [`PROPOSE_WINDOW`]. A
@@ -1032,34 +1248,41 @@ async fn try_romance(
 /// chemistry tier 3 or more and the newest [`WARM_STREAK`] all warm; it is
 /// `sleep_together` where [`sleep_ask_is_sex`] says so and
 /// `fall_asleep_together` otherwise, and is not chosen once that kind is
-/// settled.
+/// settled. `sleep_together` is the `unprotected` one while that is open and
+/// chemistry is at [`UNPROTECTED_MIN_CHEM_TIER`] or more, one more for a
+/// `partner`, with bond at [`UNPROTECTED_MIN_BOND_TIER`] or more.
 #[allow(clippy::too_many_arguments)]
 fn romantic_kind(
     chem_tier: u8,
     bond_tier: u8,
     status: RelationshipStatus,
     endpoints: &[JudgedEndpoints],
-    settled_sleep: bool,
-    settled_fall_asleep: bool,
+    settled: SleepSettled,
     propose_cooling: bool,
     avoidant: Option<bool>,
-) -> Option<LifeChoiceKind> {
+) -> Option<(LifeChoiceKind, Option<SleepVariant>)> {
     if StatusAsk::Propose.asked_from(status)
         && !propose_cooling
         && chem_tier >= 4
         && bond_tier >= 4
         && endpoints.iter().filter(|e| is_warm(e)).count() >= propose_hits(avoidant)
     {
-        return Some(LifeChoiceKind::Propose);
+        return Some((LifeChoiceKind::Propose, None));
     }
     if chem_tier < 3 || !newest_streak(endpoints, is_warm) {
         return None;
     }
-    if sleep_ask_is_sex(status, chem_tier) {
-        (!settled_sleep).then_some(LifeChoiceKind::SleepTogether)
-    } else {
-        (!settled_fall_asleep).then_some(LifeChoiceKind::FallAsleepTogether)
+    if !sleep_ask_is_sex(status, chem_tier) {
+        return (!settled.fall_asleep).then_some((LifeChoiceKind::FallAsleepTogether, None));
     }
+    let chem_needed = UNPROTECTED_MIN_CHEM_TIER + u8::from(status == RelationshipStatus::Partner);
+    if !settled.unprotected && chem_tier >= chem_needed && bond_tier >= UNPROTECTED_MIN_BOND_TIER {
+        return Some((
+            LifeChoiceKind::SleepTogether,
+            Some(SleepVariant::Unprotected),
+        ));
+    }
+    (!settled.ordinary).then_some((LifeChoiceKind::SleepTogether, None))
 }
 
 fn is_warm(e: &JudgedEndpoints) -> bool {
@@ -1175,6 +1398,7 @@ async fn try_bathe(
 
     let cue = LifeChoiceCue::Ask {
         kind: LifeChoiceKind::BatheTogether,
+        variant: None,
         anchor_seen: choices.streak_anchor(session_id).await?,
     };
     if speak(
@@ -1203,16 +1427,17 @@ pub(crate) fn step_up_of(kind: EventKind) -> Option<LifeChoiceKind> {
     }
 }
 
-/// One draw per bath, uniform in [0, 1) and fixed by the bath event's id, so
-/// every turn of that bath reads the same draw.
-fn step_up_draw(bath_event: Uuid) -> f64 {
-    (bath_event.as_u128() % 10_000) as f64 / 10_000.0
+/// A draw uniform in [0, 1) and fixed by `id`, so everything that reads the
+/// same event or message reads the same draw: one per bath, one per cause of
+/// an `angry` ask.
+fn fixed_draw(id: Uuid) -> f64 {
+    (id.as_u128() % 10_000) as f64 / 10_000.0
 }
 
 /// She offers to step up the shower or the bath under way (spec
 /// 2026-12-22-body-wash-and-hot-tub-together-design.md §4.1), to the kind
 /// [`step_up_of`] names. Not in a cold war; only in a world that has the
-/// kind; when [`step_up_draw`] is under her goodwill, so never at 0 or below
+/// kind; when [`fixed_draw`] is under her goodwill, so never at 0 or below
 /// and always at 1; only for an event the user's yes to her `bathe_together`
 /// ask placed, in this session; for a romance-compatible pair; once per bath,
 /// whatever the answer. It reads nothing of her state.
@@ -1242,7 +1467,7 @@ async fn try_step_up(
         return Ok(());
     };
     if !places.fits(crate::prompt::persona_traits(persona).setting)
-        || step_up_draw(bath.id) >= affinity.goodwill
+        || fixed_draw(bath.id) >= affinity.goodwill
     {
         return Ok(());
     }
@@ -1270,6 +1495,7 @@ async fn try_step_up(
 
     let cue = LifeChoiceCue::Ask {
         kind,
+        variant: None,
         anchor_seen: choices.streak_anchor(session_id).await?,
     };
     if speak(
@@ -1342,6 +1568,7 @@ async fn try_travel(
 
     let cue = LifeChoiceCue::Ask {
         kind: LifeChoiceKind::TravelTogether,
+        variant: None,
         anchor_seen: since,
     };
     if speak(
@@ -1502,6 +1729,7 @@ async fn try_meal(
 
     let cue = LifeChoiceCue::Ask {
         kind,
+        variant: None,
         anchor_seen: since,
     };
     if speak(
@@ -3303,6 +3531,38 @@ mod tests {
         last["content"].clone()
     }
 
+    /// [`romantic_kind`] with her `unprotected` ask closed.
+    #[allow(clippy::too_many_arguments)]
+    fn ordinary_kind(
+        chem_tier: u8,
+        bond_tier: u8,
+        status: RelationshipStatus,
+        endpoints: &[JudgedEndpoints],
+        settled_sleep: bool,
+        settled_fall_asleep: bool,
+        propose_cooling: bool,
+        avoidant: Option<bool>,
+    ) -> Option<LifeChoiceKind> {
+        let settled = SleepSettled {
+            ordinary: settled_sleep,
+            unprotected: true,
+            fall_asleep: settled_fall_asleep,
+        };
+        romantic_kind(
+            chem_tier,
+            bond_tier,
+            status,
+            endpoints,
+            settled,
+            propose_cooling,
+            avoidant,
+        )
+        .map(|(kind, variant)| {
+            assert_eq!(variant, None);
+            kind
+        })
+    }
+
     /// Spec 2026-12-09-card-v1-6-1-design.md §4.2: the proposal's count moves with her
     /// attachment, the sleep ask's streak does not.
     #[test]
@@ -3324,12 +3584,12 @@ mod tests {
         let dating = RelationshipStatus::Dating;
         for (avoidant, hits) in [(Some(true), 7), (None, 5), (Some(false), 3)] {
             assert_eq!(
-                romantic_kind(4, 4, dating, &window(hits), true, true, false, avoidant),
+                ordinary_kind(4, 4, dating, &window(hits), true, true, false, avoidant),
                 Some(LifeChoiceKind::Propose),
                 "{avoidant:?}"
             );
             assert_eq!(
-                romantic_kind(4, 4, dating, &window(hits - 1), true, true, false, avoidant),
+                ordinary_kind(4, 4, dating, &window(hits - 1), true, true, false, avoidant),
                 None,
                 "{avoidant:?}: one short"
             );
@@ -3346,12 +3606,12 @@ mod tests {
         };
         for avoidant in [Some(true), None, Some(false)] {
             assert_eq!(
-                romantic_kind(3, 3, dating, &hot(3), false, false, false, avoidant),
+                ordinary_kind(3, 3, dating, &hot(3), false, false, false, avoidant),
                 Some(LifeChoiceKind::SleepTogether),
                 "{avoidant:?}"
             );
             assert_eq!(
-                romantic_kind(3, 3, dating, &hot(2), false, false, false, avoidant),
+                ordinary_kind(3, 3, dating, &hot(2), false, false, false, avoidant),
                 None,
                 "{avoidant:?}"
             );
@@ -3376,31 +3636,31 @@ mod tests {
         mixed[7].warmth = 0.1; // 5 hits of 8
         let dating = RelationshipStatus::Dating;
         assert_eq!(
-            romantic_kind(3, 3, dating, &hot(3), false, false, false, None),
+            ordinary_kind(3, 3, dating, &hot(3), false, false, false, None),
             Some(LifeChoiceKind::SleepTogether)
         );
         assert_eq!(
-            romantic_kind(3, 3, dating, &hot(2), false, false, false, None),
+            ordinary_kind(3, 3, dating, &hot(2), false, false, false, None),
             None,
             "two is not three"
         );
         assert_eq!(
-            romantic_kind(2, 5, dating, &hot(3), false, false, false, None),
+            ordinary_kind(2, 5, dating, &hot(3), false, false, false, None),
             None,
             "chem below 3"
         );
         assert_eq!(
-            romantic_kind(4, 4, dating, &hot(8), false, false, false, None),
+            ordinary_kind(4, 4, dating, &hot(8), false, false, false, None),
             Some(LifeChoiceKind::Propose),
             "propose wins the tie"
         );
         assert_eq!(
-            romantic_kind(4, 4, dating, &hot(8), false, false, true, None),
+            ordinary_kind(4, 4, dating, &hot(8), false, false, true, None),
             Some(LifeChoiceKind::SleepTogether),
             "propose settled"
         );
         assert_eq!(
-            romantic_kind(4, 4, dating, &mixed, true, false, false, None),
+            ordinary_kind(4, 4, dating, &mixed, true, false, false, None),
             Some(LifeChoiceKind::Propose),
             "5 of 8"
         );
@@ -3408,18 +3668,18 @@ mod tests {
             let mut four = mixed.clone();
             four[0].patience = 0.69;
             assert_eq!(
-                romantic_kind(4, 4, dating, &four, true, false, false, None),
+                ordinary_kind(4, 4, dating, &four, true, false, false, None),
                 None,
                 "4 of 8"
             );
         }
         assert_eq!(
-            romantic_kind(4, 3, dating, &hot(8), true, false, false, None),
+            ordinary_kind(4, 3, dating, &hot(8), true, false, false, None),
             None,
             "bond below 4"
         );
         assert_eq!(
-            romantic_kind(5, 5, dating, &hot(8), true, false, true, None),
+            ordinary_kind(5, 5, dating, &hot(8), true, false, true, None),
             None,
             "both settled"
         );
@@ -3433,7 +3693,7 @@ mod tests {
                     | RelationshipStatus::Situationship
             );
             assert_eq!(
-                romantic_kind(5, 5, status, &hot(8), true, true, false, None),
+                ordinary_kind(5, 5, status, &hot(8), true, true, false, None),
                 proposes.then_some(LifeChoiceKind::Propose),
                 "{status:?}"
             );
@@ -3441,15 +3701,15 @@ mod tests {
         // A bare partnership asks to fall asleep at chemistry 3, for sex at 4.
         let partner = RelationshipStatus::Partner;
         assert_eq!(
-            romantic_kind(3, 3, partner, &hot(3), false, false, false, None),
+            ordinary_kind(3, 3, partner, &hot(3), false, false, false, None),
             Some(LifeChoiceKind::FallAsleepTogether)
         );
         assert_eq!(
-            romantic_kind(4, 4, partner, &hot(8), false, false, false, None),
+            ordinary_kind(4, 4, partner, &hot(8), false, false, false, None),
             Some(LifeChoiceKind::SleepTogether)
         );
         assert_eq!(
-            romantic_kind(
+            ordinary_kind(
                 4,
                 4,
                 RelationshipStatus::None,
@@ -3463,20 +3723,77 @@ mod tests {
         );
         // Each sleep ask is settled on its own.
         assert_eq!(
-            romantic_kind(3, 3, partner, &hot(3), false, true, false, None),
+            ordinary_kind(3, 3, partner, &hot(3), false, true, false, None),
             None,
             "falling asleep settled"
         );
         assert_eq!(
-            romantic_kind(3, 3, dating, &hot(3), false, true, false, None),
+            ordinary_kind(3, 3, dating, &hot(3), false, true, false, None),
             Some(LifeChoiceKind::SleepTogether),
             "falling asleep settled leaves the bed open"
         );
         assert_eq!(
-            romantic_kind(4, 4, partner, &hot(8), true, false, false, None),
+            ordinary_kind(4, 4, partner, &hot(8), true, false, false, None),
             None,
             "the bed settled leaves no ask at chemistry 4"
         );
+    }
+
+    /// Spec 2026-12-29-angry-sex-unprotected-ask-and-two-together-actions-
+    /// design.md §4: one tier of chemistry above the ordinary ask, and bond 3;
+    /// where it is closed or not reached, the ordinary one.
+    #[test]
+    fn the_unprotected_ask_is_one_tier_further() {
+        let warm = vec![
+            JudgedEndpoints {
+                warmth: 0.8,
+                patience: 0.8,
+                patience_grade: 2,
+            };
+            3
+        ];
+        let sleep = LifeChoiceKind::SleepTogether;
+        let ordinary = Some((sleep, None));
+        let further = Some((sleep, Some(SleepVariant::Unprotected)));
+        let open = SleepSettled::default();
+        let closed = SleepSettled {
+            unprotected: true,
+            ..open
+        };
+        let ordinary_closed = SleepSettled {
+            ordinary: true,
+            ..open
+        };
+        let (dating, partner) = (RelationshipStatus::Dating, RelationshipStatus::Partner);
+        for (status, chem, bond, settled, want) in [
+            (dating, 3, 5, open, ordinary),
+            (dating, 4, 2, open, ordinary),
+            (dating, 4, 3, open, further),
+            (dating, 5, 3, open, further),
+            (dating, 4, 3, closed, ordinary),
+            (dating, 4, 3, ordinary_closed, further),
+            (dating, 4, 2, ordinary_closed, None),
+            (dating, 3, 3, ordinary_closed, None),
+            (RelationshipStatus::Fwb, 4, 3, open, further),
+            (RelationshipStatus::Engaged, 4, 3, open, further),
+            (partner, 4, 3, open, ordinary),
+            (partner, 5, 3, open, further),
+            (partner, 5, 2, open, ordinary),
+            (partner, 4, 3, ordinary_closed, None),
+            (
+                RelationshipStatus::None,
+                5,
+                3,
+                open,
+                Some((LifeChoiceKind::FallAsleepTogether, None)),
+            ),
+        ] {
+            assert_eq!(
+                romantic_kind(chem, bond, status, &warm, settled, true, None),
+                want,
+                "{status:?} chem {chem} bond {bond} {settled:?}"
+            );
+        }
     }
 
     // ---- Her bath ask (spec 2026-12-22-life-choices-2-0-design.md §8) ----
@@ -4047,11 +4364,11 @@ mod tests {
     fn the_draw_is_fixed_by_the_bath_and_lies_in_the_unit_interval() {
         for n in [0u128, 1, 9_999, 10_000, 123_456_789, u128::MAX] {
             let id = Uuid::from_u128(n);
-            let d = step_up_draw(id);
+            let d = fixed_draw(id);
             assert!((0.0..1.0).contains(&d), "{n}");
-            assert_eq!(d, step_up_draw(id));
+            assert_eq!(d, fixed_draw(id));
         }
-        assert_eq!(step_up_draw(Uuid::from_u128(QUARTER)), 0.25);
+        assert_eq!(fixed_draw(Uuid::from_u128(QUARTER)), 0.25);
     }
 
     impl Scene {
@@ -4169,7 +4486,7 @@ mod tests {
         let (state, _mock) = offer_env(&pool).await;
         // The lowest draw and the highest.
         for (id, draw) in [(10_000, 0.0), (9_999, 0.9999)] {
-            assert_eq!(step_up_draw(Uuid::from_u128(id)), draw);
+            assert_eq!(fixed_draw(Uuid::from_u128(id)), draw);
             let s = her_bath_scene(&pool, EventKind::ShoweringTogether, id, 0.0).await;
             s.turn(&state, SEEN).await;
             assert!(s.pending_kinds().await.is_empty(), "draw {draw} at 0");
@@ -5408,6 +5725,510 @@ mod tests {
                 "{kind:?} once it is over"
             );
             assert_eq!(companion_calls(&mock).await.len(), 1, "{kind:?}");
+        }
+    }
+
+    // ---- Her ask without protection, and out of temper (spec 2026-12-29-
+    // angry-sex-unprotected-ask-and-two-together-actions-design.md §4, §5) ----
+
+    const ANGRY_TEXT: &str = "我现在一肚子火，你来不来？";
+    const ANGRY_CUE: &str = "（你心里憋着一股火，不想讲道理，只想和对方狠狠做一场，把火发泄出来。你直接开口，问对方来不来，希望对方给你一个答复。）";
+    /// Event ids whose draw is just under the base chance, and on it.
+    const UNDER: u128 = 2_499;
+    const NOT_UNDER: u128 = 2_500;
+
+    /// (kind, variant) of an ask.
+    fn asked(variant: Option<&str>) -> (String, Option<String>) {
+        ("sleep_together".into(), variant.map(Into::into))
+    }
+
+    impl Scene {
+        /// `n` messages of the user's, earlier today.
+        async fn talk(&self, n: i32) {
+            sqlx::query(
+                "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+                 SELECT $1, 'user', '嗯', now() - interval '20 hours' + make_interval(secs => i) \
+                   FROM generate_series(1, $2) i",
+            )
+            .bind(self.session_id)
+            .bind(n)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        }
+
+        /// A `kind` of half an hour with `id`, started `minutes_ago`.
+        async fn event_ago(&self, id: u128, kind: EventKind, minutes_ago: i32) {
+            sqlx::query(
+                "INSERT INTO engine.persona_events \
+                     (id, instance_id, session_id, event_key, kind, started_at, ends_at) \
+                 VALUES ($1, $2, $3, $4, $5, now() - make_interval(mins => $6), \
+                         now() - make_interval(mins => $6) + interval '30 minutes')",
+            )
+            .bind(Uuid::from_u128(id))
+            .bind(self.instance_id)
+            .bind(self.session_id)
+            .bind(format!("event-{id}"))
+            .bind(kind.as_str())
+            .bind(minutes_ago)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        }
+
+        /// A `sleep_together` ask of `variant` in `status`, asked `ago` ago in
+        /// `session_id`.
+        async fn sleep_asked(
+            &self,
+            session_id: Uuid,
+            variant: Option<&str>,
+            status: &str,
+            ago: Duration,
+        ) {
+            sqlx::query(
+                "INSERT INTO engine.life_choices \
+                     (session_id, kind, status, variant, asked_at, resolved_at) \
+                 VALUES ($1, 'sleep_together', $2, $3, now() - make_interval(secs => $4), \
+                         now() - make_interval(secs => $4))",
+            )
+            .bind(session_id)
+            .bind(status)
+            .bind(variant)
+            .bind(ago.num_seconds() as f64)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        }
+
+        /// Her pending ask answered with a yes that placed nothing.
+        async fn accept_pending(&self) {
+            sqlx::query(
+                "UPDATE engine.life_choices SET status = 'accepted', resolved_at = now() \
+                  WHERE session_id = $1 AND status = 'pending'",
+            )
+            .bind(self.session_id)
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        }
+
+        /// (kind, variant) of the pending choices.
+        async fn pending_variants(&self) -> Vec<(String, Option<String>)> {
+            sqlx::query_as(
+                "SELECT kind, variant FROM engine.life_choices \
+                  WHERE session_id = $1 AND status = 'pending'",
+            )
+            .bind(self.session_id)
+            .fetch_all(&self.pool)
+            .await
+            .unwrap()
+        }
+
+        /// The user's `sex_together`, accepted.
+        async fn users_sex(&self, protection: bool) {
+            sqlx::query(
+                "INSERT INTO engine.chat_messages (session_id, role, content, metadata) \
+                 VALUES ($1, 'user', '', $2)",
+            )
+            .bind(self.session_id)
+            .bind(json!({"action": {
+                "type": "sex_together", "protection": protection, "response": "accept",
+            }}))
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        }
+    }
+
+    /// A compatible couple at bond 3 and chemistry 4 whose card is `art`, with
+    /// a background under way so that no trip is asked when the bed is not.
+    async fn close_scene(pool: &PgPool, mut art: serde_json::Value) -> Scene {
+        let mut s = scene_with_lines(pool, 0.5, 0.7).await;
+        art["hygienic"] = json!(false);
+        s.set_art(art).await;
+        s.record_scopes("full", AffinityScope::chemistry()).await;
+        s.set_status("dating", false).await;
+        s.event_under_way(EventKind::ShortTrip).await;
+        s
+    }
+
+    async fn three_warm(s: &Scene, state: &AppState) -> Vec<(String, Option<String>)> {
+        for _ in 0..3 {
+            s.turn(state, SEEN).await;
+        }
+        s.pending_variants().await
+    }
+
+    /// The ask gives nothing away: its cue is the ordinary one.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_closer_pair_is_asked_without_protection_in_the_same_words(pool: PgPool) {
+        let mock = mock_llm(WARM, Some(SLEEP_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        let s = close_scene(&pool, json!({})).await;
+        assert_eq!(
+            three_warm(&s, &state).await,
+            vec![asked(Some("unprotected"))]
+        );
+        assert_eq!(s.tiers().await, (3, 4));
+        assert_eq!(only_cue(&mock).await, json!(SLEEP_CUE));
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_card_that_dislikes_risk_is_asked_as_before(pool: PgPool) {
+        let mock = mock_llm(WARM, Some(SLEEP_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        for (risky, variant) in [("dislike", None), ("like", Some("unprotected"))] {
+            let s = close_scene(&pool, json!({"risky": risky})).await;
+            assert_eq!(
+                three_warm(&s, &state).await,
+                vec![asked(variant)],
+                "{risky}"
+            );
+        }
+    }
+
+    /// A virgin's card takes the step only after an ordinary ask of hers was
+    /// accepted; an `angry` one and the user's own do not count, and the
+    /// user's own does not close the ordinary one either.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_virgin_takes_the_step_after_an_ordinary_yes(pool: PgPool) {
+        let mock = mock_llm(WARM, Some(SLEEP_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        let s = close_scene(&pool, json!({"is_virgin": true})).await;
+        s.users_sex(true).await;
+        s.sleep_asked(s.session_id, Some("angry"), "accepted", Duration::days(9))
+            .await;
+        assert_eq!(three_warm(&s, &state).await, vec![asked(None)]);
+        s.accept_pending().await;
+        assert_eq!(
+            three_warm(&s, &state).await,
+            vec![asked(Some("unprotected"))]
+        );
+        s.accept_pending().await;
+        assert!(three_warm(&s, &state).await.is_empty(), "both settled");
+    }
+
+    /// The user's own sex without protection leaves her nothing to ask; with
+    /// protection it leaves the step.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_users_own_sex_settles_what_it_was(pool: PgPool) {
+        let mock = mock_llm(WARM, Some(SLEEP_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        for (protection, want) in [(true, vec![asked(Some("unprotected"))]), (false, vec![])] {
+            let s = close_scene(&pool, json!({})).await;
+            s.users_sex(protection).await;
+            assert_eq!(
+                three_warm(&s, &state).await,
+                want,
+                "protection {protection}"
+            );
+        }
+    }
+
+    #[test]
+    fn goodwill_and_the_bond_raise_the_chance_of_an_angry_ask() {
+        for (goodwill, bond, want) in [
+            (0.0, 1, 0.25),
+            (0.0, 2, 0.25),
+            (0.0, 3, 0.35),
+            (-1.0, 1, 0.25),
+            (0.5, 4, 0.70),
+            (1.0, 5, 1.0),
+        ] {
+            let got = angry_chance(goodwill, bond);
+            assert!((got - want).abs() < 1e-9, "{goodwill} {bond}: {got}");
+        }
+    }
+
+    /// A compatible pair of no status, bond 5 and goodwill 1, so that every
+    /// draw is won, and 50 messages: the turn's own is the 51st.
+    async fn sure_scene(pool: &PgPool, chem: f64) -> Scene {
+        let mut s = scene_with_lines(pool, 0.95, chem).await;
+        s.set_art(json!({"hygienic": false})).await;
+        s.record_scopes("full", AffinityScope::chemistry()).await;
+        s.set_goodwill(1.0).await;
+        s.talk(49).await;
+        s
+    }
+
+    /// [`sure_scene`] with a bad event five minutes ago.
+    async fn upset_scene(pool: &PgPool) -> Scene {
+        let s = sure_scene(pool, 0.5).await;
+        s.event_ago(Uuid::new_v4().as_u128(), EventKind::ScoldedByStranger, 5)
+            .await;
+        s
+    }
+
+    /// A bad event in the last hour, at the base chance: the newest one's
+    /// draw decides, once.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_bad_event_can_make_her_ask_out_of_temper(pool: PgPool) {
+        let mock = mock_llm(PATIENT, Some(ANGRY_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        use EventKind::{Irritable, PoliceEncounter, Reading};
+        // Ids are the table's key: each case has its own ten thousands.
+        for (n, (events, asks)) in [
+            (vec![(UNDER, Irritable, 5)], true),
+            (vec![(UNDER, Irritable, 59)], true),
+            (vec![(UNDER, Irritable, 61)], false),
+            (vec![(NOT_UNDER, Irritable, 5)], false),
+            (vec![(UNDER, Reading, 5)], false),
+            // The newest bad event is the one drawn, and a later one that is
+            // not bad does not hide it.
+            (
+                vec![(UNDER, Irritable, 30), (NOT_UNDER, PoliceEncounter, 5)],
+                false,
+            ),
+            (vec![(UNDER, Irritable, 30), (NOT_UNDER, Reading, 5)], true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut s = scene_with_lines(&pool, 0.2, 0.2).await;
+            s.set_art(json!({"hygienic": false})).await;
+            s.record_scopes("full", AffinityScope::chemistry()).await;
+            s.talk(49).await;
+            for &(id, kind, ago) in &events {
+                s.event_ago(id + 10_000 * n as u128, kind, ago).await;
+            }
+            for _ in 0..2 {
+                s.turn(&state, SEEN).await;
+            }
+            assert_eq!(
+                s.pending_variants().await,
+                if asks {
+                    vec![asked(Some("angry"))]
+                } else {
+                    vec![]
+                },
+                "{events:?}"
+            );
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_angry_ask_says_so(pool: PgPool) {
+        let mock = mock_llm(PATIENT, Some(ANGRY_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        let s = upset_scene(&pool).await;
+        s.turn(&state, SEEN).await;
+        assert_eq!(s.pending_variants().await, vec![asked(Some("angry"))]);
+        assert_eq!(only_cue(&mock).await, json!(ANGRY_CUE));
+        assert_eq!(s.ask_rows().await[0].1, ANGRY_TEXT);
+    }
+
+    /// Everything else in place, one condition at a time keeps her from it.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn what_holds_an_angry_ask_back(pool: PgPool) {
+        let mock = mock_llm(PATIENT, Some(ANGRY_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        let none: Vec<(String, Option<String>)> = vec![];
+        let angry = vec![asked(Some("angry"))];
+
+        // 50 messages are not more than 50.
+        let s = upset_scene(&pool).await;
+        sqlx::query(
+            "DELETE FROM engine.chat_messages WHERE id = \
+                 (SELECT id FROM engine.chat_messages \
+                   WHERE session_id = $1 AND role = 'user' LIMIT 1)",
+        )
+        .bind(s.session_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        s.turn(&state, SEEN).await;
+        assert_eq!(s.pending_variants().await, none, "50 messages");
+        s.turn(&state, SEEN).await;
+        assert_eq!(s.pending_variants().await, angry, "51 messages");
+
+        // Three days since the last, in any session of hers, whatever the answer.
+        for (variant, status, ago, want) in [
+            ("angry", "declined", Duration::hours(71), &none),
+            ("angry", "ignored", Duration::hours(71), &none),
+            ("angry", "accepted", Duration::hours(73), &angry),
+            ("unprotected", "accepted", Duration::hours(1), &angry),
+        ] {
+            let s = upset_scene(&pool).await;
+            let sibling = seed_session(&pool, s.user_id, s.instance_id).await;
+            s.sleep_asked(sibling, Some(variant), status, ago).await;
+            s.turn(&state, SEEN).await;
+            assert_eq!(
+                &s.pending_variants().await,
+                want,
+                "{variant} {status} {ago}"
+            );
+        }
+
+        // The pair's newest scopes have no chemistry axis.
+        let s = upset_scene(&pool).await;
+        s.record_bond_only().await;
+        s.turn(&state, SEEN).await;
+        assert_eq!(s.pending_variants().await, none, "not compatible");
+
+        // Her period.
+        for (ago, want) in [(on_her_period_ago(), &none), (off_her_period_ago(), &angry)] {
+            let mut s = upset_scene(&pool).await;
+            s.set_art(json!({"gender": "female", "hygienic": false}))
+                .await;
+            s.period_row(ago).await;
+            s.turn(&state, SEEN).await;
+            assert_eq!(&s.pending_variants().await, want, "period {ago}");
+        }
+
+        // The pair is in bed already.
+        let s = upset_scene(&pool).await;
+        s.event_ago(Uuid::new_v4().as_u128(), EventKind::HavingSexTogether, 1)
+            .await;
+        s.turn(&state, SEEN).await;
+        assert_eq!(s.pending_variants().await, none, "in bed");
+
+        // Another ask is pending.
+        let s = upset_scene(&pool).await;
+        s.seed_romantic(LifeChoiceKind::EatTogether, "pending", Duration::minutes(1))
+            .await;
+        s.turn(&state, SEEN).await;
+        assert_eq!(
+            s.pending_variants().await,
+            vec![("eat_together".to_string(), None)]
+        );
+    }
+
+    /// Being woken is a cause at chemistry −1 or below, and only when woken.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn woken_by_someone_she_has_no_taste_for(pool: PgPool) {
+        let mock = mock_llm(PATIENT, Some(ANGRY_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        for (chem, woken, asks) in [
+            (-0.1, true, true),
+            (-0.3, true, true),
+            (0.05, true, false),
+            (-0.1, false, false),
+        ] {
+            let s = sure_scene(&pool, chem).await;
+            if woken {
+                s.woken_turn(&state, SEEN).await;
+            } else {
+                s.turn(&state, SEEN).await;
+            }
+            assert_eq!(
+                s.pending_variants().await,
+                if asks {
+                    vec![asked(Some("angry"))]
+                } else {
+                    vec![]
+                },
+                "chemistry {chem}, woken {woken}"
+            );
+        }
+    }
+
+    /// Three of the four negative feelings high, on the turn that made them
+    /// so, read from her state alone.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn feelings_that_turned_bad_make_her_ask(pool: PgPool) {
+        use Dim::{Anxiety, Dejection, Fear, Irritability, Social};
+        let mock = mock_llm(PATIENT, Some(ANGRY_TEXT)).await;
+        let judge = with_judge(test_state(pool.clone()), &mock.uri());
+        let no_judge = with_models(test_state(pool.clone()), &mock.uri());
+        let bad = her(&[(Anxiety, 0.9), (Dejection, 0.9), (Irritability, 0.9)]);
+        let two = her(&[(Anxiety, 0.9), (Fear, 0.9), (Social, 0.9)]);
+        for (state, before, left, asks) in [
+            (&judge, &two, &bad, true),
+            (&judge, &two, &two, false),
+            (&judge, &bad, &bad, false),
+            (&no_judge, &two, &bad, false),
+        ] {
+            let s = sure_scene(&pool, 0.5).await;
+            // The run's earlier message, and what she was like before the run.
+            s.seed_state(an_hour(), &her(&[])).await;
+            s.seed_state(Duration::minutes(2), before).await;
+            s.turn_leaving(state, SEEN, left).await;
+            assert_eq!(
+                s.pending_variants().await,
+                if asks {
+                    vec![asked(Some("angry"))]
+                } else {
+                    vec![]
+                },
+                "before {before:?}, left {left:?}"
+            );
+        }
+    }
+
+    /// The same turn run again does not ask again, answered or not.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_turn_run_twice_asks_once(pool: PgPool) {
+        let mock = mock_llm(PATIENT, Some(ANGRY_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        let s = upset_scene(&pool).await;
+        let umid = s.user_row(s.session_id, SEEN).await;
+        s.affinity_pass(&state, s.session_id, SEEN, umid).await;
+        s.affinity_pass(&state, s.session_id, SEEN, umid).await;
+        s.accept_pending().await;
+        s.affinity_pass(&state, s.session_id, SEEN, umid).await;
+        assert_eq!(s.kinds().await.len(), 1);
+    }
+
+    /// A cold war does not hold it back, but on the turn that starts one she
+    /// says only that.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_cold_war_holds_the_angry_ask_back_on_its_first_turn_only(pool: PgPool) {
+        let mock = mock_llm(LOW_PATIENCE, Some(ANGRY_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        // The lowest patience wears her goodwill down, so the event's own draw
+        // is the lowest there is.
+        for (id, woken) in [(10_000, false), (20_000, true)] {
+            let s = sure_scene(&pool, -0.1).await;
+            for _ in 0..2 {
+                s.turn(&state, SEEN).await;
+            }
+            s.event_ago(id, EventKind::Irritable, 5).await;
+            if woken {
+                s.woken_turn(&state, SEEN).await;
+            } else {
+                s.turn(&state, SEEN).await;
+            }
+            assert!(s.cold_war().await);
+            assert!(s.pending_variants().await.is_empty(), "woken {woken}");
+            // The next turn's reply, which records the caller's scopes.
+            s.record_scopes("full", AffinityScope::chemistry()).await;
+            s.turn(&state, SEEN).await;
+            assert_eq!(s.pending_variants().await, vec![asked(Some("angry"))]);
+            assert!(s.cold_war().await, "still on");
+        }
+    }
+
+    /// Her break-up ask goes before it and her confession after it.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_angry_ask_goes_after_a_break_up_and_before_a_confession(pool: PgPool) {
+        let mock = mock_llm(LOW_PATIENCE, Some(BREAK_UP_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        let s = sure_scene(&pool, 0.5).await;
+        s.set_status("dating", true).await;
+        for _ in 0..2 {
+            s.turn(&state, SEEN).await;
+        }
+        s.event_ago(Uuid::new_v4().as_u128(), EventKind::Irritable, 5)
+            .await;
+        s.turn(&state, SEEN).await;
+        assert_eq!(s.kinds().await, vec![pending("break_up")]);
+
+        let mock = mock_llm(WARM, Some(CONFESS_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        for upset in [false, true] {
+            let s = chemistry_led(&pool, "none").await;
+            s.talk(49).await;
+            for _ in 0..2 {
+                s.turn(&state, SEEN).await;
+            }
+            if upset {
+                s.event_ago(UNDER, EventKind::Irritable, 5).await;
+            }
+            s.turn(&state, SEEN).await;
+            assert_eq!(
+                s.kinds().await,
+                vec![pending(if upset { "sleep_together" } else { "confess" })]
+            );
         }
     }
 

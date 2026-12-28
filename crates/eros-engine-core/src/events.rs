@@ -665,6 +665,31 @@ impl EventKind {
         EventKind::HotTubTogether,
     ];
 
+    /// The kinds bad enough that she may ask for sex out of temper within the
+    /// hour (spec 2026-12-29-angry-sex-unprotected-ask-and-two-together-
+    /// actions-design.md §5.2): a quarrel, a scolding or a blow, a bad mood,
+    /// an ex, the police.
+    pub const BAD_EVENTS: [EventKind; 18] = [
+        EventKind::WantQuarrel,
+        EventKind::WantQuarrelStranger,
+        EventKind::WantQuarrelSuperior,
+        EventKind::WantQuarrelClient,
+        EventKind::ScoldedByStranger,
+        EventKind::ScoldedBySuperior,
+        EventKind::ScoldedByClient,
+        EventKind::HitStranger,
+        EventKind::HitSuperior,
+        EventKind::HitClient,
+        EventKind::GotHitByStranger,
+        EventKind::GotHitBySuperior,
+        EventKind::GotHitByClient,
+        EventKind::Irritable,
+        EventKind::ExMessage,
+        EventKind::ExWantsBack,
+        EventKind::Breakup,
+        EventKind::PoliceEncounter,
+    ];
+
     /// The kinds that are sex: any row of one, ever, ends her virginity
     /// (spec 2026-11-11-stocks-lost-habit-events-and-just-have-sex-design.md
     /// §4, 2026-11-23-twelve-together-actions-and-propose-design.md §6).

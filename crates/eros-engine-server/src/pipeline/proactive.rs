@@ -35,7 +35,7 @@ use eros_engine_llm::openrouter::ChatMessage as WireMessage;
 use eros_engine_llm::provider::bare_model_id;
 use eros_engine_store::affinity::AffinityRepo;
 use eros_engine_store::chat::{ChatMessage, ChatRepo, ProactiveInsert};
-use eros_engine_store::life_choices::{LifeChoiceKind, LifeChoiceRepo};
+use eros_engine_store::life_choices::{LifeChoiceKind, LifeChoiceRepo, SleepVariant};
 use ulid::Ulid;
 use uuid::Uuid;
 
@@ -126,11 +126,14 @@ pub(crate) enum Occasion {
 /// row; every other cue is a plain proactive row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LifeChoiceCue {
-    /// She asks. `anchor_seen` is the session's streak anchor the trigger
-    /// judged by, which the write checks is still current. No kind she still
-    /// asks carries a tier gap; only the retired `AskForSpace` stored one.
+    /// She asks. `variant` is what sets a `sleep_together` ask apart (spec
+    /// 2026-12-29-angry-sex-unprotected-ask-and-two-together-actions-design.md
+    /// §3). `anchor_seen` is the session's streak anchor the trigger judged
+    /// by, which the write checks is still current. No kind she still asks
+    /// carries a tier gap; only the retired `AskForSpace` stored one.
     Ask {
         kind: LifeChoiceKind,
+        variant: Option<SleepVariant>,
         anchor_seen: Option<DateTime<Utc>>,
     },
     /// `travel_together` accepted: they are away together for `hours`.
@@ -142,6 +145,15 @@ pub(crate) enum LifeChoiceCue {
     /// the bath it steps up from is no longer under way; before that it is
     /// `Answered`.
     StepUpDeclinedLate,
+    /// Her `unprotected` ask accepted: the user learns here that it is
+    /// without protection, or, where her worlds have none
+    /// (`no_contraception`), that it is rough (§4).
+    UnprotectedAgreed { no_contraception: bool },
+    /// Her `angry` ask answered (§5.5).
+    AngryAnswered {
+        accepted: bool,
+        no_contraception: bool,
+    },
     /// Any other answer: every kind but a retired `ask_for_space`, which is
     /// never answered.
     Answered {
@@ -151,6 +163,18 @@ pub(crate) enum LifeChoiceCue {
 }
 
 impl LifeChoiceCue {
+    /// Whether she says it out of temper: her `angry` ask, and her reply to
+    /// either answer.
+    fn is_angry(self) -> bool {
+        matches!(
+            self,
+            Self::Ask {
+                variant: Some(SleepVariant::Angry),
+                ..
+            } | Self::AngryAnswered { .. }
+        )
+    }
+
     /// The stage cue: states a fact, carries no instruction.
     fn cue(self) -> String {
         match self {
@@ -158,6 +182,10 @@ impl LifeChoiceCue {
                 kind: LifeChoiceKind::AskForSpace,
                 ..
             } => unreachable!("a retired ask_for_space is never asked"),
+            Self::Ask {
+                variant: Some(SleepVariant::Angry),
+                ..
+            } => "（你心里憋着一股火，不想讲道理，只想和对方狠狠做一场，把火发泄出来。你直接开口，问对方来不来，希望对方给你一个答复。）".into(),
             Self::Ask {
                 kind: LifeChoiceKind::SleepTogether,
                 ..
@@ -222,6 +250,23 @@ impl LifeChoiceCue {
                 "（对方答应了和你一起洗澡，你们现在一起站在花洒下。）".into()
             }
             Self::StepUpDeclinedLate => "（对方没有答应。）".into(),
+            Self::UnprotectedAgreed {
+                no_contraception: false,
+            } => "（对方答应了你的邀请，你们这次不戴套。）".into(),
+            Self::UnprotectedAgreed {
+                no_contraception: true,
+            } => "（对方答应了你的邀请，你们这次想来得粗暴、激烈一点。）".into(),
+            Self::AngryAnswered {
+                accepted: true,
+                no_contraception: false,
+            } => "（对方答应了。你火气还没消，你们现在就上床，这次不戴套。）".into(),
+            Self::AngryAnswered {
+                accepted: true,
+                no_contraception: true,
+            } => "（对方答应了。你火气还没消，你们现在就上床。）".into(),
+            Self::AngryAnswered {
+                accepted: false, ..
+            } => "（对方没有答应，你的火气还没消。）".into(),
             Self::Answered {
                 kind: LifeChoiceKind::SleepTogether,
                 accepted: true,
@@ -337,14 +382,14 @@ impl LifeChoiceCue {
 impl Occasion {
     /// Whether this message is one of the `erotic` tone's fixed moments
     /// (spec 2026-11-27-erotic-tone-design.md §4): the `sudden_desire`
-    /// message, or her reply to an accepted `sleep_together`,
-    /// `bathe_together` (a bath that turned out a shower included),
+    /// message, or her reply to an accepted `sleep_together` that is not
+    /// `angry`, `bathe_together` (a bath that turned out a shower included),
     /// `body_wash_together` or `hot_tub_together` ask.
     fn erotic_moment(&self) -> bool {
         match self {
             Self::Event { kind, .. } => *kind == EventKind::SuddenDesire,
             Self::LifeChoice(cue) => match cue {
-                LifeChoiceCue::ShowerAgreed => true,
+                LifeChoiceCue::ShowerAgreed | LifeChoiceCue::UnprotectedAgreed { .. } => true,
                 LifeChoiceCue::Answered {
                     kind,
                     accepted: true,
@@ -968,9 +1013,15 @@ async fn prepare(state: &AppState, g: &Greeting) -> Result<Prepared, AppError> {
     // A listed event kind speaks in the `emotional` tone while the
     // deployment has the tone on (spec
     // 2026-11-12-emotional-event-messages-design.md §3): the system prompt
-    // alone, and the cue below as the one user message.
+    // alone, and the cue below as the one user message. So do her `angry` ask
+    // and her replies to its answer (spec 2026-12-29-angry-sex-unprotected-
+    // ask-and-two-together-actions-design.md §5.5).
     let emotional = state.model_config.tone_emotional_probability() > 0.0
-        && matches!(&g.occasion, Occasion::Event { kind, .. } if kind.speaks_emotionally());
+        && match &g.occasion {
+            Occasion::Event { kind, .. } => kind.speaks_emotionally(),
+            Occasion::LifeChoice(cue) => cue.is_angry(),
+            _ => false,
+        };
     // At a fixed moment one roll against `tones.erotic` comes first (spec
     // 2026-11-27-erotic-tone-design.md §4): won, the message is `erotic`;
     // lost, or a common condition failing, it is what it is today.
@@ -1294,9 +1345,13 @@ async fn store(
         // The ask lands with its choice row, in one transaction; a pending
         // choice already in the instance (a concurrent ask won) or a streak
         // anchor that moved since the trigger read it leaves nothing.
-        Occasion::LifeChoice(LifeChoiceCue::Ask { kind, anchor_seen }) => {
+        Occasion::LifeChoice(LifeChoiceCue::Ask {
+            kind,
+            variant,
+            anchor_seen,
+        }) => {
             let asked = LifeChoiceRepo { pool: &state.pool }
-                .insert_ask(g.session_id, *kind, None, *anchor_seen, &row)
+                .insert_ask_as(g.session_id, *kind, *variant, None, *anchor_seen, &row)
                 .await?;
             match asked {
                 Some(_) => {
@@ -1313,6 +1368,8 @@ async fn store(
             LifeChoiceCue::TravelAgreed { .. }
             | LifeChoiceCue::ShowerAgreed
             | LifeChoiceCue::StepUpDeclinedLate
+            | LifeChoiceCue::UnprotectedAgreed { .. }
+            | LifeChoiceCue::AngryAnswered { .. }
             | LifeChoiceCue::Answered { .. },
         )
         | Occasion::ColdWar => {
@@ -2283,6 +2340,7 @@ mod tests {
     fn a_retired_ask_for_space_has_no_cue() {
         Occasion::LifeChoice(LifeChoiceCue::Ask {
             kind: LifeChoiceKind::AskForSpace,
+            variant: None,
             anchor_seen: None,
         })
         .cue(1, &PersonaTraits::default(), None);
@@ -2293,10 +2351,12 @@ mod tests {
         for c in [
             LifeChoiceCue::Ask {
                 kind: LifeChoiceKind::AskForSpace,
+                variant: None,
                 anchor_seen: None,
             },
             LifeChoiceCue::Ask {
                 kind: LifeChoiceKind::Propose,
+                variant: None,
                 anchor_seen: None,
             },
             LifeChoiceCue::Answered {
@@ -2313,6 +2373,7 @@ mod tests {
         let cue = |c| Occasion::LifeChoice(c).cue(1, &PersonaTraits::default(), None);
         let ask = |kind| LifeChoiceCue::Ask {
             kind,
+            variant: None,
             anchor_seen: None,
         };
         let answered = |kind, accepted| LifeChoiceCue::Answered { kind, accepted };
@@ -2368,6 +2429,59 @@ mod tests {
         );
     }
 
+    /// Spec 2026-12-29-angry-sex-unprotected-ask-and-two-together-actions-
+    /// design.md §4, §5.5: the `unprotected` ask reads as the ordinary one,
+    /// and only the reply to a yes says what it is.
+    #[test]
+    fn the_sleep_variant_cues_are_exact() {
+        let cue = |c| Occasion::LifeChoice(c).cue(1, &PersonaTraits::default(), None);
+        let ask = |variant| LifeChoiceCue::Ask {
+            kind: LifeChoiceKind::SleepTogether,
+            variant,
+            anchor_seen: None,
+        };
+        assert_eq!(
+            cue(ask(Some(SleepVariant::Unprotected))),
+            cue(ask(None)),
+            "nothing gives it away"
+        );
+        assert_eq!(
+            cue(ask(Some(SleepVariant::Angry))),
+            "（你心里憋着一股火，不想讲道理，只想和对方狠狠做一场，把火发泄出来。你直接开口，问对方来不来，希望对方给你一个答复。）"
+        );
+        for (no_contraception, further, angry) in [
+            (
+                false,
+                "（对方答应了你的邀请，你们这次不戴套。）",
+                "（对方答应了。你火气还没消，你们现在就上床，这次不戴套。）",
+            ),
+            (
+                true,
+                "（对方答应了你的邀请，你们这次想来得粗暴、激烈一点。）",
+                "（对方答应了。你火气还没消，你们现在就上床。）",
+            ),
+        ] {
+            assert_eq!(
+                cue(LifeChoiceCue::UnprotectedAgreed { no_contraception }),
+                further
+            );
+            assert_eq!(
+                cue(LifeChoiceCue::AngryAnswered {
+                    accepted: true,
+                    no_contraception
+                }),
+                angry
+            );
+            assert_eq!(
+                cue(LifeChoiceCue::AngryAnswered {
+                    accepted: false,
+                    no_contraception
+                }),
+                "（对方没有答应，你的火气还没消。）"
+            );
+        }
+    }
+
     /// Spec 2026-12-22-body-wash-and-hot-tub-together-design.md §6.
     #[test]
     fn the_step_up_cues_are_exact() {
@@ -2388,6 +2502,7 @@ mod tests {
         ] {
             let ask = LifeChoiceCue::Ask {
                 kind,
+                variant: None,
                 anchor_seen: None,
             };
             let answered = |accepted| LifeChoiceCue::Answered { kind, accepted };
@@ -2407,6 +2522,7 @@ mod tests {
         assert_eq!(
             cue(LifeChoiceCue::Ask {
                 kind,
+                variant: None,
                 anchor_seen: None,
             }),
             "（你刚才被警察拦下问话，结果被抓了。你联系对方，问对方愿不愿意来保释你，希望对方给你一个答复。）"
@@ -2434,6 +2550,7 @@ mod tests {
         let cue = |c| Occasion::LifeChoice(c).cue(1, &PersonaTraits::default(), None);
         let ask = |kind| LifeChoiceCue::Ask {
             kind,
+            variant: None,
             anchor_seen: None,
         };
         let answered = |kind, accepted| LifeChoiceCue::Answered { kind, accepted };
@@ -3063,6 +3180,49 @@ mod stream_tests {
             body["marker"], "d",
             "an untoned message reads as default: {body}"
         );
+    }
+
+    /// Her `angry` ask is `emotional` while that tone is on, never `erotic`,
+    /// and an ordinary message with it off; the `unprotected` one has no tone
+    /// of its own. Its choice row keeps the variant.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_angry_ask_is_emotional(pool: PgPool) {
+        let mock = MockServer::start().await;
+        mount(&mock, "primary", streamed(sse(&["来不来"]))).await;
+        for (variant, emotional, want) in [
+            (SleepVariant::Angry, "1.0", Some("emotional")),
+            (SleepVariant::Angry, "0.0", None),
+            (SleepVariant::Unprotected, "1.0", None),
+        ] {
+            let mut state = state_for(pool.clone(), &mock.uri());
+            state.model_config = Arc::new(
+                eros_engine_llm::model_config::ModelConfig::from_toml_str(&format!(
+                    "[tasks.chat_companion]\nmodel = \"primary\"\n\
+                     tones = {{ emotional = {emotional}, erotic = 1.0 }}\n"
+                ))
+                .unwrap(),
+            );
+            let mut g = greeting(&state).await;
+            g.affinity_scope = eros_engine_core::scope::AffinityScope::full();
+            g.occasion = Occasion::LifeChoice(LifeChoiceCue::Ask {
+                kind: LifeChoiceKind::SleepTogether,
+                variant: Some(variant),
+                anchor_seen: None,
+            });
+            let session_id = g.session_id;
+            run(&state, g, None).await;
+            let (stored, tone): (Option<String>, Option<String>) = sqlx::query_as(
+                "SELECT c.variant, m.metadata->>'tone' FROM engine.life_choices c \
+                   JOIN engine.chat_messages m ON m.id = c.message_id \
+                  WHERE c.session_id = $1",
+            )
+            .bind(session_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(stored.as_deref(), Some(variant.as_str()));
+            assert_eq!(tone.as_deref(), want, "{variant:?} at {emotional}");
+        }
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

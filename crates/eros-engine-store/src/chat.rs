@@ -1089,6 +1089,32 @@ impl<'a> ChatRepo<'a> {
         .await
     }
 
+    /// How many messages the user and the instance's persona have sent each
+    /// other, over her 1:1 text sessions with the user (spec
+    /// 2026-12-29-angry-sex-unprotected-ask-and-two-together-actions-design.md
+    /// §5.3). The rows of the user's that one turn answered count as one
+    /// message, and so do the rows she answered it with; product-help rows do
+    /// not count.
+    pub async fn messages_with_user(
+        &self,
+        instance_id: Uuid,
+        user_id: Uuid,
+    ) -> Result<i64, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT count(DISTINCT (m.role, COALESCE(d.user_message_id, m.user_message_id, m.id))) \
+               FROM engine.chat_sessions s \
+               JOIN engine.chat_messages m ON m.session_id = s.id \
+               LEFT JOIN engine.chat_turn_queue q ON q.user_message_id = m.id \
+               LEFT JOIN engine.chat_turn_queue d ON d.id = q.merged_into \
+              WHERE s.instance_id = $1 AND s.user_id = $2 AND s.channel = 'text' \
+                AND m.role IN ('user', 'assistant') AND m.channel IS NULL",
+        )
+        .bind(instance_id)
+        .bind(user_id)
+        .fetch_one(self.pool)
+        .await
+    }
+
     /// When the newest user message to the instance's persona was sent, in
     /// any session of hers.
     pub async fn last_user_message_at(
@@ -9109,6 +9135,91 @@ mod tests {
             .await
             .unwrap()
             .is_empty());
+    }
+
+    /// Spec 2026-12-29-angry-sex-unprotected-ask-and-two-together-actions-
+    /// design.md §5.3: a burst answered as one turn is one message and the
+    /// rows she answers with are one message, over her 1:1 text sessions.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn messages_with_user_counts_messages_and_not_rows(pool: PgPool) {
+        let s = throwaway_session(&pool).await;
+        let (user, instance) = (s.user_id, s.instance_id.unwrap());
+        let repo = ChatRepo { pool: &pool };
+        let sibling = repo.create_session(user, instance).await.unwrap().id;
+        let other = throwaway_session(&pool).await.id;
+        let put = |session: Uuid, role: &'static str, to: Option<Uuid>, qa: bool| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_scalar::<_, Uuid>(
+                    "INSERT INTO engine.chat_messages \
+                         (session_id, role, content, user_message_id, channel) \
+                     VALUES ($1, $2, '嗯', $3, $4) RETURNING id",
+                )
+                .bind(session)
+                .bind(role)
+                .bind(to)
+                .bind(qa.then_some("product_qa"))
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+            }
+        };
+        let count = || repo.messages_with_user(instance, user);
+        assert_eq!(count().await.unwrap(), 0);
+
+        // Three lines answered as one turn, with two rows.
+        let mut lines = Vec::new();
+        for _ in 0..3 {
+            lines.push(put(s.id, "user", None, false).await);
+        }
+        assert_eq!(count().await.unwrap(), 3, "not merged yet");
+        let queue = |message: Uuid, into: Option<Uuid>| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_scalar::<_, Uuid>(
+                    "INSERT INTO engine.chat_turn_queue \
+                         (session_id, user_message_id, user_id, status, merged_into) \
+                     VALUES ($1, $2, $3, \
+                             CASE WHEN $4::uuid IS NULL THEN 'done' ELSE 'merged' END, $4) \
+                     RETURNING id",
+                )
+                .bind(s.id)
+                .bind(message)
+                .bind(user)
+                .bind(into)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+            }
+        };
+        let driving = queue(lines[2], None).await;
+        queue(lines[0], Some(driving)).await;
+        queue(lines[1], Some(driving)).await;
+        put(s.id, "assistant", Some(lines[2]), false).await;
+        put(s.id, "assistant", Some(lines[2]), false).await;
+        assert_eq!(count().await.unwrap(), 2);
+
+        // A message of hers that answers nothing, and another session.
+        put(s.id, "assistant", None, false).await;
+        put(sibling, "user", None, false).await;
+        assert_eq!(count().await.unwrap(), 4);
+
+        // Product help, another persona, a voice session or a date.
+        put(s.id, "user", None, true).await;
+        put(s.id, "assistant", None, true).await;
+        put(other, "user", None, false).await;
+        assert_eq!(count().await.unwrap(), 4);
+        for channel in ["voice", "activity"] {
+            let spoken = repo.create_session(user, instance).await.unwrap().id;
+            sqlx::query("UPDATE engine.chat_sessions SET channel = $2 WHERE id = $1")
+                .bind(spoken)
+                .bind(channel)
+                .execute(&pool)
+                .await
+                .unwrap();
+            put(spoken, "user", None, false).await;
+            assert_eq!(count().await.unwrap(), 4, "{channel}");
+        }
     }
 
     #[sqlx::test(migrations = "./migrations")]

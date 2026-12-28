@@ -589,6 +589,8 @@ impl<'a> StoryRepo<'a> {
                         resolved_at,
                         message_id,
                         event_id,
+                        // No kind she tells of here has one.
+                        variant: None,
                     },
                     asked,
                     separation_hours,
