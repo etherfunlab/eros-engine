@@ -14,6 +14,7 @@ use crate::relations::{write_philia, PhiliaWrite};
 use chrono::{DateTime, NaiveDate, Utc};
 use eros_engine_core::memory_domain::{known_labels, RecallFilter};
 use sqlx::PgPool;
+use std::collections::HashMap;
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -599,6 +600,25 @@ impl<'a> WorldRepo<'a> {
             return Err(sqlx::Error::RowNotFound);
         }
         tx.commit().await
+    }
+
+    /// The world digest of each of the owner's personas that has one, as
+    /// [`Self::fetch_digest`] reads it.
+    pub async fn digests(&self, owner_uid: Uuid) -> Result<HashMap<Uuid, String>, sqlx::Error> {
+        let rows: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT pi.id, ws.digests ->> pi.id::text \
+             FROM engine.world_states ws \
+             JOIN engine.world_enrollments we USING (owner_uid) \
+             JOIN engine.persona_instances pi USING (owner_uid) \
+             WHERE ws.owner_uid = $1 AND ws.digests ->> pi.id::text IS NOT NULL",
+        )
+        .bind(owner_uid)
+        .fetch_all(self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .filter(|(_, digest)| !digest.trim().is_empty())
+            .collect())
     }
 
     /// Chat-time resident digest for one persona. Single query that also

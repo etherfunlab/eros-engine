@@ -4103,6 +4103,71 @@
         ]
       }
     },
+    "/world/{user_id}/meetings": {
+      "get": {
+        "tags": [
+          "world_reads"
+        ],
+        "summary": "What happened between the user's personas: where each pair that has met\nstands, and their meetings. Unenrolled users get an empty answer, not an\nerror. Archived personas are left out.",
+        "operationId": "get_meetings",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "description": "Owner user id (must equal JWT sub)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Meetings per page, default 20, max 50",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque keyset cursor from the previous page's next_cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorldMeetingsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "malformed cursor"
+          },
+          "401": {
+            "description": "missing or invalid bearer"
+          },
+          "403": {
+            "description": "user_id does not match JWT"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/world/{user_id}/roster": {
       "get": {
         "tags": [
@@ -4131,6 +4196,81 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "missing or invalid bearer"
+          },
+          "403": {
+            "description": "user_id does not match JWT"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/world/{user_id}/stories": {
+      "get": {
+        "tags": [
+          "world_reads"
+        ],
+        "summary": "What each persona has been up to: her digests, and the events of her story.\nUnenrolled users get an empty answer, not an error. Archived personas are\nleft out.",
+        "operationId": "get_stories",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "description": "Owner user id (must equal JWT sub)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "instance_id",
+            "in": "query",
+            "description": "Only this persona's events",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Events per page, default 20, max 50",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque keyset cursor from the previous page's next_cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorldStoriesResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "malformed cursor"
           },
           "401": {
             "description": "missing or invalid bearer"
@@ -7479,6 +7619,42 @@
           }
         }
       },
+      "MeetingDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "a",
+          "b",
+          "content",
+          "at",
+          "status_changed"
+        ],
+        "properties": {
+          "a": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "b": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "content": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status_changed": {
+            "type": "boolean",
+            "description": "Their relationship status changed in this meeting."
+          }
+        }
+      },
       "MemberScopeDto": {
         "type": "object",
         "description": "One speaker's scopes on the group send: the 1:1 send's two fields.",
@@ -7680,6 +7856,43 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "MetPairDto": {
+        "type": "object",
+        "description": "Two personas who have met. `a` and `b` are in a fixed order that says\nnothing about them.",
+        "required": [
+          "a",
+          "b",
+          "status",
+          "cold_war",
+          "a_to_b",
+          "b_to_a"
+        ],
+        "properties": {
+          "a": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "a_to_b": {
+            "$ref": "#/components/schemas/PhiliaSideView",
+            "description": "What `a` feels for `b`."
+          },
+          "b": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "b_to_a": {
+            "$ref": "#/components/schemas/PhiliaSideView",
+            "description": "What `b` feels for `a`."
+          },
+          "cold_war": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "description": "The relationship status: `none`, `dating`, `partner`, `peer`, `fwb`,\n`situationship`, `engaged` or `ex`."
           }
         }
       },
@@ -8071,6 +8284,32 @@
           "user",
           "persona"
         ]
+      },
+      "PersonaDigestsDto": {
+        "type": "object",
+        "required": [
+          "instance_id"
+        ],
+        "properties": {
+          "instance_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "story_digest": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How her own life is going, in a sentence or two. `null` when there is\nnone, or while stories are off."
+          },
+          "world_digest": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How the world between the personas looks from where she stands. `null`\nwhen there is none."
+          }
+        }
       },
       "PersonaItemView": {
         "type": "object",
@@ -8735,6 +8974,41 @@
           "session_id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "StoryEventDto": {
+        "type": "object",
+        "required": [
+          "id",
+          "instance_id",
+          "category",
+          "content",
+          "story_date",
+          "created_at"
+        ],
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "instance_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "story_date": {
+            "type": "string",
+            "format": "date"
           }
         }
       },
@@ -9534,6 +9808,36 @@
           }
         }
       },
+      "WorldMeetingsResponse": {
+        "type": "object",
+        "required": [
+          "pairs",
+          "meetings"
+        ],
+        "properties": {
+          "meetings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MeetingDto"
+            },
+            "description": "Newest first."
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Present when another page may exist; feed it back as `cursor`."
+          },
+          "pairs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MetPairDto"
+            },
+            "description": "Every pair that has met, the newest update first, on every page."
+          }
+        }
+      },
       "WorldPersonaDto": {
         "type": "object",
         "required": [
@@ -9568,6 +9872,36 @@
           "world_advancing": {
             "type": "boolean",
             "description": "The world between the personas moves on now: the user is enrolled, the\nworld director runs, and the user was active inside its activity\nwindow, when it has one. `false` is a pause, which the next chat or\ntown comment ends."
+          }
+        }
+      },
+      "WorldStoriesResponse": {
+        "type": "object",
+        "required": [
+          "personas",
+          "events"
+        ],
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StoryEventDto"
+            },
+            "description": "Newest first."
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Present when another page may exist; feed it back as `cursor`."
+          },
+          "personas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PersonaDigestsDto"
+            },
+            "description": "Every persona in the user's world, in the roster's order, on every page."
           }
         }
       }

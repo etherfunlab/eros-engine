@@ -86,35 +86,39 @@ pub struct PhiliaSideView {
     pub composed_relation: Option<&'static str>,
 }
 
+impl PhiliaSideView {
+    /// What `side` of the pair feels for the other; `None` when they never met.
+    pub(crate) fn of(row: &RelationRow, side: Side) -> Option<Self> {
+        let kin = row.kin();
+        let pair = row.philia.as_ref()?.philia.read(kin);
+        let d = pair.of(side);
+        Some(Self {
+            bond_label: d.bond_label().as_key(),
+            chemistry_label: (!kin).then(|| d.chemistry_label().as_key()),
+            composed_relation: d.relation(pair.relationship.status).map(|r| r.key),
+        })
+    }
+}
+
 impl PhiliaView {
     /// The pair from `reader`'s side.
     fn of(row: &RelationRow, reader: Uuid) -> Option<Self> {
         let p = row.philia.as_ref()?;
-        let kin = row.frith.as_ref().is_some_and(|f| f.kin);
-        let pair = p.philia.read(kin);
-        let status = pair.relationship.status;
-        let side = |s: Side| {
-            let d = pair.of(s);
-            PhiliaSideView {
-                bond_label: d.bond_label().as_key(),
-                chemistry_label: (!kin).then(|| d.chemistry_label().as_key()),
-                composed_relation: d.relation(status).map(|r| r.key),
-            }
-        };
+        let relationship = row.standing()?;
         let (own, other) = if reader == row.a {
             (Side::A, Side::B)
         } else {
             (Side::B, Side::A)
         };
         Some(Self {
-            status: status.as_str(),
-            cold_war: pair.relationship.cold_war(),
+            status: relationship.status.as_str(),
+            cold_war: relationship.cold_war(),
             last_event: p.recent.first().map(|(at, content)| PhiliaEventView {
                 content: content.clone(),
                 at: *at,
             }),
-            to_other: side(own),
-            from_other: side(other),
+            to_other: PhiliaSideView::of(row, own)?,
+            from_other: PhiliaSideView::of(row, other)?,
         })
     }
 }

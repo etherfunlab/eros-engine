@@ -73,7 +73,29 @@ pub struct PhiliaWrite {
     pub generation_id: Option<String>,
 }
 
+/// One settled meeting that has something to tell.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct Meeting {
+    pub id: Uuid,
+    pub a: Uuid,
+    pub b: Uuid,
+    pub content: String,
+    pub created_at: DateTime<Utc>,
+    pub status_changed: bool,
+}
+
 impl RelationRow {
+    /// Family.
+    pub fn kin(&self) -> bool {
+        self.frith.as_ref().is_some_and(|f| f.kin)
+    }
+
+    /// Where the pair stands, as every reader reads it; `None` when they never
+    /// met.
+    pub fn standing(&self) -> Option<Relationship> {
+        Some(self.philia.as_ref()?.philia.read(self.kin()).relationship)
+    }
+
     /// The other side as `reader` sees her: instance and name.
     pub fn other(&self, reader: Uuid) -> (Uuid, &str) {
         if reader == self.a {
@@ -193,6 +215,32 @@ impl RelationRepo<'_> {
             .fetch_all(self.pool)
             .await?;
         Ok(rows.into_iter().map(PairRow::into_relation).collect())
+    }
+
+    /// One keyset page of what happened between any two of `ids`, newest first.
+    /// A meeting that left no text is skipped.
+    pub async fn meetings_page(
+        &self,
+        ids: &[Uuid],
+        limit: i64,
+        cursor: Option<(DateTime<Utc>, Uuid)>,
+    ) -> Result<Vec<Meeting>, sqlx::Error> {
+        let (cur_ts, cur_id) = cursor.unzip();
+        sqlx::query_as(
+            "SELECT id, a_instance_id AS a, b_instance_id AS b, content, created_at, \
+                    coalesce(state_before ->> 'status', 'none') \
+                        IS DISTINCT FROM state_after ->> 'status' AS status_changed \
+             FROM engine.persona_philia_events \
+             WHERE a_instance_id = ANY($1) AND b_instance_id = ANY($1) AND content <> '' \
+               AND ($2::timestamptz IS NULL OR (created_at, id) < ($2, $3)) \
+             ORDER BY created_at DESC, id DESC LIMIT $4",
+        )
+        .bind(ids)
+        .bind(cur_ts)
+        .bind(cur_id)
+        .bind(limit)
+        .fetch_all(self.pool)
+        .await
     }
 
     /// The settlement inputs of every pair among `ids` that has a relation.

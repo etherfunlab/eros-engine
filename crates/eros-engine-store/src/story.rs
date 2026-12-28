@@ -10,6 +10,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use eros_engine_core::events::{ActionGroup, EventKind};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
+use std::collections::HashMap;
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -103,6 +104,17 @@ pub struct StoryInsightRow {
     pub digest: String,
     pub insight_version: i32,
     pub last_run_at: Option<DateTime<Utc>>,
+}
+
+/// One event of her story, as a client reads it.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct StoryEvent {
+    pub id: Uuid,
+    pub instance_id: Uuid,
+    pub category: String,
+    pub content: String,
+    pub story_date: NaiveDate,
+    pub created_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -749,6 +761,49 @@ impl<'a> StoryRepo<'a> {
             return Err(sqlx::Error::RowNotFound);
         }
         tx.commit().await
+    }
+
+    /// The story digest of each of the owner's personas that has one.
+    pub async fn digests(&self, owner_uid: Uuid) -> Result<HashMap<Uuid, String>, sqlx::Error> {
+        let rows: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT instance_id, digest FROM engine.persona_story_insights \
+             WHERE owner_uid = $1",
+        )
+        .bind(owner_uid)
+        .fetch_all(self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .filter(|(_, digest)| !digest.trim().is_empty())
+            .collect())
+    }
+
+    /// One keyset page of the story events of the owner's active personas, or
+    /// of `only` one of them, newest first.
+    pub async fn events_page(
+        &self,
+        owner_uid: Uuid,
+        only: Option<Uuid>,
+        limit: i64,
+        cursor: Option<(DateTime<Utc>, Uuid)>,
+    ) -> Result<Vec<StoryEvent>, sqlx::Error> {
+        let (cur_ts, cur_id) = cursor.unzip();
+        sqlx::query_as(
+            "SELECT e.id, e.instance_id, e.category, e.content, e.story_date, e.created_at \
+             FROM engine.persona_instances pi \
+             JOIN engine.persona_story_events e ON e.instance_id = pi.id \
+             WHERE pi.owner_uid = $1 AND pi.status = 'active' \
+               AND ($2::uuid IS NULL OR pi.id = $2) \
+               AND ($3::timestamptz IS NULL OR (e.created_at, e.id) < ($3, $4)) \
+             ORDER BY e.created_at DESC, e.id DESC LIMIT $5",
+        )
+        .bind(owner_uid)
+        .bind(only)
+        .bind(cur_ts)
+        .bind(cur_id)
+        .bind(limit)
+        .fetch_all(self.pool)
+        .await
     }
 
     /// Chat-time resident digest; single query that also performs the
