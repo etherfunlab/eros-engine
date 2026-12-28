@@ -62,8 +62,10 @@ World Town additionally needs **all** of:
    individually optional — a missing section disables just that path).
 6. `WORLD_TOWN_DISABLED` is not set.
 
-A client reads who is in a user's world, and whose life is advancing, from
-[`GET /world/{user_id}/roster`](api-reference.md#world-roster).
+A client reads who is in a user's world, whether the world is advancing and
+whose life is, from [`GET /world/{user_id}/roster`](api-reference.md#world-roster),
+and the story events of a character and the meetings of two from
+[the world reads](api-reference.md#world-reads).
 
 ## Worldview
 
@@ -167,7 +169,19 @@ Per enrolled owner, every `interval_hours` (default 24), the world sweeper
 (tick = `WORLD_TICK_SECS`, default 300s) claims the owner — `FOR UPDATE SKIP
 LOCKED` plus a 30-minute stale reclaim, guarded by a claim-ownership token so
 a stalled worker can never clobber a newer claim — and makes **one**
-structured LLM call:
+structured LLM call. The owners claimed on one tick, up to five, run side by
+side, and a round that fails releases its own owner's claim and no other.
+
+**The activity gate** is optional and off by default. With
+`active_window_hours` on `[tasks.world_director]` (at least 1), only an owner
+active inside the window is claimed: one with an unarchived session, 1:1 or
+group, whose latest activity is inside it, or with a comment of their own on a
+town post inside it. Anyone else's world pauses, a changed worldview included,
+and the roster says so in `world_advancing`. On the owner's return the next
+tick runs one round, with no catch-up for the days between, and the pause
+counts as no failure.
+
+The call:
 
 | Input | Source |
 |-------|--------|
@@ -332,21 +346,53 @@ order:
    active threads — an index-driven bound, not a behavior change.
 2. **Debounce** (`debounce_secs`, default 90): the *latest* user comment must
    have settled; consecutive user comments collapse into one response that
-   sees the whole thread.
+   sees the newest `thread_comments` of the thread.
 3. **Daily cap** (`daily_cap`, default 20 per owner per UTC day) — checked
    before the cooldown so a capped owner never burns a cooldown stamp. At
    cap: silent skip; nothing surfaces on the feed.
 4. **Per-post cooldown** (`thread_cooldown_secs`, default 600) — a CAS on the
    post row that doubles as the multi-instance claim.
 
+### What the town prompts receive
+
+Both calls send your `filter_prompt` as the system message and a JSON payload,
+with the engine's fixed rules, as the user message. A prompt can rely on these
+keys. One with nothing to say is absent.
+
+Both carry each thread as its newest `thread_comments` comments (default 20,
+1 to 100), oldest first, and `earlier_comments`, how many older ones were left
+out, when there are any: on the post in the comment round, at the top level in
+the reply.
+
+The comment round's `personas[]` carry `speech_style`, the card's own, next to
+`world` and the rest.
+
+The reply also carries who is speaking and what the user is to her:
+
+| Key | Content |
+|-----|---------|
+| `you` | The author's `name`, `personality`, `backstory` and `speech_style`, each when her card has it |
+| `you_and_user` | Between her and the user: `bond` and `chemistry`, the [tier labels](affinity-model.md#tiers-and-labels), `cold_war`, and `status`, the [relationship status](affinity-model.md#relationship-status) when there is one. Absent when the two have no affinity yet |
+| `you_now` | The [background life event](life-events-needs.md#life-events) she is in, a trip or an illness, as its label |
+| `shared_memories` | Up to three things the user told **her** in 1:1 chat, recalled by the user's newest comment. Only when the last recorded `memory_scope` of the session the two last talked in reads the relationship layer; the shared layer is never read here |
+| `limits` | The user's [limits](memory-layers.md#limits) |
+
+The fixed rules tell her that she may bring up `shared_memories` naturally and
+may claim to know nothing else about the user, that without them she claims
+nothing beyond the comments, and that she keeps to `limits` without mentioning
+them. A part that fails to load is left out, and the reply goes on without it.
+
 ### Feed API
 
-Two authed endpoints (same JWT contract as `/comp/*`: path `user_id` must
+Three authed endpoints (same JWT contract as `/comp/*`: path `user_id` must
 equal the JWT `sub`):
 
 - `GET /world/town/{user_id}/feed?limit=&cursor=` — published posts newest
-  first, keyset cursor, each post embedding its full comment thread.
-  Unenrolled or town-disabled users get an **empty feed, not an error**.
+  first, keyset cursor, each post embedding its 20 newest comments, with
+  `comment_count` for the whole thread. Unenrolled or town-disabled users get
+  an **empty feed, not an error**.
+- `GET /world/town/{user_id}/posts/{post_id}/comments?limit=&cursor=` — one
+  post's whole thread, paged from the newest.
 - `POST /world/town/{user_id}/posts/{post_id}/comments` — adds a user
   comment (1000-char cap); 404 if the post isn't visible to that user.
 
@@ -358,10 +404,10 @@ downstream's job — the engine only moves data.
 Stories turn on only when **all** hold — and it rides the World Memories
 base by construction:
 
-1. World Memories itself is enabled (`[tasks.world_director]` configured) —
-   the story scan runs as a second phase of the same world sweeper tick,
-   right after the WM director scan; if `world_director` is unconfigured the
-   sweeper never starts and stories never run.
+1. World Memories itself is enabled (`[tasks.world_director]` configured).
+   The story sweeper is a loop of its own on the same `WORLD_TICK_SECS`, so a
+   slow director round never holds the stories up; if `world_director` is
+   unconfigured it never starts and stories never run.
 2. `[tasks.world_stories_director]` exists in model config with a non-blank
    `filter_prompt`.
 3. `stories_enabled = true` on the owner's `world_enrollments` row
@@ -373,7 +419,9 @@ base by construction:
 Per `persona_instance`, every `interval_hours` (default 8), behind an
 **activity gate**: only instances chatted with inside `active_window_hours`
 (default 72) get a round. A quiet instance's life simply pauses and resumes
-the moment chat activity resumes — no catch-up rounds. A message the persona
+the moment chat activity resumes — no catch-up rounds. The personas claimed
+on one tick, up to eight, run side by side, and a round that fails releases its
+own claim and no other. A message the persona
 sends on her own (a [life event](life-events-needs.md#life-events), a greeting,
 her ask of a life choice) counts as activity like a reply does: something happening to
 her keeps her life moving. Turns in a
@@ -390,7 +438,7 @@ story row.
 | Recent events (12) | `persona_story_events`, chronological — continuity + repetition guard |
 | Affinity snapshot | latest session's six axes + bond + chemistry + both tier labels — advisory only — plus its [relationship status](affinity-model.md#relationship-status) and cold-war flag, which are engine-recorded fact |
 | Chat evidence | user→reply pairs of this (owner, instance), last `context_days` (default 7), capped by turn count; messages the persona sent on her own (event and life-choice messages, greetings) are not evidence, nor are the turns of a [date](activities.md) |
-| Life events (30) | `persona_events` of the instance started in the same window, plus any under way: label, category, relative time (`3 天前开始，持续 2 小时`), and the message she told it in, if any; a row a user's together action placed points at the user's message that asked, whatever its kind, and comes without one, since that message is not her telling. `taking_space` / `fell_out` only from unarchived sessions; the narration of an event told in an archived session is left out; a false alarm only once it has ended, with its outcome; never a naturism kind (`bathing_together`, `showering_together`, `streaking_together`, `free_diving_together`, `naked_horse_riding_together`, `naked_yoga_together`, `naked_hiking_together`, `naked_hot_spring_together`, `naked_dancing_together`, `naked_massaging_together`, `naked_catching_fish_together`), a passion kind (`having_sex_together`, `body_washing_together`, `hot_tub_together`), a `using_toilet_together`, an `asleep_together`, a `custom_together` or an `on_a_date`, which live in the conversation only |
+| Life events (30) | `persona_events` of the instance started in the same window, plus any under way: label, category, relative time (`3 天前开始，持续 2 小时`), and the message she told it in, if any; a row a user's together action placed points at the user's message that asked, whatever its kind, and comes without one, since that message is not her telling. `taking_space` / `fell_out` only from unarchived sessions; the narration of an event told in an archived session is left out; a false alarm only once it has ended, with its outcome; never a naturism kind (`bathing_together`, `showering_together`, `free_diving_together`, `naked_horse_riding_together`, `naked_yoga_together`, `naked_hiking_together`, `naked_hot_spring_together`, `naked_dancing_together`, `naked_massaging_together`, `naked_catching_fish_together`), a passion kind (`having_sex_together`, `body_washing_together`, `hot_tub_together`), a `using_toilet_together`, an `asleep_together`, a `custom_together` or an `on_a_date`, which live in the conversation only |
 | Background under way | the one of those life events that is a background under way, a trip or an illness and never a `period`, repeated on its own |
 | Relationship choices (10) | `life_choices` of kinds `confess`, `partner_up`, `propose` and `break_up`, and stored `ask_for_space` ones, of the pair's unarchived sessions in the window: her ask and its outcome (accepted, with a stored separation's length; declined; ignored; unanswered; still waiting) |
 
@@ -475,7 +523,7 @@ Environment (all optional; annotated in [`.env.example`](../.env.example)):
 |----------|---------|--------|
 | `WORLD_DISABLED` | off | Master switch: no sweepers, no injection, no per-turn queries |
 | `WORLD_PROMPT_DISABLED` | off | Keep simulating, stop injecting (isolation valve) |
-| `WORLD_TICK_SECS` | 300 | Director sweeper tick; `0` disables the world sweepers |
+| `WORLD_TICK_SECS` | 300 | Tick of the director sweeper and of the story sweeper; `0` disables the world sweepers |
 | `WORLD_TOWN_DISABLED` | off | Town only: no post generation, no town sweeper; memories keep running |
 | `WORLD_STORIES_DISABLED` | off | Stories only: no story rounds, no `[world_stories]` injection; memories keep running |
 | `WORLD_STORIES_PROMPT_DISABLED` | off | Keep simulating lives, stop injecting them (isolation valve) |
@@ -489,11 +537,13 @@ model = "..."
 filter_prompt = "..."   # director system instruction — REQUIRED
 interval_hours = 24     # per-owner round cadence
 retention_days = 30     # world_memories fragment retention
+#active_window_hours = 72 # activity gate; unset = every enrolled owner, always
 
 [tasks.world_comment]
 model = "..."
 filter_prompt = "..."   # comment-round system instruction — REQUIRED
 round_secs = 3600
+thread_comments = 20    # newest comments of each thread the round reads (1..=100)
 
 [tasks.world_reply]
 model = "..."
@@ -502,6 +552,7 @@ debounce_secs = 90
 thread_cooldown_secs = 600
 daily_cap = 20
 reply_window_secs = 604800    # reply-eligibility window after a user comment (7d)
+thread_comments = 20          # newest comments of the thread the reply reads (1..=100)
 
 [tasks.world_stories_director]
 model = "..."
@@ -514,8 +565,12 @@ context_days = 7            # chat/affinity evidence window per round
 # see docs/superpowers/specs/2026-07-23-world-stories-design.md
 ```
 
-Boot behavior: a section that is **present but has a blank `filter_prompt`**
-refuses to boot (fail loudly over silent misconfig). `WORLD_DISABLED` skips
+The call limits are each task's `timeout_secs`
+([Model config → Deadlines](model-config.md#deadlines)).
+
+Boot behavior: a section that is **present but has a blank `filter_prompt`**, a
+`thread_comments` outside 1 to 100, or a `timeout_secs` a director's claim
+cannot cover refuses to boot (fail loudly over silent misconfig). `WORLD_DISABLED` skips
 that validation for all four sections; `WORLD_TOWN_DISABLED` skips it for the
 two town sections and `WORLD_STORIES_DISABLED` skips it for
 `world_stories_director` — a staged or broken config can never block boot
@@ -560,8 +615,9 @@ ledger](llm-audit.md#llm-generations-ledger). Steady-state cost per enrolled own
 per day, with or without a custom worldview, is bounded by: 1 director call + at most
 `24h/round_secs` comment rounds (only those with activity) + at most
 `daily_cap` replies + up to `24h/interval_hours` story calls per
-**actively-chatted** instance — and a world nobody touches still costs
-exactly one director call. An enrolled owner with no active character in its
+**actively-chatted** instance. A world nobody touches still costs exactly one
+director call a day, or none past `active_window_hours` where
+`[tasks.world_director]` sets it. An enrolled owner with no active character in its
 roster costs no call: its round is stamped and nothing is sent. To keep an
 owner idle, delete its `engine.world_enrollments` row.
 
@@ -574,7 +630,7 @@ owner idle, delete its `engine.world_enrollments` row.
   an activity window (`reply_window_secs`) plus a partial index, so its cost is
   independent of total post count; a disk-retention knob, if ever wanted, is a
   separate mechanism, not coupled to the sweeper.
-- No comment pagination, likes/reactions, images in posts, user-authored
+- No likes/reactions, images in posts, user-authored
   posts, or notifications — see the specs' out-of-scope lists.
 - A custom worldview inserted by a transaction that is still open while a
   round of that owner commits can wait until the owner's next interval to
@@ -592,3 +648,4 @@ Design documents (decision history and full edge-case tables):
 - [`docs/superpowers/specs/2026-10-23-life-events-world-wiring-design.md`](superpowers/specs/2026-10-23-life-events-world-wiring-design.md)
 - [`docs/superpowers/specs/2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-card-and-four-keys-design.md`](superpowers/specs/2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-card-and-four-keys-design.md)
 - [`docs/superpowers/specs/2026-12-22-persona-relations-frith-and-philia-design.md`](superpowers/specs/2026-12-22-persona-relations-frith-and-philia-design.md)
+- [`docs/superpowers/specs/2026-12-29-world-system-reads-replies-and-round-limits-design.md`](superpowers/specs/2026-12-29-world-system-reads-replies-and-round-limits-design.md)

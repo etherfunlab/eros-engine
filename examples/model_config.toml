@@ -1216,6 +1216,7 @@ temperature = 0.8
 max_tokens = 6144
 interval_hours = 24
 retention_days = 30
+#active_window_hours = 72   # rounds only for owners who chatted or commented in this window; unset = every enrolled owner
 filter_prompt = """
 你是一个"世界导演"：为一位用户拥有的一组 AI 角色维护一个共享的小世界。
 根据给出的角色设定、上一轮世界种子（previous_seed，null 表示首轮初始化）
@@ -1259,6 +1260,7 @@ description = "world town: hourly batched persona comment round"
 temperature = 0.9
 max_tokens = 2048
 round_secs = 3600
+thread_comments = 20        # 每条贴文串只读最新的几条评论（1 到 100，默认 20）
 filter_prompt = """
 你负责为一个共享小世界的社交贴文串生成角色评论。
 根据世界种子（seed）里的角色关系、贴文内容和已有评论，
@@ -1274,6 +1276,7 @@ debounce_secs = 90
 thread_cooldown_secs = 600
 daily_cap = 20
 reply_window_secs = 604800
+thread_comments = 20        # 这条贴文串只读最新的几条评论（1 到 100，默认 20）
 filter_prompt = """
 你是贴文作者本人，在自己的贴文评论区回复用户的留言。
 保持角色口吻，简短口语化，只输出评论正文。

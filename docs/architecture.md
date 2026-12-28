@@ -272,7 +272,7 @@ crates/
         ├── auth/             # AuthValidator trait + Supabase impl + middleware
         ├── pipeline/         # stream (run_stream) / group + group_director / reasoning_call / handlers / post_process / signal / view_extraction / dreaming / …
         ├── prompt.rs         # system-prompt builder (affinity → directives)
-        ├── routes/           # health / companion / companion_stream / companion_async / image_edit / video_compose / voice / persona / session_open / session_events / session_effects / life_choices / activities / persona_items / user_rows / reaction / group / world_town / svc (service-to-service export, `/svc/v1/*`) / genomes (genome write, `/svc/v1/genomes`) / bff / dto / mod
+        ├── routes/           # health / companion / companion_stream / companion_async / image_edit / video_compose / voice / persona / session_open / session_events / session_effects / life_choices / activities / persona_items / user_rows / reaction / group / world_roster / world_reads / world_town / paging (the reads' cursors) / svc (service-to-service export, `/svc/v1/*`) / genomes (genome write, `/svc/v1/genomes`) / bff / dto / mod
         └── openapi.rs        # utoipa ApiDoc spec metadata
 ```
 
