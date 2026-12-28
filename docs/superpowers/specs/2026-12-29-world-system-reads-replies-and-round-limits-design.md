@@ -53,7 +53,7 @@ and `events` is empty.
 | Key | What |
 |---|---|
 | `you` | the author's `name`, `personality`, `backstory` and speaking style from her card |
-| `you_and_user` | the status, the bond and chemistry labels and the cold war, as a story round is given them; absent when there is no affinity |
+| `you_and_user` | the status, the bond and chemistry labels and the cold war, in the words a world round uses for a pair; absent when there is no affinity |
 | `you_now` | the label of her background event under way, when there is one |
 | `shared_memories` | up to 3 of her own relationship memories with the user, recalled against the user's newest comment through the recall and the gates of a 1:1 reply |
 | `limits` | the user's boundaries as a 1:1 reply reads them; absent when there are none |
