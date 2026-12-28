@@ -4125,7 +4125,7 @@ that.
 |---|---|---|
 | a bad event | one of the kinds below started within the last 60 minutes; the newest counts | the event's id |
 | bad feelings | at least three of `anxiety`, `dejection`, `irritability` and `fear` read `high` as the turn left her, and fewer than three did as its message found her | the user message's id |
-| woken | the turn is a woken one ([sleep](#sleep)), and chemistry is in tier −1 or −2 | the user message's id |
+| woken | this message is the one that woke her ([sleep](#sleep)), and chemistry is in tier −1 or −2 | the user message's id |
 
 The kinds: `want_quarrel`, `want_quarrel_stranger`, `want_quarrel_superior`, `want_quarrel_client`,
 `scolded_by_stranger`, `scolded_by_superior`, `scolded_by_client`, `hit_stranger`, `hit_superior`,

@@ -2951,7 +2951,7 @@ engine 不接收性别或性取向，也不判断谁会被谁吸引。
 |---|---|---|
 | 糟心的事 | 下面任何一种在最近 60 分钟内开始；看最新的那一件 | 事件的 id |
 | 糟糕的情绪 | 这一回合过后，`anxiety`、`dejection`、`irritability`、`fear` 里至少三项为 `high`，而这一回合的消息到来时还不到三项 | 用户消息的 id |
-| 被吵醒 | 这一回合是被吵醒的回合（见[睡眠](#睡眠)），且 chemistry 在第 −1 或 −2 档 | 用户消息的 id |
+| 被吵醒 | 吵醒她的正是这一条消息（见[睡眠](#睡眠)），且 chemistry 在第 −1 或 −2 档 | 用户消息的 id |
 
 这些种类是 `want_quarrel`、`want_quarrel_stranger`、`want_quarrel_superior`、`want_quarrel_client`、`scolded_by_stranger`、`scolded_by_superior`、`scolded_by_client`、
 `hit_stranger`、`hit_superior`、`hit_client`、`got_hit_by_stranger`、`got_hit_by_superior`、`got_hit_by_client`、`irritable`、`ex_message`、`ex_wants_back`、`breakup` 和 `police_encounter`。
