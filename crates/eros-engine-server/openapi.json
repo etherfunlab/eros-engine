@@ -5975,6 +5975,12 @@
               "string",
               "null"
             ]
+          },
+          "style_text": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -6855,6 +6861,13 @@
             ],
             "description": "Style preset for the new picture. Default `realistic`; pass the style\nthe source was drawn with — the engine does not record it."
           },
+          "style_text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The style in the user's own words, at most 300 characters: the composer\nreads it in place of `style`, and the finished prompt leaves out the\npreset's sentence. Blank counts as absent."
+          },
           "tier": {
             "type": [
               "string",
@@ -6969,6 +6982,13 @@
               "string",
               "null"
             ]
+          },
+          "style_text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The style in the user's own words, at most 300 characters. The composer\nreads it in place of `style`, and the finished prompt then leaves out\nthe sentence of the preset. When no composer wrote the picture it is\nignored and `style` applies. Blank counts as absent."
           }
         }
       },

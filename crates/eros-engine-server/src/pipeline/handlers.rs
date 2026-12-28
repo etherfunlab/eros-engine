@@ -426,13 +426,18 @@ fn assemble_chat_request(
 }
 
 /// Compose the final image-gen prompt: style preset + optional persona
-/// appearance + subject. Pure.
+/// appearance + subject. `style` is `None` when the subject was written to a
+/// style in the user's own words, which the preset would contradict (spec
+/// 2026-12-29-image-style-text-design.md §4). Pure.
 pub(crate) fn compose_image_prompt(
-    style: StyleKey,
+    style: Option<StyleKey>,
     persona: &eros_engine_core::persona::CompanionPersona,
     subject: &str,
 ) -> String {
-    let mut parts: Vec<String> = vec![style_preset(style).to_string()];
+    let mut parts: Vec<String> = style
+        .map(|s| style_preset(s).to_string())
+        .into_iter()
+        .collect();
     if let Some(a) = crate::prompt::meta_str(persona, "appearance")
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -3715,7 +3720,7 @@ mod tests {
     #[test]
     fn compose_image_prompt_layers_style_appearance_subject() {
         let persona = test_persona_with_meta(&[("appearance", "auburn hair, green eyes")]);
-        let out = compose_image_prompt(StyleKey::Anime, &persona, "smiling in a cafe");
+        let out = compose_image_prompt(Some(StyleKey::Anime), &persona, "smiling in a cafe");
         assert!(out.starts_with("High-quality Japanese anime"));
         assert!(out.contains("auburn hair, green eyes"));
         assert!(out.contains("smiling in a cafe"));
@@ -3724,9 +3729,18 @@ mod tests {
     #[test]
     fn compose_image_prompt_omits_absent_appearance() {
         let persona = test_persona_with_meta(&[]);
-        let out = compose_image_prompt(StyleKey::Realistic, &persona, "a cat");
+        let out = compose_image_prompt(Some(StyleKey::Realistic), &persona, "a cat");
         assert!(out.starts_with("Photorealistic"));
         assert!(out.contains("a cat"));
+    }
+
+    #[test]
+    fn compose_image_prompt_without_a_preset_is_appearance_and_subject() {
+        let persona = test_persona_with_meta(&[("appearance", "auburn hair")]);
+        assert_eq!(
+            compose_image_prompt(None, &persona, "a watercolour of a cafe"),
+            "auburn hair\na watercolour of a cafe"
+        );
     }
 
     // ─── model_facing_assistant_text / history fold ──────────────────────

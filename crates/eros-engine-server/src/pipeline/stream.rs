@@ -5027,17 +5027,20 @@ pub(crate) async fn run_image_prompt_compose(
     }
 }
 
-/// The two per-turn image inputs, resolved from plan → request. There is no
+/// The per-turn image inputs, resolved from plan → request. There is no
 /// subject field: the composer decides what the picture shows from turn
 /// context alone.
 struct ImageTurnInputs {
     style: eros_engine_llm::model_config::StyleKey,
+    /// The style in the user's own words, on one line.
+    style_text: Option<String>,
     aspect_ratio: Option<String>,
 }
 
 /// Pure: resolve the style and aspect ratio for a delegated image turn.
 /// Precedence per field:
 /// - style:  `req_image.style` → type default (`Realistic`)
+/// - style text: `req_image.style_text` → `None`
 /// - aspect: `plan.aspect_ratio` → `req_image.aspect_ratio` → `None`
 ///
 /// There is no subject input here: the judge no longer writes a seed (#212
@@ -5064,6 +5067,9 @@ fn resolve_image_turn_inputs(
         .map(str::to_string);
     ImageTurnInputs {
         style,
+        style_text: req_image.and_then(|i| {
+            crate::routes::companion_stream::folded_style_text(i.style_text.as_deref())
+        }),
         aspect_ratio,
     }
 }
@@ -6027,10 +6033,12 @@ pub(crate) async fn build_delegated_image_prompt_for(
     let shown = facts.shown_clothing(clothing);
     let latest_user_msg = facts.user_line();
     let inputs = resolve_image_turn_inputs(plan, req_image);
-    let style_str = serde_json::to_value(inputs.style)
-        .ok()
-        .and_then(|v| v.as_str().map(String::from))
-        .unwrap_or_else(|| "realistic".to_string());
+    let style_str = inputs.style_text.clone().unwrap_or_else(|| {
+        serde_json::to_value(inputs.style)
+            .ok()
+            .and_then(|v| v.as_str().map(String::from))
+            .unwrap_or_else(|| "realistic".to_string())
+    });
     let variant = req_image.and_then(|i| i.prompt_variant.as_deref());
     let resolved_compose = state.model_config.resolve_image_prompt_compose(variant);
     let composer_configured = resolved_compose.is_some();
@@ -6102,8 +6110,11 @@ pub(crate) async fn build_delegated_image_prompt_for(
                 (String::new(), None, None, None, None)
             }
         };
+    // A subject written to the user's own words carries its style; the preset
+    // is the fallback's (spec 2026-12-29-image-style-text-design.md §4).
+    let preset = (inputs.style_text.is_none() || compose_model.is_none()).then_some(inputs.style);
     let composed_prompt =
-        crate::pipeline::handlers::compose_image_prompt(inputs.style, persona, &final_subject);
+        crate::pipeline::handlers::compose_image_prompt(preset, persona, &final_subject);
 
     // Audit BEFORE returning: the composer is the auditable unit, and the
     // assistant row it will be stamped onto does not exist yet. Writing here
@@ -12071,6 +12082,21 @@ data: [DONE]\n\n";
         prompt_variant: Option<&str>,
         composer_response: wiremock::ResponseTemplate,
     ) -> (Vec<wiremock::Request>, Vec<ProtocolFrame>) {
+        let image = crate::routes::companion_stream::ImageReplyParams {
+            force: true,
+            prompt_variant: prompt_variant.map(str::to_string),
+            ..Default::default()
+        };
+        run_image_turn(pool, events, image, composer_response).await
+    }
+
+    /// [`run_variant_turn`] with every `image` parameter given.
+    async fn run_image_turn(
+        pool: &PgPool,
+        events: &[EventSeed],
+        image: crate::routes::companion_stream::ImageReplyParams,
+        composer_response: wiremock::ResponseTemplate,
+    ) -> (Vec<wiremock::Request>, Vec<ProtocolFrame>) {
         use eros_engine_store::chat::{ChatRepo, UpsertUserOutcome};
         use futures_util::StreamExt;
         use wiremock::matchers::path as wm_path;
@@ -12134,11 +12160,7 @@ data: [DONE]\n\n";
                 memory_scope: Default::default(),
                 affinity_scope: Default::default(),
                 image_url: None,
-                image: Some(crate::routes::companion_stream::ImageReplyParams {
-                    force: true,
-                    prompt_variant: prompt_variant.map(str::to_string),
-                    ..Default::default()
-                }),
+                image: Some(image),
                 quote: Default::default(),
                 user_locale: Default::default(),
                 user_gender: None,
@@ -12152,7 +12174,18 @@ data: [DONE]\n\n";
         .collect()
         .await;
 
-        let reqs = mock.received_requests().await.expect("recorded requests");
+        // The composer's calls only: the mock server is pooled, and another
+        // test's background call can land on it.
+        let reqs = mock
+            .received_requests()
+            .await
+            .expect("recorded requests")
+            .into_iter()
+            .filter(|r| {
+                serde_json::from_slice::<serde_json::Value>(&r.body)
+                    .is_ok_and(|b| b["model"] == "composer")
+            })
+            .collect();
         (reqs, frames)
     }
 
@@ -13198,6 +13231,70 @@ data: [DONE]\n\n";
             n, 1,
             "no duplicate row from a retried or double-counted write"
         );
+    }
+
+    /// Spec 2026-12-29-image-style-text-design.md §4: the user's own words are
+    /// the composer's style, and the finished prompt then has no preset; when
+    /// the composer produced nothing, or the words are blank, the preset is
+    /// back.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_style_in_the_users_own_words(pool: PgPool) {
+        use eros_engine_llm::model_config::StyleKey;
+        let anime = eros_engine_llm::model_config::style_preset(StyleKey::Anime);
+        for (text, wrote, slot, preset) in [
+            (
+                "水彩，淡色\n\n纸纹",
+                "{\"prompt\":\"A CAFE\"}",
+                "水彩，淡色 纸纹",
+                false,
+            ),
+            ("水彩，淡色", "", "水彩，淡色", true),
+            ("  ", "{\"prompt\":\"A CAFE\"}", "anime", true),
+        ] {
+            let (reqs, frames) = run_image_turn(
+                &pool,
+                &[],
+                crate::routes::companion_stream::ImageReplyParams {
+                    force: true,
+                    style: Some(StyleKey::Anime),
+                    style_text: Some(text.into()),
+                    ..Default::default()
+                },
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "id": format!("gen_{}", Uuid::new_v4()),
+                    "model": "composer",
+                    "choices": [{"message": {"content": wrote}}],
+                })),
+            )
+            .await;
+            let payload = composer_payload(&reqs[0]);
+            assert!(
+                payload.contains(&format!("[风格]\n{slot}\n\n[画幅]")),
+                "{payload}"
+            );
+            let composed = frames
+                .iter()
+                .find_map(|f| {
+                    let f = serde_json::to_value(f).unwrap();
+                    (f["type"] == "image_request")
+                        .then(|| f["composed_prompt"].as_str().unwrap().to_string())
+                })
+                .expect("an image_request frame");
+            let composed = String::from_utf8(
+                base64::Engine::decode(
+                    &base64::engine::general_purpose::STANDARD,
+                    composed.as_bytes(),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(composed.contains(anime), preset, "{text:?}: {composed}");
+            assert_eq!(composed.contains("A CAFE"), !wrote.is_empty(), "{composed}");
+            assert!(
+                !composed.contains("水彩"),
+                "the raw words stay out: {composed}"
+            );
+        }
     }
 
     /// A composer chain that never yields usable output still leaves a row —

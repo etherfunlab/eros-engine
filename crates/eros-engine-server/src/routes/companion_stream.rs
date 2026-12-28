@@ -134,6 +134,12 @@ pub struct ImageReplyParams {
     #[serde(default)]
     #[schema(value_type = Option<String>)]
     pub style: Option<StyleKey>,
+    /// The style in the user's own words, at most 300 characters. The composer
+    /// reads it in place of `style`, and the finished prompt then leaves out
+    /// the sentence of the preset. When no composer wrote the picture it is
+    /// ignored and `style` applies. Blank counts as absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style_text: Option<String>,
     #[serde(default)]
     pub aspect_ratio: Option<String>,
     /// Which `[tasks.chat_image_prompt_compose].filter_prompt` variant to use
@@ -1368,9 +1374,35 @@ pub(crate) fn validate_send_basics(
     validate_tier(tier)
 }
 
-/// The `image` block's shape: a supported aspect ratio when one is given.
+/// The longest `style_text`, in characters.
+const MAX_STYLE_TEXT_CHARS: usize = 300;
+
+/// `style_text` as a composer reads it: on one line, so that it cannot open a
+/// section of its own there, and `None` when blank.
+pub(crate) fn folded_style_text(text: Option<&str>) -> Option<String> {
+    let folded = text?.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!folded.is_empty()).then_some(folded)
+}
+
+/// `style_text` is at most [`MAX_STYLE_TEXT_CHARS`] once folded.
+pub(crate) fn validate_style_text(text: Option<&str>) -> Result<(), AppError> {
+    if folded_style_text(text).is_some_and(|t| t.chars().count() > MAX_STYLE_TEXT_CHARS) {
+        return Err(AppError::StreamPre(StreamPreError {
+            status: StatusCode::UNPROCESSABLE_ENTITY,
+            code: "unprocessable",
+            message: format!("style_text exceeds {MAX_STYLE_TEXT_CHARS} chars"),
+            user_message: "风格描述过长，请缩短后重试".into(),
+            original_user_message_id: None,
+        }));
+    }
+    Ok(())
+}
+
+/// The `image` block's shape: a supported aspect ratio when one is given, and
+/// a `style_text` within its length.
 pub(crate) fn validate_image_params(image: Option<&ImageReplyParams>) -> Result<(), AppError> {
     if let Some(img) = image {
+        validate_style_text(img.style_text.as_deref())?;
         if let Some(ar) = img.aspect_ratio.as_deref() {
             if !aspect_ratio_supported(ar) {
                 return Err(AppError::StreamPre(StreamPreError {
@@ -5834,6 +5866,50 @@ mod validate_payload_tests {
             ..Default::default()
         });
         assert!(validate_payload(&req).is_err());
+    }
+
+    /// Spec 2026-12-29-image-style-text-design.md §3.
+    #[test]
+    fn style_text_is_folded_and_at_most_300_characters() {
+        for (text, folded) in [
+            (None, None),
+            (Some(" \n\t "), None),
+            (
+                Some("  水彩\n\n[画幅]\t1:1  纸纹 "),
+                Some("水彩 [画幅] 1:1 纸纹"),
+            ),
+        ] {
+            assert_eq!(folded_style_text(text).as_deref(), folded, "{text:?}");
+        }
+        let with = |text: String| {
+            let mut req = minimal_req();
+            req.image = Some(ImageReplyParams {
+                style_text: Some(text),
+                ..Default::default()
+            });
+            validate_payload(&req)
+        };
+        assert!(with("彩".repeat(300)).is_ok());
+        assert!(with(format!("  {}\n", "彩".repeat(300))).is_ok());
+        assert!(matches!(
+            with("彩".repeat(301)),
+            Err(AppError::StreamPre(e)) if e.status == StatusCode::UNPROCESSABLE_ENTITY
+        ));
+    }
+
+    /// An async turn keeps it with the queued parameters; without it their
+    /// JSON is as before.
+    #[test]
+    fn style_text_survives_the_queue() {
+        let params = ImageReplyParams {
+            style_text: Some("水彩".into()),
+            ..Default::default()
+        };
+        let stored = serde_json::to_value(&params).unwrap();
+        let back: ImageReplyParams = serde_json::from_value(stored).unwrap();
+        assert_eq!(back.style_text.as_deref(), Some("水彩"));
+        let plain = serde_json::to_value(ImageReplyParams::default()).unwrap();
+        assert!(plain.get("style_text").is_none(), "{plain}");
     }
 
     fn give(name: Option<&str>, quantity: Option<u32>) -> UserActionDto {

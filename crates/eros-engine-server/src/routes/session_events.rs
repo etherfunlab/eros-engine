@@ -778,6 +778,8 @@ pub struct EventImageParams {
     #[schema(value_type = Option<String>)]
     pub style: Option<StyleKey>,
     #[serde(default)]
+    pub style_text: Option<String>,
+    #[serde(default)]
     pub aspect_ratio: Option<String>,
     /// Which `[tasks.chat_image_prompt_compose].filter_prompt` variant to use:
     /// an index (`"0"`, `"1"`) for the array shape, or a key (`"a"`, `"b"`)
@@ -792,6 +794,7 @@ impl From<EventImageParams> for ImageReplyParams {
         Self {
             force: false,
             style: p.style,
+            style_text: p.style_text,
             aspect_ratio: p.aspect_ratio,
             prompt_variant: p.prompt_variant,
         }

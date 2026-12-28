@@ -414,7 +414,7 @@ pub async fn compose_image(
         ));
     };
 
-    let composed_prompt = compose_image_prompt(style_key, &persona, &outcome.prompt);
+    let composed_prompt = compose_image_prompt(Some(style_key), &persona, &outcome.prompt);
     record_compose_event(
         &state.pool,
         ImageComposeEventInsert {
@@ -1027,7 +1027,7 @@ async fn compose_stream(
                 };
             }
             None => {
-                let composed_prompt = compose_image_prompt(style_key, &persona, &subject);
+                let composed_prompt = compose_image_prompt(Some(style_key), &persona, &subject);
                 let model = served_model.unwrap_or(attempted_model);
                 record_compose_event(
                     &state.pool,
