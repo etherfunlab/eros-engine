@@ -429,6 +429,15 @@ async fn build_state(cfg: &ServerConfig, with_auth: bool) -> Result<AppState> {
         anyhow::bail!(msg);
     }
 
+    // The groups of event kinds (spec 2026-12-29-event-scriptwriter-design.md
+    // §5): only [tasks.event_script] reads them, and each must be complete.
+    if let Err(msg) = model_config.validate_group_blocks() {
+        anyhow::bail!(msg);
+    }
+    if let Err(msg) = model_config.validate_event_script() {
+        anyhow::bail!(msg);
+    }
+
     // Sampling knobs (issue #246): an out-of-range value and any knob on
     // [tasks.embedding] are dead config the provider would clamp, ignore, or
     // 400 on inconsistently. Sits next to the tier gate because it refuses the

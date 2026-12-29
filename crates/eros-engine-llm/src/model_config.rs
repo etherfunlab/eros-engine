@@ -2,6 +2,7 @@
 //! TOML-driven model orchestration config.
 
 use eros_engine_core::chance::Chance;
+use eros_engine_core::events::EventKind;
 use eros_engine_core::memory_domain::Domain;
 use eros_engine_core::views::{Category, Level, Rule};
 use rand::Rng;
@@ -505,6 +506,30 @@ pub struct TierConfig {
     /// `fallback`. See `TaskConfig::model_preset`.
     #[serde(default)]
     pub model_preset: Option<String>,
+}
+
+/// One `[tasks.event_script.groups.<name>]` block: the life-event kinds it
+/// covers and its overrides (spec 2026-12-29-event-scriptwriter-design.md §5).
+/// A key it does not set is the task block's. Checked by
+/// `validate_event_script`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroupConfig {
+    /// Event kinds by their wire name.
+    pub kinds: Vec<String>,
+    pub model: Option<ModelSpec>,
+    pub fallback: Option<FallbackSpec>,
+    /// Name of a `[model_presets]` entry supplying this group's `model` and
+    /// `fallback`. See `TaskConfig::model_preset`.
+    pub model_preset: Option<String>,
+    pub retry_depth: Option<u32>,
+    pub filter_prompt: Option<PromptSpec>,
+    pub temperature: Option<f64>,
+    pub max_tokens: Option<u32>,
+    pub top_p: Option<f32>,
+    pub frequency_penalty: Option<f32>,
+    pub presence_penalty: Option<f32>,
+    pub repetition_penalty: Option<f32>,
 }
 
 /// One `[model_presets.<name>]` entry: a primary model and its fallback
@@ -1069,6 +1094,10 @@ pub struct TaskConfig {
     /// Per-tier overrides keyed by tier name. Empty for tasks that don't tier.
     #[serde(default)]
     pub tiers: HashMap<String, TierConfig>,
+    /// event_script-only: the groups of life-event kinds, keyed by name. The
+    /// task is off without one. See `GroupConfig`.
+    #[serde(default)]
+    pub groups: HashMap<String, GroupConfig>,
     /// chat_voice-only: opt into inline TTS audio tags (Gemini transcript tags
     /// like `[laughs]`, `[whispers]`). Absent/`false` ⇒ the built-in voice
     /// directive keeps forbidding brackets (unchanged behaviour). `true` ⇒ the
@@ -1868,6 +1897,23 @@ pub struct ResolvedScene {
     pub sampling: Sampling,
 }
 
+/// Resolved `event_script` task for one event kind (spec
+/// 2026-12-29-event-scriptwriter-design.md §5): the values of the group that
+/// lists the kind, over the task block's. `prompt` is the system instruction;
+/// the engine builds the user payload. `fallback_model` is already truncated
+/// to `retry_depth`.
+#[derive(Debug, Clone)]
+pub struct ResolvedEventScript {
+    pub group: String,
+    pub model: String,
+    pub fallback_model: Vec<String>,
+    pub temperature: f64,
+    pub max_tokens: u32,
+    pub prompt: String,
+    pub retry_depth: u32,
+    pub sampling: Sampling,
+}
+
 /// Resolved extraction task: `dreaming_scan`.
 /// The configured `filter_prompt` is the system instruction; the server assembles
 /// the conversation as a separate user message. Model selection mirrors the generic
@@ -2071,8 +2117,8 @@ impl ModelConfig {
         Ok(cfg)
     }
 
-    /// Copy each `[model_presets]` entry into the task and tier blocks that
-    /// name it with `model_preset`, then clear the reference: afterwards the
+    /// Copy each `[model_presets]` entry into the task, tier and group blocks
+    /// that name it with `model_preset`, then clear the reference: afterwards the
     /// config is what it would be had `model` / `fallback` been written in
     /// each block, and expanding again changes nothing. The loaders call
     /// this; a config built in code calls it itself.
@@ -2147,6 +2193,23 @@ impl ModelConfig {
                     tier.model = Some(model);
                     tier.fallback = fallback;
                     tier.model_preset = None;
+                }
+            }
+            let mut group_names: Vec<String> = task.groups.keys().cloned().collect();
+            group_names.sort();
+            for group_name in group_names {
+                let group = task
+                    .groups
+                    .get_mut(&group_name)
+                    .expect("name came from the map");
+                if let Some(preset) = group.model_preset.clone() {
+                    let own =
+                        group.model.as_ref().is_some_and(writes_model) || group.fallback.is_some();
+                    let block = format!("[tasks.{name}.groups.{group_name}]");
+                    let (model, fallback) = lookup(&block, &preset, own)?;
+                    group.model = Some(model);
+                    group.fallback = fallback;
+                    group.model_preset = None;
                 }
             }
         }
@@ -2821,6 +2884,7 @@ impl ModelConfig {
             | "chat_image_edit_compose" => Some(15),
             SCENE_SECRETARY_TASK | "affinity_evaluation" | "affinity_summary" => Some(30),
             ACTIVITY_JUDGE_TASK => Some(45),
+            EVENT_SCRIPT_TASK => Some(60),
             "chat_companion"
             | "chat_voice"
             | "chat_speech"
@@ -3290,6 +3354,123 @@ impl ModelConfig {
             retry_depth,
             sampling: m.sampling,
         })
+    }
+
+    /// Side-effect-free: the name of the `[tasks.event_script]` group that
+    /// lists `kind`. It never calls `resolve()`, which advances the
+    /// round-robin cursor.
+    pub fn event_script_group(&self, kind: EventKind) -> Option<&str> {
+        self.tasks
+            .get(EVENT_SCRIPT_TASK)?
+            .groups
+            .iter()
+            .find(|(_, g)| g.kinds.iter().any(|k| k == kind.as_str()))
+            .map(|(name, _)| name.as_str())
+    }
+
+    /// Side-effect-free: true iff `[tasks.event_script]` has at least one
+    /// group. The task block alone writes nothing.
+    pub fn event_script_enabled(&self) -> bool {
+        self.tasks
+            .get(EVENT_SCRIPT_TASK)
+            .is_some_and(|t| !t.groups.is_empty())
+    }
+
+    /// Resolve the event scriptwriter for `kind`: its group's values over the
+    /// task block's. `None` when no group lists the kind.
+    pub fn resolve_event_script(&self, kind: EventKind) -> Option<ResolvedEventScript> {
+        let name = self.event_script_group(kind)?;
+        let mut task = self.tasks[EVENT_SCRIPT_TASK].clone();
+        let group = task.groups.remove(name)?;
+        // An empty `model` is the same as an absent one, as in `resolve`.
+        if let Some(model) = group.model.filter(|m| !m.candidate_ids().is_empty()) {
+            task.model = model;
+        }
+        task.fallback = group.fallback.or(task.fallback);
+        task.filter_prompt = group.filter_prompt.or(task.filter_prompt);
+        task.temperature = group.temperature.or(task.temperature);
+        task.max_tokens = group.max_tokens.or(task.max_tokens);
+        task.top_p = group.top_p.or(task.top_p);
+        task.frequency_penalty = group.frequency_penalty.or(task.frequency_penalty);
+        task.presence_penalty = group.presence_penalty.or(task.presence_penalty);
+        task.repetition_penalty = group.repetition_penalty.or(task.repetition_penalty);
+        task.retry_depth = group.retry_depth.or(task.retry_depth).or(Some(1));
+        let prompt = plain_or_empty(task.filter_prompt.as_ref());
+        // The merged block resolved as the task: the cloned `model` still
+        // counts on the cursor of the block it came from.
+        let m = ModelConfig {
+            defaults: self.defaults.clone(),
+            tasks: HashMap::from([(EVENT_SCRIPT_TASK.to_string(), task)]),
+            ..Default::default()
+        }
+        .resolve(EVENT_SCRIPT_TASK, None);
+        Some(ResolvedEventScript {
+            group: name.to_string(),
+            model: m.model,
+            fallback_model: m.fallback_model,
+            temperature: m.temperature,
+            max_tokens: m.max_tokens,
+            prompt,
+            retry_depth: m.retry_depth,
+            sampling: m.sampling,
+        })
+    }
+
+    /// Boot gate for the groups of `[tasks.event_script]` (spec
+    /// 2026-12-29-event-scriptwriter-design.md §5): every group lists at least
+    /// one kind, every kind is one the engine knows and can script and sits in
+    /// one group only, and the prompt a group ends up with is a non-blank
+    /// plain string. Groups are visited in sorted order so the reported
+    /// failure is the same on every boot.
+    pub fn validate_event_script(&self) -> Result<(), String> {
+        let Some(task) = self.tasks.get(EVENT_SCRIPT_TASK) else {
+            return Ok(());
+        };
+        let mut names: Vec<&String> = task.groups.keys().collect();
+        names.sort();
+        let mut listed: HashMap<EventKind, &str> = HashMap::new();
+        for name in names {
+            let group = &task.groups[name];
+            let block = format!("[tasks.{EVENT_SCRIPT_TASK}.groups.{name}]");
+            let refuse = |why: String| Err(format!("{block}{why} — eros-engine refuses to boot."));
+            if group.kinds.is_empty() {
+                return refuse(".kinds is empty: a group lists at least one event kind".into());
+            }
+            for listed_kind in &group.kinds {
+                let Some(kind) = EventKind::parse(listed_kind) else {
+                    return refuse(format!(".kinds: unknown event kind `{listed_kind}`"));
+                };
+                if !kind.scriptable() {
+                    return refuse(format!(
+                        ".kinds: no script can be written for `{listed_kind}`"
+                    ));
+                }
+                if let Some(other) = listed.insert(kind, name).filter(|o| o != name) {
+                    return refuse(format!(
+                        ".kinds: `{listed_kind}` is already listed in \
+                         [tasks.{EVENT_SCRIPT_TASK}.groups.{other}], and a kind belongs to one \
+                         group"
+                    ));
+                }
+            }
+            match group.filter_prompt.as_ref().or(task.filter_prompt.as_ref()) {
+                Some(PromptSpec::Indexed(_) | PromptSpec::Keyed(_)) => {
+                    return refuse(
+                        ".filter_prompt uses a variant shape (array/table), which this task does \
+                         not read; use a plain string"
+                            .into(),
+                    );
+                }
+                spec if plain_or_empty(spec).trim().is_empty() => {
+                    return refuse(format!(
+                        ": filter_prompt is blank or unset, here and on \
+                         [tasks.{EVENT_SCRIPT_TASK}]; set it on either"
+                    ));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     /// Whether a `[tasks.<name>]` section exists at all, independent of its
@@ -4191,6 +4372,27 @@ impl ModelConfig {
         Ok(())
     }
 
+    /// Boot gate for `[tasks.<name>.groups.<group>]` blocks under any task but
+    /// `[tasks.event_script]`, the only one that reads groups: elsewhere the
+    /// block parses and could never apply.
+    pub fn validate_group_blocks(&self) -> Result<(), String> {
+        let mut names: Vec<&String> = self.tasks.keys().collect();
+        names.sort();
+        for name in names {
+            if name == EVENT_SCRIPT_TASK {
+                continue;
+            }
+            if let Some(group) = self.tasks[name].groups.keys().min() {
+                return Err(format!(
+                    "[tasks.{name}.groups.{group}] is a group block under a task that reads \
+                     none — only [tasks.{EVENT_SCRIPT_TASK}] does. eros-engine refuses to boot \
+                     rather than let it silently no-op. Delete the block."
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Boot gate for the four sampling knobs (issue #246).
     ///
     /// Two refusals, both aimed at the same failure mode — config that parses,
@@ -4204,6 +4406,8 @@ impl ModelConfig {
     ///    anything — leaving it silent would reproduce the very bug #246 fixed
     ///    everywhere else.
     ///
+    /// An `event_script` group carries the four as well and is checked the same.
+    ///
     /// Task names are visited in sorted order so the message an operator sees
     /// is stable across restarts.
     pub fn validate_sampling(&self) -> Result<(), String> {
@@ -4215,17 +4419,40 @@ impl ModelConfig {
             ("repetition_penalty", 0.0, 2.0, false),
         ];
 
+        // Every block that carries the knobs: each task, then its groups.
+        let mut blocks: Vec<(&String, String, [Option<f32>; 4])> = Vec::new();
         let mut names: Vec<&String> = self.tasks.keys().collect();
         names.sort();
         for name in names {
             let t = &self.tasks[name];
-            let values = [
-                t.top_p,
-                t.frequency_penalty,
-                t.presence_penalty,
-                t.repetition_penalty,
-            ];
+            blocks.push((
+                name,
+                format!("[tasks].{name}"),
+                [
+                    t.top_p,
+                    t.frequency_penalty,
+                    t.presence_penalty,
+                    t.repetition_penalty,
+                ],
+            ));
+            let mut group_names: Vec<&String> = t.groups.keys().collect();
+            group_names.sort();
+            for group in group_names {
+                let g = &t.groups[group];
+                blocks.push((
+                    name,
+                    format!("[tasks.{name}.groups.{group}]"),
+                    [
+                        g.top_p,
+                        g.frequency_penalty,
+                        g.presence_penalty,
+                        g.repetition_penalty,
+                    ],
+                ));
+            }
+        }
 
+        for (name, block, values) in blocks {
             for ((field, low, high, low_inclusive), value) in RANGES.iter().zip(values) {
                 let Some(v) = value else { continue };
 
@@ -4239,16 +4466,14 @@ impl ModelConfig {
                 }
 
                 if !v.is_finite() {
-                    return Err(format!(
-                        "[tasks].{name}.{field}: must be a finite number, got {v}"
-                    ));
+                    return Err(format!("{block}.{field}: must be a finite number, got {v}"));
                 }
 
                 let low_ok = if *low_inclusive { v >= *low } else { v > *low };
                 if !low_ok || v > *high {
                     let open = if *low_inclusive { '[' } else { '(' };
                     return Err(format!(
-                        "[tasks].{name}.{field}: must be in {open}{low:.1}, {high:.1}], got {v}"
+                        "{block}.{field}: must be in {open}{low:.1}, {high:.1}], got {v}"
                     ));
                 }
             }
@@ -4377,6 +4602,11 @@ pub const SCENE_DIRECTOR_TASK: &str = "pde_scene";
 /// prompt is the block's plain `filter_prompt`.
 pub const SCENE_SECRETARY_TASK: &str = "scene_extraction";
 
+/// The event scriptwriter, which writes what happens in a life event. The
+/// block's `groups` say which event kinds get a script; the prompt is a plain
+/// `filter_prompt`, on the block or on the group.
+pub const EVENT_SCRIPT_TASK: &str = "event_script";
+
 /// The views reader, which reads a user's own lines into their list of views.
 /// The prompt is the block's plain `filter_prompt`, and the block carries every
 /// number of the reader (see [`ViewSettings`]).
@@ -4448,6 +4678,7 @@ pub const KNOWN_CHAT_TASKS: &[&str] = &[
     WARDROBE_TASK,
     SCENE_DIRECTOR_TASK,
     SCENE_SECRETARY_TASK,
+    EVENT_SCRIPT_TASK,
     REACTION_TASK,
     VIDEO_PROMPT_COMPOSE_TASK,
     VIEW_EXTRACTION_TASK,
@@ -4733,6 +4964,21 @@ impl ModelConfig {
                 if let Some(fb) = &t.fallback {
                     for id in fb.candidate_ids() {
                         slugs.push((format!("[tasks.{name}.tiers.{tier}].fallback"), id, false));
+                    }
+                }
+            }
+            let mut group_names: Vec<&String> = task.groups.keys().collect();
+            group_names.sort();
+            for group in group_names {
+                let g = &task.groups[group];
+                if let Some(m) = &g.model {
+                    for id in m.candidate_ids() {
+                        slugs.push((format!("[tasks.{name}.groups.{group}].model"), id, false));
+                    }
+                }
+                if let Some(fb) = &g.fallback {
+                    for id in fb.candidate_ids() {
+                        slugs.push((format!("[tasks.{name}.groups.{group}].fallback"), id, false));
                     }
                 }
             }
@@ -7510,6 +7756,7 @@ filter_prompt = "   "
             ("affinity_evaluation", 30),
             ("affinity_summary", 30),
             ("activity_judge", 45),
+            ("event_script", 60),
             ("chat_companion", 120),
             ("chat_voice", 120),
             ("chat_speech", 120),
@@ -12429,5 +12676,265 @@ output_regex = [ { models = ["x/y"], pattern = '[' } ]
     #[test]
     fn turn_signal_is_a_known_chat_task() {
         assert_eq!(body_rule_task_warning("turn_signal"), None);
+    }
+
+    const SCRIPT_TOML: &str = r#"
+[tasks.event_script]
+model = "base/model"
+temperature = 0.8
+max_tokens = 600
+filter_prompt = "BASE"
+
+[tasks.event_script.groups.work]
+kinds = ["temp_work", "business_trip"]
+
+[tasks.event_script.groups.intimate]
+kinds = ["sudden_desire", "having_sex_together"]
+model = "hot/model"
+temperature = 1.1
+top_p = 0.9
+filter_prompt = "INTIMATE"
+"#;
+
+    #[test]
+    fn event_script_group_inherits_and_overrides() {
+        let cfg = ModelConfig::from_toml_str(SCRIPT_TOML).unwrap();
+        assert!(cfg.event_script_enabled());
+        cfg.validate_event_script().unwrap();
+
+        let work = cfg.resolve_event_script(EventKind::TempWork).unwrap();
+        assert_eq!(work.group, "work");
+        assert_eq!(work.model, "base/model");
+        assert_eq!(work.temperature, 0.8);
+        assert_eq!(work.max_tokens, 600);
+        assert_eq!(work.prompt, "BASE");
+        assert_eq!(work.retry_depth, 1);
+
+        let intimate = cfg
+            .resolve_event_script(EventKind::HavingSexTogether)
+            .unwrap();
+        assert_eq!(intimate.group, "intimate");
+        assert_eq!(intimate.model, "hot/model");
+        assert_eq!(intimate.temperature, 1.1);
+        assert_eq!(intimate.sampling.top_p, Some(0.9));
+        assert_eq!(intimate.max_tokens, 600);
+        assert_eq!(intimate.prompt, "INTIMATE");
+
+        assert!(cfg.resolve_event_script(EventKind::Reading).is_none());
+        assert_eq!(cfg.event_script_group(EventKind::Reading), None);
+        assert_eq!(cfg.event_script_group(EventKind::TempWork), Some("work"));
+    }
+
+    /// The chain is cut to the group's own depth and skips the group's own
+    /// primary, whichever block each of them comes from.
+    #[test]
+    fn event_script_group_fallback_chain() {
+        let cfg = ModelConfig::from_toml_str(
+            "[tasks.event_script]\nmodel = \"t/m\"\nfallback = [\"g/m\", \"f/1\", \"t/m\", \"f/2\"]\n\
+             filter_prompt = \"p\"\n\
+             [tasks.event_script.groups.deep]\nkinds = [\"temp_work\"]\nmodel = \"g/m\"\nretry_depth = 3\n\
+             [tasks.event_script.groups.none]\nkinds = [\"reading\"]\nfallback = []\n\
+             [tasks.event_script.groups.plain]\nkinds = [\"business_trip\"]\n",
+        )
+        .unwrap();
+        let chain = |k| cfg.resolve_event_script(k).unwrap().fallback_model;
+        assert_eq!(chain(EventKind::TempWork), ["f/1", "t/m", "f/2"]);
+        assert!(chain(EventKind::Reading).is_empty());
+        assert_eq!(chain(EventKind::BusinessTrip), ["g/m"], "retry_depth 1");
+    }
+
+    /// Only a group that takes the task's model moves the task's cursor, and
+    /// the two reads that resolve nothing never do.
+    #[test]
+    fn event_script_group_round_robin() {
+        let cfg = ModelConfig::from_toml_str(
+            "[tasks.event_script]\nmodel = [\"t/1\", \"t/2\"]\nfilter_prompt = \"p\"\n\
+             [tasks.event_script.groups.own]\nkinds = [\"reading\"]\nmodel = [\"g/1\", \"g/2\"]\n\
+             [tasks.event_script.groups.task]\nkinds = [\"temp_work\"]\n",
+        )
+        .unwrap();
+        let model = |k| cfg.resolve_event_script(k).unwrap().model;
+        assert!(cfg.event_script_enabled());
+        assert!(cfg.event_script_group(EventKind::TempWork).is_some());
+        assert_eq!(model(EventKind::TempWork), "t/1");
+        assert_eq!(model(EventKind::Reading), "g/1");
+        assert_eq!(model(EventKind::TempWork), "t/2");
+        assert_eq!(model(EventKind::Reading), "g/2");
+    }
+
+    #[test]
+    fn event_script_is_off_without_groups() {
+        let cfg = ModelConfig::from_toml_str(
+            "[tasks.event_script]\nmodel = \"base/model\"\nfilter_prompt = \"BASE\"\n",
+        )
+        .unwrap();
+        assert!(!cfg.event_script_enabled());
+        assert!(cfg.validate_event_script().is_ok());
+        assert!(!ModelConfig::default().event_script_enabled());
+    }
+
+    #[test]
+    fn event_script_timeout_defaults_to_sixty() {
+        let secs = |n| Some(std::time::Duration::from_secs(n));
+        let cfg = ModelConfig::from_toml_str(SCRIPT_TOML).unwrap();
+        assert_eq!(cfg.task_timeout("event_script"), secs(60));
+        let cfg =
+            ModelConfig::from_toml_str("[tasks.event_script]\nmodel = \"m\"\ntimeout_secs = 90\n")
+                .unwrap();
+        assert_eq!(cfg.task_timeout("event_script"), secs(90));
+        assert!(cfg.validate_timeouts().is_ok());
+    }
+
+    #[test]
+    fn event_script_is_a_known_chat_task() {
+        assert_eq!(body_rule_task_warning("event_script"), None);
+    }
+
+    #[test]
+    fn validate_event_script_refuses() {
+        let with_task_prompt = "[tasks.event_script]\nmodel = \"m\"\nfilter_prompt = \"p\"\n";
+        let without = "[tasks.event_script]\nmodel = \"m\"\n";
+        for (task, body, says) in [
+            (
+                with_task_prompt,
+                "kinds = [\"no_such_kind\"]",
+                "no_such_kind",
+            ),
+            (
+                with_task_prompt,
+                "kinds = [\"temp_work\"]\n\
+                 [tasks.event_script.groups.a]\nkinds = [\"temp_work\"]",
+                "[tasks.event_script.groups.a]",
+            ),
+            (
+                with_task_prompt,
+                "kinds = [\"hot_tub_together\"]",
+                "hot_tub_together",
+            ),
+            (with_task_prompt, "kinds = [\"on_a_date\"]", "on_a_date"),
+            (with_task_prompt, "kinds = [\"period\"]", "period"),
+            (with_task_prompt, "kinds = []", "kinds"),
+            (without, "kinds = [\"temp_work\"]", "filter_prompt"),
+            (
+                with_task_prompt,
+                "kinds = [\"temp_work\"]\nfilter_prompt = \" \"",
+                "filter_prompt",
+            ),
+            (
+                with_task_prompt,
+                "kinds = [\"temp_work\"]\nfilter_prompt = [\"a\", \"b\"]",
+                "variant shape",
+            ),
+        ] {
+            let toml = format!("{task}[tasks.event_script.groups.x]\n{body}\n");
+            let err = ModelConfig::from_toml_str(&toml)
+                .unwrap()
+                .validate_event_script()
+                .expect_err(&toml);
+            assert!(err.contains("[tasks.event_script.groups.x]"), "{err}");
+            assert!(err.contains(says), "{body}: {err}");
+        }
+    }
+
+    #[test]
+    fn an_event_script_group_carries_kinds_and_no_unknown_key() {
+        for body in ["model = \"m\"", "kinds = [\"reading\"]\ntimeout_secs = 9"] {
+            let toml = format!("[tasks.event_script.groups.x]\n{body}\n");
+            assert!(ModelConfig::from_toml_str(&toml).is_err(), "{body}");
+        }
+    }
+
+    #[test]
+    fn validate_group_blocks_refuses_groups_elsewhere() {
+        let err = ModelConfig::from_toml_str(
+            "[tasks.pde_wardrobe]\nmodel = \"m\"\n\
+             [tasks.pde_wardrobe.groups.x]\nkinds = [\"temp_work\"]\n",
+        )
+        .unwrap()
+        .validate_group_blocks()
+        .unwrap_err();
+        assert!(err.contains("[tasks.pde_wardrobe.groups.x]"), "{err}");
+        assert!(ModelConfig::from_toml_str(SCRIPT_TOML)
+            .unwrap()
+            .validate_group_blocks()
+            .is_ok());
+    }
+
+    #[test]
+    fn a_group_names_a_preset() {
+        let toml = "[model_presets.p]\nmodel = \"p/model\"\n\
+                    [tasks.event_script]\nmodel = \"m\"\nfilter_prompt = \"p\"\n\
+                    [tasks.event_script.groups.x]\nkinds = [\"temp_work\"]\nmodel_preset = \"p\"\n";
+        let cfg = ModelConfig::from_toml_str(toml).unwrap();
+        assert_eq!(
+            cfg.resolve_event_script(EventKind::TempWork).unwrap().model,
+            "p/model"
+        );
+        let err = load_err(&format!("{toml}model = \"own/model\"\n"));
+        assert!(
+            err.contains("[tasks.event_script.groups.x]") && err.contains("cannot be combined"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn validate_sampling_checks_an_event_script_group() {
+        let err = ModelConfig::from_toml_str(&format!("{SCRIPT_TOML}presence_penalty = 3.0\n"))
+            .unwrap()
+            .validate_sampling()
+            .unwrap_err();
+        assert!(
+            err.contains("[tasks.event_script.groups.intimate].presence_penalty"),
+            "{err}"
+        );
+        assert!(ModelConfig::from_toml_str(SCRIPT_TOML)
+            .unwrap()
+            .validate_sampling()
+            .is_ok());
+    }
+
+    #[test]
+    fn validate_providers_scans_an_event_script_group() {
+        for key in ["model = \"m@nowhere\"", "fallback = [\"m@nowhere\"]"] {
+            let err = ModelConfig::from_toml_str(&format!(
+                "[tasks.event_script]\nmodel = \"m\"\nfilter_prompt = \"p\"\n\
+                 [tasks.event_script.groups.x]\nkinds = [\"temp_work\"]\n{key}\n"
+            ))
+            .unwrap()
+            .validate_providers_with(|_| None)
+            .unwrap_err();
+            assert!(err.contains("[tasks.event_script.groups.x]"), "{err}");
+        }
+    }
+
+    /// The example block ships commented out and works once uncommented.
+    #[test]
+    fn the_example_event_script_block_resolves() {
+        for text in [
+            include_str!("../../../examples/model_config.toml"),
+            include_str!("../../../examples/model_config.d/affinity.toml"),
+        ] {
+            let start = text
+                .find("#[tasks.event_script]")
+                .expect("the example block");
+            let block: String = text[start..]
+                .lines()
+                .take_while(|l| l.starts_with('#'))
+                .map(|l| format!("{}\n", &l[1..]))
+                .collect();
+            let cfg = ModelConfig::from_toml_str(&block).expect("the uncommented block parses");
+            cfg.validate_event_script().unwrap();
+            for kind in [
+                EventKind::TempWork,
+                EventKind::Reading,
+                EventKind::AdmiringScenery,
+            ] {
+                let r = cfg.resolve_event_script(kind).expect("it resolves");
+                assert_eq!(r.group, "daily");
+                for wanted in ["\"premise\"", "\"beats\"", "你", "对方"] {
+                    assert!(r.prompt.contains(wanted), "{}", r.prompt);
+                }
+            }
+        }
     }
 }
