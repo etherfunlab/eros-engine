@@ -3418,10 +3418,10 @@ impl ModelConfig {
 
     /// Boot gate for the groups of `[tasks.event_script]` (spec
     /// 2026-12-29-event-scriptwriter-design.md §5): every group lists at least
-    /// one kind, every kind is one the engine knows and can script and sits in
-    /// one group only, and the prompt a group ends up with is a non-blank
-    /// plain string. Groups are visited in sorted order so the reported
-    /// failure is the same on every boot.
+    /// one kind, every kind is one the engine knows and can script, is not
+    /// offline for every persona and sits in one group only, and the prompt a
+    /// group ends up with is a non-blank plain string. Groups are visited in
+    /// sorted order so the reported failure is the same on every boot.
     pub fn validate_event_script(&self) -> Result<(), String> {
         let Some(task) = self.tasks.get(EVENT_SCRIPT_TASK) else {
             return Ok(());
@@ -3443,6 +3443,12 @@ impl ModelConfig {
                 if !kind.scriptable() {
                     return refuse(format!(
                         ".kinds: no script can be written for `{listed_kind}`"
+                    ));
+                }
+                if kind.is_always_offline() {
+                    return refuse(format!(
+                        ".kinds: `{listed_kind}` takes every persona offline, so it would never \
+                         get a script"
                     ));
                 }
                 if let Some(other) = listed.insert(kind, name).filter(|o| o != name) {
@@ -12813,6 +12819,16 @@ filter_prompt = "INTIMATE"
             ),
             (with_task_prompt, "kinds = [\"on_a_date\"]", "on_a_date"),
             (with_task_prompt, "kinds = [\"period\"]", "period"),
+            (
+                with_task_prompt,
+                "kinds = [\"napping\"]",
+                "`napping` takes every persona offline",
+            ),
+            (
+                with_task_prompt,
+                "kinds = [\"taken_away\"]",
+                "`taken_away` takes every persona offline",
+            ),
             (with_task_prompt, "kinds = []", "kinds"),
             (without, "kinds = [\"temp_work\"]", "filter_prompt"),
             (
@@ -12834,6 +12850,14 @@ filter_prompt = "INTIMATE"
             assert!(err.contains("[tasks.event_script.groups.x]"), "{err}");
             assert!(err.contains(says), "{body}: {err}");
         }
+        // Offline for a female persona only, so another's can have a script.
+        let toml = format!(
+            "{with_task_prompt}[tasks.event_script.groups.x]\nkinds = [\"out_shopping\"]\n"
+        );
+        ModelConfig::from_toml_str(&toml)
+            .unwrap()
+            .validate_event_script()
+            .unwrap();
     }
 
     #[test]

@@ -1354,6 +1354,12 @@ impl EventKind {
         )
     }
 
+    /// Whether the kind takes every persona offline, not only a female one as
+    /// `out_shopping` does.
+    pub fn is_always_offline(self) -> bool {
+        self.may_be_offline() && self != EventKind::OutShopping
+    }
+
     /// Whether the kind belongs in a persona's world (spec
     /// 2026-11-08-strip-and-world-setting-design.md §4): the kinds that need
     /// modern life fit only `modern`, among them the five modern-life ones
@@ -4133,6 +4139,19 @@ mod tests {
         CycleRows {
             period: Some(anchor),
             scare: None,
+        }
+    }
+
+    /// Only sex decides whether a kind takes a persona offline, so a kind is
+    /// always offline when it is for a female persona and for any other.
+    #[test]
+    fn always_offline_is_offline_for_every_persona() {
+        for k in EventKind::ALL {
+            assert_eq!(
+                k.is_always_offline(),
+                k.is_offline(&female()) && k.is_offline(&PersonaTraits::default()),
+                "{k:?}"
+            );
         }
     }
 

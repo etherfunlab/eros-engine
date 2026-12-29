@@ -36,7 +36,8 @@ max_tokens = 400
 # OPT-IN。至少有一个 groups.<名字> 才开启，只写 [tasks.event_script] 本身不会调用。
 # 角色的一件生活事件开始后，由它在后台写一份剧本：这件事是怎么回事（premise）、
 # 接下来依次发生什么（beats）。回复不等它。没有哪一组列出的事件不写剧本。
-# kinds 是这一组管的事件，一种事件只能在一组里；不认识的、写不了剧本的拒绝启动。
+# kinds 是这一组管的事件，一种事件只能在一组里；不认识的、写不了剧本的、
+# 对谁都是离线的拒绝启动。
 # 组里可以另写 model、fallback（或 model_preset）、retry_depth、filter_prompt、
 # temperature、max_tokens、top_p、frequency_penalty、presence_penalty、
 # repetition_penalty，没写的用 [tasks.event_script] 的。
