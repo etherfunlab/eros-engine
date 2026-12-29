@@ -89,13 +89,13 @@ impl<'a> SessionArchiveRepo<'a> {
     /// conversation-derived and injected into every later reply, so it is
     /// emptied without taking the rest of the row's life facts with it.
     ///
-    /// The scene state delete, the scanner's deletes and the digest update are
-    /// all keyed on `instance_id` alone, unlike the `user_id + instance_id`
-    /// deletes. That's safe: `persona_instances.owner_uid` is never updated
-    /// anywhere in this workspace (only ever set once, at INSERT), so the
-    /// instance identifies its owner for the entire life of the row and there
-    /// is no window in which `instance_id` alone could resolve to the wrong
-    /// relationship.
+    /// The scene state delete, the scripts' delete, the scanner's deletes and
+    /// the digest update are all keyed on `instance_id` alone, unlike the
+    /// `user_id + instance_id` deletes. That's safe:
+    /// `persona_instances.owner_uid` is never updated anywhere in this
+    /// workspace (only ever set once, at INSERT), so the instance identifies
+    /// its owner for the entire life of the row and there is no window in which
+    /// `instance_id` alone could resolve to the wrong relationship.
     ///
     /// The relationship scanner's products go too: the scan state (cursor,
     /// pending count, claim), the episodes, the arc and the journal, all keyed
@@ -109,6 +109,9 @@ impl<'a> SessionArchiveRepo<'a> {
     /// outfit) goes too, keyed on `instance_id` alone; a place or outfit write
     /// in flight is deleted with the rest, and a later
     /// one finds the session archived and writes nothing.
+    ///
+    /// The scripts of the instance's events (`persona_event_scripts`) go the
+    /// same way, their beats with them; the event rows stay.
     ///
     /// The evidence its sessions gave the user's views is deleted
     /// (`user_view_evidence`: the lines in those sessions) and the views are
@@ -230,6 +233,17 @@ impl<'a> SessionArchiveRepo<'a> {
             .bind(instance_id)
             .execute(&mut *tx)
             .await?;
+
+        // An event's script is written from the conversation and read by her
+        // replies; its beats cascade from it. The event itself runs on (spec
+        // 2026-12-29-event-scriptwriter-design.md §7).
+        sqlx::query(
+            "DELETE FROM engine.persona_event_scripts \
+             WHERE event_id IN (SELECT id FROM engine.persona_events WHERE instance_id = $1)",
+        )
+        .bind(instance_id)
+        .execute(&mut *tx)
+        .await?;
 
         // The relationship scanner's products: cursor, episodes, arc and
         // journal are this relationship's record, so the next conversation
@@ -693,6 +707,55 @@ mod tests {
         assert!(current.foreground.is_none(), "{:?}", current.foreground);
         assert!(current.background.is_some(), "the trip runs on");
         assert!(!activities.date_on(instance_id, None, later).await.unwrap());
+    }
+
+    /// A script is written from the conversation the archive clears, so it goes
+    /// with its beats; the event it tells runs on, unscripted.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn an_archive_removes_the_scripts_and_keeps_the_events(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, user_id).await;
+        let session = seed_session(&pool, user_id, instance_id, false).await;
+        let message = seed_chat_message(&pool, session).await;
+        let event: Uuid = sqlx::query_scalar(
+            "WITH e AS ( \
+               INSERT INTO engine.persona_events \
+                 (instance_id, session_id, event_key, kind, started_at, ends_at) \
+               VALUES ($1, $2, 'e', 'temp_work', '2026-10-01T00:00:00Z', \
+                       '2026-10-01T09:00:00Z') \
+               RETURNING id) \
+             INSERT INTO engine.persona_event_scripts \
+               (event_id, status, group_name, premise, beats) \
+             SELECT id, 'ok', 'g', 'premise', '[\"beat\"]'::jsonb FROM e RETURNING event_id",
+        )
+        .bind(instance_id)
+        .bind(session)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO engine.persona_event_beats (event_id, beat, message_id) \
+             VALUES ($1, 0, $2)",
+        )
+        .bind(event)
+        .bind(message)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        SessionArchiveRepo { pool: &pool }
+            .archive_relationship(user_id, instance_id)
+            .await
+            .unwrap();
+
+        for (table, key, left) in [
+            ("persona_event_scripts", "event_id", 0),
+            ("persona_event_beats", "event_id", 0),
+            ("persona_events", "id", 1),
+        ] {
+            let sql = format!("SELECT count(*) FROM engine.{table} WHERE {key} = $1");
+            assert_eq!(count(&pool, &sql, event).await, left, "{table}");
+        }
     }
 
     /// A date whose start is stamped after the archive's clock (it is her

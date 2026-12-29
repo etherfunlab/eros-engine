@@ -7598,8 +7598,8 @@ mod tests {
         .unwrap();
         let beats = vec!["one".to_string()];
         ScriptRepo { pool }
-            .insert(
-                s.user_id,
+            .insert_if_live(
+                s.id,
                 &NewScript {
                     event_id: event,
                     group_name: "work",

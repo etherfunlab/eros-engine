@@ -45,8 +45,20 @@ pub struct ScriptRepo<'a> {
 }
 
 impl ScriptRepo<'_> {
-    /// `false` when the event already has a row, or `user_id` is in `engine.user_erasures`.
-    pub async fn insert(&self, user_id: Uuid, s: &NewScript<'_>) -> Result<bool, sqlx::Error> {
+    /// Write the event's row, but only while `live_session_id` is live,
+    /// checked and written in one transaction that holds the session row (see
+    /// `session_archive::lock_live_session`). `Ok(false)`: the session is
+    /// archived, its owner erased or it is unknown, or the event already has a
+    /// row.
+    pub async fn insert_if_live(
+        &self,
+        live_session_id: Uuid,
+        s: &NewScript<'_>,
+    ) -> Result<bool, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        if !crate::session_archive::lock_live_session(&mut tx, live_session_id).await? {
+            return Ok(false);
+        }
         let status = if s.script.is_some() {
             "ok"
         } else {
@@ -56,8 +68,7 @@ impl ScriptRepo<'_> {
             "INSERT INTO engine.persona_event_scripts \
                (event_id, status, group_name, premise, beats, generation_id, llm_attempts, \
                 gateway_errors) \
-             SELECT $1, $2, $3, $4, $5, $6, $7, $8 \
-              WHERE NOT EXISTS (SELECT 1 FROM engine.user_erasures WHERE user_id = $9) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
              ON CONFLICT (event_id) DO NOTHING",
         )
         .bind(s.event_id)
@@ -68,9 +79,9 @@ impl ScriptRepo<'_> {
         .bind(s.generation_id)
         .bind(&s.llm_attempts)
         .bind(&s.gateway_errors)
-        .bind(user_id)
-        .execute(self.pool)
+        .execute(&mut *tx)
         .await?;
+        tx.commit().await?;
         Ok(done.rows_affected() > 0)
     }
 
@@ -181,17 +192,17 @@ mod tests {
     #[sqlx::test(migrations = "./migrations")]
     async fn a_script_is_written_once(pool: PgPool) {
         let user = Uuid::new_v4();
-        let (_, event) = session_and_event(&pool, user).await;
+        let (session, event) = session_and_event(&pool, user).await;
         let repo = ScriptRepo { pool: &pool };
         let first = beats(&["one"]);
         let second = beats(&["other"]);
 
         assert!(repo
-            .insert(user, &new_script(event, Some(("first", &first))))
+            .insert_if_live(session, &new_script(event, Some(("first", &first))))
             .await
             .unwrap());
         assert!(!repo
-            .insert(user, &new_script(event, Some(("second", &second))))
+            .insert_if_live(session, &new_script(event, Some(("second", &second))))
             .await
             .unwrap());
 
@@ -211,10 +222,13 @@ mod tests {
     #[sqlx::test(migrations = "./migrations")]
     async fn an_exhausted_row_is_no_script(pool: PgPool) {
         let user = Uuid::new_v4();
-        let (_, event) = session_and_event(&pool, user).await;
+        let (session, event) = session_and_event(&pool, user).await;
         let repo = ScriptRepo { pool: &pool };
 
-        assert!(repo.insert(user, &new_script(event, None)).await.unwrap());
+        assert!(repo
+            .insert_if_live(session, &new_script(event, None))
+            .await
+            .unwrap());
 
         assert!(repo
             .read(&[event], t("2026-10-01T01:00:00Z"))
@@ -223,7 +237,7 @@ mod tests {
             .is_empty());
         let late = beats(&["one"]);
         assert!(!repo
-            .insert(user, &new_script(event, Some(("late", &late))))
+            .insert_if_live(session, &new_script(event, Some(("late", &late))))
             .await
             .unwrap());
     }
@@ -231,7 +245,7 @@ mod tests {
     #[sqlx::test(migrations = "./migrations")]
     async fn nothing_is_written_for_an_erased_user(pool: PgPool) {
         let user = Uuid::new_v4();
-        let (_, event) = session_and_event(&pool, user).await;
+        let (session, event) = session_and_event(&pool, user).await;
         sqlx::query("INSERT INTO engine.user_erasures (user_id, erased_at) VALUES ($1, now())")
             .bind(user)
             .execute(&pool)
@@ -240,7 +254,26 @@ mod tests {
         let one = beats(&["one"]);
 
         assert!(!ScriptRepo { pool: &pool }
-            .insert(user, &new_script(event, Some(("p", &one))))
+            .insert_if_live(session, &new_script(event, Some(("p", &one))))
+            .await
+            .unwrap());
+
+        assert_eq!(rows(&pool, "persona_event_scripts").await, 0);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn nothing_is_written_for_an_archived_session(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let (session, event) = session_and_event(&pool, user).await;
+        sqlx::query("UPDATE engine.chat_sessions SET archived = true WHERE id = $1")
+            .bind(session)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let one = beats(&["one"]);
+
+        assert!(!ScriptRepo { pool: &pool }
+            .insert_if_live(session, &new_script(event, Some(("p", &one))))
             .await
             .unwrap());
 
@@ -253,7 +286,7 @@ mod tests {
         let (session, event) = session_and_event(&pool, user).await;
         let repo = ScriptRepo { pool: &pool };
         let three = beats(&["one", "two", "three"]);
-        repo.insert(user, &new_script(event, Some(("p", &three))))
+        repo.insert_if_live(session, &new_script(event, Some(("p", &three))))
             .await
             .unwrap();
         speak(&pool, event, session, 0, "2026-10-01T01:00:00Z").await;
@@ -277,7 +310,7 @@ mod tests {
         let (session, event) = session_and_event(&pool, user).await;
         let repo = ScriptRepo { pool: &pool };
         let one = beats(&["one"]);
-        repo.insert(user, &new_script(event, Some(("p", &one))))
+        repo.insert_if_live(session, &new_script(event, Some(("p", &one))))
             .await
             .unwrap();
         let message = speak(&pool, event, session, 0, "2026-10-01T01:00:00Z").await;
@@ -312,7 +345,7 @@ mod tests {
         let (session, event) = session_and_event(&pool, user).await;
         let one = beats(&["one"]);
         ScriptRepo { pool: &pool }
-            .insert(user, &new_script(event, Some(("p", &one))))
+            .insert_if_live(session, &new_script(event, Some(("p", &one))))
             .await
             .unwrap();
         speak(&pool, event, session, 0, "2026-10-01T01:00:00Z").await;

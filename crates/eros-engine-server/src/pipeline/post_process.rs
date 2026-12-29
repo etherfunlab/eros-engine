@@ -64,11 +64,10 @@ fn client_id_from_event(event: &Event) -> Option<String> {
 /// The entry check of `run`, `run_group` and the event scriptwriter: it skips
 /// the model and embedding calls for a session that is already archived, or
 /// whose owner is already erased, when the task starts. It does not guard the
-/// writes. An archive or
-/// an erasure can still commit while those calls run, so each write checks for
-/// itself — the `_if_live` store methods lock the session row in the write's
-/// own transaction, which leaves no window for either to land between the
-/// check and the write.
+/// writes. An archive or an erasure can still commit while those calls run, so
+/// each write checks for itself — the `_if_live` store methods lock the session
+/// row in the write's own transaction, which leaves no window for either to
+/// land between the check and the write.
 pub(crate) async fn session_still_live(state: &AppState, session_id: Uuid) -> bool {
     eros_engine_store::session_archive::is_live(&state.pool, session_id)
         .await

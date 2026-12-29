@@ -109,7 +109,7 @@ pub(crate) async fn write(state: &AppState, ctx: &ScriptContext, event: &EventRe
         gateway_errors,
     };
     match (ScriptRepo { pool: &state.pool })
-        .insert(ctx.user_id, &row)
+        .insert_if_live(ctx.session_id, &row)
         .await
     {
         Ok(true) => {}
@@ -1081,6 +1081,47 @@ mod tests {
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn no_call_for_an_erased_user(pool: PgPool) {
         expect_nothing(&pool, EventKind::TempWork, true).await;
+    }
+
+    /// The archive commits after the model was asked and before it answers.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_writer_whose_session_was_archived_mid_call_writes_no_row(pool: PgPool) {
+        let mock = MockServer::start().await;
+        let asked = Arc::new(tokio::sync::Notify::new());
+        let (archived, wait_for_archive) = std::sync::mpsc::channel::<()>();
+        let wait_for_archive = std::sync::Mutex::new(wait_for_archive);
+        // The mock server answers on a thread of its own, so its wait holds
+        // back nothing else.
+        let model = {
+            let asked = asked.clone();
+            move |_: &wiremock::Request| {
+                asked.notify_one();
+                let _ = wait_for_archive.lock().unwrap().recv();
+                answers("w", PLAIN)
+            }
+        };
+        Mock::given(path("/api/v1/chat/completions"))
+            .respond_with(model)
+            .mount(&mock)
+            .await;
+        let state = state_for(&pool, &mock, CONFIG);
+        let ctx = seed(&pool).await;
+        let e = event(&pool, &ctx, EventKind::TempWork, an_hour_ago()).await;
+
+        let archive = async {
+            tokio::time::timeout(std::time::Duration::from_secs(10), asked.notified())
+                .await
+                .expect("the model is asked");
+            eros_engine_store::session_archive::SessionArchiveRepo { pool: &pool }
+                .archive_relationship(ctx.user_id, ctx.instance_id)
+                .await
+                .unwrap();
+            archived.send(()).unwrap();
+        };
+        tokio::join!(write(&state, &ctx, &e), archive);
+
+        assert_eq!(requests(&mock).await.len(), 1);
+        assert!(rows(&pool).await.is_empty());
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

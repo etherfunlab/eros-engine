@@ -11,7 +11,7 @@
 //! something about a user checks it and writes nothing for an erased one
 //! (`session_archive::lock_live_session`, `ScanStateRepo::bump`,
 //! `user_metadata::move_fame_in_tx`, the views reader's claim and history skip
-//! (`user_view`), `event_script::ScriptRepo::insert`, the voice bootstrap write (`ChatRepo::set_voice_bootstrap`)
+//! (`user_view`), the voice bootstrap write (`ChatRepo::set_voice_bootstrap`)
 //! and the backfill's row selection). Chat history the caller keeps is
 //! therefore never derived from again.
 //! Readmitting a user is an operator deleting the tombstone row.
@@ -897,8 +897,8 @@ mod tests {
         .unwrap();
         let beats = ["beat".to_string()];
         assert!(ScriptRepo { pool: &pool }
-            .insert(
-                user,
+            .insert_if_live(
+                session,
                 &NewScript {
                     event_id: event,
                     group_name: "work",
