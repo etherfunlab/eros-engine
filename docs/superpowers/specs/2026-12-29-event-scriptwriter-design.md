@@ -114,8 +114,11 @@ temperature = 1.1
 filter_prompt = """…"""
 ```
 
-- A group may set every key a plain LLM task block may set, plus `kinds`. A key it does not
-  set is the task block's. A group names a model preset under the rule a task block does.
+- A group sets `kinds`, and may set `model`, `fallback`, `model_preset`, `retry_depth`,
+  `filter_prompt`, `temperature`, `max_tokens`, `top_p`, `frequency_penalty`,
+  `presence_penalty` and `repetition_penalty`. A key it does not set is the task block's. A
+  group names a model preset under the rule a tier block does. `timeout_secs` is the task's,
+  and a provider body rule addresses the task by its one name, `event_script`.
 - The task is off unless at least one group exists. The task block alone writes nothing.
 - `timeout_secs` defaults to 60 and covers the whole call, fallbacks included. Nothing claims
   the work, so it has no upper limit beyond the common range.
