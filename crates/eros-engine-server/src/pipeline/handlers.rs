@@ -3736,6 +3736,7 @@ mod tests {
                 system_prompt: "You are TestPersona.".into(),
                 tip_personality: None,
                 art_metadata: serde_json::Value::Object(meta),
+                phases: Vec::new(),
             },
             instance: PersonaInstance {
                 id: iid,
@@ -4487,6 +4488,7 @@ mod tests {
                 system_prompt: "You are Mia.".into(),
                 tip_personality: None,
                 art_metadata: serde_json::json!({}),
+                phases: Vec::new(),
             },
             instance: PersonaInstance {
                 id: instance_id,

@@ -600,6 +600,7 @@ mod payload_tests {
                 system_prompt: "You are Mia.".into(),
                 tip_personality: Some("normal".into()),
                 art_metadata: serde_json::json!({ "appearance": "银发红瞳" }),
+                phases: Vec::new(),
             },
             instance: PersonaInstance {
                 id: iid,

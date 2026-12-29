@@ -466,7 +466,10 @@ mod tests {
         let cases: Vec<(Value, &str)> = vec![
             (json!({}), "data.phases must be an array"),
             (json!("x"), "data.phases must be an array"),
-            (json!(["x"]), "data.phases[0] must be an object of when and beats"),
+            (
+                json!(["x"]),
+                "data.phases[0] must be an object of when and beats",
+            ),
             (
                 json!([{ "when": when, "beats": beats, "name": "x" }]),
                 "data.phases[0] must be an object of when and beats",
@@ -734,7 +737,9 @@ mod tests {
     fn names_fame_only_when_a_fame_bound_is_written() {
         assert!(!names_fame(&[]));
         assert!(!names_fame(&parse(&spec_example()).unwrap()));
-        assert!(names_fame(&parse(&one(json!({ "fame_min": 0.1 }))).unwrap()));
+        assert!(names_fame(
+            &parse(&one(json!({ "fame_min": 0.1 }))).unwrap()
+        ));
         let later = json!([
             { "when": { "bond_min": 0 }, "beats": [{ "at": "guidance", "text": "g" }] },
             { "when": { "fame_max": 0 }, "beats": [{ "at": "guidance", "text": "g" }] },

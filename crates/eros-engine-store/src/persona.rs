@@ -48,6 +48,7 @@ impl From<GenomeRow> for PersonaGenome {
             system_prompt: r.system_prompt,
             tip_personality: r.tip_personality,
             art_metadata: r.art_metadata,
+            phases: Vec::new(),
         }
     }
 }
@@ -225,6 +226,7 @@ impl<'a> PersonaRepo<'a> {
                     system_prompt: r.system_prompt,
                     tip_personality: r.tip_personality,
                     art_metadata: r.art_metadata,
+                    phases: Vec::new(),
                 },
                 instance: PersonaInstance {
                     id: r.instance_id,

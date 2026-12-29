@@ -4815,6 +4815,7 @@ mod tests {
                     "quirks": ["q1"],
                     "topics": ["t1"]
                 }),
+                phases: Vec::new(),
             },
             instance: PersonaInstance {
                 id: uid,

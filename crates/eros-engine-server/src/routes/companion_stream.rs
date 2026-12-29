@@ -4873,6 +4873,7 @@ data: [DONE]\n\n";
                 system_prompt: "You are TestPersona.".into(),
                 tip_personality: None,
                 art_metadata: art,
+                phases: Vec::new(),
             },
             instance: eros_engine_core::persona::PersonaInstance {
                 id: instance_id,

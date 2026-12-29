@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::phase::Phase;
 use crate::types::ItemKind;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -13,6 +14,9 @@ pub struct PersonaGenome {
     pub system_prompt: String,
     pub tip_personality: Option<String>,
     pub art_metadata: Value, // JSONB: gender/age/mbti/backstory/speech_style/quirks/topics/model
+    /// The card's `data.phases` (spec 2026-12-30-phases-and-card-2-0-design.md).
+    #[serde(default)]
+    pub phases: Vec<Phase>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

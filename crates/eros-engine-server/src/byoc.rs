@@ -20,6 +20,7 @@ use sha2::Sha256;
 use uuid::Uuid;
 
 use eros_engine_core::persona::{merge_items, CompanionPersona, PersonaGenome, PersonaInstance};
+use eros_engine_core::phase::{self, Phase};
 use eros_engine_store::persona::{ByocInstance, PersonaRepo};
 
 use crate::byok::{admitted_key, pre_error};
@@ -116,12 +117,13 @@ pub(crate) fn verify_ticket(secret: &str, user_id: Uuid, key: &[u8], ticket: &[u
         .is_ok()
 }
 
-/// An opened `eros-character` v1 card: the four genome fields.
+/// An opened `eros-character` card: the five genome fields.
 pub(crate) struct Card {
     pub name: String,
     pub system_prompt: String,
     pub tip_personality: Option<String>,
     pub art_metadata: Value,
+    pub phases: Vec<Phase>,
 }
 
 impl std::fmt::Debug for Card {
@@ -139,10 +141,11 @@ fn non_blank<'a>(data: &'a serde_json::Map<String, Value>, field: &str) -> Optio
 
 /// Validate a card (docs/eros-character/eros-character-v1.7.6.md; `spec_version` `"1"`,
 /// `"1.1"`, `"1.2"`, `"1.3"`, `"1.4"`, `"1.5"`, `"1.6"`, `"1.6.1"`, `"1.6.2"`, `"1.7"`,
-/// `"1.7.1"`, `"1.7.2"`, `"1.7.3"`, `"1.7.4"`, `"1.7.5"` or `"1.7.6"`,
+/// `"1.7.1"`, `"1.7.2"`, `"1.7.3"`, `"1.7.4"`, `"1.7.5"`, `"1.7.6"` or `"2.0"`,
 /// read the same) on a `serde_json::Value`.
 /// serde's own error text quotes the input, so it is never surfaced: every
-/// `Err` is one of the fixed messages below.
+/// `Err` is one of the fixed messages below or one of
+/// [`eros_engine_core::phase::parse`]'s.
 pub(crate) fn parse_card_v1(plaintext: &[u8]) -> Result<Card, String> {
     let doc: Value = serde_json::from_slice(plaintext).map_err(|_| "not valid JSON")?;
     let Value::Object(top) = doc else {
@@ -169,6 +172,7 @@ pub(crate) fn parse_card_v1(plaintext: &[u8]) -> Result<Card, String> {
                 | "1.7.4"
                 | "1.7.5"
                 | "1.7.6"
+                | "2.0"
         )
     ) {
         return Err("unsupported spec_version".into());
@@ -185,7 +189,7 @@ pub(crate) fn parse_card_v1(plaintext: &[u8]) -> Result<Card, String> {
     if data.keys().any(|k| {
         !matches!(
             k.as_str(),
-            "name" | "system_prompt" | "tip_personality" | "art_metadata"
+            "name" | "system_prompt" | "tip_personality" | "art_metadata" | "phases"
         )
     }) {
         return Err("unknown field in data".into());
@@ -203,11 +207,13 @@ pub(crate) fn parse_card_v1(plaintext: &[u8]) -> Result<Card, String> {
         Some(v @ Value::Object(_)) => v.clone(),
         Some(_) => return Err("data.art_metadata must be an object or null".into()),
     };
+    let phases = phase::parse(data.get("phases").unwrap_or(&Value::Null))?;
     Ok(Card {
         name: name.into(),
         system_prompt: system_prompt.into(),
         tip_personality,
         art_metadata,
+        phases,
     })
 }
 
@@ -282,6 +288,7 @@ impl LoadedInstance {
                         system_prompt: card.system_prompt,
                         tip_personality: card.tip_personality,
                         art_metadata: card.art_metadata,
+                        phases: card.phases,
                     },
                     instance: PersonaInstance {
                         id: b.instance_id,
@@ -620,6 +627,93 @@ mod tests {
         assert_eq!(card.art_metadata["clothing"], "平时穿白衬衫");
     }
 
+    /// The two phases of spec 2026-12-30-phases-and-card-2-0-design.md §4.1.
+    fn spec_phases() -> serde_json::Value {
+        serde_json::json!([
+            { "when": { "bond_tier_max": 2 },
+              "beats": [{ "at": "guidance", "text": "EARLY" }] },
+            { "when": { "bond_tier_min": 4, "status": ["dating", "engaged"], "goodwill_min": 0.2 },
+              "beats": [{ "at": "backstory", "text": "KEY" }, { "at": "length", "text": "LONG" }] },
+        ])
+    }
+
+    fn versioned(version: &str, data: serde_json::Value) -> Result<Card, String> {
+        parse_card_v1(
+            serde_json::json!({"spec":"eros-character","spec_version":version,"data":data})
+                .to_string()
+                .as_bytes(),
+        )
+    }
+
+    #[test]
+    fn a_2_0_card_is_accepted() {
+        let data = serde_json::json!({"name":"A","system_prompt":"p"});
+        assert!(versioned("2.0", data.clone()).is_ok());
+        for unknown in ["2", "2.1", "2.0 ", "2.0.0"] {
+            assert_eq!(
+                versioned(unknown, data.clone()).err().as_deref(),
+                Some("unsupported spec_version"),
+                "{unknown}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_card_carries_its_phases() {
+        let card = versioned(
+            "2.0",
+            serde_json::json!({"name":"A","system_prompt":"p","phases":spec_phases()}),
+        )
+        .unwrap();
+        assert_eq!(
+            card.phases,
+            eros_engine_core::phase::parse(&spec_phases()).unwrap()
+        );
+        assert_eq!(card.phases.len(), 2);
+    }
+
+    #[test]
+    fn a_1_x_card_with_phases_is_read() {
+        let card = versioned(
+            "1.7.6",
+            serde_json::json!({"name":"A","system_prompt":"p","phases":spec_phases()}),
+        )
+        .unwrap();
+        assert_eq!(card.phases.len(), 2);
+    }
+
+    #[test]
+    fn a_card_without_phases_has_none() {
+        for data in [
+            serde_json::json!({"name":"A","system_prompt":"p"}),
+            serde_json::json!({"name":"A","system_prompt":"p","phases":null}),
+            serde_json::json!({"name":"A","system_prompt":"p","phases":[]}),
+        ] {
+            assert!(versioned("2.0", data).unwrap().phases.is_empty());
+        }
+    }
+
+    #[test]
+    fn malformed_phases_refuse_the_card() {
+        assert_eq!(
+            versioned(
+                "2.0",
+                serde_json::json!({"name":"A","system_prompt":"p","phases":{}})
+            )
+            .err()
+            .as_deref(),
+            Some("data.phases must be an array")
+        );
+        let marker = "CARD-TEXT-MARKER";
+        let err = versioned(
+            "2.0",
+            serde_json::json!({"name":"A","system_prompt":"p","phases":[
+                {"when":{(marker):1},"beats":[{"at":"guidance","text":marker}]}]}),
+        )
+        .unwrap_err();
+        assert_eq!(err, "data.phases[0].when has an unknown key");
+    }
+
     #[test]
     fn errors_never_quote_card_text() {
         let key = [7u8; 32];
@@ -680,6 +774,27 @@ mod tests {
             let names: Vec<&str> = persona.items.iter().map(|i| i.name.as_str()).collect();
             assert!(names.contains(&"吉他"), "{names:?}");
             assert!(names.contains(&"摩托车"), "{names:?}");
+        }
+
+        #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+        async fn a_byoc_persona_carries_the_cards_phases(pool: PgPool) {
+            let owner = Uuid::new_v4();
+            let (id, key) = seed_byoc_instance_with_key(&pool, owner).await;
+            let card = json!({"spec":"eros-character","spec_version":"2.0","data":{
+                "name":"Aria","system_prompt":"You are Aria.","phases":super::spec_phases()}});
+            let sealed = seal(&key, card.to_string().as_bytes());
+
+            let persona = load_instance(&test_state(pool), id)
+                .await
+                .unwrap()
+                .unwrap()
+                .into_persona(Some(&sealed))
+                .unwrap();
+
+            assert_eq!(
+                persona.genome.phases,
+                eros_engine_core::phase::parse(&super::spec_phases()).unwrap()
+            );
         }
 
         #[sqlx::test(migrations = "../eros-engine-store/migrations")]
