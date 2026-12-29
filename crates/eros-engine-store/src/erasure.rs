@@ -11,7 +11,7 @@
 //! something about a user checks it and writes nothing for an erased one
 //! (`session_archive::lock_live_session`, `ScanStateRepo::bump`,
 //! `user_metadata::move_fame_in_tx`, the views reader's claim and history skip
-//! (`user_view`), the voice bootstrap write (`ChatRepo::set_voice_bootstrap`)
+//! (`user_view`), `event_script::ScriptRepo::insert`, the voice bootstrap write (`ChatRepo::set_voice_bootstrap`)
 //! and the backfill's row selection). Chat history the caller keeps is
 //! therefore never derived from again.
 //! Readmitting a user is an operator deleting the tombstone row.
@@ -61,6 +61,11 @@ const BY_MESSAGE: &str = "message_id IN (SELECT m.id FROM engine.chat_messages m
                           JOIN engine.chat_sessions s ON s.id = m.session_id \
                           WHERE s.user_id = $1)";
 
+/// A script and its beats name only their event.
+const BY_EVENT: &str = "event_id IN (SELECT e.id FROM engine.persona_events e \
+                        JOIN engine.persona_instances i ON i.id = e.instance_id \
+                        WHERE i.owner_uid = $1)";
+
 /// Derived rows: conversation-derived content that has no life apart from the
 /// user. Children precede their parents so a cascade never removes rows the
 /// report should have counted.
@@ -80,6 +85,11 @@ const DERIVED: &[(&str, &str)] = &[
     // Memories cascade from their event.
     ("persona_story_memories", BY_OWNER),
     ("persona_story_events", BY_OWNER),
+    // Text written from the conversation; the event rows are kept (spec
+    // 2026-12-29-event-scriptwriter-design.md §7). Beats cascade from their
+    // script.
+    ("persona_event_beats", BY_EVENT),
+    ("persona_event_scripts", BY_EVENT),
     // After `world_states`: that delete waits for a director round in flight,
     // and these then remove what it wrote.
     ("persona_philia_events", BY_PAIR),
@@ -277,6 +287,7 @@ impl ErasureRepo<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::event_script::{NewScript, ScriptRepo};
     use crate::memory::{MemoryLayer, MemoryRepo};
     use crate::testutil::{seed_chat_message, seed_chat_session};
     use chrono::TimeZone;
@@ -294,6 +305,16 @@ mod tests {
         ("persona_story_insights", "owner_uid = $1"),
         ("persona_story_events", "owner_uid = $1"),
         ("persona_story_memories", "owner_uid = $1"),
+        (
+            "persona_event_beats",
+            "event_id IN (SELECT e.id FROM engine.persona_events e \
+             JOIN engine.persona_instances i ON i.id = e.instance_id WHERE i.owner_uid = $1)",
+        ),
+        (
+            "persona_event_scripts",
+            "event_id IN (SELECT e.id FROM engine.persona_events e \
+             JOIN engine.persona_instances i ON i.id = e.instance_id WHERE i.owner_uid = $1)",
+        ),
         (
             "persona_philia_events",
             "a_instance_id IN (SELECT id FROM engine.persona_instances WHERE owner_uid = $1)",
@@ -484,6 +505,15 @@ mod tests {
         "INSERT INTO engine.relationship_journal \
              (instance_id, occurred_on, kind, realm, summary, source, recurrence, embedding) \
          SELECT p.i, '2026-10-01', 'first_date', 'real', 'a dinner', 'llm', 'none', NULL",
+        // The event is kept; its script and beats are not.
+        "INSERT INTO engine.persona_events \
+             (instance_id, session_id, event_key, kind, started_at, ends_at) \
+         SELECT p.i, p.s, 'e', 'busy', '2026-10-01T00:00:00Z', '2026-10-01T09:00:00Z'",
+        "INSERT INTO engine.persona_event_scripts (event_id, status, group_name, premise, beats) \
+         SELECT (SELECT id FROM engine.persona_events WHERE instance_id = p.i), 'ok', 'work', \
+                'premise', '[\"beat\"]'",
+        "INSERT INTO engine.persona_event_beats (event_id, beat, message_id) \
+         SELECT (SELECT id FROM engine.persona_events WHERE instance_id = p.i), 0, p.m",
         // Counts and ids only: an erasure leaves these rows alone.
         "INSERT INTO engine.relationship_scan_events (instance_id, kind, status) \
          SELECT p.i, 'scan', 'ok'",
@@ -847,6 +877,60 @@ mod tests {
         assert!(again.erased_at > report.erased_at);
         assert_eq!(tombstones(&pool, gone).await, vec![again.erased_at]);
         assert_eq!(footprint(&pool, kept).await, kept_before);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn an_erase_removes_scripts_and_beats_and_keeps_the_event(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let session = seed_chat_session(&pool, user).await;
+        let message = seed_chat_message(&pool, session).await;
+        let event: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.persona_events \
+               (instance_id, session_id, event_key, kind, started_at, ends_at) \
+             SELECT instance_id, id, 'e', 'busy', '2026-10-01T00:00:00Z', \
+                    '2026-10-01T09:00:00Z' \
+               FROM engine.chat_sessions WHERE id = $1 RETURNING id",
+        )
+        .bind(session)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let beats = ["beat".to_string()];
+        assert!(ScriptRepo { pool: &pool }
+            .insert(
+                user,
+                &NewScript {
+                    event_id: event,
+                    group_name: "work",
+                    script: Some(("premise", &beats)),
+                    generation_id: None,
+                    llm_attempts: None,
+                    gateway_errors: None,
+                },
+            )
+            .await
+            .unwrap());
+        sqlx::query(
+            "INSERT INTO engine.persona_event_beats (event_id, beat, message_id) \
+             VALUES ($1, 0, $2)",
+        )
+        .bind(event)
+        .bind(message)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let report = ErasureRepo { pool: &pool }.erase_user(user).await.unwrap();
+
+        assert_eq!(report.deleted["persona_event_beats"], 1);
+        assert_eq!(report.deleted["persona_event_scripts"], 1);
+        let kept: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM engine.persona_events WHERE id = $1")
+                .bind(event)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(kept, 1);
     }
 
     #[sqlx::test(migrations = "./migrations")]
