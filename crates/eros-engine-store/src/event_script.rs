@@ -243,6 +243,33 @@ mod tests {
             .unwrap());
     }
 
+    /// `ok` holds a premise and beats, `exhausted` neither.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn the_table_refuses_a_half_written_row(pool: PgPool) {
+        let (_, event) = session_and_event(&pool, Uuid::new_v4()).await;
+        for (status, premise, beats) in [
+            ("exhausted", Some("p"), None),
+            ("exhausted", None, Some(serde_json::json!(["one"]))),
+            ("ok", Some("p"), None),
+        ] {
+            let written = sqlx::query(
+                "INSERT INTO engine.persona_event_scripts \
+                   (event_id, status, group_name, premise, beats) \
+                 VALUES ($1, $2, 'g', $3, $4)",
+            )
+            .bind(event)
+            .bind(status)
+            .bind(premise)
+            .bind(&beats)
+            .execute(&pool)
+            .await;
+            assert!(
+                matches!(&written, Err(sqlx::Error::Database(e)) if e.is_check_violation()),
+                "{status} {premise:?} {beats:?}: {written:?}"
+            );
+        }
+    }
+
     #[sqlx::test(migrations = "./migrations")]
     async fn nothing_is_written_for_an_erased_user(pool: PgPool) {
         let user = Uuid::new_v4();

@@ -14,7 +14,8 @@ CREATE TABLE engine.persona_event_scripts (
     llm_attempts   jsonb,
     gateway_errors jsonb,
     created_at     timestamptz NOT NULL DEFAULT now(),
-    CHECK ((status = 'ok') = (premise IS NOT NULL AND beats IS NOT NULL))
+    CHECK ((status = 'ok' AND premise IS NOT NULL AND beats IS NOT NULL)
+        OR (status = 'exhausted' AND premise IS NULL AND beats IS NULL))
 );
 
 CREATE TABLE engine.persona_event_beats (
