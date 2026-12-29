@@ -622,6 +622,9 @@ pub struct EventView {
     /// the message that asked; `null` once that message is gone, for a dance
     /// without a style, and for every other kind.
     pub text: Option<String>,
+    /// The beats of the event's script not yet spoken; `0` for an event with
+    /// no script (spec 2026-12-29-event-scriptwriter-design.md §10).
+    pub beats_left: u32,
 }
 
 impl EventView {
@@ -639,6 +642,15 @@ impl EventView {
             ends_at: e.ends_at,
             message_id: e.message_id,
             text: e.text.clone(),
+            beats_left: 0,
+        }
+    }
+
+    /// With `left` beats of its script still to speak.
+    pub(crate) fn with_beats(self, left: usize) -> Self {
+        Self {
+            beats_left: left as u32,
+            ..self
         }
     }
 
@@ -654,6 +666,7 @@ impl EventView {
             ends_at: e.ends_at,
             message_id: e.message_id,
             text: None,
+            beats_left: 0,
         }
     }
 }
@@ -1310,6 +1323,7 @@ async fn plan_event(
         ends_at: now + drawn.lasts,
         message_id: Some(message_id),
         text: None,
+        beats_left: 0,
     };
     let plan = EventPlan::Tell {
         guard,
@@ -1524,6 +1538,7 @@ mod tests {
             "the event names the message meta opens"
         );
         assert_eq!(frames[4]["occasion"], "event");
+        assert_eq!(event["beats_left"], 0);
 
         // The stored event starts when the narration was stored, and keeps
         // the length the frame announced.
@@ -1558,6 +1573,7 @@ mod tests {
         assert_eq!(frame_types(&frames), ["event", "final"]);
         assert_eq!(frames[0]["event"]["kind"], "away_from_phone");
         assert!(frames[0]["event"]["message_id"].is_null());
+        assert_eq!(frames[0]["event"]["beats_left"], 0);
         assert_eq!(
             event_count(&pool, session_id).await,
             1,

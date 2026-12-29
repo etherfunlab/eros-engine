@@ -6374,9 +6374,16 @@
           "category",
           "offline",
           "started_at",
-          "ends_at"
+          "ends_at",
+          "beats_left"
         ],
         "properties": {
+          "beats_left": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The beats of the event's script not yet spoken; `0` for an event with\nno script (spec 2026-12-29-event-scriptwriter-design.md §10).",
+            "minimum": 0
+          },
           "category": {
             "$ref": "#/components/schemas/EventCategoryDto"
           },

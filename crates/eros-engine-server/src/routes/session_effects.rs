@@ -17,6 +17,7 @@ use eros_engine_core::effects::{ActiveEffect, EffectPhase};
 
 use crate::auth::middleware::AuthUser;
 use crate::error::AppError;
+use crate::pipeline::event_script;
 use crate::routes::companion_stream::{resolve_text_session, GivenItemDto, StreamPreErrorBody};
 use crate::state::AppState;
 
@@ -276,9 +277,22 @@ async fn get_effects(
         }
         None => None,
     };
+    // The beats still to speak of the events under way (spec
+    // 2026-12-29-event-scriptwriter-design.md §10).
+    let scripts = event_script::under_way(&state, &current, now)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::warn!(%session_id, error = %e, "effects: event scripts read failed");
+            Vec::new()
+        });
     let view = |e: &Option<eros_engine_store::events::EventRecord>| {
-        e.as_ref()
-            .map(|e| crate::routes::session_events::EventView::new(e, &traits))
+        e.as_ref().map(|e| {
+            let left = scripts
+                .iter()
+                .find(|s| s.event_id == e.id)
+                .map_or(0, |s| s.left());
+            crate::routes::session_events::EventView::new(e, &traits).with_beats(left)
+        })
     };
     let activity = eros_engine_store::activity::ActivityRepo { pool: &state.pool }
         .unsettled_for_instance(instance_id)
@@ -343,6 +357,30 @@ mod tests {
         session_id: Uuid,
         user: Uuid,
     ) -> (StatusCode, serde_json::Value) {
+        get_from(test_state(pool), session_id, user).await
+    }
+
+    /// `get` with event scripts read.
+    async fn get_scripted(
+        pool: sqlx::PgPool,
+        session_id: Uuid,
+        user: Uuid,
+    ) -> (StatusCode, serde_json::Value) {
+        let mut state = test_state(pool);
+        state.model_config = std::sync::Arc::new(
+            eros_engine_llm::model_config::ModelConfig::from_toml_str(
+                &crate::routes::companion::testutil::scriptwriter_on("temp_work"),
+            )
+            .unwrap(),
+        );
+        get_from(state, session_id, user).await
+    }
+
+    async fn get_from(
+        state: AppState,
+        session_id: Uuid,
+        user: Uuid,
+    ) -> (StatusCode, serde_json::Value) {
         let req = Request::builder()
             .method("GET")
             .uri(format!("/v2/comp/session/{session_id}/effects"))
@@ -352,7 +390,7 @@ mod tests {
             )
             .body(Body::empty())
             .unwrap();
-        let res = build_router(test_state(pool)).oneshot(req).await.unwrap();
+        let res = build_router(state).oneshot(req).await.unwrap();
         let status = res.status();
         let bytes = to_bytes(res.into_body(), 65536).await.unwrap();
         (
@@ -665,12 +703,86 @@ mod tests {
                 "ends_at": started + days(3),
                 "message_id": null,
                 "text": null,
+                "beats_left": 0,
             })
         );
         assert_eq!(
             body["changes_at"], body["cycle_event"]["ends_at"],
             "her period ends before the trip does"
         );
+    }
+
+    /// Spec 2026-12-29-event-scriptwriter-design.md §10.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn beats_left_counts_the_unspoken_beats(pool: sqlx::PgPool) {
+        use crate::routes::companion::testutil::seed_scripted_event;
+        let owner = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, owner).await;
+        let session_id = seed_session(&pool, owner, instance_id).await;
+        let now = micros_now();
+        let hours = chrono::Duration::hours;
+        let beats = ["一", "二", "三"];
+        seed_scripted_event(
+            &pool,
+            session_id,
+            "business_trip",
+            (now - hours(2), now + hours(22)),
+            "出差",
+            &beats,
+            &[],
+        )
+        .await;
+        seed_scripted_event(
+            &pool,
+            session_id,
+            "temp_work",
+            (now - hours(1), now + hours(2)),
+            "加班",
+            &beats,
+            &[now - chrono::Duration::minutes(10)],
+        )
+        .await;
+        let (s, body) = get_scripted(pool, session_id, owner).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(body["event"]["beats_left"], json!(2), "{body}");
+        assert_eq!(body["background_event"]["beats_left"], json!(3), "{body}");
+    }
+
+    /// Spec 2026-12-29-event-scriptwriter-design.md §10.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn beats_left_is_zero_without_a_script(pool: sqlx::PgPool) {
+        use eros_engine_core::events::EventKind;
+        let owner = Uuid::new_v4();
+        let instance_id = seed_persona_instance(&pool, owner).await;
+        set_art(
+            &pool,
+            instance_id,
+            json!({"gender": "female", "species": "human"}),
+        )
+        .await;
+        let session_id = seed_session(&pool, owner, instance_id).await;
+        let now = micros_now();
+        let hours = chrono::Duration::hours;
+        let ends = now + hours(2);
+        // The second period of her cycle is under way.
+        let anchor = now - chrono::Duration::days(28) - hours(1);
+        for (kind, from, to) in [
+            (
+                EventKind::Period,
+                anchor,
+                anchor + chrono::Duration::days(3),
+            ),
+            (EventKind::LongTrip, now - hours(2), now + hours(120)),
+            (EventKind::TempWork, now - hours(1), ends),
+        ] {
+            seed_event(&pool, instance_id, session_id, kind, from, to).await;
+        }
+        let (s, body) = get_scripted(pool, session_id, owner).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        for key in ["event", "background_event", "cycle_event"] {
+            assert_eq!(body[key]["beats_left"], json!(0), "{key}: {body}");
+        }
+        assert_eq!(time(&body["changes_at"]), ends, "{body}");
     }
 
     /// Spec 2026-11-24-period-cycle-design.md §10: with nothing under way,
