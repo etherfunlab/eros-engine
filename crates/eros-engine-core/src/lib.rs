@@ -16,6 +16,7 @@ pub mod memory_domain;
 pub mod needs;
 pub mod pde;
 pub mod persona;
+pub mod phase;
 pub mod philia;
 pub mod relationship;
 pub mod scope;
