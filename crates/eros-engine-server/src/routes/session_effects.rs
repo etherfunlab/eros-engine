@@ -742,10 +742,19 @@ mod tests {
             &[now - chrono::Duration::minutes(10)],
         )
         .await;
-        let (s, body) = get_scripted(pool, session_id, owner).await;
+        let (s, body) = get_scripted(pool.clone(), session_id, owner).await;
         assert_eq!(s, StatusCode::OK, "{body}");
         assert_eq!(body["event"]["beats_left"], json!(2), "{body}");
         assert_eq!(body["background_event"]["beats_left"], json!(3), "{body}");
+
+        // A stored script does not move `changes_at`.
+        sqlx::query("DELETE FROM engine.persona_event_scripts")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (_, unscripted) = get_scripted(pool, session_id, owner).await;
+        assert_eq!(unscripted["event"]["beats_left"], json!(0), "{unscripted}");
+        assert_eq!(body["changes_at"], unscripted["changes_at"], "{body}");
     }
 
     /// Spec 2026-12-29-event-scriptwriter-design.md §10.

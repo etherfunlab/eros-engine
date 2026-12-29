@@ -12804,7 +12804,7 @@ filter_prompt = "INTIMATE"
             (
                 with_task_prompt,
                 "kinds = [\"no_such_kind\"]",
-                "no_such_kind",
+                "unknown event kind `no_such_kind`",
             ),
             (
                 with_task_prompt,
@@ -12815,10 +12815,18 @@ filter_prompt = "INTIMATE"
             (
                 with_task_prompt,
                 "kinds = [\"hot_tub_together\"]",
-                "hot_tub_together",
+                "no script can be written for `hot_tub_together`",
             ),
-            (with_task_prompt, "kinds = [\"on_a_date\"]", "on_a_date"),
-            (with_task_prompt, "kinds = [\"period\"]", "period"),
+            (
+                with_task_prompt,
+                "kinds = [\"on_a_date\"]",
+                "no script can be written for `on_a_date`",
+            ),
+            (
+                with_task_prompt,
+                "kinds = [\"period\"]",
+                "no script can be written for `period`",
+            ),
             (
                 with_task_prompt,
                 "kinds = [\"napping\"]",

@@ -1578,6 +1578,42 @@ mod tests {
         assert_eq!(scripts, 0);
     }
 
+    /// A user message that landed after the request began: her answer yields
+    /// to it, so the trip stands without a script and no writer is asked.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_ask_gets_no_script_when_a_user_message_lands_first(pool: PgPool) {
+        let mock = companion_mock(Some("太好了！")).await;
+        mount_scriptwriter(&mock).await;
+        let state = with_companion_and_scriptwriter(test_state(pool.clone()), &mock.uri());
+        let s = scene(&pool).await;
+        let choice = s.ask_kind("travel_together", recent(30)).await;
+        sqlx::query(
+            "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+             VALUES ($1, 'user', '我先说', $2)",
+        )
+        .bind(s.session_id)
+        .bind(recent(2))
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let out = s
+            .respond(&state, choice, LifeChoiceAnswer::Accept, recent(5))
+            .await
+            .unwrap();
+
+        assert!(out.message.is_none());
+        assert_eq!(s.events().await.len(), 1);
+        assert_scriptwriter_calls(&mock, 0).await;
+        // Her answer was generated; what stopped it is the insert.
+        assert_eq!(calls(&mock).await.len(), 1);
+        let scripts: i64 = sqlx::query_scalar("SELECT count(*) FROM engine.persona_event_scripts")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(scripts, 0);
+    }
+
     /// Turning a trip down costs nothing: she is only disappointed.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn declining_a_trip_costs_nothing(pool: PgPool) {

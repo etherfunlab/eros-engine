@@ -1285,7 +1285,6 @@ pub(crate) mod testutil {
     /// An event of `kind` in `session_id`, under way from `from` to `to`, with
     /// an `ok` script. Its first beats are spoken, one per moment of `spoken`,
     /// by messages of the session sent then.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn seed_scripted_event(
         pool: &PgPool,
         session_id: Uuid,

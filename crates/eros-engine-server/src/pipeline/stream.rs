@@ -33230,7 +33230,7 @@ data: [DONE]\n\n"
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
-    async fn no_script_query_without_groups(pool: PgPool) {
+    async fn without_groups_a_stored_script_is_not_read(pool: PgPool) {
         let system = reply_during_a_scripted_stop(&pool, "", None).await;
         assert!(
             system.contains("- 正在经历：被警察拦下问话（不到 1 小时后结束）\n"),

@@ -85,7 +85,8 @@ impl ScriptRepo<'_> {
         Ok(done.rows_affected() > 0)
     }
 
-    /// The `ok` scripts among `event_ids`. `spoken` counts beat rows whose message is gone
+    /// The `ok` scripts among `event_ids`, in no particular order; an event
+    /// without one has no row. `spoken` counts beat rows whose message is gone
     /// or was sent before `as_of`.
     pub async fn read(
         &self,

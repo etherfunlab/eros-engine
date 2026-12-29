@@ -2167,7 +2167,8 @@ impl<'a> ChatRepo<'a> {
     /// row (spec 2026-12-29-event-scriptwriter-design.md §9). `None` when the
     /// opener yields (the key already holds one, or a message landed at or after
     /// `since`) or when `(event_id, beat)` already has a row; then nothing is
-    /// written.
+    /// written. An `event_id` with no script row is a foreign-key error, not
+    /// `None`.
     pub async fn insert_beat_message(
         &self,
         session_id: Uuid,
@@ -7689,6 +7690,52 @@ mod tests {
         assert_eq!(proactive, vec![first.id]);
         assert_eq!(beat_rows(&pool).await, vec![(event, 0, Some(first.id))]);
         assert_eq!(last_active_at(&pool, s.id).await, before);
+    }
+
+    /// Two requests speak the same beat under keys of their own: the second
+    /// waits on the first's uncommitted beat row, then writes nothing.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn two_keys_racing_for_one_beat_write_one(pool: PgPool) {
+        let s = throwaway_session(&pool).await;
+        let event = scripted_event(&pool, &s).await;
+        let mut first = pool.begin().await.unwrap();
+        let spoken: Uuid = sqlx::query_scalar(
+            "WITH m AS ( \
+               INSERT INTO engine.chat_messages \
+                 (session_id, role, content, assistant_action_type, metadata) \
+               VALUES ($1, 'assistant', 'first', 'proactive', '{\"open_key\": \"visit-1\"}') \
+               RETURNING id) \
+             INSERT INTO engine.persona_event_beats (event_id, beat, message_id) \
+             SELECT $2, 0, id FROM m RETURNING message_id",
+        )
+        .bind(s.id)
+        .bind(event)
+        .fetch_one(&mut *first)
+        .await
+        .unwrap();
+
+        // A cutoff after every row, so only the beat's row can block.
+        let since: DateTime<Utc> = "2099-01-01T00:00:00Z".parse().unwrap();
+        let second = tokio::spawn({
+            let (pool, session) = (pool.clone(), s.id);
+            async move {
+                ChatRepo { pool: &pool }
+                    .insert_beat_message(session, since, &opener_row("visit-2", "again"), event, 0)
+                    .await
+            }
+        });
+        crate::testutil::wait_for_lock_wait(&pool).await;
+        first.commit().await.unwrap();
+
+        assert!(second.await.unwrap().unwrap().is_none());
+        let proactive: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM engine.chat_messages WHERE assistant_action_type = 'proactive'",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(proactive, vec![spoken]);
+        assert_eq!(beat_rows(&pool).await, vec![(event, 0, Some(spoken))]);
     }
 
     #[sqlx::test(migrations = "./migrations")]
