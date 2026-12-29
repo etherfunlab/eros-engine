@@ -2166,9 +2166,9 @@ impl<'a> ChatRepo<'a> {
     /// `insert_open_message`'s rule, and in the same transaction the beat's
     /// row (spec 2026-12-29-event-scriptwriter-design.md §9). `None` when the
     /// opener yields (the key already holds one, or a message landed at or after
-    /// `since`) or when `(event_id, beat)` already has a row; then nothing is
-    /// written. An `event_id` with no script row is a foreign-key error, not
-    /// `None`.
+    /// `since`), when `(event_id, beat)` already has a row, or when the event
+    /// has no script row, as after an archive or an erase that committed while
+    /// she was speaking; then nothing is written.
     pub async fn insert_beat_message(
         &self,
         session_id: Uuid,
@@ -2197,8 +2197,13 @@ impl<'a> ChatRepo<'a> {
         .bind(beat)
         .bind(message.id)
         .execute(&mut *tx)
-        .await?;
-        if spoken.rows_affected() == 0 {
+        .await;
+        let spoken = match spoken {
+            Ok(done) => done.rows_affected() > 0,
+            Err(sqlx::Error::Database(e)) if e.is_foreign_key_violation() => false,
+            Err(e) => return Err(e),
+        };
+        if !spoken {
             tx.rollback().await?;
             return Ok(None);
         }
@@ -7689,6 +7694,32 @@ mod tests {
         .unwrap();
         assert_eq!(proactive, vec![first.id]);
         assert_eq!(beat_rows(&pool).await, vec![(event, 0, Some(first.id))]);
+        assert_eq!(last_active_at(&pool, s.id).await, before);
+    }
+
+    /// The script an archive or an erase removed while she was speaking: her
+    /// line yields.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_beat_whose_script_is_gone_writes_nothing(pool: PgPool) {
+        let repo = ChatRepo { pool: &pool };
+        let s = throwaway_session(&pool).await;
+        let event = scripted_event(&pool, &s).await;
+        sqlx::query("DELETE FROM engine.persona_event_scripts WHERE event_id = $1")
+            .bind(event)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let before: DateTime<Utc> = "2026-10-01T00:00:00Z".parse().unwrap();
+        set_last_active_at(&pool, s.id, before).await;
+
+        let written = repo
+            .insert_beat_message(s.id, before, &opener_row("visit-1", "改到一半"), event, 0)
+            .await
+            .unwrap();
+
+        assert!(written.is_none());
+        assert!(repo.open_message(s.id, "visit-1").await.unwrap().is_none());
+        assert!(beat_rows(&pool).await.is_empty());
         assert_eq!(last_active_at(&pool, s.id).await, before);
     }
 
