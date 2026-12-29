@@ -913,10 +913,11 @@ async fn list_sessions(
 ///
 /// The conversation stops being visible and stops being resumable, and the
 /// relationship state — affinity, relationship-layer memories, her place and
-/// outfit, and the relationship scanner's scan state, episodes, arc and
-/// journal — is deleted so the next conversation starts genuinely cold. The
-/// transcript in `chat_messages` is NOT deleted: it is evidence, and the audit
-/// tables that reference a session by id finally point at something readable.
+/// outfit, the scripts of her events, and the relationship scanner's scan
+/// state, episodes, arc and journal — is deleted so the next conversation
+/// starts genuinely cold. The transcript in `chat_messages` is NOT deleted: it
+/// is evidence, and the audit tables that reference a session by id finally
+/// point at something readable.
 ///
 /// Keyed by instance because the instance is the unit of a relationship;
 /// archiving one session and leaving its siblings resumable would not give the
@@ -1146,6 +1147,7 @@ pub(crate) mod testutil {
         http::{Request, StatusCode},
         Router,
     };
+    use chrono::{DateTime, Utc};
     use jsonwebtoken::{encode, EncodingKey, Header};
     use serde_json::{json, Value};
     use sqlx::PgPool;
@@ -1243,6 +1245,118 @@ pub(crate) mod testutil {
             })))
             .mount(mock)
             .await;
+    }
+
+    /// The configuration of an event scriptwriter whose one group lists
+    /// `kind`, on the model [`mount_scriptwriter`] answers for.
+    pub(crate) fn scriptwriter_on(kind: &str) -> String {
+        format!(
+            "[tasks.event_script]\nmodel = \"scriptwriter\"\n\
+             [tasks.event_script.groups.g]\nkinds = [\"{kind}\"]\nfilter_prompt = \"WRITE\"\n"
+        )
+    }
+
+    /// The event scriptwriter on `mock`, answering one short script.
+    pub(crate) async fn mount_scriptwriter(mock: &wiremock::MockServer) {
+        wiremock::Mock::given(wiremock::matchers::path("/api/v1/chat/completions"))
+            .and(wiremock::matchers::body_string_contains(
+                "\"model\":\"scriptwriter\"",
+            ))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!({
+                "id": "gen-script",
+                "model": "served/scriptwriter",
+                "choices": [{"message": {"content": r#"{"premise":"甲","beats":["一"]}"#}}],
+            })))
+            .mount(mock)
+            .await;
+    }
+
+    /// What each request the scriptwriter received on `mock` was sent.
+    pub(crate) async fn scriptwriter_payloads(mock: &wiremock::MockServer) -> Vec<String> {
+        mock.received_requests()
+            .await
+            .expect("recorded requests")
+            .iter()
+            .map(|r| serde_json::from_slice::<Value>(&r.body).unwrap())
+            .filter(|body| body["model"] == "scriptwriter")
+            .map(|body| body["messages"][1]["content"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    /// An event of `kind` in `session_id`, under way from `from` to `to`, with
+    /// an `ok` script. Its first beats are spoken, one per moment of `spoken`,
+    /// by messages of the session sent then.
+    pub(crate) async fn seed_scripted_event(
+        pool: &PgPool,
+        session_id: Uuid,
+        kind: &str,
+        (from, to): (DateTime<Utc>, DateTime<Utc>),
+        premise: &str,
+        beats: &[&str],
+        spoken: &[DateTime<Utc>],
+    ) {
+        let event_id: Uuid = sqlx::query_scalar(
+            "WITH e AS ( \
+               INSERT INTO engine.persona_events \
+                 (instance_id, session_id, event_key, kind, started_at, ends_at) \
+               SELECT instance_id, id, $2, $2, $3, $4 \
+                 FROM engine.chat_sessions WHERE id = $1 RETURNING id) \
+             INSERT INTO engine.persona_event_scripts \
+               (event_id, status, group_name, premise, beats) \
+             SELECT id, 'ok', 'g', $5, $6 FROM e RETURNING event_id",
+        )
+        .bind(session_id)
+        .bind(kind)
+        .bind(from)
+        .bind(to)
+        .bind(premise)
+        .bind(json!(beats))
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        for (beat, at) in spoken.iter().enumerate() {
+            sqlx::query(
+                "WITH m AS ( \
+                   INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+                   VALUES ($1, 'assistant', 'said', $2) RETURNING id) \
+                 INSERT INTO engine.persona_event_beats (event_id, beat, message_id) \
+                 SELECT $3, $4, id FROM m",
+            )
+            .bind(session_id)
+            .bind(at)
+            .bind(event_id)
+            .bind(beat as i16)
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+    }
+
+    /// The key of the event the only script row is for. The writer is
+    /// detached, so this polls for up to two seconds.
+    pub(crate) async fn scripted_event(pool: &PgPool) -> String {
+        for _ in 0..40 {
+            let keys: Vec<String> = sqlx::query_scalar(
+                "SELECT e.event_key FROM engine.persona_event_scripts s \
+                   JOIN engine.persona_events e ON e.id = s.event_id",
+            )
+            .fetch_all(pool)
+            .await
+            .unwrap();
+            assert!(keys.len() <= 1, "{keys:?}");
+            if let Some(key) = keys.into_iter().next() {
+                return key;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("the event's script never landed");
+    }
+
+    /// The scriptwriter on `mock` was asked `calls` times and no more, half a
+    /// second on: a detached writer has sent its request by then.
+    pub(crate) async fn assert_scriptwriter_calls(mock: &wiremock::MockServer, calls: usize) {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        assert_eq!(scriptwriter_payloads(mock).await.len(), calls);
     }
 
     /// The `type` of each frame.

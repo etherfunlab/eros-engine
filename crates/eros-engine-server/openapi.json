@@ -860,7 +860,7 @@
           "companion"
         ],
         "summary": "Soft-delete every session this user holds with one persona instance.",
-        "description": "The conversation stops being visible and stops being resumable, and the\nrelationship state — affinity, relationship-layer memories, her place and\noutfit, and the relationship scanner's scan state, episodes, arc and\njournal — is deleted so the next conversation starts genuinely cold. The\ntranscript in `chat_messages` is NOT deleted: it is evidence, and the audit\ntables that reference a session by id finally point at something readable.\n\nKeyed by instance because the instance is the unit of a relationship;\narchiving one session and leaving its siblings resumable would not give the\ncaller the fresh start it asked for. Every channel goes, voice included.\n\nIdempotent: a second call returns 200 with `archived_sessions: 0`.\n\nThere is no restore endpoint by design. Reviving a session is an operator\naction and `UPDATE engine.chat_sessions SET archived = false WHERE id = …`\nis the whole of it; the relationship state stays gone.",
+        "description": "The conversation stops being visible and stops being resumable, and the\nrelationship state — affinity, relationship-layer memories, her place and\noutfit, the scripts of her events, and the relationship scanner's scan\nstate, episodes, arc and journal — is deleted so the next conversation\nstarts genuinely cold. The transcript in `chat_messages` is NOT deleted: it\nis evidence, and the audit tables that reference a session by id finally\npoint at something readable.\n\nKeyed by instance because the instance is the unit of a relationship;\narchiving one session and leaving its siblings resumable would not give the\ncaller the fresh start it asked for. Every channel goes, voice included.\n\nIdempotent: a second call returns 200 with `archived_sessions: 0`.\n\nThere is no restore endpoint by design. Reviving a session is an operator\naction and `UPDATE engine.chat_sessions SET archived = false WHERE id = …`\nis the whole of it; the relationship state stays gone.",
         "operationId": "archive_instance_sessions",
         "parameters": [
           {
@@ -6374,9 +6374,16 @@
           "category",
           "offline",
           "started_at",
-          "ends_at"
+          "ends_at",
+          "beats_left"
         ],
         "properties": {
+          "beats_left": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The beats of the event's script not yet spoken; `0` for an event with\nno script (spec 2026-12-29-event-scriptwriter-design.md §10).",
+            "minimum": 0
+          },
           "category": {
             "$ref": "#/components/schemas/EventCategoryDto"
           },
@@ -6687,6 +6694,7 @@
           "returning",
           "just_opened",
           "check_in",
+          "event_beat",
           "event",
           "life_choice",
           "cold_war"
@@ -7970,7 +7978,8 @@
           "first_meet",
           "returning",
           "just_opened",
-          "check_in"
+          "check_in",
+          "event_beat"
         ]
       },
       "OpenSessionRequest": {

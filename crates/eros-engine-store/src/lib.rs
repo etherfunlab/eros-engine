@@ -10,6 +10,7 @@ pub mod decision;
 pub mod episode;
 pub mod erasure;
 pub mod error_handling;
+pub mod event_script;
 pub mod events;
 pub mod generation;
 pub mod group;

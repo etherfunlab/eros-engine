@@ -55,13 +55,13 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
 use eros_engine_core::affinity::{Affinity, AffinityLine};
-use eros_engine_core::events::{self, EventKind, Setting, Slot};
+use eros_engine_core::events::{self, EventKind, Setting};
 use eros_engine_core::persona::CompanionPersona;
 use eros_engine_core::relationship::settle;
 use eros_engine_core::scope::MemoryScope;
 use eros_engine_store::affinity::{AffinityRepo, RelationshipCause};
 use eros_engine_store::chat::ChatRepo;
-use eros_engine_store::events::{EventRepo, NewEvent};
+use eros_engine_store::events::{EventRecord, EventRepo, NewEvent};
 use eros_engine_store::life_choices::{
     LifeChoiceKind, LifeChoiceRecord, LifeChoiceRepo, SleepVariant,
 };
@@ -760,10 +760,7 @@ async fn resolve_choice(
         prompt_traits,
         audit,
         image,
-        started
-            .as_ref()
-            .map(|(e, _)| e.kind)
-            .filter(|kind| kind.slot() == Slot::Together),
+        started.as_ref().map(|(e, _)| e.clone()),
     )
     .await
     {
@@ -822,7 +819,7 @@ async fn say(
     prompt_traits: Vec<eros_engine_core::types::PromptTrait>,
     audit: Option<eros_engine_core::types::LlmAudit>,
     image: Option<ImageReplyParams>,
-    placed: Option<EventKind>,
+    placed: Option<EventRecord>,
 ) -> Result<Greeting, AppError> {
     let locale = UserLocale::resolve(
         req.user_timezone.as_deref(),
@@ -884,8 +881,9 @@ mod tests {
 
     use crate::routes::companion::test_state;
     use crate::routes::companion::testutil::{
-        frame_types, mount_composer, read_sse, seed_byoc_session, seed_genome, seed_group_session,
-        seed_instance, seed_session, session_footprint, upstream_sse,
+        assert_scriptwriter_calls, frame_types, mount_composer, mount_scriptwriter, read_sse,
+        scripted_event, scriptwriter_on, scriptwriter_payloads, seed_byoc_session, seed_genome,
+        seed_group_session, seed_instance, seed_session, session_footprint, upstream_sse,
     };
     use crate::routes::session_open::GreetingOccasion;
 
@@ -1468,6 +1466,187 @@ mod tests {
         let span = crate::prompt::span_text(Duration::hours(hours));
         let cue = last_user_turn(&calls(&mock).await[0]);
         assert!(cue.as_str().unwrap().contains(&span), "{cue}");
+    }
+
+    /// The companion plus a scriptwriter for `traveling_together`.
+    fn with_companion_and_scriptwriter(state: AppState, mock_uri: &str) -> AppState {
+        let mut state = with_companion(state, mock_uri);
+        state.model_config = Arc::new(
+            eros_engine_llm::model_config::ModelConfig::from_toml_str(&format!(
+                "[tasks.chat_companion]\nmodel = \"companion\"\n{}",
+                scriptwriter_on("traveling_together")
+            ))
+            .unwrap(),
+        );
+        state
+    }
+
+    /// Spec 2026-12-29-event-scriptwriter-design.md §6: the trip an accept
+    /// starts gets its script after her answer, which the writer reads.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_ask_gets_its_script_once_she_answers(pool: PgPool) {
+        let mock = companion_mock(Some("太好了！")).await;
+        mount_scriptwriter(&mock).await;
+        let state = with_companion_and_scriptwriter(test_state(pool.clone()), &mock.uri());
+        let s = scene(&pool).await;
+        let choice = s.ask_kind("travel_together", recent(30)).await;
+
+        s.respond(&state, choice, LifeChoiceAnswer::Accept, recent(0))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            scripted_event(&pool).await,
+            format!("life_choice:{choice}:traveling_together")
+        );
+        let sent = scriptwriter_payloads(&mock).await;
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].contains("AI: 太好了！"), "{}", sent[0]);
+    }
+
+    /// The same on the streamed answer.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_streamed_accept_gets_its_script_once_she_answers(pool: PgPool) {
+        let mock = MockServer::start().await;
+        Mock::given(wm_path("/api/v1/chat/completions"))
+            .and(body_string_contains("you are a companion"))
+            .respond_with(upstream_sse(&["太", "好了！"]))
+            .mount(&mock)
+            .await;
+        mount_scriptwriter(&mock).await;
+        let state = with_companion_and_scriptwriter(test_state(pool.clone()), &mock.uri());
+        let s = scene(&pool).await;
+        let choice = s.ask_kind("travel_together", recent(30)).await;
+
+        let resp = respond_stream_at(
+            &state,
+            s.session_id,
+            choice,
+            s.user_id,
+            answer(LifeChoiceAnswer::Accept),
+            recent(0),
+        )
+        .await
+        .unwrap();
+        read_sse(resp).await;
+
+        assert_eq!(
+            scripted_event(&pool).await,
+            format!("life_choice:{choice}:traveling_together")
+        );
+        let sent = scriptwriter_payloads(&mock).await;
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].contains("AI: 太好了！"), "{}", sent[0]);
+    }
+
+    /// Her answer never stored, on either path: the trip stands without a
+    /// script, and no writer is asked.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_ask_she_never_answers_gets_no_script(pool: PgPool) {
+        let mock = companion_mock(None).await;
+        mount_scriptwriter(&mock).await;
+        let state = with_companion_and_scriptwriter(test_state(pool.clone()), &mock.uri());
+        for streamed in [false, true] {
+            let s = scene(&pool).await;
+            let choice = s.ask_kind("travel_together", recent(30)).await;
+            if streamed {
+                let resp = respond_stream_at(
+                    &state,
+                    s.session_id,
+                    choice,
+                    s.user_id,
+                    answer(LifeChoiceAnswer::Accept),
+                    recent(0),
+                )
+                .await
+                .unwrap();
+                read_sse(resp).await;
+            } else {
+                let out = s
+                    .respond(&state, choice, LifeChoiceAnswer::Accept, recent(0))
+                    .await
+                    .unwrap();
+                assert!(out.message.is_none());
+            }
+            assert_eq!(s.events().await.len(), 1, "streamed={streamed}");
+            assert_scriptwriter_calls(&mock, 0).await;
+        }
+        let scripts: i64 = sqlx::query_scalar("SELECT count(*) FROM engine.persona_event_scripts")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(scripts, 0);
+    }
+
+    /// The accept ends the incident under way, so her answer hears the meal
+    /// and nothing of the incident's script.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_ask_that_places_a_together_kind_reads_no_displaced_script(pool: PgPool) {
+        use crate::routes::companion::testutil::seed_scripted_event;
+        let mock = companion_mock(Some("走吧！")).await;
+        // The task needs a group for any script to be read.
+        let state = with_companion_and_scriptwriter(test_state(pool.clone()), &mock.uri());
+        let s = scene(&pool).await;
+        let now = recent(0);
+        seed_scripted_event(
+            &pool,
+            s.session_id,
+            "temp_work",
+            (now - Duration::hours(1), now + Duration::hours(2)),
+            "临时被叫回公司改标书",
+            &["数据源是错的", "上司打电话来了"],
+            &[now - Duration::minutes(40)],
+        )
+        .await;
+        let choice = s.ask_kind("eat_together", recent(30)).await;
+
+        s.respond(&state, choice, LifeChoiceAnswer::Accept, now)
+            .await
+            .unwrap();
+
+        let asked = calls(&mock).await;
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0]["messages"][0]["role"], json!("system"));
+        let system = asked[0]["messages"][0]["content"].as_str().unwrap();
+        assert!(system.contains("- 正在经历：和对方一起吃饭"), "{system}");
+        assert!(!system.contains("的经过"), "{system}");
+        assert!(!system.contains("临时接到工作"), "{system}");
+    }
+
+    /// A user message that landed after the request began: her answer yields
+    /// to it, so the trip stands without a script and no writer is asked.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_ask_gets_no_script_when_a_user_message_lands_first(pool: PgPool) {
+        let mock = companion_mock(Some("太好了！")).await;
+        mount_scriptwriter(&mock).await;
+        let state = with_companion_and_scriptwriter(test_state(pool.clone()), &mock.uri());
+        let s = scene(&pool).await;
+        let choice = s.ask_kind("travel_together", recent(30)).await;
+        sqlx::query(
+            "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+             VALUES ($1, 'user', '我先说', $2)",
+        )
+        .bind(s.session_id)
+        .bind(recent(2))
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let out = s
+            .respond(&state, choice, LifeChoiceAnswer::Accept, recent(5))
+            .await
+            .unwrap();
+
+        assert!(out.message.is_none());
+        assert_eq!(s.events().await.len(), 1);
+        assert_scriptwriter_calls(&mock, 0).await;
+        // Her answer was generated; what stopped it is the insert.
+        assert_eq!(calls(&mock).await.len(), 1);
+        let scripts: i64 = sqlx::query_scalar("SELECT count(*) FROM engine.persona_event_scripts")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(scripts, 0);
     }
 
     /// Turning a trip down costs nothing: she is only disappointed.

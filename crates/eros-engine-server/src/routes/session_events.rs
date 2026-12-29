@@ -622,6 +622,9 @@ pub struct EventView {
     /// the message that asked; `null` once that message is gone, for a dance
     /// without a style, and for every other kind.
     pub text: Option<String>,
+    /// The beats of the event's script not yet spoken; `0` for an event with
+    /// no script (spec 2026-12-29-event-scriptwriter-design.md §10).
+    pub beats_left: u32,
 }
 
 impl EventView {
@@ -639,6 +642,15 @@ impl EventView {
             ends_at: e.ends_at,
             message_id: e.message_id,
             text: e.text.clone(),
+            beats_left: 0,
+        }
+    }
+
+    /// With `left` beats of its script still to speak.
+    pub(crate) fn with_beats(self, left: usize) -> Self {
+        Self {
+            beats_left: left as u32,
+            ..self
         }
     }
 
@@ -654,6 +666,7 @@ impl EventView {
             ends_at: e.ends_at,
             message_id: e.message_id,
             text: None,
+            beats_left: 0,
         }
     }
 }
@@ -1310,6 +1323,7 @@ async fn plan_event(
         ends_at: now + drawn.lasts,
         message_id: Some(message_id),
         text: None,
+        beats_left: 0,
     };
     let plan = EventPlan::Tell {
         guard,
@@ -1364,8 +1378,9 @@ mod tests {
 
     use crate::routes::companion::test_state;
     use crate::routes::companion::testutil::{
-        frame_types, mount_composer, read_sse, seed_byoc_session, seed_genome, seed_instance,
-        seed_session, session_footprint, upstream_sse,
+        assert_scriptwriter_calls, frame_types, mount_composer, mount_scriptwriter, read_sse,
+        scripted_event, scriptwriter_on, scriptwriter_payloads, seed_byoc_session, seed_genome,
+        seed_instance, seed_session, session_footprint, upstream_sse,
     };
 
     fn with_companion(mut state: AppState, mock_uri: &str) -> AppState {
@@ -1523,6 +1538,7 @@ mod tests {
             "the event names the message meta opens"
         );
         assert_eq!(frames[4]["occasion"], "event");
+        assert_eq!(event["beats_left"], 0);
 
         // The stored event starts when the narration was stored, and keeps
         // the length the frame announced.
@@ -1557,6 +1573,7 @@ mod tests {
         assert_eq!(frame_types(&frames), ["event", "final"]);
         assert_eq!(frames[0]["event"]["kind"], "away_from_phone");
         assert!(frames[0]["event"]["message_id"].is_null());
+        assert_eq!(frames[0]["event"]["beats_left"], 0);
         assert_eq!(
             event_count(&pool, session_id).await,
             1,
@@ -1682,6 +1699,92 @@ mod tests {
             user_timezone: Some("Asia/Taipei".into()),
             ..Default::default()
         }
+    }
+
+    // ── Her event's script (spec 2026-12-29-event-scriptwriter-design.md §6) ──
+
+    /// The companion plus a scriptwriter for `temp_work`.
+    fn with_companion_and_scriptwriter(state: AppState, mock_uri: &str) -> AppState {
+        let mut state = with_companion(state, mock_uri);
+        state.model_config = Arc::new(
+            eros_engine_llm::model_config::ModelConfig::from_toml_str(&format!(
+                "[tasks.chat_companion]\nmodel = \"companion\"\n{}",
+                scriptwriter_on("temp_work")
+            ))
+            .unwrap(),
+        );
+        state
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_drawn_event_gets_its_script(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let (_, session_id) = setup(&pool, user_id).await;
+        let mock = MockServer::start().await;
+        mount_companion(&mock, "刚被老板叫去加班，晚点聊").await;
+        mount_scriptwriter(&mock).await;
+        let state = with_companion_and_scriptwriter(test_state(pool.clone()), &mock.uri());
+
+        draw_event_at(
+            &state,
+            session_id,
+            user_id,
+            temp_work("k1"),
+            Utc::now(),
+            rolls(0.5),
+        )
+        .await
+        .unwrap();
+        assert_eq!(scripted_event(&pool).await, "k1");
+        let sent = scriptwriter_payloads(&mock).await;
+        assert_eq!(sent.len(), 1);
+        assert!(
+            sent[0].contains("AI: 刚被老板叫去加班，晚点聊"),
+            "{}",
+            sent[0]
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_streamed_event_gets_its_script(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let (_, session_id) = setup(&pool, user_id).await;
+        let mock = MockServer::start().await;
+        mount_streamed(&mock, &["刚被老板", "叫去加班"]).await;
+        mount_scriptwriter(&mock).await;
+        let state = with_companion_and_scriptwriter(test_state(pool.clone()), &mock.uri());
+
+        stream_frames(&state, session_id, user_id, temp_work("k1"), 0.5).await;
+        assert_eq!(scripted_event(&pool).await, "k1");
+        let sent = scriptwriter_payloads(&mock).await;
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].contains("AI: 刚被老板叫去加班"), "{}", sent[0]);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_event_replayed_by_key_starts_no_second_writer(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let (_, session_id) = setup(&pool, user_id).await;
+        let mock = MockServer::start().await;
+        mount_companion(&mock, "刚被老板叫去加班，晚点聊").await;
+        mount_scriptwriter(&mock).await;
+        let state = with_companion_and_scriptwriter(test_state(pool.clone()), &mock.uri());
+
+        for r in [0.1, 0.9] {
+            let out = draw_event_at(
+                &state,
+                session_id,
+                user_id,
+                temp_work("same"),
+                Utc::now(),
+                rolls(r),
+            )
+            .await
+            .unwrap();
+            assert!(out.event.is_some());
+            assert_eq!(scripted_event(&pool).await, "same");
+        }
+        assert_scriptwriter_calls(&mock, 1).await;
     }
 
     async fn event_rows(pool: &PgPool, session_id: Uuid) -> i64 {

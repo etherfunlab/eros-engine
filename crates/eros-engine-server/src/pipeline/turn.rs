@@ -162,6 +162,9 @@ pub(crate) struct TurnFacts {
     pub doing: Option<String>,
     /// The reply's `正在经历`, counting the event this turn starts.
     pub under_way: Option<String>,
+    /// What the scripts of the events in `under_way` have told so far, read by
+    /// the reply alone (spec 2026-12-29-event-scriptwriter-design.md §8).
+    pub scripts: Vec<(String, String)>,
     /// The reply's `刚才`.
     pub just_now: Option<String>,
     /// The reply's `约会`.
@@ -257,6 +260,7 @@ impl TurnFacts {
             scene: self.scene.clone(),
             last_scene: self.last_scene.clone(),
             under_way: self.under_way.clone(),
+            scripts: self.scripts.clone(),
             just_now: self.just_now.clone(),
             date: self.date.clone(),
         }
@@ -1404,6 +1408,7 @@ mod tests {
             scene: Some("a".into()),
             last_scene: Some("b".into()),
             under_way: Some("c".into()),
+            scripts: vec![("s".into(), "t".into())],
             just_now: Some("d".into()),
             date: Some("e".into()),
             ..Default::default()
@@ -1414,6 +1419,7 @@ mod tests {
                 scene: Some("a".into()),
                 last_scene: Some("b".into()),
                 under_way: Some("c".into()),
+                scripts: vec![("s".into(), "t".into())],
                 just_now: Some("d".into()),
                 date: Some("e".into()),
             }

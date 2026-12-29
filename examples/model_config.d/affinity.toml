@@ -32,6 +32,40 @@ max_tokens = 400
 #  都没有就按对话能确定的写,确定不了就只输出（无）。
 #"""
 
+# ── 事件编剧 (event_script) ────────────────────────────────────────────────
+# OPT-IN。至少有一个 groups.<名字> 才开启，只写 [tasks.event_script] 本身不会调用。
+# 角色的一件生活事件开始后，由它在后台写一份剧本：这件事是怎么回事（premise）、
+# 接下来依次发生什么（beats）。回复不等它。没有哪一组列出的事件不写剧本。
+# kinds 是这一组管的事件，一种事件只能在一组里；不认识的、写不了剧本的、
+# 对谁都是离线的拒绝启动。
+# 组里可以另写 model、fallback（或 model_preset）、retry_depth、filter_prompt、
+# temperature、max_tokens、top_p、frequency_penalty、presence_penalty、
+# repetition_penalty，没写的用 [tasks.event_script] 的。
+# timeout_secs 管整条链，只在 [tasks.event_script] 上写，默认 60。
+#[tasks.event_script]
+#model       = "deepseek/deepseek-v4-flash-0731"
+#fallback    = ["google/gemini-3.1-flash-lite"]
+#temperature = 0.8
+#max_tokens  = 600
+#timeout_secs = 60
+#
+#[tasks.event_script.groups.daily]
+#kinds = ["temp_work", "reading", "admiring_scenery"]
+#filter_prompt = """
+#你是角色的"事件编剧"。[事件] 是刚开始发生在她身上的一件事,你来定这件事的具体内容。
+#读 [角色人格]、[世界]、[亲密度]、[关系]、[记忆]、[界限]、[最近对话] 和 [此刻],写得合她的性格、她所在的世界和现在的时间。
+#只输出 JSON:{"premise":"…","beats":["…"]}。
+#  premise:这件事是怎么回事,一句话,把 [事件] 没说的定下来:为什么、在哪、和谁;
+#  beats:接下来依次发生的事,三到五条,每条一句话,按时间先后,在这件事的时长里发生得完;
+#    每条都要有新的进展,最后一条是这件事怎么收尾。
+#用"你"指她,用"对方"指正在和她聊天的人。
+#只写事实:发生了什么、她遇到了什么。不写对白,不写她会怎么说。
+#对话里已经说过的,以对话为准,不要写出和它矛盾的事。
+#[界限] 是对方说过不要做、不要提的,剧本里的任何内容都不能违反它。
+#对方不在她身边时,不要写对方到场;也不要替对方决定做了什么、说了什么。
+#不要输出 JSON 以外的任何内容。
+#"""
+
 # ── 表情回应 (chat_reaction) ───────────────────────────────────────────────
 # OPT-IN。配了 filter_prompt 就在她回复过的 1:1 聊天轮结束后，由引擎先掷骰，
 # 掷中才调用本 task，让她给对方刚发的那条消息按一个表情（或不按）。

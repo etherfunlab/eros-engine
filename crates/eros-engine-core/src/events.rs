@@ -1080,6 +1080,17 @@ impl EventKind {
         }
     }
 
+    /// Whether a script can be written for the kind (spec
+    /// 2026-12-29-event-scriptwriter-design.md): an incident of her own or a
+    /// background, but not a date, `taking_space` or `fell_out`.
+    pub fn scriptable(self) -> bool {
+        matches!(self.slot(), Slot::Foreground | Slot::Background)
+            && !matches!(
+                self,
+                EventKind::OnADate | EventKind::TakingSpace | EventKind::FellOut
+            )
+    }
+
     /// Whether the scene director and the secretary are told of the kind for
     /// as long as its cooldown runs (spec 2026-12-28-together-events-as-a-
     /// cooldown-design.md §6): an outdoor, thrill or passion kind, or one of
@@ -1341,6 +1352,12 @@ impl EventKind {
                 | TakingSpace
                 | TakenAway
         )
+    }
+
+    /// Whether the kind takes every persona offline, not only a female one as
+    /// `out_shopping` does.
+    pub fn is_always_offline(self) -> bool {
+        self.may_be_offline() && self != EventKind::OutShopping
     }
 
     /// Whether the kind belongs in a persona's world (spec
@@ -4122,6 +4139,43 @@ mod tests {
         CycleRows {
             period: Some(anchor),
             scare: None,
+        }
+    }
+
+    /// Only sex decides whether a kind takes a persona offline, so a kind is
+    /// always offline when it is for a female persona and for any other.
+    #[test]
+    fn always_offline_is_offline_for_every_persona() {
+        for k in EventKind::ALL {
+            assert_eq!(
+                k.is_always_offline(),
+                k.is_offline(&female()) && k.is_offline(&PersonaTraits::default()),
+                "{k:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn scriptable_is_her_own_incidents_and_backgrounds() {
+        use EventKind::*;
+        for k in [
+            TempWork,
+            BusinessTrip,
+            SuddenDesire,
+            HavingSexTogether,
+            AsleepTogether,
+            TravelingTogether,
+        ] {
+            assert!(k.scriptable(), "{k:?}");
+        }
+        for k in [OnADate, TakingSpace, FellOut, Period, PeriodScare] {
+            assert!(!k.scriptable(), "{k:?}");
+        }
+        for k in kinds_in(Slot::Together)
+            .into_iter()
+            .chain(kinds_in(Slot::Cycle))
+        {
+            assert!(!k.scriptable(), "{k:?}");
         }
     }
 

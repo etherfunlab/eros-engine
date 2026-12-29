@@ -442,11 +442,13 @@ impl EventRepo<'_> {
     /// `custom_together` is written beside it, ending no foreground and
     /// lasting [`BESIDE_A_VEHICLE`], so she stays on the vehicle while her
     /// history holds the act; a row of any other kind is not written.
+    ///
+    /// Returns the row this call wrote; `None` when it wrote none.
     pub async fn place_together_in_tx(
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         e: &NewEvent<'_>,
         user_message_id: Uuid,
-    ) -> Result<(), sqlx::Error> {
+    ) -> Result<Option<EventRecord>, sqlx::Error> {
         lock_instance(tx, e.instance_id).await?;
         let written: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM engine.persona_events \
@@ -458,7 +460,7 @@ impl EventRepo<'_> {
         .await?;
         if written || crate::activity::date_on(&mut **tx, e.instance_id, None, e.started_at).await?
         {
-            return Ok(());
+            return Ok(None);
         }
         let message_id = points_at_the_user(e.kind).then_some(user_message_id);
         let vehicles: Vec<&str> = EventKind::VEHICLES.iter().map(|k| k.as_str()).collect();
@@ -472,15 +474,17 @@ impl EventRepo<'_> {
         .bind(&vehicles)
         .fetch_one(&mut **tx)
         .await?;
-        if !riding {
-            Self::insert_preempting_pointing_in_tx(tx, e, message_id).await?;
+        let row = if !riding {
+            Self::insert_preempting_pointing_in_tx(tx, e, message_id).await?
         } else if matches!(
             e.kind,
             EventKind::HavingSexTogether | EventKind::CustomTogether
         ) {
-            Self::insert_pointing_in_tx(tx, e, e.started_at + BESIDE_A_VEHICLE, message_id).await?;
-        }
-        Ok(())
+            Self::insert_pointing_in_tx(tx, e, e.started_at + BESIDE_A_VEHICLE, message_id).await?
+        } else {
+            return Ok(None);
+        };
+        Ok(Some(row))
     }
 
     /// A chemistry drop caused by the user message `message_id` (spec
@@ -1733,6 +1737,42 @@ mod tests {
             .await
             .unwrap();
         assert_eq!((c.foreground, c.background), (None, None));
+    }
+
+    /// The call that writes the row returns it; one that finds the key there
+    /// returns nothing.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_placed_row_is_returned_to_the_call_that_wrote_it(pool: PgPool) {
+        let (_, i, s) = instance_and_session(&pool).await;
+        let asked: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+             VALUES ($1, 'user', '', '2026-10-01T10:00:00Z') RETURNING id",
+        )
+        .bind(s)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let e = ev(
+            i,
+            s,
+            "asked",
+            HavingSexTogether,
+            "2026-10-01T10:00:00Z",
+            "2026-10-01T11:00:00Z",
+        );
+        let mut returned = Vec::new();
+        for _ in 0..2 {
+            let mut tx = pool.begin().await.unwrap();
+            returned.push(
+                EventRepo::place_together_in_tx(&mut tx, &e, asked)
+                    .await
+                    .unwrap(),
+            );
+            tx.commit().await.unwrap();
+        }
+        let stored = EventRepo { pool: &pool }.by_key(s, "asked").await.unwrap();
+        assert!(stored.is_some());
+        assert_eq!(returned, [stored, None]);
     }
 
     /// Spec 2026-11-26-more-together-actions-bath-outfit-chemistry-drop-and-

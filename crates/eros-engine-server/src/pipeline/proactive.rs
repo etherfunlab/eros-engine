@@ -23,7 +23,7 @@
 //! docs/superpowers/specs/2026-11-10-proactive-reply-streaming-design.md
 
 use chrono::{DateTime, NaiveDate, Utc};
-use eros_engine_core::events::{offline_kinds, EventKind, PersonaTraits};
+use eros_engine_core::events::{offline_kinds, EventKind, PersonaTraits, Slot};
 use eros_engine_core::persona::CompanionPersona;
 use eros_engine_core::scope::{AffinityScope, MemoryScope};
 use eros_engine_core::types::{
@@ -35,11 +35,13 @@ use eros_engine_llm::openrouter::ChatMessage as WireMessage;
 use eros_engine_llm::provider::bare_model_id;
 use eros_engine_store::affinity::AffinityRepo;
 use eros_engine_store::chat::{ChatMessage, ChatRepo, ProactiveInsert};
+use eros_engine_store::events::EventRecord;
 use eros_engine_store::life_choices::{LifeChoiceKind, LifeChoiceRepo, SleepVariant};
 use ulid::Ulid;
 use uuid::Uuid;
 
 use crate::error::AppError;
+use crate::pipeline::event_script::{self, ScriptContext};
 use crate::pipeline::handlers::{
     build_emotional_system_request, build_reply_request, load_effects, CHAT_TASK,
 };
@@ -91,6 +93,15 @@ pub(crate) enum Occasion {
     /// She asks after what the user last talked about.
     CheckIn {
         open_key: String,
+    },
+    /// The next beat of a scripted event under way (spec
+    /// 2026-12-29-event-scriptwriter-design.md §9): `text` is beat `beat` of
+    /// `event_id`'s script.
+    EventBeat {
+        open_key: String,
+        event_id: Uuid,
+        beat: i16,
+        text: String,
     },
     /// A life event the persona tells about (spec
     /// 2026-10-15-life-events-v2-design.md §9.1): the caller's key, the kind
@@ -409,6 +420,7 @@ impl Occasion {
             Self::Returning { .. } => "returning",
             Self::JustOpened { .. } => "just_opened",
             Self::CheckIn { .. } => "check_in",
+            Self::EventBeat { .. } => "event_beat",
             Self::Event { .. } => "event",
             Self::LifeChoice(_) => "life_choice",
             Self::ColdWar => "cold_war",
@@ -425,6 +437,7 @@ impl Occasion {
             }
             Self::FirstMeet { .. } => FIRST_MEET_CUE.into(),
             Self::CheckIn { .. } => CHECK_IN_CUE.into(),
+            Self::EventBeat { text, .. } => format!("（{text}）"),
             Self::Returning { gap_days: 0, .. } => RETURNING_SAME_DAY_CUE.into(),
             Self::Returning { gap_days, .. } => {
                 format!("（对方隔了 {gap_days} 天又打开和你的聊天，还没说话。）")
@@ -836,11 +849,23 @@ pub(crate) struct Greeting {
     /// Her message carries her picture, composed with these, for an occasion
     /// that does not carry one itself.
     pub image: Option<ImageReplyParams>,
-    /// The together action the answer she speaks about just placed, a kind of
-    /// `Slot::Together`, whose stored row no reader of the foreground sees:
-    /// her words and her picture count it as starting (spec 2026-12-28-
-    /// together-events-as-a-cooldown-design.md §6).
-    pub placed: Option<EventKind>,
+    /// The event the answer she speaks about just placed. Its script is
+    /// written once her words are stored (spec 2026-12-29-event-scriptwriter-
+    /// design.md §6).
+    pub placed: Option<EventRecord>,
+}
+
+impl Greeting {
+    /// The kind of `placed` when it is one of `Slot::Together`, whose stored
+    /// row no reader of the foreground sees: her words and her picture count
+    /// it as starting (spec 2026-12-28-together-events-as-a-cooldown-
+    /// design.md §6).
+    fn starts_together(&self) -> Option<EventKind> {
+        self.placed
+            .as_ref()
+            .map(|e| e.kind)
+            .filter(|kind| kind.slot() == Slot::Together)
+    }
 }
 
 /// The request for her message, ready to send.
@@ -972,14 +997,23 @@ async fn prepare(state: &AppState, g: &Greeting) -> Result<Prepared, AppError> {
     let compatible =
         eros_engine_core::scope::pair_read(g.affinity_scope, input.affinity.chemistry_score())
             .compatible;
+    // What the scripts of the events under way have told so far (spec
+    // 2026-12-29-event-scriptwriter-design.md §8).
+    let scripts = event_script::under_way(state, &current, current.at)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::warn!(session_id = %g.session_id, error = %e, "proactive: event scripts read failed");
+            Vec::new()
+        });
     let mut facts = crate::pipeline::turn::TurnFacts {
         before: before.clone(),
         under_way: crate::prompt::events_reply_text(
             &current,
-            g.placed.map(|kind| (kind, None, None)),
+            g.starts_together().map(|kind| (kind, None, None)),
             compatible,
             crate::prompt::music_taste(&g.persona),
         ),
+        scripts: crate::prompt::script_lines(&current, &scripts),
         just_now: crate::prompt::just_now_text(
             offline.as_ref(),
             separation.as_ref(),
@@ -1199,6 +1233,9 @@ async fn her_picture(
 /// with it: her picture, an event's row, the ask's choice row. An
 /// event is stamped with one instant taken here, after generation: its
 /// message's `sent_at`, its `started_at` and the start of its `ends_at` span.
+/// Once her message is stored, the writer of the script of the event it tells
+/// or answers for starts, detached (spec 2026-12-29-event-scriptwriter-
+/// design.md §6).
 async fn store(
     state: &AppState,
     g: Greeting,
@@ -1227,8 +1264,10 @@ async fn store(
         // (the composer's unusable replies, and the wardrobe steward's when it
         // was asked); and the outfit the picture would have shown, on her scene
         // state, when it is one to keep (`build_delegated_image_prompt_for`).
-        (_, Some(image)) => Some(her_picture(state, &g, prep, content, g.placed, image).await)
-            .filter(|img| img.compose_model.is_some()),
+        (_, Some(image)) => {
+            Some(her_picture(state, &g, prep, content, g.starts_together(), image).await)
+                .filter(|img| img.compose_model.is_some())
+        }
         _ => None,
     };
     let mut picture = None;
@@ -1271,7 +1310,8 @@ async fn store(
         }
         Occasion::FirstMeet { open_key }
         | Occasion::JustOpened { open_key }
-        | Occasion::CheckIn { open_key } => {
+        | Occasion::CheckIn { open_key }
+        | Occasion::EventBeat { open_key, .. } => {
             metadata.insert("open_key".into(), open_key.as_str().into());
         }
         Occasion::Event { outfit, .. } => {
@@ -1309,6 +1349,7 @@ async fn store(
         llm_attempts,
         gateway_errors,
     };
+    let mut started = g.placed;
     let written = match &g.occasion {
         Occasion::Holiday { .. } | Occasion::Birthday { .. } => {
             chat_repo
@@ -1321,6 +1362,11 @@ async fn store(
         | Occasion::CheckIn { .. } => {
             chat_repo
                 .insert_open_message(g.session_id, g.since, &row)
+                .await?
+        }
+        Occasion::EventBeat { event_id, beat, .. } => {
+            chat_repo
+                .insert_beat_message(g.session_id, g.since, &row, *event_id, *beat)
                 .await?
         }
         Occasion::Event {
@@ -1341,7 +1387,10 @@ async fn store(
                 Some(&row),
             )
             .await?
-            .and_then(|i| i.message),
+            .and_then(|i| {
+                started = Some(i.event);
+                i.message
+            }),
         // The ask lands with its choice row, in one transaction; a pending
         // choice already in the instance (a concurrent ask won) or a streak
         // anchor that moved since the trigger read it leaves nothing.
@@ -1378,6 +1427,21 @@ async fn store(
                 .await?
         }
     };
+    if let Some(event) = started.filter(|_| written.is_some()) {
+        event_script::start(
+            state,
+            ScriptContext {
+                user_id: g.user_id,
+                instance_id: g.instance_id,
+                session_id: g.session_id,
+                persona: g.persona,
+                now: g.now,
+                memory_scope: g.memory_scope,
+                affinity_scope: g.affinity_scope,
+            },
+            event,
+        );
+    }
     Ok(Stored {
         row: written,
         picture,
@@ -1469,7 +1533,8 @@ pub(crate) async fn greet(state: &AppState, g: Greeting) -> Result<Option<ChatMe
         Occasion::FirstMeet { open_key }
         | Occasion::Returning { open_key, .. }
         | Occasion::JustOpened { open_key }
-        | Occasion::CheckIn { open_key } => Winner::OpenKey(open_key.clone()),
+        | Occasion::CheckIn { open_key }
+        | Occasion::EventBeat { open_key, .. } => Winner::OpenKey(open_key.clone()),
         Occasion::Event { .. } | Occasion::LifeChoice(_) | Occasion::ColdWar => Winner::Nowhere,
     };
     let session_id = g.session_id;

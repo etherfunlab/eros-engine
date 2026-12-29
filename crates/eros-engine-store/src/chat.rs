@@ -278,6 +278,18 @@ pub struct ReactedMessage {
 const WITH_SUB_SESSIONS: &str = "(SELECT $1::uuid UNION ALL \
      SELECT d.sub_session_id FROM engine.activities d WHERE d.session_id = $1)";
 
+/// What [`ChatRepo::set_action_response`] did beside storing the answer.
+#[derive(Debug, Clone)]
+pub struct StoredResponse {
+    /// An accepted `break_up` carried the felt chemistry tier down (spec
+    /// 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+    /// §2).
+    pub chem_fell: bool,
+    /// The event row this write placed; `None` when it placed none, as when
+    /// the row of its key was already there.
+    pub placed: Option<crate::events::EventRecord>,
+}
+
 pub struct ChatRepo<'a> {
     pub pool: &'a PgPool,
 }
@@ -1458,6 +1470,52 @@ pub enum VoiceUserInsert {
     Duplicate(Uuid),
 }
 
+/// Shared body of the proactive inserts, inside the caller's transaction.
+/// `conflict_key` names the partial unique index this row is deduplicated on;
+/// one `ON CONFLICT` takes one arbiter. Bumps `last_active_at` only when a row
+/// landed.
+async fn insert_proactive_row_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    session_id: Uuid,
+    since: DateTime<Utc>,
+    row: &ProactiveInsert,
+    conflict_key: &str,
+) -> Result<Option<ChatMessage>, sqlx::Error> {
+    let sql = format!(
+        "INSERT INTO engine.chat_messages \
+           (id, session_id, role, content, generation_id, assistant_action_type, \
+            metadata, llm_attempts, gateway_errors) \
+         SELECT $1, $2, 'assistant', $3, $4, 'proactive', $5, $6, $7 \
+         WHERE NOT EXISTS ( \
+             SELECT 1 FROM engine.chat_messages \
+             WHERE session_id = $2 AND sent_at >= $8 \
+               AND (assistant_action_type IS DISTINCT FROM 'proactive' \
+                    OR COALESCE(metadata->>'proactive', '') NOT IN ('holiday', 'birthday')) \
+         ) \
+         ON CONFLICT {conflict_key} \
+           WHERE assistant_action_type = 'proactive' DO NOTHING \
+         RETURNING *"
+    );
+    let inserted = sqlx::query_as::<_, ChatMessage>(&sql)
+        .bind(row.id)
+        .bind(session_id)
+        .bind(&row.content)
+        .bind(&row.generation_id)
+        .bind(&row.metadata)
+        .bind(&row.llm_attempts)
+        .bind(&row.gateway_errors)
+        .bind(since)
+        .fetch_optional(&mut **tx)
+        .await?;
+    if inserted.is_some() {
+        sqlx::query("UPDATE engine.chat_sessions SET last_active_at = now() WHERE id = $1")
+            .bind(session_id)
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(inserted)
+}
+
 /// Core of `upsert_user_message_idempotent`, callable inside a caller-owned
 /// transaction so the async enqueue path can add a queue row atomically.
 /// Does NOT begin or commit — the caller owns the transaction boundary.
@@ -1686,10 +1744,8 @@ impl<'a> ChatRepo<'a> {
     /// it lands in this transaction, after the relationship block and before
     /// the write that replaces the answer.
     ///
-    /// Returns whether an accepted `break_up` carried the felt chemistry tier
-    /// down (spec
-    /// 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
-    /// §2); `false` on every other answer.
+    /// Returns what the write did beside storing the answer
+    /// ([`StoredResponse`]).
     #[allow(clippy::too_many_arguments)]
     pub async fn set_action_response(
         &self,
@@ -1705,14 +1761,17 @@ impl<'a> ChatRepo<'a> {
             &eros_engine_core::affinity::AffinityTuning,
         )>,
         fame_accept: Option<f64>,
-    ) -> Result<bool, sqlx::Error> {
+    ) -> Result<StoredResponse, sqlx::Error> {
         use crate::affinity::{AffinityRepo, RelationshipCause};
         use eros_engine_core::types::ActionResponse;
         let mut tx = self.pool.begin().await?;
         // First, as it takes the instance's lock.
-        if let (ActionResponse::Accept, Some(e)) = (response, place) {
-            crate::events::EventRepo::place_together_in_tx(&mut tx, e, user_message_id).await?;
-        }
+        let placed = match (response, place) {
+            (ActionResponse::Accept, Some(e)) => {
+                crate::events::EventRepo::place_together_in_tx(&mut tx, e, user_message_id).await?
+            }
+            _ => None,
+        };
         // After the instance's lock, as everywhere: then the affinity row's.
         let mut chem_fell = false;
         if let Some((session_id, ask, tuning)) = relationship {
@@ -1788,7 +1847,7 @@ impl<'a> ChatRepo<'a> {
             }
         }
         tx.commit().await?;
-        Ok(chem_fell)
+        Ok(StoredResponse { chem_fell, placed })
     }
 
     /// Whether she accepted an `ask_strip` or a `strip` on a user's message
@@ -2104,9 +2163,55 @@ impl<'a> ChatRepo<'a> {
         .await
     }
 
-    /// Shared body of the two proactive inserts. `conflict_key` names the
-    /// partial unique index this row is deduplicated on; one `ON CONFLICT`
-    /// takes one arbiter.
+    /// `insert_open_message`'s rule, and in the same transaction the beat's
+    /// row (spec 2026-12-29-event-scriptwriter-design.md §9). `None` when the
+    /// opener yields (the key already holds one, or a message landed at or after
+    /// `since`), when `(event_id, beat)` already has a row, or when the event
+    /// has no script row, as after an archive or an erase that committed while
+    /// she was speaking; then nothing is written.
+    pub async fn insert_beat_message(
+        &self,
+        session_id: Uuid,
+        since: DateTime<Utc>,
+        row: &ProactiveInsert,
+        event_id: Uuid,
+        beat: i16,
+    ) -> Result<Option<ChatMessage>, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        let Some(message) = insert_proactive_row_in_tx(
+            &mut tx,
+            session_id,
+            since,
+            row,
+            "(session_id, (metadata->>'open_key'))",
+        )
+        .await?
+        else {
+            return Ok(None);
+        };
+        let spoken = sqlx::query(
+            "INSERT INTO engine.persona_event_beats (event_id, beat, message_id) \
+             VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+        )
+        .bind(event_id)
+        .bind(beat)
+        .bind(message.id)
+        .execute(&mut *tx)
+        .await;
+        let spoken = match spoken {
+            Ok(done) => done.rows_affected() > 0,
+            Err(sqlx::Error::Database(e)) if e.is_foreign_key_violation() => false,
+            Err(e) => return Err(e),
+        };
+        if !spoken {
+            tx.rollback().await?;
+            return Ok(None);
+        }
+        tx.commit().await?;
+        Ok(Some(message))
+    }
+
+    /// `insert_proactive_row_in_tx` in a transaction of its own.
     async fn insert_proactive_row(
         &self,
         session_id: Uuid,
@@ -2114,39 +2219,9 @@ impl<'a> ChatRepo<'a> {
         row: &ProactiveInsert,
         conflict_key: &str,
     ) -> Result<Option<ChatMessage>, sqlx::Error> {
-        let sql = format!(
-            "INSERT INTO engine.chat_messages \
-               (id, session_id, role, content, generation_id, assistant_action_type, \
-                metadata, llm_attempts, gateway_errors) \
-             SELECT $1, $2, 'assistant', $3, $4, 'proactive', $5, $6, $7 \
-             WHERE NOT EXISTS ( \
-                 SELECT 1 FROM engine.chat_messages \
-                 WHERE session_id = $2 AND sent_at >= $8 \
-                   AND (assistant_action_type IS DISTINCT FROM 'proactive' \
-                        OR COALESCE(metadata->>'proactive', '') NOT IN ('holiday', 'birthday')) \
-             ) \
-             ON CONFLICT {conflict_key} \
-               WHERE assistant_action_type = 'proactive' DO NOTHING \
-             RETURNING *"
-        );
         let mut tx = self.pool.begin().await?;
-        let inserted = sqlx::query_as::<_, ChatMessage>(&sql)
-            .bind(row.id)
-            .bind(session_id)
-            .bind(&row.content)
-            .bind(&row.generation_id)
-            .bind(&row.metadata)
-            .bind(&row.llm_attempts)
-            .bind(&row.gateway_errors)
-            .bind(since)
-            .fetch_optional(&mut *tx)
-            .await?;
-        if inserted.is_some() {
-            sqlx::query("UPDATE engine.chat_sessions SET last_active_at = now() WHERE id = $1")
-                .bind(session_id)
-                .execute(&mut *tx)
-                .await?;
-        }
+        let inserted =
+            insert_proactive_row_in_tx(&mut tx, session_id, since, row, conflict_key).await?;
         tx.commit().await?;
         Ok(inserted)
     }
@@ -2791,6 +2866,7 @@ impl<'a> ChatRepo<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::event_script::{NewScript, ScriptRepo};
     use crate::testutil::seed_persona_instance;
 
     /// A session on a freshly seeded persona instance, for the many tests that
@@ -4933,7 +5009,7 @@ mod tests {
                 .unwrap();
 
             let what = format!("{chemistry} {response:?} asks={asks}");
-            assert_eq!(reported, fell, "{what}");
+            assert_eq!(reported.chem_fell, fell, "{what}");
             let a = AffinityRepo { pool: &pool }
                 .load(s.id)
                 .await
@@ -7511,6 +7587,215 @@ mod tests {
                 .is_none(),
             "the holiday greeting's re-check sees the opener too"
         );
+    }
+
+    /// An event of the session's instance, with an `ok` script.
+    async fn scripted_event(pool: &PgPool, s: &ChatSession) -> Uuid {
+        let event: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.persona_events \
+               (instance_id, session_id, event_key, kind, started_at, ends_at) \
+             SELECT instance_id, id, 'e', 'busy', '2026-10-01T00:00:00Z', \
+                    '2026-10-01T09:00:00Z' \
+               FROM engine.chat_sessions WHERE id = $1 RETURNING id",
+        )
+        .bind(s.id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        let beats = vec!["one".to_string()];
+        ScriptRepo { pool }
+            .insert_if_live(
+                s.id,
+                &NewScript {
+                    event_id: event,
+                    group_name: "work",
+                    script: Some(("p", &beats)),
+                    generation_id: None,
+                    llm_attempts: None,
+                    gateway_errors: None,
+                },
+            )
+            .await
+            .unwrap();
+        event
+    }
+
+    async fn beat_rows(pool: &PgPool) -> Vec<(Uuid, i16, Option<Uuid>)> {
+        sqlx::query_as("SELECT event_id, beat, message_id FROM engine.persona_event_beats")
+            .fetch_all(pool)
+            .await
+            .unwrap()
+    }
+
+    async fn last_active_at(pool: &PgPool, session_id: Uuid) -> DateTime<Utc> {
+        sqlx::query_scalar("SELECT last_active_at FROM engine.chat_sessions WHERE id = $1")
+            .bind(session_id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    async fn set_last_active_at(pool: &PgPool, session_id: Uuid, at: DateTime<Utc>) {
+        sqlx::query("UPDATE engine.chat_sessions SET last_active_at = $2 WHERE id = $1")
+            .bind(session_id)
+            .bind(at)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_beat_message_lands_with_its_row(pool: PgPool) {
+        let repo = ChatRepo { pool: &pool };
+        let s = throwaway_session(&pool).await;
+        let event = scripted_event(&pool, &s).await;
+        let before: DateTime<Utc> = "2026-10-01T00:00:00Z".parse().unwrap();
+        set_last_active_at(&pool, s.id, before).await;
+
+        let row = opener_row("visit-1", "改到一半");
+        let message = repo
+            .insert_beat_message(s.id, before, &row, event, 0)
+            .await
+            .unwrap()
+            .expect("the beat lands");
+
+        assert_eq!(message.id, row.id);
+        assert_eq!(message.assistant_action_type.as_deref(), Some("proactive"));
+        assert_eq!(beat_rows(&pool).await, vec![(event, 0, Some(message.id))]);
+        assert!(last_active_at(&pool, s.id).await > before);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_beat_already_spoken_writes_nothing(pool: PgPool) {
+        let repo = ChatRepo { pool: &pool };
+        let s = throwaway_session(&pool).await;
+        let event = scripted_event(&pool, &s).await;
+        // A cutoff after every row, so only the beat's row can block.
+        let since: DateTime<Utc> = "2099-01-01T00:00:00Z".parse().unwrap();
+        let first = repo
+            .insert_beat_message(s.id, since, &opener_row("visit-1", "first"), event, 0)
+            .await
+            .unwrap()
+            .expect("the beat lands");
+        let before: DateTime<Utc> = "2026-10-01T00:00:00Z".parse().unwrap();
+        set_last_active_at(&pool, s.id, before).await;
+
+        let again = repo
+            .insert_beat_message(s.id, since, &opener_row("visit-2", "again"), event, 0)
+            .await
+            .unwrap();
+
+        assert!(again.is_none());
+        let proactive: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM engine.chat_messages WHERE assistant_action_type = 'proactive'",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(proactive, vec![first.id]);
+        assert_eq!(beat_rows(&pool).await, vec![(event, 0, Some(first.id))]);
+        assert_eq!(last_active_at(&pool, s.id).await, before);
+    }
+
+    /// The script an archive or an erase removed while she was speaking: her
+    /// line yields.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_beat_whose_script_is_gone_writes_nothing(pool: PgPool) {
+        let repo = ChatRepo { pool: &pool };
+        let s = throwaway_session(&pool).await;
+        let event = scripted_event(&pool, &s).await;
+        sqlx::query("DELETE FROM engine.persona_event_scripts WHERE event_id = $1")
+            .bind(event)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let before: DateTime<Utc> = "2026-10-01T00:00:00Z".parse().unwrap();
+        set_last_active_at(&pool, s.id, before).await;
+
+        let written = repo
+            .insert_beat_message(s.id, before, &opener_row("visit-1", "改到一半"), event, 0)
+            .await
+            .unwrap();
+
+        assert!(written.is_none());
+        assert!(repo.open_message(s.id, "visit-1").await.unwrap().is_none());
+        assert!(beat_rows(&pool).await.is_empty());
+        assert_eq!(last_active_at(&pool, s.id).await, before);
+    }
+
+    /// Two requests speak the same beat under keys of their own: the second
+    /// waits on the first's uncommitted beat row, then writes nothing.
+    #[sqlx::test(migrations = "./migrations")]
+    async fn two_keys_racing_for_one_beat_write_one(pool: PgPool) {
+        let s = throwaway_session(&pool).await;
+        let event = scripted_event(&pool, &s).await;
+        let mut first = pool.begin().await.unwrap();
+        let spoken: Uuid = sqlx::query_scalar(
+            "WITH m AS ( \
+               INSERT INTO engine.chat_messages \
+                 (session_id, role, content, assistant_action_type, metadata) \
+               VALUES ($1, 'assistant', 'first', 'proactive', '{\"open_key\": \"visit-1\"}') \
+               RETURNING id) \
+             INSERT INTO engine.persona_event_beats (event_id, beat, message_id) \
+             SELECT $2, 0, id FROM m RETURNING message_id",
+        )
+        .bind(s.id)
+        .bind(event)
+        .fetch_one(&mut *first)
+        .await
+        .unwrap();
+
+        // A cutoff after every row, so only the beat's row can block.
+        let since: DateTime<Utc> = "2099-01-01T00:00:00Z".parse().unwrap();
+        let second = tokio::spawn({
+            let (pool, session) = (pool.clone(), s.id);
+            async move {
+                ChatRepo { pool: &pool }
+                    .insert_beat_message(session, since, &opener_row("visit-2", "again"), event, 0)
+                    .await
+            }
+        });
+        crate::testutil::wait_for_lock_wait(&pool).await;
+        first.commit().await.unwrap();
+
+        assert!(second.await.unwrap().unwrap().is_none());
+        let proactive: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM engine.chat_messages WHERE assistant_action_type = 'proactive'",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(proactive, vec![spoken]);
+        assert_eq!(beat_rows(&pool).await, vec![(event, 0, Some(spoken))]);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_beat_yields_to_a_message_that_landed(pool: PgPool) {
+        let repo = ChatRepo { pool: &pool };
+        let s = throwaway_session(&pool).await;
+        let event = scripted_event(&pool, &s).await;
+        let since: DateTime<Utc> = "2026-10-01T01:00:00Z".parse().unwrap();
+        sqlx::query(
+            "INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+             VALUES ($1, 'user', '我先说', $2)",
+        )
+        .bind(s.id)
+        .bind(since + chrono::Duration::seconds(1))
+        .execute(&pool)
+        .await
+        .unwrap();
+        set_last_active_at(&pool, s.id, since).await;
+
+        let row = opener_row("visit-1", "改到一半");
+        assert!(repo
+            .insert_beat_message(s.id, since, &row, event, 0)
+            .await
+            .unwrap()
+            .is_none());
+
+        assert!(repo.open_message(s.id, "visit-1").await.unwrap().is_none());
+        assert!(beat_rows(&pool).await.is_empty());
+        assert_eq!(last_active_at(&pool, s.id).await, since);
     }
 
     #[sqlx::test(migrations = "./migrations")]

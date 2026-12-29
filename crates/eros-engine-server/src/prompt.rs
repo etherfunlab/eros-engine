@@ -2278,6 +2278,44 @@ pub(crate) fn events_reply_text(
     (!items.is_empty()).then(|| items.join("；"))
 }
 
+/// [`EventLines::scripts`] of `c`'s background, then its foreground: the
+/// script's premise and the beats already spoken, 「甲。已经发生的：一；二。」
+/// (spec 2026-12-29-event-scriptwriter-design.md §8). A text that already ends
+/// a sentence gets no 。 after it, and a beat that is only a full stop is left
+/// out. `scripts` is in no order; an event without one there has no entry.
+pub(crate) fn script_lines(
+    c: &eros_engine_store::events::CurrentEvents,
+    scripts: &[eros_engine_store::event_script::ScriptRead],
+) -> Vec<(String, String)> {
+    let ended = |s: &str| {
+        let stop = if s.ends_with(['。', '！', '？', '!', '?', '…', '.']) {
+            ""
+        } else {
+            "。"
+        };
+        format!("{s}{stop}")
+    };
+    [&c.background, &c.foreground]
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            let script = scripts.iter().find(|s| s.event_id == e.id)?;
+            let mut text = ended(&script.premise);
+            let spoken: Vec<&str> = script
+                .beats
+                .iter()
+                .take(script.spoken)
+                .map(|beat| beat.trim_end_matches(['。', '.']))
+                .filter(|beat| !beat.is_empty())
+                .collect();
+            if !spoken.is_empty() {
+                text.push_str(&format!("已经发生的：{}", ended(&spoken.join("；"))));
+            }
+            Some((event_label(e.kind).to_string(), text))
+        })
+        .collect()
+}
+
 /// What the reply hears of the persona's events (spec
 /// 2026-10-15-life-events-v2-design.md §8.2; 2026-10-16-life-events-offline-
 /// and-scares-design.md §6).
@@ -2294,6 +2332,11 @@ pub struct EventLines {
     /// `正在经历`: the background, her cycle and the foreground under way,
     /// rendered by `events_reply_text`.
     pub under_way: Option<String>,
+    /// One entry per scripted event under way, the background's first: the
+    /// kind's label and the line's text, rendered by [`script_lines`]. Shown
+    /// right after `正在经历` as `- 「{label}」的经过：{text}` (spec
+    /// 2026-12-29-event-scriptwriter-design.md §8).
+    pub scripts: Vec<(String, String)>,
     /// `刚才`: an offline stretch this session has not been told about, the
     /// return of a separation she asked for (marked whether or not the user
     /// wrote during it), a false alarm not yet resolved here and the date
@@ -2446,6 +2489,24 @@ pub(crate) fn user_action_context(
 /// The intimacy rung as the judge and a `decisions` reply read it.
 pub(crate) fn rung_line(a: &Affinity) -> String {
     format!("[亲密度] 当前档位=第 {} 档", a.intimacy_rung())
+}
+
+/// The settled status and the cold-war flag as the judge reads them, so
+/// accept/refuse decisions agree with the relationship (spec
+/// 2026-11-23-affinity-50 §9.2); the composed relation is not shown. Only when
+/// there is something to say: at `none` the relationship is read from the
+/// chat, so the line names a cold war alone, and there is none without one.
+pub(crate) fn relationship_line(a: &Affinity) -> Option<String> {
+    use eros_engine_core::relationship::RelationshipStatus;
+    match (a.relationship.status, a.relationship.cold_war()) {
+        (RelationshipStatus::None, false) => None,
+        (RelationshipStatus::None, true) => Some("[关系] 冷战中=是".into()),
+        (status, cold_war) => Some(format!(
+            "[关系] 状态={}；冷战中={}",
+            status.zh(),
+            if cold_war { "是" } else { "否" }
+        )),
+    }
 }
 
 /// What a reply that may search the web is told of it (spec 2026-12-27-web-
@@ -4081,28 +4142,37 @@ fn render_prompt(
         .unwrap_or_default();
     let anniversaries: String = anniversaries.iter().map(|l| format!("\n{l}")).collect();
     // Where she is (the director's place, or else the place carried from
-    // before), the events she is in, then what she has not yet said about an
-    // offline stretch or a false alarm, then the date she is on. They are
-    // drawn facts of this moment, so they sit under `[now]`, outside
-    // `[character_state]`, whose header defers to the blocks above it: a
-    // story digest written before an event started must not override it.
+    // before), the events she is in and what their scripts have told so far,
+    // then what she has not yet said about an offline stretch or a false
+    // alarm, then the date she is on. They are drawn facts of this moment, so
+    // they sit under `[now]`, outside `[character_state]`, whose header defers
+    // to the blocks above it: a story digest written before an event started
+    // must not override it.
+    let event_line = |label: &str, v: &Option<String>| {
+        v.as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| format!("\n- {label}：{s}"))
+            .unwrap_or_default()
+    };
     let events: String = event
-        .into_iter()
-        .flat_map(|ev| {
+        .map(|ev| {
+            let scripts: String = ev
+                .scripts
+                .iter()
+                .map(|(label, text)| format!("\n- 「{label}」的经过：{text}"))
+                .collect();
             [
-                ("此刻所在", ev.scene.as_deref()),
-                ("刚才所在", ev.last_scene.as_deref()),
-                ("正在经历", ev.under_way.as_deref()),
-                ("刚才", ev.just_now.as_deref()),
-                ("约会", ev.date.as_deref()),
+                event_line("此刻所在", &ev.scene),
+                event_line("刚才所在", &ev.last_scene),
+                event_line("正在经历", &ev.under_way),
+                scripts,
+                event_line("刚才", &ev.just_now),
+                event_line("约会", &ev.date),
             ]
+            .concat()
         })
-        .filter_map(|(label, v)| {
-            v.map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(|s| format!("\n- {label}：{s}"))
-        })
-        .collect();
+        .unwrap_or_default();
 
     // A heavy feeling drops the length one tier as `listen` does, and the
     // two do not stack (spec §9.4): it is read as `listen` for the length.
@@ -10236,6 +10306,172 @@ mod tests {
             OwnState::default(),
         );
         assert!(!p.contains("- 刚才："), "{p}");
+    }
+
+    fn prompt_with_lines(lines: &EventLines) -> String {
+        build_prompt(
+            &fixture_persona(),
+            &[],
+            &[],
+            None,
+            &[],
+            None,
+            None,
+            &[],
+            AffinityScope::full(),
+            &[],
+            None,
+            None,
+            None,
+            TurnNudges::default(),
+            &NowContext::default(),
+            None,
+            None,
+            Some(lines),
+            None,
+            &[],
+            OwnState::default(),
+        )
+    }
+
+    /// Spec 2026-12-29-event-scriptwriter-design.md §8.
+    #[test]
+    fn a_scripted_event_adds_its_line_after_under_way() {
+        let lines = EventLines {
+            under_way: Some("临时接到工作（约 2 小时后结束）".into()),
+            scripts: vec![("临时接到工作".into(), "甲。已经发生的：一；二。".into())],
+            ..Default::default()
+        };
+        let p = prompt_with_lines(&lines);
+        assert!(
+            p.contains(
+                "\n- 正在经历：临时接到工作（约 2 小时后结束）\n\
+                 - 「临时接到工作」的经过：甲。已经发生的：一；二。\n"
+            ),
+            "{p}"
+        );
+        let p = prompt_with_lines(&EventLines {
+            just_now: Some("X".into()),
+            ..lines
+        });
+        assert!(
+            p.contains("\n- 「临时接到工作」的经过：甲。已经发生的：一；二。\n- 刚才：X\n"),
+            "{p}"
+        );
+    }
+
+    #[test]
+    fn no_scripts_no_change() {
+        let p = prompt_with_lines(&EventLines {
+            under_way: Some("出差（约 1 天后结束）".into()),
+            just_now: Some("有段时间没看手机，对方那时发来的消息你现在才看到".into()),
+            scripts: Vec::new(),
+            ..Default::default()
+        });
+        assert!(
+            p.contains(
+                "- 正在经历：出差（约 1 天后结束）\n- 刚才：有段时间没看手机，对方那时发来的消息你现在才看到"
+            ),
+            "{p}"
+        );
+        assert!(!p.contains("的经过："), "{p}");
+    }
+
+    #[test]
+    fn script_lines_words_the_premise_and_the_spoken_beats() {
+        use eros_engine_core::events::EventKind;
+        use eros_engine_store::event_script::ScriptRead;
+        let script = |event_id, premise: &str, spoken| ScriptRead {
+            event_id,
+            premise: premise.into(),
+            beats: vec!["一。".into(), "二".into(), "三".into()],
+            spoken,
+        };
+        let line = |label: &str, text: &str| (label.to_string(), text.to_string());
+        let (work, at) = event_at(EventKind::TempWork, 60, 120);
+        let (trip, _) = event_at(EventKind::BusinessTrip, 600, 840);
+        let (walk, _) = event_at(EventKind::WalkingTogether, 5, 25);
+        let (work_id, trip_id, walk_id) = (work.id, trip.id, walk.id);
+
+        let c = only((work, at));
+        assert_eq!(
+            script_lines(&c, &[script(work_id, "甲。", 2)]),
+            [line("临时接到工作", "甲。已经发生的：一；二。")]
+        );
+        assert_eq!(
+            script_lines(&c, &[script(work_id, "甲。", 0)]),
+            [line("临时接到工作", "甲。")]
+        );
+
+        // The scripts come in no order; the background's line is first.
+        let c = eros_engine_store::events::CurrentEvents {
+            background: Some(trip),
+            together: Some(walk),
+            ..c
+        };
+        assert_eq!(
+            script_lines(
+                &c,
+                &[
+                    script(walk_id, "丙", 1),
+                    script(work_id, "甲", 1),
+                    script(trip_id, "乙", 0),
+                ]
+            ),
+            [
+                line("出差", "乙。"),
+                line("临时接到工作", "甲。已经发生的：一。"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_text_that_ends_in_punctuation_gets_no_full_stop() {
+        use eros_engine_core::events::EventKind;
+        use eros_engine_store::event_script::ScriptRead;
+        let (work, at) = event_at(EventKind::TempWork, 60, 120);
+        let event_id = work.id;
+        let c = only((work, at));
+        for (premise, beats, text) in [
+            ("甲！", &[][..], "甲！"),
+            ("甲", &["一？", "二。"], "甲。已经发生的：一？；二。"),
+            ("甲…", &["一"], "甲…已经发生的：一。"),
+        ] {
+            let script = ScriptRead {
+                event_id,
+                premise: premise.into(),
+                beats: beats.iter().map(|b| b.to_string()).collect(),
+                spoken: beats.len(),
+            };
+            assert_eq!(
+                script_lines(&c, &[script]),
+                [("临时接到工作".to_string(), text.to_string())]
+            );
+        }
+    }
+
+    #[test]
+    fn a_beat_that_is_only_a_full_stop_is_left_out() {
+        use eros_engine_core::events::EventKind;
+        use eros_engine_store::event_script::ScriptRead;
+        let (work, at) = event_at(EventKind::TempWork, 60, 120);
+        let event_id = work.id;
+        let c = only((work, at));
+        for (beats, text) in [
+            (&["一。", "。", "二。"][..], "甲。已经发生的：一；二。"),
+            (&["."], "甲。"),
+        ] {
+            let script = ScriptRead {
+                event_id,
+                premise: "甲".into(),
+                beats: beats.iter().map(|b| b.to_string()).collect(),
+                spoken: beats.len(),
+            };
+            assert_eq!(
+                script_lines(&c, &[script]),
+                [("临时接到工作".to_string(), text.to_string())]
+            );
+        }
     }
 
     #[test]

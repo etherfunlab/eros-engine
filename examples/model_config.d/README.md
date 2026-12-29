@@ -17,7 +17,7 @@ MODEL_CONFIG_PATH= MODEL_CONFIG_DIR=examples/model_config.d eros-engine serve
 | `views.toml` | `view_extraction`, `auto_bio` |
 | `memory.toml` | `dreaming_scan`, `arc_rewrite` |
 | `decision.toml` | `pde_decision`, and the optional `pde_wardrobe`, `pde_scene` |
-| `affinity.toml` | `affinity_evaluation`, `activity_judge`, `affinity_summary`, and the optional `scene_extraction`, `chat_reaction`, `turn_signal` |
+| `affinity.toml` | `affinity_evaluation`, `activity_judge`, `affinity_summary`, and the optional `scene_extraction`, `event_script`, `chat_reaction`, `turn_signal` |
 | `group.toml` | `group_director` |
 | `world.toml` | `world_director`, `world_stories_director`, `world_comment`, `world_reply` |
 | `embedding.toml` | `embedding` |
