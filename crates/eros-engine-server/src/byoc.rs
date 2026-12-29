@@ -2,7 +2,7 @@
 //! Bring-your-own-character (spec
 //! docs/superpowers/specs/2026-10-16-byoc-design.md): admission, the init
 //! ticket, and opening a sealed `eros-character` card
-//! (docs/eros-character/eros-character-v1.6.md).
+//! (docs/eros-character/eros-character-v2.0.md).
 //!
 //! No error built here quotes the sealed string, the key or any card text.
 
@@ -139,7 +139,7 @@ fn non_blank<'a>(data: &'a serde_json::Map<String, Value>, field: &str) -> Optio
         .filter(|s| !s.trim().is_empty())
 }
 
-/// Validate a card (docs/eros-character/eros-character-v1.7.6.md; `spec_version` `"1"`,
+/// Validate a card (docs/eros-character/eros-character-v2.0.md; `spec_version` `"1"`,
 /// `"1.1"`, `"1.2"`, `"1.3"`, `"1.4"`, `"1.5"`, `"1.6"`, `"1.6.1"`, `"1.6.2"`, `"1.7"`,
 /// `"1.7.1"`, `"1.7.2"`, `"1.7.3"`, `"1.7.4"`, `"1.7.5"`, `"1.7.6"` or `"2.0"`,
 /// read the same) on a `serde_json::Value`.

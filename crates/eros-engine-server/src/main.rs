@@ -685,6 +685,23 @@ text = "LONG"
         assert_eq!(phases[0].beats.len(), 2);
     }
 
+    /// The shipped example personas load as seed files, and Aria shows phases.
+    #[test]
+    fn the_example_personas_read_with_their_phases() {
+        let phases = |text: &str| {
+            toml::from_str::<super::PersonaFile>(text)
+                .expect("the example parses")
+                .phases()
+                .expect("its phases are a card's")
+        };
+        let aria = phases(include_str!("../../../examples/personas/aria.toml"));
+        assert_eq!(aria.len(), 2);
+        assert_eq!(aria[0].when.bond_tier_max, Some(2));
+        assert_eq!(aria[1].when.bond_tier_min, Some(4));
+        assert!(phases(include_str!("../../../examples/personas/kenji.toml")).is_empty());
+        assert!(phases(include_str!("../../../examples/personas/miel.toml")).is_empty());
+    }
+
     #[test]
     fn a_seed_file_without_phases_has_none() {
         let file: super::PersonaFile =
