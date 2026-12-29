@@ -158,17 +158,22 @@ No limit on the number of phases beyond the card's 64 KiB.
 
 - `spec_version` `"2.0"` is accepted. `"2"` stays rejected.
 - Every 1.x version stays accepted and is read as today.
-- `phases` is read on a card of any accepted version, as every key added
-  since `"1"` is. (My call: it follows the format's standing rule and needs
-  no version branch in the parser.)
+- `phases` is read on a card of any accepted version. (My call: every key
+  added since `"1"` is read whatever the version, and the parser needs no
+  version branch.)
+- `phases` is the first key added to `data`, which is a closed list, where
+  every earlier addition went into the open `art_metadata`. An engine older
+  than this change therefore refuses the whole card, for the unknown field
+  or for `"2.0"`. §9's migrating note carries what follows from that.
 
 ## 5. Behaviour
 
 ### 5.1 What a condition reads
 
 On each turn that builds a 1:1 text message's system prompt, the engine
-reads, as that prompt's own `[relationship]` block reads them, at the start
-of the turn and before this turn's affinity evaluation:
+reads, from the affinity the turn started with (before this turn's
+evaluation) and under the affinity scope the turn's own request carries, in
+every tone, the tones whose prompt shows no `[relationship]` block included:
 
 - the bond and chemistry scores and their signed tiers;
 - the relationship status;
@@ -178,12 +183,26 @@ of the turn and before this turn's affinity evaluation:
   and not as a round trip of its own where one can be joined. A failed read
   counts as 0 and logs a warning, as the recall roll's fame read does.
 
-On a pair that is not romance compatible (the instance's affinity scope has
-no chemistry axis), the chemistry score reads as 0 and the chemistry tier as
-1, whatever the stored line says. (My call: the `[relationship]` block reads
-such a pair's chemistry tier as 1, and a phase that injected "you flirt
-openly" beside "you are his good friend" would be the engine's
-contradiction, not the author's.)
+On a turn whose scope is not romance compatible
+(`scope::romance_compatible`), the chemistry score reads as 0 and the
+chemistry tier as 1, whatever the stored line says. (My call: the
+`[relationship]` block reads such a pair's chemistry tier as 1, and a phase
+that injected "you flirt openly" beside "you are his good friend" would be
+the engine's contradiction, not the author's.)
+
+The scope is the request's, not the instance's, and three things follow.
+(My calls, each the reading the turn's own `[relationship]` block already
+has.)
+
+- A request that sends no `affinity_scope` runs under the default scope,
+  which is not romance compatible: on such a deployment a chemistry
+  condition reads 0 and tier 1 on every turn. The card document says so.
+- The text sent beside an edited picture is built under the default scope
+  whatever the pair's own, so on that one message a chemistry condition
+  reads 0 and tier 1.
+- Under an empty scope the engine writes nothing about the relationship,
+  and phases are still matched: they are the author's text, and the bond,
+  status, goodwill and fame they read are still there.
 
 Nothing about phases is stored. A phase whose condition stops holding stops
 injecting on that turn; one whose condition holds again injects again.
@@ -275,6 +294,9 @@ Its own pull request, after the code one.
 - `docs/affinity-model.md`: §7's two statements.
 - An example persona under `examples/personas/` gains a short `phases`
   block.
-- No migrating guide: nothing a downstream already sends changes meaning. A
-  downstream that wants authors to write phases passes `data.phases`
-  through.
+- A short migrating note for the release. Nothing a downstream already
+  sends changes meaning, but the order matters: run the migration, then
+  start the new image, and only then send a card with `data.phases` or
+  `"2.0"`; an engine rolled back below this release refuses every such
+  card, a BYOC request's included. A downstream that wants authors to write
+  phases passes `data.phases` through.
