@@ -843,6 +843,7 @@ history_rows = 3
 | `scene_extraction` | 30 | 每次尝试 |
 | `affinity_evaluation`、`affinity_summary` | 30 | 整次调用，含 fallback |
 | `activity_judge` | 45 | 整次调用，含 fallback |
+| `event_script` | 60 | 整次调用，含 fallback |
 | `chat_companion` | 120 | 流式的一次尝试，从打开之后算起。不走流式的回复（不带流的主动消息、改图附带的文字）按整次调用算 |
 | `chat_voice`、`chat_speech` | 120 | 流式的一次尝试，从打开之后算起 |
 | `group_director` | 120 | 每次尝试，另加 `open_timeout_secs` |
@@ -890,6 +891,7 @@ dreaming 清扫器一次认领最多十段关系，轮到哪一段才刷新哪�
 | `pde_wardrobe` | `pipeline::wardrobe::dress`，由 `pipeline::stream::build_delegated_image_prompt_for` 调用，图文同回的 1:1 回合上则由 `pipeline::stream::run_stream_with` 在回复之前调用，都经 `resolve_wardrobe()`（服装管家：聊天流水线里还没有别的来源给她定穿着的图，她穿什么——1:1 回合的图、群聊回合的图、事件消息的图；任务块缺失或 `filter_prompt` 为空白时关闭，没配 `[tasks.chat_image_prompt_compose]` 时不起作用并在启动时打一条 WARN。见[下文](#taskspde_wardrobe--服装管家opt-in)） | live（opt-in） |
 | `pde_scene` | `pipeline::scene::direct`，由 `pipeline::stream::run_stream_with` 经 `resolve_scene_director()` 发起（场景主管：约会之外的 1:1 聊天回合里她在哪，问不问判官都调用；答案进这一轮的 reply prompt、composer 和服装管家；任务块缺失或 `filter_prompt` 为空白时关闭。见[下文](#taskspde_scene--场景主管opt-in)） | live（opt-in） |
 | `scene_extraction` | `pipeline::scene::note`，由 `pipeline::post_process::run_with` 经 `resolve_scene_secretary()` 调用（场景秘书：约会之外的 1:1 聊天回合结束后，记下她此刻在哪，供下一轮的场景主管读；任务块缺失或 `filter_prompt` 为空白时关闭。见[下文](#tasksscene_extraction--场景秘书opt-in)） | live（opt-in） |
+| `event_script` | `pipeline::event_script::write`，经 `resolve_event_script()`，脱离请求运行（事件编剧：生活事件开始时为它写一份剧本；一个组都没有时关闭。见[下文](#tasksevent_script--事件编剧opt-in)） | live（opt-in） |
 | `chat_image_prompt_compose` | `pipeline::stream`，以及生活事件的图走 `pipeline::proactive`（出图 prompt 合成器；**图片轮次必需** —— 判官不写种子，未配置该任务时引擎报 可发图=否 并把图片动作降级为纯文本。它从当轮上下文生成 prompt，返回 JSON `{prompt, caption}`；`caption` 落到 `metadata.image.caption`，是聊天历史与 judge transcript 实际读取的字段） | live（图片必需） |
 | `chat_image_edit_compose` | `routes::image_edit`，通过 `resolve_image_edit_compose()`（`POST /v2/comp/session/{session_id}/message/{message_id}/image/edit` 的图片-EDIT 合成器；根据一条指令改写角色已发过的图。**即便对该端点本身也是可选的**——块缺失时端点走 `[tasks.chat_image_prompt_compose]` 的模型链与参数，配上引擎内置的编辑 prompt；两块都缺失时端点回 501） | live（可选） |
 | `chat_video_prompt_compose` | `pipeline::video::run`，由 `routes::video_compose` 通过 `resolve_video_prompt_compose()` 启动（`POST /v2/comp/session/{session_id}/message/{message_id}/video/compose` 的视频提示词合成器：为她发过的一张图写一行简短的图生视频指示，只写图给不了的东西；需要能看图的模型。`filter_prompt` 可选，不写用内置提示词；任务块缺失时两条路由都返回 501。见[下文](#taskschat_video_prompt_compose--视频提示词合成器opt-in)） | live（opt-in） |
@@ -1418,6 +1420,52 @@ user 载荷由下面这些行按这个顺序拼成。`propose` 和 `break_up` �
 **审计。** 每次得到回答的尝试都在 `engine.llm_generations` 里记一行，任务名为 `scene_extraction`。每次调用在 `engine.chat_scene_events` 里记一行，`role = 'secretary'`，在链结束、会话仍然有效时写入（见 [LLM audit](llm-audit.zh.md#场景主管与场景秘书)），带地方的答案在同一个事务里存下；它失败的尝试只记在这一行上，不进任何帧，因为这一轮已经结束。这个任务名在 engine 已知的任务名之列。
 
 示例配置块以注释形式放在 `examples/model_config.d/affinity.toml` 和 `examples/model_config.toml` 里，排在 `affinity_evaluation` 之后。调用点：`crates/eros-engine-server/src/pipeline/scene.rs::note`，由 `pipeline::post_process::run_with` 调用。
+
+### `[tasks.event_script]` — 事件编剧（opt-in）
+
+生活事件开始时，事件编剧为它写一份剧本：一个底子和最多八拍。剧本做什么用、哪些事件能有、什么时候写，见[生活事件与需求](life-events-needs.zh.md#事件的剧本)。
+
+```toml
+[tasks.event_script]
+model = "deepseek/deepseek-v4-flash-0731"
+temperature = 0.8
+max_tokens = 600
+
+[tasks.event_script.groups.daily]
+kinds = ["temp_work", "reading", "admiring_scenery"]
+filter_prompt = """…"""
+
+[tasks.event_script.groups.intimate]
+kinds = ["sudden_desire", "having_sex_together"]
+model = "x-ai/grok-4.3"
+temperature = 1.1
+filter_prompt = """…"""
+```
+
+**分组。** 每组列出自己管的种类，没列进任何组的种类没有剧本。一个组都没有时任务关闭；只写任务块什么都不调用。组里可以写 `model`、`fallback`（或 `model_preset`）、`retry_depth`、`filter_prompt`、`temperature`、`max_tokens`、`top_p`、`frequency_penalty`、`presence_penalty` 和 `repetition_penalty`，没写的用任务块的。`retry_depth` 默认 `1`。`timeout_secs` 只在任务块上写，默认 60，管整条链。provider 的 [body 规则](#providersnamebody--自定义-body-参数)按同一个任务名 `event_script` 管所有组。
+
+**下面这些拒绝启动：** 不认识的种类；同一个种类在两组里；写不了剧本的种类（一起做的动作的冷却期、`on_a_date`、`period`、`period_scare`、`taking_space`、`fell_out`）；对谁都离线的种类；没有 `kinds` 的组；`filter_prompt` 最后仍为空白的组；带变体的 `filter_prompt`；写在别的任务下面的 `groups`。
+
+**它读什么。** system 消息是这一组的 `filter_prompt`。user 消息依次是下面几段，没有内容的段不出现：
+
+| 段 | 内容 |
+|---|---|
+| `[角色人格]` | 和判官的一样 |
+| `[世界]` | 她卡上的世界 |
+| `[亲密度]`、`[关系]` | 和判官的一样：档位与状态，从不给原始分数 |
+| `[记忆]` | 以事件标签和用户最新一条消息为查询，在请求的 `memory_scope` 内回复会召回的记忆，再加这段关系最近三个 episode |
+| `[界限]` | 用户说过不要做、不要提的 |
+| `[最近对话]` | 回复的历史，以她开始这件事的那句话收尾 |
+| `[事件]` | 种类的标签、持续多久、正在进行的背景，以及用户是否和她在一起 |
+| `[此刻]` | 她的时钟 |
+
+**它答什么。** JSON：`{"premise": "…", "beats": ["…"]}`。读的是答案里第一个 JSON 对象，外面包了代码块或带一句话都不碍事。`premise` 必填，`beats` 可以为空，第八拍之后的丢掉。其他答案算一次失败的尝试，换下一个模型。提示词应当让它写事实，用「你」指她、用「对方」指用户：每一拍都会作为舞台提示，交给讲出这一拍的那条消息。
+
+**费用。** 每个有剧本的事件一次调用，某次尝试失败时每个模型再多一次，不在回复路径上。
+
+**审计。** 每次得到回答的尝试都在 `engine.llm_generations` 里记一行，任务名为 `event_script`。每次调用是 [`engine.persona_event_scripts`](llm-audit.zh.md#事件剧本) 的一行。
+
+示例配置块以注释形式放在 `examples/model_config.d/affinity.toml` 和 `examples/model_config.toml` 里。调用点：`crates/eros-engine-server/src/pipeline/event_script.rs::start`，由 `pipeline::proactive` 和 `pipeline::stream` 调用。
 
 ### `[tasks.chat_reaction]` — 她给用户消息按表情（opt-in）
 
@@ -2242,6 +2290,8 @@ key，引用 preset 的任务于是跑在 `defaults.fallback_model` 或编译时
 - `vision_models`（可选，位于 `[tasks.chat_companion]`）、`output_filter` 的
   `"inline"` 取值，以及 `inline_prompt`（可选，位于 `[tasks.chat_output_filter]`
   和 per-tier 中）：v3.1.5 新增。三者都不用的配置照旧加载，行为不变。
+- `[tasks.event_script]`（新任务，带 `groups` 表）：v3.5 新增。默认不存在，
+  没有它的配置载入结果不变。
 - v3.4.2 新增：`[tasks.world_director]` 的 `active_window_hours`，以及 `[tasks.world_comment]` 和
   `[tasks.world_reply]` 的 `thread_comments`，都可选（见[世界系统](world-system.zh.md#配置)）。两个小镇任务
   不写 `timeout_secs` 时也有时限，是 300 秒；两个导演最大可以设到 899。

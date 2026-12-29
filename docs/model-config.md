@@ -1067,6 +1067,7 @@ anything else refuses to boot. What one deadline covers differs by task:
 | `scene_extraction` | 30 | Each attempt |
 | `affinity_evaluation`, `affinity_summary` | 30 | The call, fallbacks included |
 | `activity_judge` | 45 | The call, fallbacks included |
+| `event_script` | 60 | The call, fallbacks included |
 | `chat_companion` | 120 | A streamed attempt after it opened. A reply that is not streamed (a proactive message without a stream, the text half of an edited picture) as a whole call |
 | `chat_voice`, `chat_speech` | 120 | A streamed attempt after it opened |
 | `group_director` | 120 | Each attempt, with `open_timeout_secs` on top |
@@ -1126,6 +1127,7 @@ The example configuration keeps reasoning off for every task but
 | `pde_wardrobe` | `pipeline::wardrobe::dress`, from `pipeline::stream::build_delegated_image_prompt_for` and, ahead of the reply of a 1:1 turn that answers with text and a picture, from `pipeline::stream::run_stream_with`, via `resolve_wardrobe()` (the wardrobe steward: what she wears in a chat-pipeline picture nothing else has dressed — a 1:1 turn's, a group turn's, an event message's; off when the task block is absent or its `filter_prompt` blank, and inert with a boot WARN without `[tasks.chat_image_prompt_compose]`. See [below](#taskspde_wardrobe--the-wardrobe-steward-opt-in)) | live (opt-in) |
 | `pde_scene` | `pipeline::scene::direct`, started from `pipeline::stream::run_stream_with` via `resolve_scene_director()` (the scene director: where she is in a 1:1 chat turn outside a date, asked whether or not the judge is; its answer reaches that turn's reply prompt, composer and wardrobe steward; off when the task block is absent or its `filter_prompt` blank. See [below](#taskspde_scene--the-scene-director-opt-in)) | live (opt-in) |
 | `scene_extraction` | `pipeline::scene::note`, from `pipeline::post_process::run_with` via `resolve_scene_secretary()` (the scene secretary: after a 1:1 chat turn outside a date, notes where she is now, for the next director; off when the task block is absent or its `filter_prompt` blank. See [below](#tasksscene_extraction--the-scene-secretary-opt-in)) | live (opt-in) |
+| `event_script` | `pipeline::event_script::write`, detached, via `resolve_event_script()` (the event scriptwriter: writes one script for a life event when it starts; off without a group. See [below](#tasksevent_script--the-event-scriptwriter-opt-in)) | live (opt-in) |
 | `chat_image_prompt_compose` | `pipeline::stream`, and `pipeline::proactive` for a life event's picture (image-prompt composer; **required for image turns** — the judge writes no seed, so without this task the engine reports 可发图=否 and downgrades image actions. Generates the prompt from turn context and returns JSON `{prompt, caption}`; `caption` is persisted to `metadata.image.caption` and is what history-facing renders read) | live (required for images) |
 | `chat_image_edit_compose` | `routes::image_edit` via `resolve_image_edit_compose()` (image-EDIT composer for `POST /v2/comp/session/{session_id}/message/{message_id}/image/edit`; revises a picture the character already sent from an instruction. **Optional even for the endpoint** — with this block absent the endpoint runs on `[tasks.chat_image_prompt_compose]`'s chain and parameters with the engine's built-in edit prompt; with both blocks absent the endpoint answers 501) | live (optional) |
 | `chat_video_prompt_compose` | `pipeline::video::run`, started from `routes::video_compose` via `resolve_video_prompt_compose()` (the video prompt composer for `POST /v2/comp/session/{session_id}/message/{message_id}/video/compose`: one short image-to-video instruction for a picture she sent, written from what the picture cannot show; needs a model that takes an image. `filter_prompt` is optional, a built-in prompt stands in; with the block absent both routes answer 501. See [below](#taskschat_video_prompt_compose--video-prompt-composer-opt-in)) | live (opt-in) |
@@ -1670,6 +1672,52 @@ The scene secretary is a task beside the affinity evaluation, after the reply: i
 **Audit.** Each answered attempt is a row in `engine.llm_generations` under the task name `scene_extraction`. Each call is a row in `engine.chat_scene_events` with `role = 'secretary'`, written when its chain ends and its session is still live ([LLM audit](llm-audit.md#scene-director-and-secretary)), and an answer with a place is stored in the same transaction; its failed attempts are kept on that row only and reach no frame, since the turn is over. The task name is one of the engine's known task names.
 
 The shipped example block is commented out in `examples/model_config.d/affinity.toml` and `examples/model_config.toml`, after `affinity_evaluation`. Call site: `crates/eros-engine-server/src/pipeline/scene.rs::note`, from `pipeline::post_process::run_with`.
+
+### `[tasks.event_script]` — the event scriptwriter (opt-in)
+
+When a life event starts, the scriptwriter writes one script for it: a premise and up to eight beats. What a script does, which events can have one and when it is written are in [life events and needs](life-events-needs.md#the-script-of-an-event).
+
+```toml
+[tasks.event_script]
+model = "deepseek/deepseek-v4-flash-0731"
+temperature = 0.8
+max_tokens = 600
+
+[tasks.event_script.groups.daily]
+kinds = ["temp_work", "reading", "admiring_scenery"]
+filter_prompt = """…"""
+
+[tasks.event_script.groups.intimate]
+kinds = ["sudden_desire", "having_sex_together"]
+model = "x-ai/grok-4.3"
+temperature = 1.1
+filter_prompt = """…"""
+```
+
+**Groups.** A group lists the kinds it writes for, and a kind in no group gets no script. The task is off without a group; the task block alone calls nothing. A group can set `model`, `fallback` (or `model_preset`), `retry_depth`, `filter_prompt`, `temperature`, `max_tokens`, `top_p`, `frequency_penalty`, `presence_penalty` and `repetition_penalty`; what it leaves out is the task block's. `retry_depth` defaults to `1`. `timeout_secs` is the task's (default 60) and covers the whole chain. A provider [body rule](#providersnamebody--custom-body-parameters) addresses every group by the one task name, `event_script`.
+
+**The engine refuses to boot** on a kind it does not know, a kind in two groups, a kind that can have no script (a together action's cooldown, `on_a_date`, `period`, `period_scare`, `taking_space`, `fell_out`), a kind that is offline for every persona, a group without `kinds`, a group left with a blank `filter_prompt`, a `filter_prompt` with variants, and a `groups` table under any other task.
+
+**What it reads.** The system message is the group's `filter_prompt`. The user message has these sections, in this order; an empty one is left out:
+
+| Section | Content |
+|---|---|
+| `[角色人格]` | As the judge's |
+| `[世界]` | The world on her card |
+| `[亲密度]`, `[关系]` | As the judge's: tiers and status, never raw scores |
+| `[记忆]` | What a reply would recall for the event's label and the user's latest message, within the request's `memory_scope`, and the relationship's three latest episodes |
+| `[界限]` | What the user told her not to do or bring up |
+| `[最近对话]` | The reply's history, ending with her words that started the event |
+| `[事件]` | The kind's label, how long it lasts, the background under way, and whether the user is with her |
+| `[此刻]` | Her clock |
+
+**What it answers.** JSON: `{"premise": "…", "beats": ["…"]}`. The first JSON object in the answer is read, so a code fence or a sentence around it does no harm. `premise` is required and `beats` can be empty; beats after the eighth are dropped. Anything else counts as a failed attempt, and the next model is tried. The prompt should ask for facts, with `你` for her and `对方` for the user: a beat is given to her as the stage cue of the message that speaks it.
+
+**Cost.** One call per scripted event, one more per model when an attempt fails, off the reply path.
+
+**Audit.** Each answered attempt is a row in `engine.llm_generations` under the task name `event_script`. The call is one row in [`engine.persona_event_scripts`](llm-audit.md#event-scripts).
+
+The shipped example block is commented out in `examples/model_config.d/affinity.toml` and `examples/model_config.toml`. Call sites: `crates/eros-engine-server/src/pipeline/event_script.rs::start`, from `pipeline::proactive` and `pipeline::stream`.
 
 ### `[tasks.chat_reaction]` — she reacts to the user's message (opt-in)
 
@@ -2798,6 +2846,8 @@ What may still change without notice:
   `output_filter`, and `inline_prompt` (optional, `[tasks.chat_output_filter]`
   and per-tier): added in v3.1.5. A config that uses none of them loads and
   behaves as before.
+- `[tasks.event_script]` (new task, with `groups` tables): added in v3.5. Absent
+  by default, and a config without it loads as before.
 - v3.4.2 adds `active_window_hours` on `[tasks.world_director]` and
   `thread_comments` on `[tasks.world_comment]` and `[tasks.world_reply]`, all
   optional ([World system](world-system.md#configuration)). The two town tasks

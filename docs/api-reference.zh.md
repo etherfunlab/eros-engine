@@ -1034,7 +1034,7 @@ Worker 配置（`CHAT_QUEUE_*` 环境变量）见
 任何一种都可能提前以终止帧 `error` 结束。她的模型返回推理时，这些帧之前或之间会出现带这条消息 `message_id` 的 `reasoning` 帧；它们可能排在 `meta` 之前，因为 `meta` 要等第一段可见文字。
 
 ```text
-data: {"type":"event","event":{"kind":"temp_work","category":"mid","offline":false,"started_at":"2026-11-10T08:00:00Z","ends_at":"2026-11-10T12:00:00Z","message_id":"019a6c1e-7f3a-7c0e-9d51-2b8f4f0f6a11","text":null}}
+data: {"type":"event","event":{"kind":"temp_work","category":"mid","offline":false,"started_at":"2026-11-10T08:00:00Z","ends_at":"2026-11-10T12:00:00Z","message_id":"019a6c1e-7f3a-7c0e-9d51-2b8f4f0f6a11","text":null,"beats_left":0}}
 
 data: {"type":"meta","message_id":"01KA...","action_type":"proactive"}
 
@@ -1116,6 +1116,12 @@ key 下已有消息就重放它（见下），否则就是一次新的调用。`
 | `returning` | 用户在这个会话里至少发过一条消息 | 距用户上一条消息过了几天 |
 | `just_opened` | 无 | 对方刚打开聊天 |
 | `check_in` | 用户在这个会话里至少发过一条消息 | 你还记挂着上次聊到的事，想问问后来怎么样了 |
+| `event_beat` | 她有一件正在进行的事件带着[剧本](life-events-needs.zh.md#事件的剧本)，并且还有没演的拍 | 下一拍 |
+
+**`event_beat`** 让她把正在经历的事接着往下讲，一次调用一拍。插曲的拍排在背景的前面，她的任何一个 1:1 文字会话都能演。
+没有剧本（或还没写好）、拍演完了、事件已经结束时返回 `null`，不生成，也不占并发名额。一拍要等它的消息落库才算演过，
+所以失败或让路的调用会把它留给下一次。拍与拍之间隔多久 engine 不管：从 [`/effects`](#get-v2compsessionsession_ideffects)
+读 `beats_left`，由调用方自己安排。
 
 带 `occasion` 时必须带 `open_key`，不带 `occasion` 时不能带：1–128 个 `[A-Za-z0-9_.:-]` 字符，
 只在本会话内有效。同一个 key 重复调用返回同一条消息，不论这次传的是哪个 `occasion`；换新 key 可以再生成一条。
@@ -1125,7 +1131,7 @@ key 下已有消息就重放它（见下），否则就是一次新的调用。`
 { "greeting": { "message_id": "01J…", "content": "好久不见，最近忙什么呢", "sent_at": "…", "occasion": "returning" } }
 ```
 
-响应里的 `occasion` 取值为 `birthday`、`holiday`、`first_meet`、`returning`、`just_opened` 或 `check_in`。同样形状的消息在生活事件的消息上带 `event`（见下面的 events 路由），在她提出生活选择的请求、以及对用户回答的回应上带 `life_choice`（见下面的生活选择路由）。
+响应里的 `occasion` 取值为 `birthday`、`holiday`、`first_meet`、`returning`、`just_opened`、`check_in` 或 `event_beat`。同样形状的消息在生活事件的消息上带 `event`（见下面的 events 路由），在她提出生活选择的请求、以及对用户回答的回应上带 `life_choice`（见下面的生活选择路由）。
 
 - **同步：** 一次生成，需要几秒，不要阻塞 UI。想让她的话边生成边到，就要流式响应：见
   [`/open`、`/events`、`/life-choices` 的流式响应](#openeventslife-choices-的流式响应)。
@@ -1368,7 +1374,7 @@ engine 抽一种事件，或者什么都不抽，然后角色用一条主动消�
 什么都没抽到时，响应是 `{"event": null, "message": null}`，不生成消息。否则是一次非流式生成，需要几秒：
 
 ```json
-{"event": {"kind": "business_trip", "category": "trip", "offline": false, "started_at": "2026-10-15T12:00:00Z", "ends_at": "2026-10-16T12:00:00Z", "message_id": "…", "text": null},
+{"event": {"kind": "business_trip", "category": "trip", "offline": false, "started_at": "2026-10-15T12:00:00Z", "ends_at": "2026-10-16T12:00:00Z", "message_id": "…", "text": null, "beats_left": 0},
  "message": {"message_id": "…", "content": "要去外地出差一天，晚上再找你", "sent_at": "2026-10-15T12:00:00Z", "occasion": "event"}}
 ```
 
@@ -1386,7 +1392,7 @@ composer 会被告知这个事件是她此刻的状态（`[此刻状态]`），�
 图片行：历史记录里标着 `image: true`。engine 这边，这条路由多一次串行的模型调用。
 
 ```json
-{"event": {"kind": "taking_selfie", "category": "short", "offline": false, "started_at": "2026-10-26T09:00:00Z", "ends_at": "2026-10-26T09:30:00Z", "message_id": "…", "text": null},
+{"event": {"kind": "taking_selfie", "category": "short", "offline": false, "started_at": "2026-10-26T09:00:00Z", "ends_at": "2026-10-26T09:30:00Z", "message_id": "…", "text": null, "beats_left": 0},
  "message": {"message_id": "…", "content": "刚在海边拍的，好看吗", "sent_at": "2026-10-26T09:00:00Z", "occasion": "event"},
  "image_request": {"message_id": "…", "composed_prompt": "<base64>", "image_ref": "face", "aspect_ratio": "3:4"}}
 ```
@@ -1399,7 +1405,7 @@ composer 会被告知这个事件是她此刻的状态（`[此刻状态]`），�
 用户拒绝她的 [`bail_out`](#post-v2compsessionsession_idlife-choiceschoice_id) 时开始。
 
 ```json
-{"event": {"kind": "napping", "category": "mid", "offline": true, "started_at": "2026-10-15T15:00:00Z", "ends_at": "2026-10-15T18:00:00Z", "message_id": null, "text": null},
+{"event": {"kind": "napping", "category": "mid", "offline": true, "started_at": "2026-10-15T15:00:00Z", "ends_at": "2026-10-15T18:00:00Z", "message_id": null, "text": null, "beats_left": 0},
  "message": null}
 ```
 
@@ -1441,7 +1447,7 @@ composer 会被告知这个事件是她此刻的状态（`[此刻状态]`），�
 
 ### `GET /v2/comp/session/{session_id}/effects`
 
-角色因被接受的 give 而带着的余效、她的需求和情绪、她的睡眠和正在经历的事件，即此刻发一句文字消息时会带上的状态：供打开会话的页面和收不到帧的异步调用方使用。接受消耗品的那一回合刚结束，这个路由就已列出它的第 1 步，而那一回合的 `body_state` 帧里还没有它：帧描述刚写成的那句回复，路由描述角色此刻的样子。`needs` 是她的需求和情绪此刻的档位（与 `body_state` 帧里的十个键相同），在她的第一个回合之前、或没有配置 LLM 判官时为 `null`。`sleep` 是她夜里的睡眠，`{"asleep", "until"}`，不睡觉的角色为 `null`（见下）。`event` 是此刻正在进行的插曲，`background_event` 是此刻正在进行的背景，即出行或生病（形状都与 events 路由一致），没有时各为 `null`。正在进行的离线类事件和其他插曲一样，作为 `event` 返回，带 `"offline": true`。一起做的动作的[冷却期](life-events-needs.zh.md#一起做的动作的冷却期)期间 `event` 是 `null`：两人在做什么由对话来说，这个路由不列。`cycle_event` 是此刻正在进行的经期或月经推迟（`period_scare`），形状相同，带 `"offline": false`，没有时为 `null`；周期推导出的经期 `"message_id": null`。她的经期从不作为 `background_event` 返回（见[她的周期](life-events-needs.zh.md#她的周期)）。
+角色因被接受的 give 而带着的余效、她的需求和情绪、她的睡眠和正在经历的事件，即此刻发一句文字消息时会带上的状态：供打开会话的页面和收不到帧的异步调用方使用。接受消耗品的那一回合刚结束，这个路由就已列出它的第 1 步，而那一回合的 `body_state` 帧里还没有它：帧描述刚写成的那句回复，路由描述角色此刻的样子。`needs` 是她的需求和情绪此刻的档位（与 `body_state` 帧里的十个键相同），在她的第一个回合之前、或没有配置 LLM 判官时为 `null`。`sleep` 是她夜里的睡眠，`{"asleep", "until"}`，不睡觉的角色为 `null`（见下）。`event` 是此刻正在进行的插曲，`background_event` 是此刻正在进行的背景，即出行或生病（形状都与 events 路由一致），没有时各为 `null`。事件上的 `beats_left` 是它的[剧本](life-events-needs.zh.md#事件的剧本)还剩几拍没演，没有剧本时为 `0`。剧本在事件开始之后才写，所以 events 路由的响应里它是 `0`，过一会儿再读这条路由。剧本写好不计入 `changes_at`。正在进行的离线类事件和其他插曲一样，作为 `event` 返回，带 `"offline": true`。一起做的动作的[冷却期](life-events-needs.zh.md#一起做的动作的冷却期)期间 `event` 是 `null`：两人在做什么由对话来说，这个路由不列。`cycle_event` 是此刻正在进行的经期或月经推迟（`period_scare`），形状相同，带 `"offline": false`，没有时为 `null`；周期推导出的经期 `"message_id": null`。她的经期从不作为 `background_event` 返回（见[她的周期](life-events-needs.zh.md#她的周期)）。
 
 `changes_at` 是在没有新回合、没有新事件的前提下，这份响应最早会变的时刻：取 `needs` 里某一档下一次变化的时刻、`sleep.until`、`event`、`background_event` 或 `cycle_event` 的 `ends_at`，以及她下一次月经开始的时刻，其中最早的一个。档位下一次变化的时刻从 `as_of` 起每 15 分钟一步往后找，最多找 72 小时。不会自己变化时为 `null`。余效只随回合推进，不计入；冷却期的结束也不计入，不过在那之前不会抽到事件。`as_of` 是服务器计算这份响应的时刻，也就是推算需求和 `changes_at` 所用的那个时刻。缓存这份响应的客户端在每个回合之后、每次事件抽取之后，以及自收到响应起经过 `changes_at - as_of` 这段时长之后重新读取：按时长而不是按绝对时刻，设备时钟快慢就无所谓了。
 
@@ -1453,8 +1459,8 @@ composer 会被告知这个事件是她此刻的状态（`[此刻状态]`），�
            "anxiety": "low", "dejection": "low", "irritability": "mid", "fear": "low", "elation": "low", "play": "low"},
  "sleep": {"asleep": false, "until": "2026-10-16T17:00:00Z"},
  "event": null,
- "background_event": {"kind": "short_trip", "category": "trip", "offline": false, "started_at": "2026-10-15T08:00:00Z", "ends_at": "2026-10-17T08:00:00Z", "message_id": "…", "text": null},
- "cycle_event": {"kind": "period", "category": "body", "offline": false, "started_at": "2026-10-16T09:00:00Z", "ends_at": "2026-10-19T09:00:00Z", "message_id": null, "text": null},
+ "background_event": {"kind": "short_trip", "category": "trip", "offline": false, "started_at": "2026-10-15T08:00:00Z", "ends_at": "2026-10-17T08:00:00Z", "message_id": "…", "text": null, "beats_left": 0},
+ "cycle_event": {"kind": "period", "category": "body", "offline": false, "started_at": "2026-10-16T09:00:00Z", "ends_at": "2026-10-19T09:00:00Z", "message_id": null, "text": null, "beats_left": 0},
  "as_of": "2026-10-16T13:00:00Z",
  "changes_at": "2026-10-16T14:00:00Z"}
 ```
@@ -1589,7 +1595,7 @@ engine 不接收也不保存用户的性别或性取向。
 {"status": "accepted",
  "message": {"message_id": "…", "content": "那快过来，水我放好了", "sent_at": "2026-12-22T23:40:00Z", "occasion": "life_choice"},
  "affinity": {"…": "…"},
- "event": {"kind": "bathing_together", "category": "short", "offline": false, "started_at": "2026-12-22T23:40:00Z", "ends_at": "2026-12-23T00:10:00Z", "message_id": null, "text": null},
+ "event": {"kind": "bathing_together", "category": "short", "offline": false, "started_at": "2026-12-22T23:40:00Z", "ends_at": "2026-12-23T00:10:00Z", "message_id": null, "text": null, "beats_left": 0},
  "image_request": {"message_id": "…", "composed_prompt": "<base64>", "image_ref": "face", "aspect_ratio": "3:4"}}
 ```
 
@@ -1752,7 +1758,7 @@ SSE 帧是整轮最后一帧且只走线上——在它发出前断线，光看 
 
 `speaker_session_id`（只出现在群 session 的 assistant 行上，其余省略）是说这句话的成员 session；已离群的发言者，其名字通过 session 再到 instance 解析。
 
-`occasion`（只出现在角色主动写下的 assistant 行上，其余省略）说明她为什么开口：这一行的 `metadata.proactive`，取值为 `birthday`、`holiday`、`first_meet`、`returning`、`just_opened`、`check_in`、`event`、`life_choice`（她提出任何一种生活选择的请求，以及她对回答的回应）或 `cold_war`（她说[冷战](life-events-needs.zh.md#冷战)刚刚开始；不带选择）。适配了[生活选择](#post-v2compsessionsession_idlife-choiceschoice_id)的客户端读到 `life_choice` 时，应当重新拉一次好感度 delta。
+`occasion`（只出现在角色主动写下的 assistant 行上，其余省略）说明她为什么开口：这一行的 `metadata.proactive`，取值为 `birthday`、`holiday`、`first_meet`、`returning`、`just_opened`、`check_in`、`event_beat`（事件[剧本](life-events-needs.zh.md#事件的剧本)的下一拍）、`event`、`life_choice`（她提出任何一种生活选择的请求，以及她对回答的回应）或 `cold_war`（她说[冷战](life-events-needs.zh.md#冷战)刚刚开始；不带选择）。适配了[生活选择](#post-v2compsessionsession_idlife-choiceschoice_id)的客户端读到 `life_choice` 时，应当重新拉一次好感度 delta。
 
 `life_choice`（只出现在她提出请求的那条 assistant 行上，其余行省略）是这一行向用户提出的选择，以及它现在的状态，这样重新加载的客户端或第二台设备也能在她的请求与她的回应之间画出用户的回答：
 

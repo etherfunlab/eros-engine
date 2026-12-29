@@ -1024,6 +1024,50 @@ that starts it.
 A text turn reads the events as of its own user row's send time, so a turn that is driven
 again sees the same ones.
 
+### The script of an event
+
+A label says what an event is, not which job came in or what happened next. With
+[`[tasks.event_script]`](model-config.md#tasksevent_script--the-event-scriptwriter-opt-in) and a
+group that lists the kind, the scriptwriter writes one script for the event when it starts: a
+`premise`, what this one is about, and up to eight `beats`, what happens next, in order. It runs in
+the background and no response waits for it.
+
+**Which events.** Any incident or background a group lists, `having_sex_together`,
+`asleep_together` and `traveling_together` among them. Never a together action in
+[its cooldown](#the-cooldown-of-a-together-action), a date, her period or a late period, an event
+that is offline for her, or one with a minute or less left.
+
+**When.** After her words about the event are stored, so the script agrees with what she already
+said:
+
+| The event starts with | The writer starts |
+|---|---|
+| a drawn event she tells | once the event and her message are stored |
+| a chat turn that accepted `sex_together` or `fall_asleep_together` | once her reply and the event are stored; an empty reply gives no script |
+| the user accepting an ask of hers that places one of the three kinds above | once her answer is stored; no answer, no script |
+
+**Once.** A script is never revised, so nothing she says later flows back into it. If the user leads
+the conversation elsewhere, a later beat can sit badly with what was said. A restart while the
+script is being written loses it, and that event runs without one.
+
+**Her replies** carry one line per scripted event, right after `正在经历`, the background's first:
+
+```
+- 正在经历：出差（约 14 小时后结束）；临时接到工作（约 2 小时后结束）
+- 「临时接到工作」的经过：临时被叫回公司改一份明早要交的标书。已经发生的：改到一半发现数据源是错的；上司打电话来加了新要求。
+```
+
+They read the premise and the beats already spoken, as of the user's message; a beat not yet spoken
+is in no reply prompt. The line goes wherever `正在经历` goes. The judge, the image composer, the
+wardrobe steward, the scene tasks, group chat, voice and the world directors read no script.
+
+**The next beat** is spoken when the caller asks: `POST …/open` with
+[`occasion: "event_beat"`](api-reference.md#post-v2compsessionsession_idopen). The incident's beats
+go before the background's. `beats_left` on the event object says how many are left. Beats still
+unspoken when the event ends, early or on time, are never spoken.
+
+Archiving the relationship removes the scripts of her events; the events run on without them.
+
 ### At work
 
 While the deployment has [`tones.focused`](model-config.md#tones--chat-tones-chat-task-only)
@@ -3556,7 +3600,8 @@ An event's message counts as a message for the `/open` birthday and holiday chec
 greeting follows it on the same local day. An opener that is being generated when an event
 message lands yields and returns `null`; an event does not yield to an opener. A greeting
 carries the `正在经历` and `刚才` lines and no needs line, and `/open` returns `null` while an
-offline kind or a date is under way.
+offline kind or a date is under way. A spoken [beat](#the-script-of-an-event) counts as a message
+for that check too.
 
 ### Storage
 
@@ -3572,6 +3617,10 @@ offline kind or a date is under way.
   newest `period` and `period_scare` rows however old they are.
 - The message is a row of `engine.chat_messages` with `metadata.proactive = 'event'`; the
   event's kind and times live in `persona_events`.
+- `engine.persona_event_scripts` holds at most one row per event, keyed by `event_id`: `premise` and
+  `beats` when the writer succeeded, neither when it failed. `engine.persona_event_beats` holds one
+  row per spoken beat, with the message that spoke it; how far an event has got is the number of
+  those rows. A beat whose message was deleted stays spoken. Both go with the event.
 - Her state lives on the user row of each turn that stored it, as `metadata.needs`: a snapshot
   with `v: 2`, the ten values (`base`) and the ten moods under them (`mood`), the recent labels
   with their times (`labels`), what `fear_*` labels have added in the current run (`fear_run`),

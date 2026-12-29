@@ -1335,7 +1335,7 @@ frame.
 Any of these can end early in a terminal `error`. Before or between these frames come `reasoning` frames carrying the message's `message_id` when her model returns reasoning; they can precede `meta`, which waits for the first visible text.
 
 ```text
-data: {"type":"event","event":{"kind":"temp_work","category":"mid","offline":false,"started_at":"2026-11-10T08:00:00Z","ends_at":"2026-11-10T12:00:00Z","message_id":"019a6c1e-7f3a-7c0e-9d51-2b8f4f0f6a11","text":null}}
+data: {"type":"event","event":{"kind":"temp_work","category":"mid","offline":false,"started_at":"2026-11-10T08:00:00Z","ends_at":"2026-11-10T12:00:00Z","message_id":"019a6c1e-7f3a-7c0e-9d51-2b8f4f0f6a11","text":null,"beats_left":0}}
 
 data: {"type":"meta","message_id":"01KA...","action_type":"proactive"}
 
@@ -1460,6 +1460,14 @@ does not. Without `occasion`, on a day that is neither, the call returns
 | `returning` | the user has sent at least one message in the session | how many days since the user's last message |
 | `just_opened` | always | the user just opened the chat |
 | `check_in` | the user has sent at least one message in the session | you still have on your mind what the user last talked about and want to ask how it went |
+| `event_beat` | an event of hers under way has a [script](life-events-needs.md#the-script-of-an-event) with a beat not yet spoken | the next beat |
+
+**`event_beat`** has her go on with the event she is in, one beat per call. The incident's beats go
+before the background's, and any of her 1:1 text sessions can speak them. It returns `null`, without
+generating and without taking a concurrency slot, when there is no script (yet), no beat is left, or
+the event has ended. A beat counts as spoken only once its message is stored, so a call that fails or
+yields leaves it for the next one. The engine sets no gap between beats: read `beats_left` from
+[`/effects`](#get-v2compsessionsession_ideffects) and pace them yourself.
 
 `open_key` is required with `occasion` and rejected without it: 1–128
 characters of `[A-Za-z0-9_.:-]`, scoped to the session. The same key returns
@@ -1475,7 +1483,7 @@ occasion that is not true of the session returns `null` without generating.
 ```
 
 `occasion` in the response is `birthday`, `holiday`, `first_meet`,
-`returning`, `just_opened` or `check_in`. The same message shape carries `event` on a life
+`returning`, `just_opened`, `check_in` or `event_beat`. The same message shape carries `event` on a life
 event's message (see the events route below) and `life_choice` on her ask of a
 life choice and on her answer to the user's reply (see the life-choice route
 below).
@@ -1838,7 +1846,7 @@ no message is generated. Otherwise, one non-streaming generation, a few
 seconds:
 
 ```json
-{"event": {"kind": "business_trip", "category": "trip", "offline": false, "started_at": "2026-10-15T12:00:00Z", "ends_at": "2026-10-16T12:00:00Z", "message_id": "…", "text": null},
+{"event": {"kind": "business_trip", "category": "trip", "offline": false, "started_at": "2026-10-15T12:00:00Z", "ends_at": "2026-10-16T12:00:00Z", "message_id": "…", "text": null, "beats_left": 0},
  "message": {"message_id": "…", "content": "要去外地出差一天，晚上再找你", "sent_at": "2026-10-15T12:00:00Z", "occasion": "event"}}
 ```
 
@@ -1870,7 +1878,7 @@ row like any other: history flags it with `image: true`. Engine-side this is
 one more serial model call on the route.
 
 ```json
-{"event": {"kind": "taking_selfie", "category": "short", "offline": false, "started_at": "2026-10-26T09:00:00Z", "ends_at": "2026-10-26T09:30:00Z", "message_id": "…", "text": null},
+{"event": {"kind": "taking_selfie", "category": "short", "offline": false, "started_at": "2026-10-26T09:00:00Z", "ends_at": "2026-10-26T09:30:00Z", "message_id": "…", "text": null, "beats_left": 0},
  "message": {"message_id": "…", "content": "刚在海边拍的，好看吗", "sent_at": "2026-10-26T09:00:00Z", "occasion": "event"},
  "image_request": {"message_id": "…", "composed_prompt": "<base64>", "image_ref": "face", "aspect_ratio": "3:4"}}
 ```
@@ -1889,7 +1897,7 @@ offline for every persona too: it starts when the user declines her
 [`bail_out`](#post-v2compsessionsession_idlife-choiceschoice_id).
 
 ```json
-{"event": {"kind": "napping", "category": "mid", "offline": true, "started_at": "2026-10-15T15:00:00Z", "ends_at": "2026-10-15T18:00:00Z", "message_id": null, "text": null},
+{"event": {"kind": "napping", "category": "mid", "offline": true, "started_at": "2026-10-15T15:00:00Z", "ends_at": "2026-10-15T18:00:00Z", "message_id": null, "text": null, "beats_left": 0},
  "message": null}
 ```
 
@@ -1968,7 +1976,7 @@ reply does not count. Her other sessions never carry it.
 
 ### `GET /v2/comp/session/{session_id}/effects`
 
-The persona's lingering state from accepted gives, her needs and feelings, her sleep and the events under way, as a text turn sent now would carry them: for a page that opens on a conversation, and for async callers, which receive no frames. Right after the turn that accepted a consumable, this route already lists it at step 1, while that turn's `body_state` frame does not list it: the frame describes the reply just written, the route the persona as she is now. `needs` is her needs and feelings as they read now (the same ten keys as on the `body_state` frame), or `null` before her first turn or without the LLM judge. `sleep` is her night's sleep, `{"asleep", "until"}`, or `null` for a persona who does not sleep (below). `event` is the incident under way now and `background_event` the background under way now, a trip or an illness (the same shape as on the events route), each `null` when there is none. An offline kind under way is reported as `event`, like any other incident, with `"offline": true`. During the [cooldown](life-events-needs.md#the-cooldown-of-a-together-action) of a together action `event` is `null`: the pair is doing something the conversation tells of, not something this route shows. `cycle_event` is her period, or a late period (`period_scare`), under way now, in the same shape with `"offline": false`, or `null`; a period her cycle derived has `"message_id": null`. Her period is never `background_event` ([her cycle](life-events-needs.md#her-cycle)).
+The persona's lingering state from accepted gives, her needs and feelings, her sleep and the events under way, as a text turn sent now would carry them: for a page that opens on a conversation, and for async callers, which receive no frames. Right after the turn that accepted a consumable, this route already lists it at step 1, while that turn's `body_state` frame does not list it: the frame describes the reply just written, the route the persona as she is now. `needs` is her needs and feelings as they read now (the same ten keys as on the `body_state` frame), or `null` before her first turn or without the LLM judge. `sleep` is her night's sleep, `{"asleep", "until"}`, or `null` for a persona who does not sleep (below). `event` is the incident under way now and `background_event` the background under way now, a trip or an illness (the same shape as on the events route), each `null` when there is none. `beats_left` on an event is how many beats of its [script](life-events-needs.md#the-script-of-an-event) she has not spoken, `0` without one. The script is written after the event starts, so it is `0` on the events route's response; read this route again a little later. `changes_at` does not count a script being written. An offline kind under way is reported as `event`, like any other incident, with `"offline": true`. During the [cooldown](life-events-needs.md#the-cooldown-of-a-together-action) of a together action `event` is `null`: the pair is doing something the conversation tells of, not something this route shows. `cycle_event` is her period, or a late period (`period_scare`), under way now, in the same shape with `"offline": false`, or `null`; a period her cycle derived has `"message_id": null`. Her period is never `background_event` ([her cycle](life-events-needs.md#her-cycle)).
 
 `changes_at` is the earliest time at which this response changes with no new turn and no new event: the next change of a level in `needs`, `sleep.until`, the `ends_at` of `event`, `background_event` or `cycle_event`, or the start of her next period, whichever comes first. The next change of a level is looked for in quarter-hour steps from `as_of`, up to 72 hours ahead. It is `null` when nothing changes on its own. Lingering effects move only with turns and do not count, and neither does the end of a cooldown, though no event is drawn before it. `as_of` is the server time the response was computed for: the instant the carried needs and `changes_at` derive from. A client that keeps a copy of the response re-reads it after a turn, after an event draw, and when `changes_at - as_of` has elapsed since it received the response: the duration, not the absolute time, so the device clock does not matter.
 
@@ -1980,8 +1988,8 @@ The persona's lingering state from accepted gives, her needs and feelings, her s
            "anxiety": "low", "dejection": "low", "irritability": "mid", "fear": "low", "elation": "low", "play": "low"},
  "sleep": {"asleep": false, "until": "2026-10-16T17:00:00Z"},
  "event": null,
- "background_event": {"kind": "short_trip", "category": "trip", "offline": false, "started_at": "2026-10-15T08:00:00Z", "ends_at": "2026-10-17T08:00:00Z", "message_id": "…", "text": null},
- "cycle_event": {"kind": "period", "category": "body", "offline": false, "started_at": "2026-10-16T09:00:00Z", "ends_at": "2026-10-19T09:00:00Z", "message_id": null, "text": null},
+ "background_event": {"kind": "short_trip", "category": "trip", "offline": false, "started_at": "2026-10-15T08:00:00Z", "ends_at": "2026-10-17T08:00:00Z", "message_id": "…", "text": null, "beats_left": 0},
+ "cycle_event": {"kind": "period", "category": "body", "offline": false, "started_at": "2026-10-16T09:00:00Z", "ends_at": "2026-10-19T09:00:00Z", "message_id": null, "text": null, "beats_left": 0},
  "as_of": "2026-10-16T13:00:00Z",
  "changes_at": "2026-10-16T14:00:00Z"}
 ```
@@ -2192,7 +2200,7 @@ never recorded. The picture's audit row has `source = "event"`
 {"status": "accepted",
  "message": {"message_id": "…", "content": "那快过来，水我放好了", "sent_at": "2026-12-22T23:40:00Z", "occasion": "life_choice"},
  "affinity": {"…": "…"},
- "event": {"kind": "bathing_together", "category": "short", "offline": false, "started_at": "2026-12-22T23:40:00Z", "ends_at": "2026-12-23T00:10:00Z", "message_id": null, "text": null},
+ "event": {"kind": "bathing_together", "category": "short", "offline": false, "started_at": "2026-12-22T23:40:00Z", "ends_at": "2026-12-23T00:10:00Z", "message_id": null, "text": null, "beats_left": 0},
  "image_request": {"message_id": "…", "composed_prompt": "<base64>", "image_ref": "face", "aspect_ratio": "3:4"}}
 ```
 
@@ -2440,7 +2448,7 @@ the turn's `final` frame too ([group-chat.md](group-chat.md#reactions)).
 
 `speaker_session_id` (assistant rows of a group session only, omitted otherwise) is the member session that spoke the line; resolve a departed speaker's name through session, then instance.
 
-`occasion` (assistant rows the persona wrote on her own only, omitted otherwise) says why she spoke: the row's `metadata.proactive`, one of `birthday`, `holiday`, `first_meet`, `returning`, `just_opened`, `check_in`, `event`, `life_choice` (her ask of a life choice, of any kind, and what she says about the answer) or `cold_war` (she says a [cold war](life-events-needs.md#the-cold-war) just started; no choice goes with it). A client adapted to the [life choice](#post-v2compsessionsession_idlife-choiceschoice_id) re-fetches the affinity delta when it reads `life_choice`.
+`occasion` (assistant rows the persona wrote on her own only, omitted otherwise) says why she spoke: the row's `metadata.proactive`, one of `birthday`, `holiday`, `first_meet`, `returning`, `just_opened`, `check_in`, `event_beat` (the next beat of an event's [script](life-events-needs.md#the-script-of-an-event)), `event`, `life_choice` (her ask of a life choice, of any kind, and what she says about the answer) or `cold_war` (she says a [cold war](life-events-needs.md#the-cold-war) just started; no choice goes with it). A client adapted to the [life choice](#post-v2compsessionsession_idlife-choiceschoice_id) re-fetches the affinity delta when it reads `life_choice`.
 
 `life_choice` (the assistant row of her ask only, omitted on every other row) is the choice that row put to the user and how it stands, so any client, on a reload or a second device, can draw the user's answer between her ask and her reply:
 

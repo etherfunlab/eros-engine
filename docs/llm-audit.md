@@ -503,8 +503,9 @@ fallback recovered from, which leave no other trace:
 | `engine.companion_affinity_events` | affinity eval, the activity judge |
 | `engine.chat_scene_events` | scene director, scene secretary |
 | `engine.chat_video_events` | video prompt composer |
+| `engine.persona_event_scripts` | event scriptwriter |
 
-Identical shape on all seven, so a fleet-wide error view is one `UNION ALL`.
+Identical shape on all eight, so a fleet-wide error view is one `UNION ALL`.
 Additive, nullable, no backfill, no index. **`NULL` means "nothing to
 record"** — an empty array is never written, so there is exactly one way to
 say "no failure". Design:
@@ -679,6 +680,7 @@ strictly finer than one would have been: it separates `chat_companion` from
 | `affinity_evaluation` | `companion_affinity_events` | — |
 | `activity_judge` | `companion_affinity_events` | the date's `activity` row |
 | `scene_extraction` | `chat_scene_events` | the turn's `secretary` row |
+| `event_script` | `persona_event_scripts` | the event's row |
 | `chat_reaction` | — | none: a failed hop is logged, and its generation, when it has one, is in `llm_generations` |
 | `turn_signal` | — | none: a failed hop is logged, and its generation, when it has one, is in `llm_generations` |
 | `chat_speech` | — | none: a failed hop is logged, and its generation, when it has one, is in `llm_generations` |
@@ -1189,6 +1191,35 @@ event, taken from the answer in hand and not from its row.
 and keeps the row. The erase route blanks `scene` and `payload` of every row
 of the user's persona instances and keeps the row with its failure columns
 ([Insights → Erasure](insights.md#erasure)). The table has no pruning policy.
+
+## Event scripts
+
+Migration `0113` adds `engine.persona_event_scripts`, one row per call of the
+[event scriptwriter](model-config.md#tasksevent_script--the-event-scriptwriter-opt-in)
+(`event_script`). Unlike the tables above it is not telemetry: replies and
+`/open` read the script from it.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `event_id` | `UUID` | Primary key. The `engine.persona_events` row; `ON DELETE CASCADE`. |
+| `status` | `TEXT` | `ok`, or `exhausted` when no model gave a script. |
+| `group_name` | `TEXT` | The config group that wrote it. |
+| `premise`, `beats` | `TEXT?`, `JSONB?` | The script; `beats` is an array of strings. Both set on an `ok` row, both NULL on an `exhausted` one. |
+| `generation_id` | `TEXT?` | The answering attempt's, or the last attempt that answered. |
+| `llm_attempts`, `gateway_errors` | `JSONB?` | The call's failed attempts — see [Failed attempts](#failed-attempts-llm_attempts--gateway_errors). |
+| `created_at` | `TIMESTAMPTZ` | |
+
+**An answer that is no script is an entry in `llm_attempts` with
+`http_status: 200`** and the message `the answer is no script`. The provider
+did answer, so do not count these as provider errors by status alone.
+
+A call whose session was archived, or whose user was erased, before it ended
+writes no row; its generation is still in `engine.llm_generations`. An archive
+and an erase delete rows already written.
+
+`engine.persona_event_beats` (`event_id`, `beat`, `message_id`) records which
+beats were spoken and by which message. Row-level security is on for both with
+no policy.
 
 ## Group director
 
