@@ -593,7 +593,10 @@ pub(crate) fn in_phase<'a>(
     backstory: &[&str],
 ) -> std::borrow::Cow<'a, CompanionPersona> {
     use std::borrow::Cow;
-    if backstory.is_empty() || !persona.genome.art_metadata.is_object() {
+    // A card without settings holds JSON null, which takes the key as an
+    // empty object does; any other non-object has nowhere to put it.
+    let settings = &persona.genome.art_metadata;
+    if backstory.is_empty() || !(settings.is_object() || settings.is_null()) {
         return Cow::Borrowed(persona);
     }
     let own = meta_str(persona, "backstory").filter(|b| !b.trim().is_empty());
@@ -6983,7 +6986,10 @@ mod tests {
         set_meta(&mut blank, "backstory", serde_json::json!("  "));
         let mut not_text = fixture_persona();
         set_meta(&mut not_text, "backstory", serde_json::json!(7));
-        for persona in [absent, blank, not_text] {
+        // A seed file without an `[art_metadata]` table stores JSON null.
+        let mut no_settings = fixture_persona();
+        no_settings.genome.art_metadata = serde_json::Value::Null;
+        for persona in [absent, blank, not_text, no_settings] {
             let p = phased(&persona, &["甲"], &[]);
             assert!(p.contains("[backstory]\n甲\n\n[speech_style]"), "{p}");
         }
@@ -6996,6 +7002,16 @@ mod tests {
             p.contains("[backstory]\nback\n甲\n乙\n丙\n\n[speech_style]"),
             "{p}"
         );
+    }
+
+    #[test]
+    fn settings_that_are_not_an_object_are_left_alone() {
+        for odd in [serde_json::json!([1]), serde_json::json!("x")] {
+            let mut persona = fixture_persona();
+            persona.genome.art_metadata = odd.clone();
+            let there = in_phase(&persona, &["甲"]);
+            assert_eq!(there.genome.art_metadata, odd);
+        }
     }
 
     #[test]

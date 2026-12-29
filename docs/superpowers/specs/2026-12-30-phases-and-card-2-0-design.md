@@ -197,9 +197,9 @@ has.)
 - A request that sends no `affinity_scope` runs under the default scope,
   which is not romance compatible: on such a deployment a chemistry
   condition reads 0 and tier 1 on every turn. The card document says so.
-- The text sent beside an edited picture is built under the default scope
-  whatever the pair's own, so on that one message a chemistry condition
-  reads 0 and tier 1.
+- The text sent beside an edited picture, and the message with which she
+  opens a cold war, are built under the default scope whatever the pair's
+  own, so on those messages a chemistry condition reads 0 and tier 1.
 - Under an empty scope the engine writes nothing about the relationship,
   and phases are still matched: they are the author's text, and the bond,
   status, goodwill and fame they read are still there.

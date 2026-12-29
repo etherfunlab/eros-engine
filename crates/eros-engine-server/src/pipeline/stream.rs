@@ -17859,6 +17859,7 @@ data: [DONE]\n\n";
                     system_prompt: "sp".into(),
                     tip_personality: None,
                     art_metadata: serde_json::json!({}),
+                    phases: Vec::new(),
                 },
                 instance: eros_engine_core::persona::PersonaInstance {
                     id: msg.instance_id,

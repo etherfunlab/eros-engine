@@ -660,6 +660,7 @@ mod tests {
                     system_prompt: "sp".into(),
                     tip_personality: None,
                     art_metadata: art,
+                    phases: Vec::new(),
                 },
                 instance: PersonaInstance {
                     id: instance_id,
