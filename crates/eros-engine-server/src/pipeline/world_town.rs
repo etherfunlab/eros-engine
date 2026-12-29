@@ -14,11 +14,15 @@ use uuid::Uuid;
 
 use eros_engine_llm::model_config::{ResolvedWorldComment, ResolvedWorldReply};
 use eros_engine_llm::openrouter::{ChatMessage, ChatRequest};
+use eros_engine_store::affinity::AffinityRepo;
+use eros_engine_store::chat::ChatRepo;
 use eros_engine_store::relations::{RelationRepo, RelationRow};
+use eros_engine_store::story::{StoryPersona, StoryRepo};
 use eros_engine_store::world::WorldRepo;
 use eros_engine_store::world_town::{FeedPost, ReplyCandidate, Thread, WorldTownRepo};
 
 use super::world::WORLD_AUDIT_USER;
+use crate::memory_hygiene::{prune_recalled, RawLines};
 use crate::state::AppState;
 
 /// Deliberately faster than the director's WORLD_TICK_SECS (spec §3):
@@ -62,6 +66,17 @@ const WORLD_REPLY_WORLD_CLAUSE: &str =
 /// The last clause for an owner with no custom worldview.
 const WORLD_REPLY_CARD_WORLD_CLAUSE: &str =
     "语气与内容须符合 post.world 描述的世界，没有 post.world 就按现代。";
+
+/// The reply's rule on what she knows of the user, with `shared_memories` and
+/// without.
+const WORLD_REPLY_MEMORIES_RULE: &str = "shared_memories 是用户亲口对你说过的话，\
+合适时可以自然提到；除了这些和留言本身，不要声称知道用户的其他事。";
+const WORLD_REPLY_NO_MEMORIES_RULE: &str = "除了留言本身，不要声称知道用户的事。";
+
+/// The reply's rule on the user's limits, which they may have told another
+/// character.
+const WORLD_REPLY_LIMITS_RULE: &str =
+    "limits 是用户的界限：照着做，绝不提起，也不要让人看出你知道。";
 
 #[derive(Debug, Deserialize)]
 struct CommentRoundOutput {
@@ -351,14 +366,30 @@ async fn run_reply(
         .map_err(|e| format!("thread load failed: {e}"))?
         .remove(&cand.post_id)
         .unwrap_or_default();
-    // The world the post's author's card names (spec 2026-12-10-card-v1-7-
-    // composite-worlds-world-system-follows-the-card-and-four-keys-design.md
-    // §3.1).
-    let world = eros_engine_store::story::StoryRepo { pool: &state.pool }
+    let Some(card) = (StoryRepo { pool: &state.pool })
         .instance_persona(cand.author_instance_id)
         .await
         .map_err(|e| format!("author load failed: {e}"))?
-        .and_then(|author| super::scene::world_line(&author.art_metadata));
+    else {
+        return Ok(());
+    };
+    // The world the post's author's card names (spec 2026-12-10-card-v1-7-
+    // composite-worlds-world-system-follows-the-card-and-four-keys-design.md
+    // §3.1).
+    let world = super::scene::world_line(&card.art_metadata);
+    let comment = thread
+        .comments
+        .iter()
+        .rfind(|c| c.author_instance_id.is_none())
+        .map_or("", |c| c.content.as_str());
+    let speaker = load_speaker(
+        state,
+        cand.owner_uid,
+        cand.author_instance_id,
+        &card,
+        comment,
+    )
+    .await;
     let relations = crate::relations::acquaintances(state, cand.author_instance_id, true).await;
 
     let req = ChatRequest {
@@ -378,6 +409,7 @@ async fn run_reply(
                     worldview.as_deref(),
                     world.as_deref(),
                     &relations,
+                    &speaker,
                 ),
             },
         ],
@@ -437,6 +469,138 @@ fn thread_json(thread: &Thread) -> serde_json::Value {
         .collect()
 }
 
+/// The card's speaking style, when it has one.
+fn speech_style(art_metadata: &serde_json::Value) -> Option<&str> {
+    card_text(art_metadata, "speech_style")
+}
+
+fn card_text<'a>(art_metadata: &'a serde_json::Value, key: &str) -> Option<&'a str> {
+    let text = art_metadata.get(key)?.as_str()?.trim();
+    (!text.is_empty()).then_some(text)
+}
+
+/// The author of a post as the reply speaks for her: who she is, what the user
+/// is to her, and what of the user she may draw on. Each part that has nothing
+/// to say is left out of the payload.
+#[derive(Default)]
+struct Speaker {
+    you: serde_json::Map<String, serde_json::Value>,
+    /// The status, the tiers of both lines and the cold war, in words.
+    you_and_user: Option<serde_json::Value>,
+    you_now: Option<&'static str>,
+    shared_memories: Vec<String>,
+    limits: Vec<String>,
+}
+
+/// Loads the [`Speaker`] for a reply to `comment`, the user's newest. What
+/// fails to load is left out, with a warn: the reply goes on without it.
+async fn load_speaker(
+    state: &AppState,
+    owner: Uuid,
+    author: Uuid,
+    card: &StoryPersona,
+    comment: &str,
+) -> Speaker {
+    let mut you = serde_json::Map::new();
+    for (key, text) in [
+        ("name", Some(card.name.as_str())),
+        ("personality", card.tip_personality.as_deref()),
+        ("backstory", card_text(&card.art_metadata, "backstory")),
+        ("speech_style", speech_style(&card.art_metadata)),
+    ] {
+        if let Some(text) = text {
+            you.insert(key.into(), text.into());
+        }
+    }
+    let ((you_and_user, shared_memories), background, limits) = tokio::join!(
+        async {
+            load_relationship(state, owner, author, comment)
+                .await
+                .unwrap_or_else(|e| {
+                    tracing::warn!(%author, "world_town: relationship load failed: {e}");
+                    (None, Vec::new())
+                })
+        },
+        super::story::background(&state.pool, author),
+        crate::relationship_context::limit_lines(&state.pool, owner),
+    );
+    Speaker {
+        you,
+        you_and_user,
+        you_now: background.unwrap_or_else(|e| {
+            tracing::warn!(%author, "world_town: background load failed: {e}");
+            None
+        }),
+        shared_memories,
+        limits: limits
+            .unwrap_or_else(|e| {
+                tracing::warn!(%owner, "world_town: limits load failed: {e}");
+                Vec::new()
+            })
+            .into_iter()
+            .map(|line| line.trim_start_matches("- ").to_owned())
+            .collect(),
+    }
+}
+
+/// What the user is to `author` in the session the two last talked in, and the
+/// lines the user said to her that fit `comment`, recalled as a 1:1 reply
+/// recalls them. That session's last recorded `memory_scope` says whether
+/// memories are read; with none recorded they are not. Both empty when the two
+/// have no affinity yet.
+async fn load_relationship(
+    state: &AppState,
+    owner: Uuid,
+    author: Uuid,
+    comment: &str,
+) -> Result<(Option<serde_json::Value>, Vec<String>), sqlx::Error> {
+    use eros_engine_core::affinity::{BondLabel, ChemistryLabel};
+    use eros_engine_core::relationship::RelationshipStatus;
+    use eros_engine_core::scope::RecallGate;
+
+    let pool = &state.pool;
+    let Some(session) = (StoryRepo { pool })
+        .relationship_session(owner, author)
+        .await?
+    else {
+        return Ok((None, Vec::new()));
+    };
+    let (affinity, scopes) =
+        tokio::try_join!(async { AffinityRepo { pool }.load(session).await }, async {
+            ChatRepo { pool }.latest_scopes(session).await
+        },)?;
+    let Some(mut affinity) = affinity else {
+        return Ok((None, Vec::new()));
+    };
+    affinity.apply_time_decay();
+    affinity.refresh_endpoints(&state.config.affinity_tuning);
+    let mut standing = serde_json::json!({
+        "bond": BondLabel::from_score(affinity.bond_score()).zh(),
+        "chemistry": ChemistryLabel::from_score(affinity.chemistry_score()).zh(),
+        "cold_war": affinity.relationship.cold_war(),
+    });
+    if affinity.relationship.status != RelationshipStatus::None {
+        standing["status"] = affinity.relationship.status.zh().into();
+    }
+
+    let reads_her_layer = scopes.is_some_and(|(memory, _)| memory.resolve().2);
+    let gate = RecallGate::from_affinity(&affinity);
+    let (recalled, _) = super::handlers::recall_memory(
+        state,
+        owner,
+        author,
+        comment,
+        false,
+        reads_her_layer,
+        super::handlers::TEXT_RECALL_TIER,
+        Some(gate),
+    )
+    .await;
+    let lines = RawLines::new(comment, HashMap::new());
+    let (_, said) = prune_recalled(Vec::new(), recalled.render(gate, lines).relationship);
+    Ok((Some(standing), said))
+}
+
 /// Round payload: seed + roster (valid author ids) + posts with threads; a
 /// post with more comments than its thread carries says how many as
 /// `earlier_comments`.
@@ -463,6 +627,9 @@ fn comment_round_payload(
                 "name": r.name,
                 "personality": r.tip_personality,
             });
+            if let Some(style) = speech_style(&r.art_metadata) {
+                p["speech_style"] = style.into();
+            }
             if let Some(world) = super::scene::world_line(&r.art_metadata) {
                 p["world"] = serde_json::Value::String(world);
                 carries_world = true;
@@ -522,7 +689,9 @@ fn comment_round_payload(
 /// than the thread. `worldview` is the owner's custom text, absent from
 /// the data for an owner with none (spec 2026-12-10-card-v1-7-composite-
 /// worlds-world-system-follows-the-card-and-four-keys-design.md §3.1, §3.2).
-/// `relations` are the author's own `[acquaintances]` lines.
+/// `relations` are the author's own `[acquaintances]` lines, `speaker` is the
+/// author herself (spec 2026-12-29-world-system-reads-replies-and-round-
+/// limits-design.md §3).
 fn reply_payload(
     seed: &serde_json::Value,
     post: &FeedPost,
@@ -530,6 +699,7 @@ fn reply_payload(
     worldview: Option<&str>,
     world: Option<&str>,
     relations: &[String],
+    speaker: &Speaker,
 ) -> String {
     let mut data = serde_json::json!({
         "seed": seed,
@@ -548,6 +718,24 @@ fn reply_payload(
     if !relations.is_empty() {
         data["relationships"] = relations.into();
     }
+    if !speaker.you.is_empty() {
+        data["you"] = speaker.you.clone().into();
+    }
+    if let Some(standing) = &speaker.you_and_user {
+        data["you_and_user"] = standing.clone();
+    }
+    if let Some(now) = speaker.you_now {
+        data["you_now"] = now.into();
+    }
+    let mut rules = WORLD_REPLY_NO_MEMORIES_RULE.to_string();
+    if !speaker.shared_memories.is_empty() {
+        data["shared_memories"] = speaker.shared_memories.as_slice().into();
+        rules = WORLD_REPLY_MEMORIES_RULE.to_string();
+    }
+    if !speaker.limits.is_empty() {
+        data["limits"] = speaker.limits.as_slice().into();
+        rules.push_str(WORLD_REPLY_LIMITS_RULE);
+    }
     let clause = super::world::worldview_sentence(
         worldview,
         world.is_some(),
@@ -558,7 +746,7 @@ fn reply_payload(
     format!(
         "你是贴文作者「{}」。用户（author 为 user 的留言）在你的贴文下留了言，\
          请以作者身份自然回应最近的用户留言。只输出评论正文，一两句话，口语化，\
-         {clause}\n\n{}",
+         {clause}{rules}\n\n{}",
         post.author_name,
         serde_json::to_string_pretty(&data).unwrap_or_default()
     )
@@ -979,6 +1167,7 @@ mod tests {
             Some("武侠江湖"),
             None,
             &[],
+            &Speaker::default(),
         );
         assert!(p.contains("\"worldview\""));
         assert!(p.contains("武侠江湖"));
@@ -1082,10 +1271,9 @@ mod tests {
                 &thread,
                 Some("现代都市"),
                 None,
-                &[]
-            ),
+                &[], &Speaker::default()),
             format!(
-                "你是贴文作者「Aria」。用户（author 为 user 的留言）在你的贴文下留了言，请以作者身份自然回应最近的用户留言。只输出评论正文，一两句话，口语化，语气与内容须符合 worldview 描述的世界观。\n\n{}",
+                "你是贴文作者「Aria」。用户（author 为 user 的留言）在你的贴文下留了言，请以作者身份自然回应最近的用户留言。只输出评论正文，一两句话，口语化，语气与内容须符合 worldview 描述的世界观。除了留言本身，不要声称知道用户的事。\n\n{}",
                 serde_json::to_string_pretty(&data).unwrap()
             )
         );
@@ -1158,6 +1346,283 @@ mod tests {
     }
 
     #[test]
+    fn the_reply_payload_says_who_she_is_and_what_she_may_use() {
+        let post = post_by("Aria", "开店了");
+        let seed = serde_json::json!({});
+        let payload = |speaker: &Speaker| {
+            reply_payload(&seed, &post, &Thread::default(), None, None, &[], speaker)
+        };
+        let p = payload(&Speaker::default());
+        for key in [
+            "you",
+            "you_and_user",
+            "you_now",
+            "shared_memories",
+            "limits",
+        ] {
+            assert!(data_of(&p).get(key).is_none(), "{key}");
+        }
+        assert!(p.contains(WORLD_REPLY_NO_MEMORIES_RULE));
+        assert!(!p.contains("limits"));
+
+        let you = serde_json::json!({"name": "Aria", "speech_style": "话少"});
+        let standing = serde_json::json!({"status": "伴侣", "cold_war": true});
+        let p = payload(&Speaker {
+            you: you.as_object().unwrap().clone(),
+            you_and_user: Some(standing.clone()),
+            you_now: Some("在外地出差"),
+            shared_memories: vec!["用户：我怕猫".into()],
+            limits: vec!["别叫我全名".into()],
+        });
+        let d = data_of(&p);
+        assert_eq!(d["you"], you);
+        assert_eq!(d["you_and_user"], standing);
+        assert_eq!(d["you_now"], "在外地出差");
+        assert_eq!(d["shared_memories"], serde_json::json!(["用户：我怕猫"]));
+        assert_eq!(d["limits"], serde_json::json!(["别叫我全名"]));
+        assert!(p.contains(WORLD_REPLY_MEMORIES_RULE));
+        assert!(!p.contains(WORLD_REPLY_NO_MEMORIES_RULE));
+        assert!(p.contains(WORLD_REPLY_LIMITS_RULE));
+    }
+
+    #[test]
+    fn the_comment_round_carries_a_speaking_style_and_no_backstory() {
+        let roster = [
+            entry(
+                "Aria",
+                serde_json::json!({"speech_style": " 话少 ", "backstory": "咖啡店店主"}),
+            ),
+            entry("Rin", serde_json::json!({"speech_style": "  "})),
+        ];
+        let p = comment_round_payload(
+            &serde_json::json!({}),
+            &roster,
+            &[],
+            &HashMap::new(),
+            None,
+            &[],
+        );
+        let personas = &data_of(&p)["personas"];
+        assert_eq!(personas[0]["speech_style"], "话少");
+        assert!(personas[1].get("speech_style").is_none());
+        assert!(!p.contains("咖啡店店主"));
+    }
+
+    fn vector(dim: usize) -> Vec<f32> {
+        let mut v = vec![0.0; 512];
+        v[dim] = 1.0;
+        v
+    }
+
+    /// `state` with an embedding provider that answers `status`.
+    async fn embedding(state: &mut AppState, status: u16) -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(
+                ResponseTemplate::new(status)
+                    .set_body_json(serde_json::json!({ "data": [ { "embedding": vector(1) } ] })),
+            )
+            .mount(&server)
+            .await;
+        let cfg = eros_engine_llm::model_config::ModelConfig::from_toml_str(&format!(
+            "[providers.mockembed]\nembeddings = \"{}/v1/embeddings\"\n\
+             [tasks.embedding]\nmodel = \"mock-embed@mockembed\"\n",
+            server.uri()
+        ))
+        .unwrap();
+        state.embed = std::sync::Arc::new(
+            eros_engine_llm::embedding::EmbeddingRouter::from_config_with(&cfg, |k| {
+                (k == "MOCKEMBED_API_KEY").then(|| "test-key".to_string())
+            })
+            .unwrap(),
+        );
+        server
+    }
+
+    /// What the town reads of her and the user: her own card, their affinity,
+    /// her background, and of what the user said only what they said to her,
+    /// while the last recorded scope lets memories into the chat.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_speaker_knows_what_the_user_told_her_alone(pool: sqlx::PgPool) {
+        use eros_engine_store::memory::{MemoryLayer, MemoryRepo};
+
+        let (owner, author, other) = seed_town_world(&pool).await;
+        let session: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_sessions (user_id, instance_id) VALUES ($1, $2) RETURNING id",
+        )
+        .bind(owner)
+        .bind(author)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        // A quieter session with nothing recorded is not the one read.
+        let older: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_sessions (user_id, instance_id, last_active_at) \
+             VALUES ($1, $2, now() - interval '2 days') RETURNING id",
+        )
+        .bind(owner)
+        .bind(author)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let card = StoryPersona {
+            name: "Aria".into(),
+            tip_personality: Some("温柔".into()),
+            art_metadata: serde_json::json!({
+                "backstory": "咖啡店店主", "speech_style": "话少", "mbti": "INFP",
+            }),
+        };
+        let mut state = town_test_state(pool.clone(), "http://unused", REPLY_TOML);
+        let _embed = embedding(&mut state, 200).await;
+        let speaker = async |state: &AppState, comment: &str| {
+            load_speaker(state, owner, author, &card, comment).await
+        };
+
+        // No affinity yet: who she is, and nothing of the user.
+        let s = speaker(&state, "你怕猫吗").await;
+        assert_eq!(
+            serde_json::Value::Object(s.you),
+            serde_json::json!({
+                "name": "Aria", "personality": "温柔",
+                "backstory": "咖啡店店主", "speech_style": "话少",
+            })
+        );
+        assert_eq!((s.you_and_user, s.you_now), (None, None));
+        assert!(s.shared_memories.is_empty() && s.limits.is_empty());
+
+        for id in [older, session] {
+            sqlx::query(
+                "INSERT INTO engine.companion_affinity \
+                     (session_id, user_id, instance_id, warmth, trust, intrigue, intimacy, \
+                      patience, tension, relationship_status) \
+                 VALUES ($1, $2, $3, 0.8, 0.8, 0.8, 0.8, 0.8, 0.8, $4)",
+            )
+            .bind(id)
+            .bind(owner)
+            .bind(author)
+            .bind(if id == session { "dating" } else { "ex" })
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let repo = MemoryRepo { pool: &pool };
+        for (layer, instance, content, category, domain, dim) in [
+            (
+                MemoryLayer::Relationship,
+                Some(author),
+                "我小时候被猫抓过",
+                None,
+                None,
+                1,
+            ),
+            (
+                MemoryLayer::Relationship,
+                Some(author),
+                "你怕猫吗",
+                None,
+                None,
+                1,
+            ),
+            (
+                MemoryLayer::Relationship,
+                Some(other),
+                "只告诉Rin的话",
+                None,
+                None,
+                1,
+            ),
+            (
+                MemoryLayer::Profile,
+                None,
+                "用户养过狗",
+                Some("fact"),
+                None,
+                1,
+            ),
+            (
+                MemoryLayer::Profile,
+                None,
+                "别叫我全名",
+                Some("preference"),
+                Some("limit"),
+                2,
+            ),
+        ] {
+            let metadata = domain.map(|d: &str| serde_json::json!({ "domain": d }));
+            repo.upsert(
+                layer,
+                session,
+                owner,
+                instance,
+                content,
+                &vector(dim),
+                category,
+                metadata.as_ref(),
+            )
+            .await
+            .unwrap();
+        }
+        sqlx::query(
+            "INSERT INTO engine.persona_events \
+                 (instance_id, session_id, event_key, kind, started_at, ends_at) \
+             VALUES ($1, $2, 'trip', 'short_trip', now(), now() + interval '1 day')",
+        )
+        .bind(author)
+        .bind(session)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // Nothing recorded of the chat's scope: no memory.
+        let s = speaker(&state, "你怕猫吗").await;
+        let standing = s.you_and_user.unwrap();
+        assert_eq!(standing["status"], "伴侣");
+        assert_eq!(standing["cold_war"], false);
+        assert!(standing["bond"].is_string() && standing["chemistry"].is_string());
+        assert_eq!(
+            s.you_now,
+            Some(crate::prompt::event_label(
+                eros_engine_core::events::EventKind::ShortTrip
+            ))
+        );
+        assert!(s.shared_memories.is_empty());
+        assert_eq!(s.limits, ["别叫我全名"], "a limit is kept in every scope");
+
+        let record = async |scope: &str| {
+            sqlx::query(
+                "INSERT INTO engine.chat_messages (session_id, role, content, metadata) \
+                 VALUES ($1, 'assistant', 'x', $2)",
+            )
+            .bind(session)
+            .bind(serde_json::json!({
+                "memory_scope": scope,
+                "affinity_scope": eros_engine_core::scope::AffinityScope::default(),
+            }))
+            .execute(&pool)
+            .await
+            .unwrap();
+        };
+        record("full").await;
+        assert_eq!(
+            speaker(&state, "你怕猫吗").await.shared_memories,
+            ["我小时候被猫抓过"],
+            "not the line itself, another persona's, nor the shared layer's"
+        );
+        assert!(speaker(&state, "").await.shared_memories.is_empty());
+        record("neutral_only").await;
+        assert!(speaker(&state, "你怕猫吗").await.shared_memories.is_empty());
+
+        record("relationship_only").await;
+        let _down = embedding(&mut state, 500).await;
+        let s = speaker(&state, "你怕猫吗").await;
+        assert!(s.shared_memories.is_empty());
+        assert!(
+            s.you_and_user.is_some(),
+            "a failed recall costs the rest nothing"
+        );
+    }
+
+    #[test]
     fn town_payloads_carry_relations() {
         use eros_engine_store::relations::{FrithRow, RelationRow};
         let roster = [
@@ -1194,6 +1659,7 @@ mod tests {
             None,
             None,
             &["Rin：姐妹。".into()],
+            &Speaker::default(),
         );
         assert_eq!(
             data_of(&p)["relationships"],
@@ -1260,25 +1726,34 @@ mod tests {
             Some("武侠江湖"),
             Some("奇幻"),
             &[],
+            &Speaker::default(),
         );
         let d = data_of(&p);
         assert_eq!(d["post"]["world"], "奇幻");
         assert_eq!(d["worldview"], "武侠江湖");
         assert!(
             p.starts_with(&format!(
-                "{HEAD}语气与内容须符合 worldview 描述的世界观；post.world 是你出身的世界，与 worldview 冲突时以 worldview 为准。\n\n"
+                "{HEAD}语气与内容须符合 worldview 描述的世界观；post.world 是你出身的世界，与 worldview 冲突时以 worldview 为准。除了留言本身，不要声称知道用户的事。\n\n"
             )),
             "{p}"
         );
 
         for world in [Some("酒池肉林的商朝 + 没有衣服存在的纪元"), None] {
-            let p = reply_payload(&seed, &post, &Thread::default(), None, world, &[]);
+            let p = reply_payload(
+                &seed,
+                &post,
+                &Thread::default(),
+                None,
+                world,
+                &[],
+                &Speaker::default(),
+            );
             let d = data_of(&p);
             assert!(d.get("worldview").is_none());
             assert_eq!(d["post"].get("world").and_then(|w| w.as_str()), world);
             assert!(
                 p.starts_with(&format!(
-                    "{HEAD}语气与内容须符合 post.world 描述的世界，没有 post.world 就按现代。\n\n"
+                    "{HEAD}语气与内容须符合 post.world 描述的世界，没有 post.world 就按现代。除了留言本身，不要声称知道用户的事。\n\n"
                 )),
                 "{p}"
             );
@@ -1410,7 +1885,7 @@ mod tests {
             .iter()
             .all(|c| c.get("world").is_none()));
         assert!(
-            p.contains("语气与内容须符合 post.world 描述的世界，没有 post.world 就按现代。\n\n"),
+            p.contains("语气与内容须符合 post.world 描述的世界，没有 post.world 就按现代。除了留言本身，不要声称知道用户的事。\n\n"),
             "{p}"
         );
         let replies: i64 = sqlx::query_scalar(

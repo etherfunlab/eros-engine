@@ -621,6 +621,25 @@ impl<'a> StoryRepo<'a> {
         .await
     }
 
+    /// The session whose affinity [`Self::affinity_snapshot`] reads: the
+    /// owner's most recently active one with her that has any.
+    pub async fn relationship_session(
+        &self,
+        owner_uid: Uuid,
+        instance_id: Uuid,
+    ) -> Result<Option<Uuid>, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT cs.id FROM engine.companion_affinity ca \
+             JOIN engine.chat_sessions cs ON cs.id = ca.session_id AND NOT cs.archived \
+             WHERE ca.user_id = $1 AND ca.instance_id = $2 \
+             ORDER BY cs.last_active_at DESC LIMIT 1",
+        )
+        .bind(owner_uid)
+        .bind(instance_id)
+        .fetch_optional(self.pool)
+        .await
+    }
+
     /// Persist one story round in a single transaction: retention prune on
     /// BOTH tables + event inserts + 1:1 memory inserts (event_id linked) +
     /// token-guarded full-column insight/digest update. Any failure rolls

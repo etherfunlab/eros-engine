@@ -282,13 +282,7 @@ fn story_user_payload(
         .collect();
     // Her period is no background here (spec 2026-11-24-period-cycle-
     // design.md §7, "Not the world system").
-    let current_background = evidence
-        .life_events
-        .iter()
-        .find(|e| {
-            e.event.kind.slot() == eros_engine_core::events::Slot::Background
-                && e.event.ends_at > now
-        })
+    let current_background = background_of(&evidence.life_events, now)
         .map(|e| life_event_value(e, now))
         .unwrap_or(serde_json::Value::Null);
     let life_choices: Vec<serde_json::Value> = evidence
@@ -412,6 +406,28 @@ fn cap_events(events: Vec<StoryEventOut>, instance: Uuid) -> Vec<StoryEventOut> 
         out.truncate(STORY_EVENTS_CAP);
     }
     out
+}
+
+/// The background event among `events` that is under way.
+fn background_of(
+    events: &[StoryLifeEvent],
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<&StoryLifeEvent> {
+    events.iter().find(|e| {
+        e.event.kind.slot() == eros_engine_core::events::Slot::Background && e.event.ends_at > now
+    })
+}
+
+/// What a story round reads as her background under way, by its label.
+pub(super) async fn background(
+    pool: &sqlx::PgPool,
+    instance: Uuid,
+) -> Result<Option<&'static str>, sqlx::Error> {
+    let now = chrono::Utc::now();
+    let events = StoryRepo { pool }
+        .life_events(instance, now, now, STORY_LIFE_EVENTS_CAP)
+        .await?;
+    Ok(background_of(&events, now).map(|e| crate::prompt::event_label(e.event.kind)))
 }
 
 /// The round's reads, with the life events and choices of the last
