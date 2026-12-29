@@ -2281,8 +2281,8 @@ pub(crate) fn events_reply_text(
 /// [`EventLines::scripts`] of `c`'s background, then its foreground: the
 /// script's premise and the beats already spoken, 「甲。已经发生的：一；二。」
 /// (spec 2026-12-29-event-scriptwriter-design.md §8). A text that already ends
-/// a sentence gets no 。 after it. `scripts` is in no order; an event without
-/// one there has no entry.
+/// a sentence gets no 。 after it, and a beat that is only a full stop is left
+/// out. `scripts` is in no order; an event without one there has no entry.
 pub(crate) fn script_lines(
     c: &eros_engine_store::events::CurrentEvents,
     scripts: &[eros_engine_store::event_script::ScriptRead],
@@ -2306,6 +2306,7 @@ pub(crate) fn script_lines(
                 .iter()
                 .take(script.spoken)
                 .map(|beat| beat.trim_end_matches(['。', '.']))
+                .filter(|beat| !beat.is_empty())
                 .collect();
             if !spoken.is_empty() {
                 text.push_str(&format!("已经发生的：{}", ended(&spoken.join("；"))));
@@ -10439,6 +10440,30 @@ mod tests {
             let script = ScriptRead {
                 event_id,
                 premise: premise.into(),
+                beats: beats.iter().map(|b| b.to_string()).collect(),
+                spoken: beats.len(),
+            };
+            assert_eq!(
+                script_lines(&c, &[script]),
+                [("临时接到工作".to_string(), text.to_string())]
+            );
+        }
+    }
+
+    #[test]
+    fn a_beat_that_is_only_a_full_stop_is_left_out() {
+        use eros_engine_core::events::EventKind;
+        use eros_engine_store::event_script::ScriptRead;
+        let (work, at) = event_at(EventKind::TempWork, 60, 120);
+        let event_id = work.id;
+        let c = only((work, at));
+        for (beats, text) in [
+            (&["一。", "。", "二。"][..], "甲。已经发生的：一；二。"),
+            (&["."], "甲。"),
+        ] {
+            let script = ScriptRead {
+                event_id,
+                premise: "甲".into(),
                 beats: beats.iter().map(|b| b.to_string()).collect(),
                 spoken: beats.len(),
             };
