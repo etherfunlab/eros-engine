@@ -1245,6 +1245,69 @@ pub(crate) mod testutil {
             .await;
     }
 
+    /// The configuration of an event scriptwriter whose one group lists
+    /// `kind`, on the model [`mount_scriptwriter`] answers for.
+    pub(crate) fn scriptwriter_on(kind: &str) -> String {
+        format!(
+            "[tasks.event_script]\nmodel = \"scriptwriter\"\n\
+             [tasks.event_script.groups.g]\nkinds = [\"{kind}\"]\nfilter_prompt = \"WRITE\"\n"
+        )
+    }
+
+    /// The event scriptwriter on `mock`, answering one short script.
+    pub(crate) async fn mount_scriptwriter(mock: &wiremock::MockServer) {
+        wiremock::Mock::given(wiremock::matchers::path("/api/v1/chat/completions"))
+            .and(wiremock::matchers::body_string_contains(
+                "\"model\":\"scriptwriter\"",
+            ))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!({
+                "id": "gen-script",
+                "model": "served/scriptwriter",
+                "choices": [{"message": {"content": r#"{"premise":"甲","beats":["一"]}"#}}],
+            })))
+            .mount(mock)
+            .await;
+    }
+
+    /// What each request the scriptwriter received on `mock` was sent.
+    pub(crate) async fn scriptwriter_payloads(mock: &wiremock::MockServer) -> Vec<String> {
+        mock.received_requests()
+            .await
+            .expect("recorded requests")
+            .iter()
+            .map(|r| serde_json::from_slice::<Value>(&r.body).unwrap())
+            .filter(|body| body["model"] == "scriptwriter")
+            .map(|body| body["messages"][1]["content"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    /// The key of the event the only script row is for. The writer is
+    /// detached, so this polls for up to two seconds.
+    pub(crate) async fn scripted_event(pool: &PgPool) -> String {
+        for _ in 0..40 {
+            let keys: Vec<String> = sqlx::query_scalar(
+                "SELECT e.event_key FROM engine.persona_event_scripts s \
+                   JOIN engine.persona_events e ON e.id = s.event_id",
+            )
+            .fetch_all(pool)
+            .await
+            .unwrap();
+            assert!(keys.len() <= 1, "{keys:?}");
+            if let Some(key) = keys.into_iter().next() {
+                return key;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("the event's script never landed");
+    }
+
+    /// The scriptwriter on `mock` was asked `calls` times and no more, half a
+    /// second on: a detached writer has sent its request by then.
+    pub(crate) async fn assert_scriptwriter_calls(mock: &wiremock::MockServer, calls: usize) {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        assert_eq!(scriptwriter_payloads(mock).await.len(), calls);
+    }
+
     /// The `type` of each frame.
     pub(crate) fn frame_types(frames: &[Value]) -> Vec<&str> {
         frames

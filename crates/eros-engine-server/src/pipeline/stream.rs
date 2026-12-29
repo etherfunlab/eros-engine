@@ -3430,6 +3430,9 @@ fn accepted_together(
 /// The same transaction moves the user's fame by the stored answer;
 /// `fame_accept` is what an accept of this action adds, `None` for an action
 /// that moves none (spec 2026-12-19-fame-design.md §4).
+///
+/// Returns the event this call placed; `None` when it placed none, as when an
+/// earlier drive of the turn already had.
 #[allow(clippy::too_many_arguments)]
 async fn store_action_response(
     chat_repo: &ChatRepo<'_>,
@@ -3440,7 +3443,7 @@ async fn store_action_response(
     relationship: Option<Uuid>,
     tuning: &eros_engine_core::affinity::AffinityTuning,
     fame_accept: Option<f64>,
-) {
+) -> Option<eros_engine_store::events::EventRecord> {
     let kind = accepted_together(user_msg.action.as_ref(), Some(response)).filter(|_| !on_date);
     let event_key = kind.map(|k| format!("action:{}:{}", user_msg.user_message_id, k.as_str()));
     let roll: f64 = rand::thread_rng().gen();
@@ -3471,23 +3474,52 @@ async fn store_action_response(
         )
         .await
     {
-        Ok(true) => {
-            if let Err(e) = (eros_engine_store::events::EventRepo {
-                pool: chat_repo.pool,
-            })
-            .end_intimate_after_message(
-                user_msg.instance_id,
-                user_msg.user_message_id,
-                chrono::Utc::now(),
-            )
-            .await
-            {
-                tracing::warn!("stream: ending an intimate event failed: {e}");
+        Ok(stored) => {
+            if stored.chem_fell {
+                if let Err(e) = (eros_engine_store::events::EventRepo {
+                    pool: chat_repo.pool,
+                })
+                .end_intimate_after_message(
+                    user_msg.instance_id,
+                    user_msg.user_message_id,
+                    chrono::Utc::now(),
+                )
+                .await
+                {
+                    tracing::warn!("stream: ending an intimate event failed: {e}");
+                }
             }
+            stored.placed
         }
-        Ok(false) => {}
-        Err(e) => tracing::warn!("stream: action response write failed: {e}"),
+        Err(e) => {
+            tracing::warn!("stream: action response write failed: {e}");
+            None
+        }
     }
+}
+
+/// Start the writer of the script of `event`, which the turn's accepted
+/// action just placed (spec 2026-12-29-event-scriptwriter-design.md §6). Her
+/// reply is stored by then. A BYOC turn has no script.
+fn start_event_script(
+    state: &AppState,
+    user_msg: &PersistedUserMessage,
+    persona: &eros_engine_core::persona::CompanionPersona,
+    event: eros_engine_store::events::EventRecord,
+) {
+    if persona.instance.genome_id.is_none() {
+        return;
+    }
+    let ctx = crate::pipeline::event_script::ScriptContext {
+        user_id: user_msg.user_id,
+        instance_id: user_msg.instance_id,
+        session_id: user_msg.session_id,
+        persona: persona.clone(),
+        now: crate::prompt::NowContext::for_user(&user_msg.user_locale, event.started_at),
+        memory_scope: user_msg.memory_scope,
+        affinity_scope: user_msg.affinity_scope,
+    };
+    crate::pipeline::event_script::start(state, ctx, event);
 }
 
 /// The body of the judge's `[用户动作]` line, which the scene director reads
@@ -8430,7 +8462,7 @@ pub(crate) fn run_stream_with(
                     // Stored right before post-process is spawned, with no other
                     // await between them.
                     if let Some(response) = plan.action_response {
-                        store_action_response(
+                        let placed = store_action_response(
                             &chat_repo,
                             &user_msg,
                             response,
@@ -8442,6 +8474,9 @@ pub(crate) fn run_stream_with(
                             fame_accept,
                         )
                         .await;
+                        if let Some(event) = placed {
+                            start_event_script(&state, &user_msg, &input.persona, event);
+                        }
                     }
                     let state_bg = (*state).clone();
                     let mut plan_bg = plan.clone();
@@ -9070,7 +9105,7 @@ pub(crate) fn run_stream_with(
                 // Stored right before post-process is spawned, with no other
                 // await between them.
                 if let Some(response) = plan.action_response.filter(|_| !answer_stored) {
-                    store_action_response(
+                    let placed = store_action_response(
                         &chat_repo,
                         &user_msg,
                         response,
@@ -9082,6 +9117,11 @@ pub(crate) fn run_stream_with(
                         fame_accept,
                     )
                     .await;
+                    // An empty reply leaves none of her words about the event
+                    // for a script to follow.
+                    if let Some(event) = placed.filter(|_| !ghost_fallback) {
+                        start_event_script(&state, &user_msg, &input.persona, event);
+                    }
                 }
                 // Spawn post-process; do not await.
                 let state_bg = (*state).clone();
@@ -17669,6 +17709,154 @@ data: [DONE]\n\n";
             .is_empty());
         let (context, _) = turn_affinity_row(&pool, umid).await;
         assert_eq!(context["tier_drop"], "chemistry", "{context}");
+    }
+
+    // ── The script of an accepted event (spec 2026-12-29-event-
+    //    scriptwriter-design.md §6) ───────────────────────────────────────
+
+    /// A turn whose accepted `action` places `kind`, before it runs: the
+    /// state, with a scriptwriter for `kind` configured, the turn's message
+    /// and the mock. Her reply is `reply`.
+    async fn scripted_turn(
+        pool: &PgPool,
+        action: eros_engine_core::types::UserAction,
+        kind: &str,
+        reply: &str,
+    ) -> (AppState, PersistedUserMessage, wiremock::MockServer) {
+        use crate::routes::companion::testutil::{
+            mount_scriptwriter, scriptwriter_on, upstream_sse,
+        };
+        let (state, msg, mock, _, _) = prepare_scene_turn(
+            pool,
+            0,
+            "",
+            Some(action),
+            Some(reply_verdict("accept")),
+            true,
+            &format!("{PICTURE_ON}{}", scriptwriter_on(kind)),
+            vec![("deepseek/x", upstream_sse(&[reply]))],
+            &[],
+            |_| {},
+        )
+        .await;
+        mount_scriptwriter(&mock).await;
+        (state, msg, mock)
+    }
+
+    /// Run the turn to its last frame, on the persona `card` when given.
+    async fn drive(
+        state: &AppState,
+        msg: &PersistedUserMessage,
+        card: Option<eros_engine_core::persona::CompanionPersona>,
+    ) {
+        use futures_util::StreamExt;
+        run_stream(Arc::new(state.clone()), msg.clone(), card)
+            .for_each(|_| async {})
+            .await;
+    }
+
+    /// The writer reads her reply to the ask. The same turn driven again
+    /// finds the event's row and asks for no second script.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_sex_together_gets_its_script(pool: PgPool) {
+        use crate::routes::companion::testutil::{
+            assert_scriptwriter_calls, scripted_event, scriptwriter_payloads,
+        };
+        let (state, msg, mock) = scripted_turn(
+            &pool,
+            eros_engine_core::types::UserAction::sex_together(),
+            "having_sex_together",
+            "过来",
+        )
+        .await;
+        drive(&state, &msg, None).await;
+        let key = format!("action:{}:having_sex_together", msg.user_message_id);
+        assert_eq!(scripted_event(&pool).await, key);
+        let sent = scriptwriter_payloads(&mock).await;
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].contains("AI: 过来"), "{}", sent[0]);
+
+        drive(&state, &msg, None).await;
+        assert_eq!(events_of_kind(&pool, "having_sex_together").await.len(), 1);
+        assert_scriptwriter_calls(&mock, 1).await;
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_fall_asleep_together_gets_its_script(pool: PgPool) {
+        let (state, msg, _mock) = scripted_turn(
+            &pool,
+            eros_engine_core::types::UserAction::FallAsleepTogether,
+            "asleep_together",
+            "晚安",
+        )
+        .await;
+        drive(&state, &msg, None).await;
+        assert_eq!(
+            crate::routes::companion::testutil::scripted_event(&pool).await,
+            format!("action:{}:asleep_together", msg.user_message_id)
+        );
+    }
+
+    /// A reply that is her picture alone starts the writer too.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_event_answered_with_a_picture_alone_gets_its_script(pool: PgPool) {
+        let (state, mut msg, mock) = scripted_turn(
+            &pool,
+            eros_engine_core::types::UserAction::sex_together(),
+            "having_sex_together",
+            "过来",
+        )
+        .await;
+        msg.image = Some(crate::routes::companion_stream::ImageReplyParams {
+            force: true,
+            ..Default::default()
+        });
+        drive(&state, &msg, None).await;
+        assert_eq!(
+            crate::routes::companion::testutil::scripted_event(&pool).await,
+            format!("action:{}:having_sex_together", msg.user_message_id)
+        );
+        let replies = mock.received_requests().await.unwrap();
+        assert!(!replies
+            .iter()
+            .any(|r| String::from_utf8_lossy(&r.body).contains("deepseek/x")));
+    }
+
+    /// An empty reply leaves the event without her words, and a BYOC turn is
+    /// outside the feature: the event is placed, no writer is asked.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn no_script_for_an_empty_reply_or_a_byoc_turn(pool: PgPool) {
+        for (reply, byoc) in [("", false), ("过来", true)] {
+            let (state, msg, mock) = scripted_turn(
+                &pool,
+                eros_engine_core::types::UserAction::sex_together(),
+                "having_sex_together",
+                reply,
+            )
+            .await;
+            let card = byoc.then(|| eros_engine_core::persona::CompanionPersona {
+                instance_id: msg.instance_id,
+                genome: eros_engine_core::persona::PersonaGenome {
+                    id: None,
+                    name: "Card".into(),
+                    system_prompt: "sp".into(),
+                    tip_personality: None,
+                    art_metadata: serde_json::json!({}),
+                },
+                instance: eros_engine_core::persona::PersonaInstance {
+                    id: msg.instance_id,
+                    genome_id: None,
+                    owner_uid: msg.user_id,
+                    status: "active".into(),
+                },
+                items: vec![],
+            });
+            drive(&state, &msg, card).await;
+            let key = format!("action:{}:having_sex_together", msg.user_message_id);
+            let placed = events_of_kind(&pool, "having_sex_together").await;
+            assert!(placed.iter().any(|(k, ..)| *k == key), "byoc={byoc}");
+            crate::routes::companion::testutil::assert_scriptwriter_calls(&mock, 0).await;
+        }
     }
 
     /// §5.4: `ignore_orientation` takes the same ask past the gate to the

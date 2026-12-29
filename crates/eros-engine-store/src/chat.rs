@@ -278,6 +278,18 @@ pub struct ReactedMessage {
 const WITH_SUB_SESSIONS: &str = "(SELECT $1::uuid UNION ALL \
      SELECT d.sub_session_id FROM engine.activities d WHERE d.session_id = $1)";
 
+/// What [`ChatRepo::set_action_response`] did beside storing the answer.
+#[derive(Debug, Clone)]
+pub struct StoredResponse {
+    /// An accepted `break_up` carried the felt chemistry tier down (spec
+    /// 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
+    /// §2).
+    pub chem_fell: bool,
+    /// The event row this write placed; `None` when it placed none, as when
+    /// the row of its key was already there.
+    pub placed: Option<crate::events::EventRecord>,
+}
+
 pub struct ChatRepo<'a> {
     pub pool: &'a PgPool,
 }
@@ -1732,10 +1744,8 @@ impl<'a> ChatRepo<'a> {
     /// it lands in this transaction, after the relationship block and before
     /// the write that replaces the answer.
     ///
-    /// Returns whether an accepted `break_up` carried the felt chemistry tier
-    /// down (spec
-    /// 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-card-v1-6-2-worlds-design.md
-    /// §2); `false` on every other answer.
+    /// Returns what the write did beside storing the answer
+    /// ([`StoredResponse`]).
     #[allow(clippy::too_many_arguments)]
     pub async fn set_action_response(
         &self,
@@ -1751,14 +1761,17 @@ impl<'a> ChatRepo<'a> {
             &eros_engine_core::affinity::AffinityTuning,
         )>,
         fame_accept: Option<f64>,
-    ) -> Result<bool, sqlx::Error> {
+    ) -> Result<StoredResponse, sqlx::Error> {
         use crate::affinity::{AffinityRepo, RelationshipCause};
         use eros_engine_core::types::ActionResponse;
         let mut tx = self.pool.begin().await?;
         // First, as it takes the instance's lock.
-        if let (ActionResponse::Accept, Some(e)) = (response, place) {
-            crate::events::EventRepo::place_together_in_tx(&mut tx, e, user_message_id).await?;
-        }
+        let placed = match (response, place) {
+            (ActionResponse::Accept, Some(e)) => {
+                crate::events::EventRepo::place_together_in_tx(&mut tx, e, user_message_id).await?
+            }
+            _ => None,
+        };
         // After the instance's lock, as everywhere: then the affinity row's.
         let mut chem_fell = false;
         if let Some((session_id, ask, tuning)) = relationship {
@@ -1834,7 +1847,7 @@ impl<'a> ChatRepo<'a> {
             }
         }
         tx.commit().await?;
-        Ok(chem_fell)
+        Ok(StoredResponse { chem_fell, placed })
     }
 
     /// Whether she accepted an `ask_strip` or a `strip` on a user's message
@@ -4990,7 +5003,7 @@ mod tests {
                 .unwrap();
 
             let what = format!("{chemistry} {response:?} asks={asks}");
-            assert_eq!(reported, fell, "{what}");
+            assert_eq!(reported.chem_fell, fell, "{what}");
             let a = AffinityRepo { pool: &pool }
                 .load(s.id)
                 .await
