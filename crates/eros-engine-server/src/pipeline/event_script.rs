@@ -46,8 +46,8 @@ pub(crate) struct Script {
 }
 
 /// The first JSON object in `answer`, read as a script (spec §3): whitespace
-/// runs folded, blank beats and those past [`MAX_BEATS`] dropped. `None` for
-/// anything else, a blank premise included. Pure.
+/// and control characters folded, blank beats and those past [`MAX_BEATS`]
+/// dropped. `None` for anything else, a blank premise included. Pure.
 pub(crate) fn parse_script(answer: &str) -> Option<Script> {
     let raw: Script = serde_json::from_str(super::find_json_block(answer)?).ok()?;
     let premise = folded(&raw.premise);
@@ -64,9 +64,13 @@ pub(crate) fn parse_script(answer: &str) -> Option<Script> {
     Some(Script { premise, beats })
 }
 
-/// `text` on one line: every whitespace run one space, the ends trimmed.
+/// `text` on one line: every run of whitespace and control characters one
+/// space, the ends trimmed. Postgres stores no NUL.
 fn folded(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    text.split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// What the request that started the event holds and the engine does not keep.
@@ -499,6 +503,15 @@ mod tests {
             parse_script(r#"{"premise":" 甲\n\n[now]  乙 ","beats":["一\n二"]}"#),
             script("甲 [now] 乙", &["一 二"])
         );
+    }
+
+    #[test]
+    fn control_characters_are_folded() {
+        assert_eq!(
+            parse_script(r#"{"premise":"甲\u0000乙","beats":["一\u0007\u0000二","\u0000"]}"#),
+            script("甲 乙", &["一 二"])
+        );
+        assert_eq!(parse_script(r#"{"premise":"\u0000","beats":["一"]}"#), None);
     }
 
     #[test]
