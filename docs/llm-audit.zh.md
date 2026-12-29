@@ -429,8 +429,9 @@ material 会直接拒绝加载，而不是像以前那样在构造时 warn-and-d
 | `engine.companion_affinity_events` | 好感度评估、约会判官 |
 | `engine.chat_scene_events` | 场景主管、场景秘书 |
 | `engine.chat_video_events` | 视频提示词合成器 |
+| `engine.persona_event_scripts` | 事件编剧 |
 
-七张表形状完全一致，全量错误视图一个 `UNION ALL` 就够。列是新增的、可空的，
+八张表形状完全一致，全量错误视图一个 `UNION ALL` 就够。列是新增的、可空的，
 不回填、不建索引。**`NULL` 表示「没什么可记的」**——空数组永远不会写入，
 所以「没有失败」只有一种表达。设计见
 [LLM error audit spec](superpowers/specs/2026-08-18-llm-error-audit-design.md)；
@@ -584,6 +585,7 @@ trigger 谓词，写法与 `filter_triggers` 相同，trigger 没有谓词时是
 | `affinity_evaluation` | `companion_affinity_events` | — |
 | `activity_judge` | `companion_affinity_events` | 约会的 `activity` 行 |
 | `scene_extraction` | `chat_scene_events` | 这一轮的 `secretary` 行 |
+| `event_script` | `persona_event_scripts` | 这个事件的那一行 |
 | `chat_reaction` | — | 无：失败的一跳只打日志，有 generation 的照样进 `llm_generations` |
 | `turn_signal` | — | 无：失败的一跳只打日志，有 generation 的照样进 `llm_generations` |
 | `chat_speech` | — | 无：失败的一跳只打日志，有 generation 的照样进 `llm_generations` |
@@ -969,6 +971,26 @@ GROUP BY 1 ORDER BY actions DESC;
 **不读回。** 这张表的行都不驱动请求。两个任务的 `[上次所在]`、reply prompt 里的 `刚才所在` 那一行和图的 `[刚才所在]` 读的都是存下的地方：这一轮在它的 `final` 帧之前写下，场景秘书的答案替换它。唯一不是存下的地方的 `刚才所在`，是开始一件一起做的事的那一轮里场景主管自己的 `now`，取自手上的答案，不是从它的行里读的。
 
 **删除与抹除。** 删掉一个 session 或一条消息只会把指针置空，行留着。抹除路由清空该用户各角色实例下每一行的 `scene` 和 `payload`，保留行和失败列（[Insights → 抹除](insights.zh.md#抹除)）。这张表没有配套的清理策略。
+
+## 事件剧本
+
+迁移 `0113` 新建 `engine.persona_event_scripts`，[事件编剧](model-config.zh.md#tasksevent_script--事件编剧opt-in)（`event_script`）每次调用一行。它和上面几张表不同，不只是遥测：回复和 `/open` 都从这里读剧本。
+
+| 列 | 类型 | 含义 |
+|---|---|---|
+| `event_id` | `UUID` | 主键。`engine.persona_events` 的那一行；`ON DELETE CASCADE`。 |
+| `status` | `TEXT` | `ok`；没有模型写出剧本时是 `exhausted`。 |
+| `group_name` | `TEXT` | 写它的那个配置分组。 |
+| `premise`、`beats` | `TEXT?`、`JSONB?` | 剧本；`beats` 是字符串数组。`ok` 行两者都有，`exhausted` 行两者都是 NULL。 |
+| `generation_id` | `TEXT?` | 给出答案的那次尝试的，或最后一次得到回答的尝试的。 |
+| `llm_attempts`、`gateway_errors` | `JSONB?` | 这次调用失败的尝试。 |
+| `created_at` | `TIMESTAMPTZ` | |
+
+**不成剧本的答案记在 `llm_attempts` 里，`http_status` 是 200**，消息是 `the answer is no script`。供应商确实回答了，所以不要只按状态码把它算成供应商报错。
+
+调用结束前会话已归档、或用户已被抹除的，不写行；它的 generation 仍在 `engine.llm_generations` 里。归档和抹除会删掉已经写下的行。
+
+`engine.persona_event_beats`（`event_id`、`beat`、`message_id`）记哪几拍已经演过、由哪条消息演的。两张表都开启行级安全，且没有策略。
 
 ## 群聊导演
 
