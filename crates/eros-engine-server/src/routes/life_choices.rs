@@ -1578,6 +1578,41 @@ mod tests {
         assert_eq!(scripts, 0);
     }
 
+    /// The accept ends the incident under way, so her answer hears the meal
+    /// and nothing of the incident's script.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_ask_that_places_a_together_kind_reads_no_displaced_script(pool: PgPool) {
+        use crate::routes::companion::testutil::seed_scripted_event;
+        let mock = companion_mock(Some("走吧！")).await;
+        // The task needs a group for any script to be read.
+        let state = with_companion_and_scriptwriter(test_state(pool.clone()), &mock.uri());
+        let s = scene(&pool).await;
+        let now = recent(0);
+        seed_scripted_event(
+            &pool,
+            s.session_id,
+            "temp_work",
+            (now - Duration::hours(1), now + Duration::hours(2)),
+            "临时被叫回公司改标书",
+            &["数据源是错的", "上司打电话来了"],
+            &[now - Duration::minutes(40)],
+        )
+        .await;
+        let choice = s.ask_kind("eat_together", recent(30)).await;
+
+        s.respond(&state, choice, LifeChoiceAnswer::Accept, now)
+            .await
+            .unwrap();
+
+        let asked = calls(&mock).await;
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0]["messages"][0]["role"], json!("system"));
+        let system = asked[0]["messages"][0]["content"].as_str().unwrap();
+        assert!(system.contains("- 正在经历：和对方一起吃饭"), "{system}");
+        assert!(!system.contains("的经过"), "{system}");
+        assert!(!system.contains("临时接到工作"), "{system}");
+    }
+
     /// A user message that landed after the request began: her answer yields
     /// to it, so the trip stands without a script and no writer is asked.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
