@@ -6687,6 +6687,7 @@
           "returning",
           "just_opened",
           "check_in",
+          "event_beat",
           "event",
           "life_choice",
           "cold_war"
@@ -7970,7 +7971,8 @@
           "first_meet",
           "returning",
           "just_opened",
-          "check_in"
+          "check_in",
+          "event_beat"
         ]
       },
       "OpenSessionRequest": {

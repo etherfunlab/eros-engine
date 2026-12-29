@@ -94,6 +94,15 @@ pub(crate) enum Occasion {
     CheckIn {
         open_key: String,
     },
+    /// The next beat of a scripted event under way (spec
+    /// 2026-12-29-event-scriptwriter-design.md §9): `text` is beat `beat` of
+    /// `event_id`'s script.
+    EventBeat {
+        open_key: String,
+        event_id: Uuid,
+        beat: i16,
+        text: String,
+    },
     /// A life event the persona tells about (spec
     /// 2026-10-15-life-events-v2-design.md §9.1): the caller's key, the kind
     /// and its drawn length.
@@ -411,6 +420,7 @@ impl Occasion {
             Self::Returning { .. } => "returning",
             Self::JustOpened { .. } => "just_opened",
             Self::CheckIn { .. } => "check_in",
+            Self::EventBeat { .. } => "event_beat",
             Self::Event { .. } => "event",
             Self::LifeChoice(_) => "life_choice",
             Self::ColdWar => "cold_war",
@@ -427,6 +437,7 @@ impl Occasion {
             }
             Self::FirstMeet { .. } => FIRST_MEET_CUE.into(),
             Self::CheckIn { .. } => CHECK_IN_CUE.into(),
+            Self::EventBeat { text, .. } => format!("（{text}）"),
             Self::Returning { gap_days: 0, .. } => RETURNING_SAME_DAY_CUE.into(),
             Self::Returning { gap_days, .. } => {
                 format!("（对方隔了 {gap_days} 天又打开和你的聊天，还没说话。）")
@@ -1299,7 +1310,8 @@ async fn store(
         }
         Occasion::FirstMeet { open_key }
         | Occasion::JustOpened { open_key }
-        | Occasion::CheckIn { open_key } => {
+        | Occasion::CheckIn { open_key }
+        | Occasion::EventBeat { open_key, .. } => {
             metadata.insert("open_key".into(), open_key.as_str().into());
         }
         Occasion::Event { outfit, .. } => {
@@ -1350,6 +1362,11 @@ async fn store(
         | Occasion::CheckIn { .. } => {
             chat_repo
                 .insert_open_message(g.session_id, g.since, &row)
+                .await?
+        }
+        Occasion::EventBeat { event_id, beat, .. } => {
+            chat_repo
+                .insert_beat_message(g.session_id, g.since, &row, *event_id, *beat)
                 .await?
         }
         Occasion::Event {
@@ -1516,7 +1533,8 @@ pub(crate) async fn greet(state: &AppState, g: Greeting) -> Result<Option<ChatMe
         Occasion::FirstMeet { open_key }
         | Occasion::Returning { open_key, .. }
         | Occasion::JustOpened { open_key }
-        | Occasion::CheckIn { open_key } => Winner::OpenKey(open_key.clone()),
+        | Occasion::CheckIn { open_key }
+        | Occasion::EventBeat { open_key, .. } => Winner::OpenKey(open_key.clone()),
         Occasion::Event { .. } | Occasion::LifeChoice(_) | Occasion::ColdWar => Winner::Nowhere,
     };
     let session_id = g.session_id;

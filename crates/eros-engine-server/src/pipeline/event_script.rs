@@ -149,6 +149,19 @@ pub(crate) async fn under_way(
     ScriptRepo { pool: &state.pool }.read(&events, as_of).await
 }
 
+/// The beat to speak: the foreground's next, else the background's. `None`
+/// when neither has a script with a beat left (spec §9). Pure.
+pub(crate) fn next_beat(c: &CurrentEvents, scripts: &[ScriptRead]) -> Option<(Uuid, i16, String)> {
+    [&c.foreground, &c.background]
+        .into_iter()
+        .flatten()
+        .find_map(|event| {
+            let script = scripts.iter().find(|s| s.event_id == event.id)?;
+            let (beat, text) = script.next()?;
+            Some((event.id, beat, text.to_string()))
+        })
+}
+
 // ── The call ─────────────────────────────────────────────────────────────
 
 /// What the chain concluded: the script (`None` when no model wrote one), the
@@ -1083,5 +1096,51 @@ mod tests {
         let rows = rows(&pool).await;
         assert_eq!(rows.len(), 1);
         assert_eq!((rows[0].event_id, rows[0].status.as_str()), (work.id, "ok"));
+    }
+
+    // ── The next beat ────────────────────────────────────────────────────
+
+    #[test]
+    fn the_foregrounds_next_beat_comes_before_the_backgrounds() {
+        let record = |kind| EventRecord {
+            id: Uuid::new_v4(),
+            kind,
+            session_id: None,
+            started_at: noon(),
+            ends_at: noon() + chrono::Duration::hours(2),
+            message_id: None,
+            text: None,
+            fkk: false,
+        };
+        let read = |event: &EventRecord, beats: &[&str], spoken| ScriptRead {
+            event_id: event.id,
+            premise: "甲".into(),
+            beats: beats.iter().map(|b| b.to_string()).collect(),
+            spoken,
+        };
+        let work = record(EventKind::TempWork);
+        let trip = record(EventKind::ShortTrip);
+        let dinner = record(EventKind::EatingTogether);
+        let c = CurrentEvents {
+            foreground: Some(work.clone()),
+            background: Some(trip.clone()),
+            together: Some(dinner.clone()),
+            ..CurrentEvents::none(noon())
+        };
+        let of_trip = read(&trip, &["甲一", "甲二"], 0);
+        let of_dinner = read(&dinner, &["丙一"], 0);
+
+        let half_told = read(&work, &["乙一", "乙二", "乙三"], 1);
+        assert_eq!(
+            next_beat(&c, &[of_dinner.clone(), of_trip.clone(), half_told]),
+            Some((work.id, 1, "乙二".into()))
+        );
+        let told = read(&work, &["乙一", "乙二", "乙三"], 3);
+        assert_eq!(
+            next_beat(&c, &[of_trip, told]),
+            Some((trip.id, 0, "甲一".into()))
+        );
+        assert_eq!(next_beat(&c, &[]), None);
+        assert_eq!(next_beat(&c, &[of_dinner]), None);
     }
 }

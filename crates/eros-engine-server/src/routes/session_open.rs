@@ -6,7 +6,8 @@
 //!
 //! Specs: docs/superpowers/specs/2026-09-26-user-locale-and-holiday-greeting-design.md §4.2,
 //! docs/superpowers/specs/2026-10-03-open-occasions-design.md §3–§4,
-//! docs/superpowers/specs/2026-10-10-persona-origin-and-birthday-design.md §5
+//! docs/superpowers/specs/2026-10-10-persona-origin-and-birthday-design.md §5,
+//! docs/superpowers/specs/2026-12-29-event-scriptwriter-design.md §9
 
 use axum::extract::{Extension, Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -28,6 +29,7 @@ use crate::birthday::Birthday;
 use crate::error::{AppError, StreamPreError};
 use crate::holiday::{self, UserLocale};
 use crate::pipeline::activity::settle;
+use crate::pipeline::event_script;
 use crate::pipeline::handlers::recall_query_text;
 use crate::pipeline::proactive::{
     bare_final, greet, greet_stream, replay_frames, Greeting, Occasion,
@@ -102,6 +104,10 @@ pub enum OpenOccasion {
     /// The user has spoken in this session before; the persona asks after
     /// what they last talked about.
     CheckIn,
+    /// The persona goes on with the event she is in: she speaks the next
+    /// unspoken beat of its script. The interlude's script comes before the
+    /// background's; with no beat left in either, she does not speak.
+    EventBeat,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -128,6 +134,7 @@ pub enum GreetingOccasion {
     Returning,
     JustOpened,
     CheckIn,
+    EventBeat,
     /// A life event the persona tells about (`POST …/events`).
     Event,
     /// What she says about a life choice, of any kind (`confess`,
@@ -297,6 +304,12 @@ enum Next {
         recall_query: String,
         since: DateTime<Utc>,
     },
+    /// Speak the next beat of the event she is in, if one is left; `since` as
+    /// in `Speak`.
+    Beat {
+        open_key: String,
+        since: DateTime<Utc>,
+    },
 }
 
 fn answer(row: Option<ChatMessage>) -> Next {
@@ -375,21 +388,18 @@ async fn plan_open(
             caller_occasion(&chat_repo, session_id, occasion, open_key, now).await?
         }
     };
-    let (occasion, recall_query, since) = match next {
-        Next::Answer(row) => return Ok(OpenPlan::Answer(row)),
-        Next::Speak {
-            occasion,
-            recall_query,
-            since,
-        } => (occasion, recall_query, since),
-    };
+    if let Next::Answer(row) = next {
+        return Ok(OpenPlan::Answer(row));
+    }
 
     // She is offline (spec 2026-10-16-life-events-offline-and-scares-design.md
     // §4.2): no greeting.
-    let away = eros_engine_store::events::EventRepo { pool: &state.pool }
+    let current = eros_engine_store::events::EventRepo { pool: &state.pool }
         .current(instance_id, None, now, None)
-        .await?
+        .await?;
+    let away = current
         .foreground
+        .as_ref()
         .is_some_and(|e| e.kind.is_offline(&crate::prompt::persona_traits(&persona)));
     if away {
         return Ok(OpenPlan::Answer(None));
@@ -399,6 +409,40 @@ async fn plan_open(
     if on_a_date {
         return Ok(OpenPlan::Answer(None));
     }
+
+    let (occasion, recall_query, since) = match next {
+        Next::Answer(_) => unreachable!("answered above"),
+        Next::Speak {
+            occasion,
+            recall_query,
+            since,
+        } => (occasion, recall_query, since),
+        // Spec 2026-12-29-event-scriptwriter-design.md §9.
+        Next::Beat { open_key, since } => {
+            let scripts = event_script::under_way(state, &current, now).await?;
+            let Some((event_id, beat, text)) = event_script::next_beat(&current, &scripts) else {
+                // The key is re-read as in `caller_occasion`: a same-key call
+                // can have spoken the last beat since the lookup there.
+                return Ok(OpenPlan::Answer(
+                    chat_repo.open_message(session_id, &open_key).await?,
+                ));
+            };
+            let last_user = chat_repo.latest_user_message(session_id).await?;
+            (
+                Occasion::EventBeat {
+                    open_key,
+                    event_id,
+                    beat,
+                    text,
+                },
+                last_user
+                    .as_ref()
+                    .map(recall_query_text)
+                    .unwrap_or_default(),
+                since,
+            )
+        }
+    };
 
     let guard = state
         .stream_slots
@@ -522,8 +566,10 @@ async fn dated_occasion(
 }
 
 /// The caller's call: the key's existing message, `null` when the occasion
-/// is not true of this session, or the occasion to speak for. The insert's
-/// cutoff is the request's start, so a user who speaks meanwhile wins.
+/// is not true of this session, or the occasion to speak for. Which beat an
+/// `event_beat` speaks is the planner's to find, once she is known to be
+/// there. The insert's cutoff is the request's start, so a user who speaks
+/// meanwhile wins.
 async fn caller_occasion(
     chat_repo: &ChatRepo<'_>,
     session_id: Uuid,
@@ -533,6 +579,12 @@ async fn caller_occasion(
 ) -> Result<Next, AppError> {
     if let Some(row) = chat_repo.open_message(session_id, &open_key).await? {
         return Ok(answer(Some(row)));
+    }
+    if occasion == OpenOccasion::EventBeat {
+        return Ok(Next::Beat {
+            open_key,
+            since: now,
+        });
     }
     // When a precondition fails, re-read the key: a same-key call can commit
     // between the lookup above and the precondition read (its own row makes
@@ -561,6 +613,7 @@ async fn caller_occasion(
             }
             Occasion::CheckIn { open_key }
         }
+        OpenOccasion::EventBeat => unreachable!("returned above"),
     };
     Ok(Next::Speak {
         occasion,
@@ -1321,6 +1374,368 @@ mod tests {
             "{system}"
         );
         assert!(!system.contains("赶上渔港开市"), "{system}");
+    }
+
+    // ── The next beat of a script (spec
+    // 2026-12-29-event-scriptwriter-design.md §9) ──
+
+    /// `with_companion` with scripts read, one group listing `temp_work`.
+    fn with_scripts(state: AppState, mock_uri: &str) -> AppState {
+        let mut state = with_companion(state, mock_uri);
+        state.model_config = Arc::new(
+            eros_engine_llm::model_config::ModelConfig::from_toml_str(&format!(
+                "[tasks.chat_companion]\nmodel = \"companion\"\n{}",
+                crate::routes::companion::testutil::scriptwriter_on("temp_work")
+            ))
+            .unwrap(),
+        );
+        state
+    }
+
+    /// `session_id`'s persona called in to work from `from` to `to`, under a
+    /// script of three beats, none spoken.
+    async fn seed_scripted_work(
+        pool: &PgPool,
+        session_id: Uuid,
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
+    ) {
+        crate::routes::companion::testutil::seed_scripted_event(
+            pool,
+            session_id,
+            "temp_work",
+            (from, to),
+            "被叫回公司改标书",
+            &["发现数据源是错的", "上司加了新要求", "终于交了"],
+            &[],
+        )
+        .await;
+    }
+
+    /// A session last spoken in two days ago, whose persona was called in to
+    /// work an hour ago for three hours, under that script.
+    async fn session_at_scripted_work(pool: &PgPool, user_id: Uuid) -> Uuid {
+        let now = Utc::now();
+        let hours = chrono::Duration::hours;
+        let session_id = session_with_history(pool, user_id, now - hours(48)).await;
+        seed_scripted_work(pool, session_id, now - hours(1), now + hours(2)).await;
+        session_id
+    }
+
+    /// Every spoken beat, in order: its event's kind, its index, its message.
+    async fn beat_rows(pool: &PgPool) -> Vec<(String, i16, Option<Uuid>)> {
+        sqlx::query_as(
+            "SELECT e.kind, b.beat, b.message_id FROM engine.persona_event_beats b \
+               JOIN engine.persona_events e ON e.id = b.event_id ORDER BY b.beat",
+        )
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_event_beat_speaks_the_next_beat(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let session_id = session_at_scripted_work(&pool, user_id).await;
+        let mock = MockServer::start().await;
+        mount_companion(&mock, "数据源居然是错的").await;
+        let mut app = build_router(with_scripts(test_state(pool.clone()), &mock.uri()));
+
+        let (status, body) = send_request(
+            &mut app,
+            open_req(
+                session_id,
+                &mint_test_jwt(user_id),
+                json!({"occasion": "event_beat", "open_key": "b1"}),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["greeting"]["occasion"], json!("event_beat"));
+        assert_eq!(body["greeting"]["content"], json!("数据源居然是错的"));
+        let id: Uuid = serde_json::from_value(body["greeting"]["message_id"].clone()).unwrap();
+
+        let calls = companion_calls(&mock).await;
+        assert_eq!(calls.len(), 1);
+        let last = last_message(&calls[0]);
+        assert_eq!(last["role"], json!("user"));
+        assert_eq!(last["content"], json!("（发现数据源是错的）"));
+        let system = calls[0]["messages"][0]["content"].as_str().unwrap();
+        assert!(
+            system.contains("- 「临时接到工作」的经过：被叫回公司改标书。\n"),
+            "{system}"
+        );
+        for beat in ["发现数据源是错的", "上司加了新要求", "终于交了"] {
+            assert!(!system.contains(beat), "{beat}: {system}");
+        }
+
+        let meta = row_metadata(&pool, id).await;
+        assert_eq!(meta["proactive"], json!("event_beat"));
+        assert_eq!(meta["open_key"], json!("b1"));
+        assert!(meta.get("image").is_none());
+        assert_eq!(beat_rows(&pool).await, [("temp_work".into(), 0, Some(id))]);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn beats_are_spoken_in_order_and_run_out(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let session_id = session_at_scripted_work(&pool, user_id).await;
+        let mock = MockServer::start().await;
+        mount_companion(&mock, "嗯").await;
+        let state = with_scripts(test_state(pool.clone()), &mock.uri());
+
+        let mut spoken = Vec::new();
+        for key in ["b1", "b2", "b3", "b4"] {
+            let out = open_at(
+                &state,
+                session_id,
+                user_id,
+                opener(OpenOccasion::EventBeat, key),
+                Utc::now(),
+            )
+            .await
+            .unwrap();
+            spoken.push(out.greeting.map(|g| g.message_id));
+        }
+        assert!(spoken[..3].iter().all(Option::is_some), "{spoken:?}");
+        assert_eq!(spoken[3], None);
+        assert_eq!(
+            beat_rows(&pool).await,
+            [
+                ("temp_work".into(), 0, spoken[0]),
+                ("temp_work".into(), 1, spoken[1]),
+                ("temp_work".into(), 2, spoken[2]),
+            ]
+        );
+        let calls = companion_calls(&mock).await;
+        let cues: Vec<_> = calls.iter().map(|c| &last_message(c)["content"]).collect();
+        assert_eq!(
+            cues,
+            ["（发现数据源是错的）", "（上司加了新要求）", "（终于交了）"]
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_same_key_returns_the_same_message(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let session_id = session_at_scripted_work(&pool, user_id).await;
+        let mock = MockServer::start().await;
+        mount_companion(&mock, "嗯").await;
+        let state = with_scripts(test_state(pool.clone()), &mock.uri());
+
+        let mut ids = Vec::new();
+        for _ in 0..2 {
+            let g = open_at(
+                &state,
+                session_id,
+                user_id,
+                opener(OpenOccasion::EventBeat, "b1"),
+                Utc::now(),
+            )
+            .await
+            .unwrap()
+            .greeting
+            .expect("the beat");
+            ids.push(g.message_id);
+        }
+        assert_eq!(ids[0], ids[1]);
+        assert_eq!(companion_calls(&mock).await.len(), 1);
+        assert_eq!(beat_rows(&pool).await.len(), 1);
+    }
+
+    /// Ask for a beat now; nothing is said and no model is called.
+    async fn expect_no_beat(pool: &PgPool, session_id: Uuid, user_id: Uuid) {
+        let mock = MockServer::start().await;
+        mount_companion(&mock, "不该被调用").await;
+        let state = with_scripts(test_state(pool.clone()), &mock.uri());
+        let out = open_at(
+            &state,
+            session_id,
+            user_id,
+            opener(OpenOccasion::EventBeat, "b1"),
+            Utc::now(),
+        )
+        .await
+        .unwrap();
+        assert!(out.greeting.is_none());
+        assert!(companion_calls(&mock).await.is_empty());
+        assert_eq!(proactive_rows(pool, session_id).await, 0);
+        assert!(beat_rows(pool).await.is_empty());
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn no_beat_without_a_script(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let now = Utc::now();
+        let hours = chrono::Duration::hours;
+        let session_id = session_with_history(&pool, user_id, now - hours(48)).await;
+        seed_event(
+            &pool,
+            session_id,
+            eros_engine_core::events::EventKind::TempWork,
+            now - hours(1),
+            now + hours(2),
+        )
+        .await;
+        expect_no_beat(&pool, session_id, user_id).await;
+
+        sqlx::query(
+            "INSERT INTO engine.persona_event_scripts (event_id, status, group_name) \
+             SELECT id, 'exhausted', 'g' FROM engine.persona_events",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        expect_no_beat(&pool, session_id, user_id).await;
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn no_beat_once_the_event_has_ended(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let now = Utc::now();
+        let hours = chrono::Duration::hours;
+        let session_id = session_with_history(&pool, user_id, now - hours(48)).await;
+        seed_scripted_work(&pool, session_id, now - hours(3), now - hours(1)).await;
+        expect_no_beat(&pool, session_id, user_id).await;
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn no_beat_while_she_is_offline(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let now = Utc::now();
+        let hours = chrono::Duration::hours;
+        let session_id = session_with_history(&pool, user_id, now - hours(48)).await;
+        crate::routes::companion::testutil::seed_scripted_event(
+            &pool,
+            session_id,
+            "short_trip",
+            (now - hours(5), now + hours(43)),
+            "一个人去海边小镇",
+            &["民宿临时换了房间"],
+            &[],
+        )
+        .await;
+        seed_event(
+            &pool,
+            session_id,
+            eros_engine_core::events::EventKind::AwayFromPhone,
+            now - chrono::Duration::minutes(10),
+            now + chrono::Duration::minutes(50),
+        )
+        .await;
+        expect_no_beat(&pool, session_id, user_id).await;
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_null_beat_takes_no_slot(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let session_id = fresh_session(&pool, user_id).await;
+        let mock = MockServer::start().await;
+        let state = with_scripts(test_state(pool.clone()), &mock.uri());
+        let _held: Vec<_> = (0..CONCURRENT_STREAMS_PER_USER)
+            .map(|_| {
+                state
+                    .stream_slots
+                    .try_acquire(user_id, CONCURRENT_STREAMS_PER_USER)
+                    .unwrap()
+            })
+            .collect();
+        let mut app = build_router(state);
+
+        let (status, body) = send_request(
+            &mut app,
+            open_req(
+                session_id,
+                &mint_test_jwt(user_id),
+                json!({"occasion": "event_beat", "open_key": "b1"}),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body, json!({"greeting": null}));
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_failed_generation_leaves_the_beat(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let session_id = session_at_scripted_work(&pool, user_id).await;
+        let mock = MockServer::start().await;
+        Mock::given(wm_path("/api/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&mock)
+            .await;
+        let state = with_scripts(test_state(pool.clone()), &mock.uri());
+
+        let err = open_at(
+            &state,
+            session_id,
+            user_id,
+            opener(OpenOccasion::EventBeat, "b1"),
+            Utc::now(),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, AppError::Upstream(_)), "{err:?}");
+        assert!(beat_rows(&pool).await.is_empty());
+
+        mock.reset().await;
+        mount_companion(&mock, "数据源居然是错的").await;
+        let g = open_at(
+            &state,
+            session_id,
+            user_id,
+            opener(OpenOccasion::EventBeat, "b1"),
+            Utc::now(),
+        )
+        .await
+        .unwrap()
+        .greeting
+        .expect("the beat");
+        assert_eq!(
+            beat_rows(&pool).await,
+            [("temp_work".into(), 0, Some(g.message_id))]
+        );
+        let calls = companion_calls(&mock).await;
+        assert_eq!(
+            last_message(&calls[0])["content"],
+            json!("（发现数据源是错的）")
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_beat_counts_as_someone_having_spoken_today(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let hours = chrono::Duration::hours;
+        let session_id =
+            session_with_history(&pool, user_id, mid_autumn_morning() - hours(48)).await;
+        seed_scripted_work(
+            &pool,
+            session_id,
+            mid_autumn_morning() - hours(1),
+            mid_autumn_morning() + hours(2),
+        )
+        .await;
+        let mock = MockServer::start().await;
+        mount_companion(&mock, "嗯").await;
+        let state = with_scripts(test_state(pool.clone()), &mock.uri());
+
+        open_at(
+            &state,
+            session_id,
+            user_id,
+            opener(OpenOccasion::EventBeat, "b1"),
+            mid_autumn_morning(),
+        )
+        .await
+        .unwrap()
+        .greeting
+        .expect("the beat");
+        let later = mid_autumn_morning() + hours(1);
+        let out = open_at(&state, session_id, user_id, taipei(), later)
+            .await
+            .unwrap();
+        assert!(out.greeting.is_none(), "the persona already spoke today");
+        assert_eq!(companion_calls(&mock).await.len(), 1);
     }
 
     async fn seed_event(
@@ -2521,7 +2936,7 @@ mod tests {
                     Next::Answer(Some(_)) => break,
                     Next::Answer(None) => nulls += 1,
                     Next::Speak { .. } if writer_done => break,
-                    Next::Speak { .. } => tokio::task::yield_now().await,
+                    Next::Speak { .. } | Next::Beat { .. } => tokio::task::yield_now().await,
                 }
             }
             nulls
@@ -2652,6 +3067,24 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_event_beat_needs_a_key(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let session_id = empty_session(&pool, user_id).await;
+        let mut app = build_router(test_state(pool.clone()));
+        let (status, body) = send_request(
+            &mut app,
+            open_req(
+                session_id,
+                &mint_test_jwt(user_id),
+                json!({"occasion": "event_beat"}),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["code"], json!("invalid_payload"));
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn occasion_and_open_key_come_together(pool: PgPool) {
         let user_id = Uuid::new_v4();
         let session_id = empty_session(&pool, user_id).await;
@@ -2729,6 +3162,36 @@ mod tests {
         );
         assert_eq!(frames[3]["occasion"], "just_opened");
         assert_eq!(proactive_rows(&pool, session_id).await, 1);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_event_beat_streams(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let session_id = session_at_scripted_work(&pool, user_id).await;
+        let mock = MockServer::start().await;
+        mount_streamed(&mock, &["数据源", "是错的"]).await;
+        let mut app = build_router(with_scripts(test_state(pool.clone()), &mock.uri()));
+
+        let (status, content_type, frames) = send_sse(
+            &mut app,
+            open_req(
+                session_id,
+                &mint_test_jwt(user_id),
+                json!({"occasion": "event_beat", "open_key": "b1", "stream": true}),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(
+            content_type.starts_with("text/event-stream"),
+            "{content_type}"
+        );
+        assert_eq!(
+            frame_types(&frames),
+            ["meta", "delta", "delta", "done", "final"]
+        );
+        assert_eq!(frames[3]["occasion"], "event_beat");
+        assert_eq!(beat_rows(&pool).await.len(), 1);
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
