@@ -2280,27 +2280,35 @@ pub(crate) fn events_reply_text(
 
 /// [`EventLines::scripts`] of `c`'s background, then its foreground: the
 /// script's premise and the beats already spoken, 「甲。已经发生的：一；二。」
-/// (spec 2026-12-29-event-scriptwriter-design.md §8). `scripts` is in no
-/// order; an event without one there has no entry.
+/// (spec 2026-12-29-event-scriptwriter-design.md §8). A text that already ends
+/// a sentence gets no 。 after it. `scripts` is in no order; an event without
+/// one there has no entry.
 pub(crate) fn script_lines(
     c: &eros_engine_store::events::CurrentEvents,
     scripts: &[eros_engine_store::event_script::ScriptRead],
 ) -> Vec<(String, String)> {
-    let bare = |s: &str| s.trim_end_matches('。').to_string();
+    let ended = |s: &str| {
+        let stop = if s.ends_with(['。', '！', '？', '!', '?', '…', '.']) {
+            ""
+        } else {
+            "。"
+        };
+        format!("{s}{stop}")
+    };
     [&c.background, &c.foreground]
         .into_iter()
         .flatten()
         .filter_map(|e| {
             let script = scripts.iter().find(|s| s.event_id == e.id)?;
-            let mut text = format!("{}。", bare(&script.premise));
-            let spoken: Vec<String> = script
+            let mut text = ended(&script.premise);
+            let spoken: Vec<&str> = script
                 .beats
                 .iter()
                 .take(script.spoken)
-                .map(|beat| bare(beat))
+                .map(|beat| beat.trim_end_matches(['。', '.']))
                 .collect();
             if !spoken.is_empty() {
-                text.push_str(&format!("已经发生的：{}。", spoken.join("；")));
+                text.push_str(&format!("已经发生的：{}", ended(&spoken.join("；"))));
             }
             Some((event_label(e.kind).to_string(), text))
         })
@@ -10414,6 +10422,31 @@ mod tests {
                 line("临时接到工作", "甲。已经发生的：一。"),
             ]
         );
+    }
+
+    #[test]
+    fn a_text_that_ends_in_punctuation_gets_no_full_stop() {
+        use eros_engine_core::events::EventKind;
+        use eros_engine_store::event_script::ScriptRead;
+        let (work, at) = event_at(EventKind::TempWork, 60, 120);
+        let event_id = work.id;
+        let c = only((work, at));
+        for (premise, beats, text) in [
+            ("甲！", &[][..], "甲！"),
+            ("甲", &["一？", "二。"], "甲。已经发生的：一？；二。"),
+            ("甲…", &["一"], "甲…已经发生的：一。"),
+        ] {
+            let script = ScriptRead {
+                event_id,
+                premise: premise.into(),
+                beats: beats.iter().map(|b| b.to_string()).collect(),
+                spoken: beats.len(),
+            };
+            assert_eq!(
+                script_lines(&c, &[script]),
+                [("临时接到工作".to_string(), text.to_string())]
+            );
+        }
     }
 
     #[test]
