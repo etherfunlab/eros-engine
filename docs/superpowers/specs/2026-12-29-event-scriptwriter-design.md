@@ -75,7 +75,7 @@ that crosses them) and over supporting both (the most resolution rules).
 - `beats`: what happens next, in order. Each is spoken once, by a call (§9).
 
 The writer's answer is read as the first JSON object in it. `premise` must be a non-blank
-string and `beats` an array of strings. Whitespace runs in each text are folded to one space
+string and `beats` an array of strings. Whitespace and control characters in each text are folded to one space
 and the ends trimmed, so no text can open a section of its own in a prompt. Blank beats are
 dropped, and beats after the eighth are dropped. A script with no beats is a script: replies
 read its premise and there is nothing to speak. Any other answer is a failed attempt.
@@ -191,7 +191,8 @@ CREATE TABLE engine.persona_event_scripts (
     llm_attempts   jsonb,
     gateway_errors jsonb,
     created_at     timestamptz NOT NULL DEFAULT now(),
-    CHECK ((status = 'ok') = (premise IS NOT NULL AND beats IS NOT NULL))
+    CHECK ((status = 'ok' AND premise IS NOT NULL AND beats IS NOT NULL)
+        OR (status = 'exhausted' AND premise IS NULL AND beats IS NULL))
 );
 
 CREATE TABLE engine.persona_event_beats (
@@ -232,7 +233,8 @@ adds one line after it, the background's first:
 ```
 
 With no beat spoken the line ends after the premise. A beat not yet spoken is in no reply
-prompt. A text that already ends in sentence punctuation gets no `。` added after it.
+prompt. A text that already ends in sentence punctuation gets no `。` added after it, and a
+beat with nothing left once its full stop is trimmed is left out.
 
 That covers the 1:1 text reply on the stream and async routes, the `/open` openers, event
 messages and life-choice messages, the emotional event message included since it keeps
@@ -261,8 +263,9 @@ an `open_key` like the others.
    cue, the last `user` message, is the beat alone: `（{beat}）`. No picture.
 5. The message and the beat's row are written in one transaction, under the rule every
    caller occasion is written by: a message that landed in the session since the request
-   began makes it yield. A beat row that already exists makes it yield too. A call that
-   yields returns the message stored under its key, or `null`.
+   began makes it yield. A beat row that already exists makes it yield too, and so does a
+   script that has gone by then: an archive or an erase that committed while she was
+   speaking. A call that yields returns the message stored under its key, or `null`.
 
 A beat counts as spoken only once stored: a failed generation, or a call that yields, leaves
 it for the next call.
@@ -288,6 +291,9 @@ count reads the route again a little after the event starts.
 
 - The migration runs before the image is swapped. Without groups in the config the feature is
   inert and every prompt is byte for byte today's.
+- Groups go in with a later deploy than the code. While machines of the previous image still
+  serve, an erase or an archive one of them handles knows neither table and leaves a script a
+  new machine wrote; with no group configured during the swap, there is none to leave.
 - Additive on the wire: one occasion value, one field.
 - The stored scripts and beat rows are the reading this release leaves: what was written, by
   which group and model, and how many beats were ever asked for.
