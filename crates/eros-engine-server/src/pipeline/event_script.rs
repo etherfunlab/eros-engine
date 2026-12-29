@@ -76,10 +76,11 @@ pub(crate) struct ScriptContext {
 }
 
 /// Write the event's script and its row, awaited (spec §6). Does nothing when
-/// no group lists the kind, the event is offline for her, or the session is
-/// not live. Never fails: a chain without a script leaves an `exhausted` row.
+/// the event has ended, no group lists the kind, the event is offline for her,
+/// or the session is not live. Never fails: a chain without a script leaves an `exhausted` row.
 pub(crate) async fn write(state: &AppState, ctx: &ScriptContext, event: &EventRecord) {
-    if event.kind.is_offline(&persona_traits(&ctx.persona))
+    if event.ends_at <= chrono::Utc::now()
+        || event.kind.is_offline(&persona_traits(&ctx.persona))
         || state.model_config.event_script_group(event.kind).is_none()
         || !super::post_process::session_still_live(state, ctx.session_id).await
     {
@@ -504,7 +505,7 @@ mod tests {
         s.parse().unwrap()
     }
 
-    /// When every event of these tests starts.
+    /// The moment the payload tests' event starts.
     fn noon() -> DateTime<Utc> {
         at("2026-12-29T12:00:00Z")
     }
@@ -624,9 +625,20 @@ mod tests {
         }
     }
 
-    /// An event of `ctx`'s persona under way for `hours` from [`noon`].
-    async fn event(pool: &PgPool, ctx: &ScriptContext, kind: EventKind, hours: i64) -> EventRecord {
-        let (started_at, ends_at) = (noon(), noon() + chrono::Duration::hours(hours));
+    /// When an event the writer runs on starts: an hour before the wall clock
+    /// the writer reads.
+    fn an_hour_ago() -> DateTime<Utc> {
+        Utc::now() - chrono::Duration::hours(1)
+    }
+
+    /// An event of `ctx`'s persona, two hours long from `started_at`.
+    async fn event(
+        pool: &PgPool,
+        ctx: &ScriptContext,
+        kind: EventKind,
+        started_at: DateTime<Utc>,
+    ) -> EventRecord {
+        let ends_at = started_at + chrono::Duration::hours(2);
         let id: Uuid = sqlx::query_scalar(
             "INSERT INTO engine.persona_events \
                (instance_id, session_id, event_key, kind, started_at, ends_at) \
@@ -677,7 +689,7 @@ mod tests {
         mount(&mock, "w", PLAIN).await;
         let state = state_for(&pool, &mock, CONFIG);
         let ctx = seed(&pool).await;
-        let e = event(&pool, &ctx, EventKind::TempWork, 2).await;
+        let e = event(&pool, &ctx, EventKind::TempWork, an_hour_ago()).await;
 
         write(&state, &ctx, &e).await;
 
@@ -718,7 +730,7 @@ mod tests {
         let mock = MockServer::start().await;
         let state = state_for(&pool, &mock, CONFIG);
         let ctx = seed(&pool).await;
-        let e = event(&pool, &ctx, EventKind::TempWork, 2).await;
+        let e = event(&pool, &ctx, EventKind::TempWork, noon()).await;
         // No affinity row, no memory, nothing under way beside the event.
         assert_eq!(
             payload(&state, &ctx, &e).await,
@@ -845,7 +857,7 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-        let e = event(&pool, &ctx, EventKind::TempWork, 2).await;
+        let e = event(&pool, &ctx, EventKind::TempWork, noon()).await;
 
         let text = payload(&state, &ctx, &e).await;
         assert!(
@@ -902,7 +914,7 @@ mod tests {
         mount(&mock, "w2", PLAIN).await;
         let state = state_for(&pool, &mock, CONFIG);
         let ctx = seed(&pool).await;
-        let e = event(&pool, &ctx, EventKind::TempWork, 2).await;
+        let e = event(&pool, &ctx, EventKind::TempWork, an_hour_ago()).await;
 
         write(&state, &ctx, &e).await;
 
@@ -924,7 +936,7 @@ mod tests {
         mount(&mock, "w2", "不行").await;
         let state = state_for(&pool, &mock, CONFIG);
         let ctx = seed(&pool).await;
-        let e = event(&pool, &ctx, EventKind::TempWork, 2).await;
+        let e = event(&pool, &ctx, EventKind::TempWork, an_hour_ago()).await;
 
         write(&state, &ctx, &e).await;
 
@@ -956,7 +968,7 @@ mod tests {
             ),
         );
         let ctx = seed(&pool).await;
-        let e = event(&pool, &ctx, EventKind::TempWork, 2).await;
+        let e = event(&pool, &ctx, EventKind::TempWork, an_hour_ago()).await;
 
         write(&state, &ctx, &e).await;
 
@@ -975,7 +987,7 @@ mod tests {
         mount(&mock, "w", PLAIN).await;
         let state = state_for(pool, &mock, CONFIG);
         let ctx = seed(pool).await;
-        let e = event(pool, &ctx, kind, 2).await;
+        let e = event(pool, &ctx, kind, an_hour_ago()).await;
         if erased {
             sqlx::query("INSERT INTO engine.user_erasures (user_id, erased_at) VALUES ($1, $2)")
                 .bind(ctx.user_id)
@@ -1000,6 +1012,21 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn no_call_for_an_event_that_has_ended(pool: PgPool) {
+        let mock = MockServer::start().await;
+        mount(&mock, "w", PLAIN).await;
+        let state = state_for(&pool, &mock, CONFIG);
+        let ctx = seed(&pool).await;
+        let three_hours_ago = Utc::now() - chrono::Duration::hours(3);
+        let e = event(&pool, &ctx, EventKind::TempWork, three_hours_ago).await;
+
+        write(&state, &ctx, &e).await;
+
+        assert!(requests(&mock).await.is_empty());
+        assert!(rows(&pool).await.is_empty());
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn no_call_for_an_erased_user(pool: PgPool) {
         expect_nothing(&pool, EventKind::TempWork, true).await;
     }
@@ -1010,9 +1037,9 @@ mod tests {
         mount(&mock, "w", PLAIN).await;
         let state = state_for(&pool, &mock, CONFIG);
         let ctx = seed(&pool).await;
-        let reading = event(&pool, &ctx, EventKind::Reading, 2).await;
+        let reading = event(&pool, &ctx, EventKind::Reading, an_hour_ago()).await;
         assert!(start(&state, ctx.clone(), reading).is_none());
-        let work = event(&pool, &ctx, EventKind::TempWork, 2).await;
+        let work = event(&pool, &ctx, EventKind::TempWork, an_hour_ago()).await;
         start(&state, ctx, work.clone()).unwrap().await.unwrap();
         let rows = rows(&pool).await;
         assert_eq!(rows.len(), 1);
