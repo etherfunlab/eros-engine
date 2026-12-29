@@ -94,7 +94,9 @@ An event gets a script when all of these hold:
 1. a group lists its kind (§5);
 2. the event is not offline for her, as the event object's `offline` says: she is out of
    reach, replies are not written and `/open` returns `null`;
-3. the request that inserted its row is the one running (§6).
+3. the request that inserted its row is the one running (§6);
+4. it has more than a minute left when the writer starts: a script takes seconds to write,
+   and the one-second row of sex on a vehicle could never use one.
 
 ## 5. Configuration
 
