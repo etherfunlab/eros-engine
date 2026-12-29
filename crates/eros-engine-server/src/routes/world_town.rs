@@ -14,12 +14,11 @@ use uuid::Uuid;
 
 use eros_engine_store::world_town::{FeedComment, WorldTownRepo};
 
+use super::paging;
 use crate::auth::middleware::AuthUser;
 use crate::error::AppError;
 use crate::state::AppState;
 
-const PAGE_LIMIT_DEFAULT: i64 = 20;
-const PAGE_LIMIT_MAX: i64 = 50;
 /// Comments of a post the feed embeds; the thread route reads the rest.
 const FEED_THREAD_COMMENTS: i64 = 20;
 const COMMENT_MAX_CHARS: usize = 1000;
@@ -28,32 +27,6 @@ const COMMENT_MAX_CHARS: usize = 1000;
 pub struct PageQuery {
     pub limit: Option<i64>,
     pub cursor: Option<String>,
-}
-
-/// The keyset of a newest-first page: the time and id of its last row.
-type Cursor = (DateTime<Utc>, Uuid);
-
-impl PageQuery {
-    fn read(&self) -> Result<(i64, Option<Cursor>), AppError> {
-        let limit = self
-            .limit
-            .unwrap_or(PAGE_LIMIT_DEFAULT)
-            .clamp(1, PAGE_LIMIT_MAX);
-        let cursor = self
-            .cursor
-            .as_deref()
-            .map(|raw| {
-                parse_cursor(raw).ok_or_else(|| AppError::BadRequest("malformed cursor".into()))
-            })
-            .transpose()?;
-        Ok((limit, cursor))
-    }
-}
-
-/// The `next_cursor` of a page: present when it is full, so another may exist.
-fn next_cursor<T>(page: &[T], limit: i64, key: impl Fn(&T) -> Cursor) -> Option<String> {
-    let (at, id) = key(page.last()?);
-    (page.len() as i64 == limit).then(|| format!("{}|{id}", at.to_rfc3339()))
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -110,14 +83,6 @@ fn comment_dto(c: FeedComment) -> FeedCommentDto {
     }
 }
 
-/// Cursor wire format: `<time RFC3339>|<row uuid>`.
-fn parse_cursor(raw: &str) -> Option<(DateTime<Utc>, Uuid)> {
-    let (ts, id) = raw.rsplit_once('|')?;
-    let ts = DateTime::parse_from_rfc3339(ts).ok()?.with_timezone(&Utc);
-    let id = Uuid::parse_str(id).ok()?;
-    Some((ts, id))
-}
-
 /// Published town feed for the user's world, newest first. Unenrolled or
 /// town-disabled users get an empty feed, not an error (spec §4).
 #[utoipa::path(
@@ -147,10 +112,10 @@ async fn get_feed(
     if user_id != jwt_user {
         return Err(AppError::Forbidden("not your data".into()));
     }
-    let (limit, cursor) = q.read()?;
+    let (limit, cursor) = paging::read(q.limit, q.cursor.as_deref())?;
     let repo = WorldTownRepo { pool: &state.pool };
     let posts = repo.feed_page(user_id, limit, cursor).await?;
-    let next_cursor = next_cursor(&posts, limit, |p| (p.published_at, p.post_id));
+    let next_cursor = paging::next(&posts, limit, |p| (p.published_at, p.post_id));
     let ids: Vec<Uuid> = posts.iter().map(|p| p.post_id).collect();
     let mut threads = repo.threads(&ids, FEED_THREAD_COMMENTS).await?;
     let posts = posts
@@ -205,13 +170,13 @@ async fn get_thread(
     if user_id != jwt_user {
         return Err(AppError::Forbidden("not your data".into()));
     }
-    let (limit, cursor) = q.read()?;
+    let (limit, cursor) = paging::read(q.limit, q.cursor.as_deref())?;
     let comments = WorldTownRepo { pool: &state.pool }
         .thread_page(user_id, post_id, limit, cursor)
         .await?
         .ok_or_else(|| AppError::NotFound("post not found".into()))?;
     Ok(Json(ThreadResponse {
-        next_cursor: next_cursor(&comments, limit, |c| (c.created_at, c.comment_id)),
+        next_cursor: paging::next(&comments, limit, |c| (c.created_at, c.comment_id)),
         comments: comments.into_iter().map(comment_dto).collect(),
     }))
 }
