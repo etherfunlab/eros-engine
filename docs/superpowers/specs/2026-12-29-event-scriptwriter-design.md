@@ -125,7 +125,8 @@ filter_prompt = """…"""
 - `timeout_secs` defaults to 60 and covers the whole call, fallbacks included. Nothing claims
   the work, so it has no upper limit beyond the common range.
 - The engine refuses to boot on: a kind it does not know; a kind in two groups; a kind that
-  cannot be scripted (§4); a group without `kinds` or with an empty list; a group whose
+  cannot be scripted (§4); a kind that is offline for every persona, which could never get a
+  script; a group without `kinds` or with an empty list; a group whose
   `filter_prompt`, after inheritance, is blank; a `filter_prompt` in a variant shape; a
   `groups` table under any other task.
 
@@ -163,6 +164,7 @@ user payload from what it already builds elsewhere; no new recall path.
 | `[世界]` | Her card's world, as the story director's `world`. |
 | `[亲密度]`, `[关系]` | As the judge's: tiers and status, never raw numbers. |
 | `[记忆]` | What a reply's recall returns under the request's `memory_scope`, queried with the event's label and the latest user row, and the relation's three latest episodes. |
+| `[界限]` | What the user told her not to do or bring up, as the reply's `[limits]` reads it. |
 | `[最近对话]` | The reply's history window, ending with her words that started the event. |
 | `[事件]` | The kind's label, its drawn length, the background under way, and whether the user is with her (`traveling_together` under way, or one of the three kinds above). |
 | `[此刻]` | Her clock. |
@@ -214,6 +216,10 @@ CREATE UNIQUE INDEX persona_event_beats_message_uidx
 - A user's erasure deletes both tables' rows, the beats before the scripts, found through the
   events of the user's instances, and the report counts both. The event rows stay, as today:
   a script is text derived from the conversation, an event row is a kind and two times.
+- Archiving a relationship deletes the scripts of the instance's events, and their beats with
+  them, as it deletes everything else a later reply would read from the cleared conversation.
+  The events run on, unscripted. A script is written only while its session is live: a writer
+  in flight when the archive or the erase commits writes no row.
 
 ## 8. Her replies
 
@@ -226,7 +232,7 @@ adds one line after it, the background's first:
 ```
 
 With no beat spoken the line ends after the premise. A beat not yet spoken is in no reply
-prompt.
+prompt. A text that already ends in sentence punctuation gets no `。` added after it.
 
 That covers the 1:1 text reply on the stream and async routes, the `/open` openers, event
 messages and life-choice messages, the emotional event message included since it keeps
@@ -305,7 +311,9 @@ id in message metadata. Eight beats at most. The interlude before the background
 beats void at the event's end. The cue being the bare beat. No picture on a beat.
 `beats_left`. No script for cycle kinds, offline events, dates. Beats by instance, not by
 session. `timeout_secs` 60. No script when her answer to an accepted ask is never stored.
-Erasure deleting scripts and beats while the event rows stay.
+Erasure deleting scripts and beats while the event rows stay. `[界限]` in the writer's payload.
+Archive deleting scripts. No script with under a minute left. A group listing an always-offline
+kind refused at boot.
 
 **Left to the builder.** The wording of the writer's payload sections. Listing the write
 sites behind §6's three cases. How a group is represented in the config types. The example
