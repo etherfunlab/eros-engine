@@ -1853,7 +1853,7 @@ async fn read_situation(pool: &PgPool, user_id: Uuid, instance_id: Uuid, on: boo
 /// The limit lines of a turn, read in every `memory_scope` (spec
 /// 2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md
 /// §5.2). A failed read is no line.
-async fn read_limits(pool: &PgPool, user_id: Uuid) -> Vec<String> {
+pub(crate) async fn read_limits(pool: &PgPool, user_id: Uuid) -> Vec<String> {
     crate::relationship_context::limit_lines(pool, user_id)
         .await
         .unwrap_or_else(|e| {

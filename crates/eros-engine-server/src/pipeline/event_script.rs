@@ -20,7 +20,8 @@ use eros_engine_store::event_script::{NewScript, ScriptRead, ScriptRepo};
 use eros_engine_store::events::{CurrentEvents, EventRecord, EventRepo};
 
 use super::handlers::{
-    model_facing_history, recall_for_reply, recall_query_text, reply_fetch_rows, Rendered,
+    model_facing_history, read_limits, recall_for_reply, recall_query_text, reply_fetch_rows,
+    Rendered,
 };
 use crate::history_window::{injected_since, select_window, user_rows};
 use crate::prompt::{doing_label, ends_text, event_label, persona_traits, span_text, NowContext};
@@ -288,6 +289,7 @@ async fn payload(state: &AppState, ctx: &ScriptContext, event: &EventRecord) -> 
         Some(a) => memories(state, ctx, event.kind, a, since).await,
         None => None,
     };
+    let limits = read_limits(&state.pool, ctx.user_id).await;
     let background = EventRepo { pool: &state.pool }
         .current(ctx.instance_id, None, event.started_at, None)
         .await
@@ -303,6 +305,7 @@ async fn payload(state: &AppState, ctx: &ScriptContext, event: &EventRecord) -> 
         affinity.as_ref().map(crate::prompt::rung_line),
         affinity.as_ref().and_then(crate::prompt::relationship_line),
         memories.map(|m| section("记忆", m)),
+        (!limits.is_empty()).then(|| section("界限", limits.join("\n"))),
         (!window.is_empty()).then(|| section("最近对话", transcript(&window))),
         Some(section("事件", event_text(event, background.as_ref()))),
         Some(section(
@@ -454,6 +457,7 @@ mod tests {
     use eros_engine_core::persona::{PersonaGenome, PersonaInstance};
     use eros_engine_llm::model_config::ModelConfig;
     use eros_engine_llm::openrouter::OpenRouterClient;
+    use eros_engine_store::memory::{MemoryLayer, MemoryRepo};
     use serde_json::{json, Value};
     use sqlx::PgPool;
     use wiremock::matchers::{body_string_contains, path};
@@ -667,6 +671,23 @@ mod tests {
         Utc::now() - chrono::Duration::hours(1)
     }
 
+    /// An extracted shared `limit` row of the user's.
+    async fn seed_limit(pool: &PgPool, ctx: &ScriptContext, content: &str) {
+        MemoryRepo { pool }
+            .upsert(
+                MemoryLayer::Profile,
+                ctx.session_id,
+                ctx.user_id,
+                None,
+                content,
+                &[0.1_f32; 512],
+                Some("preference"),
+                Some(&json!({"domain": "limit"})),
+            )
+            .await
+            .unwrap();
+    }
+
     /// An event of `ctx`'s persona, two hours long from `started_at`.
     async fn event(
         pool: &PgPool,
@@ -767,11 +788,23 @@ mod tests {
         let state = state_for(&pool, &mock, CONFIG);
         let ctx = seed(&pool).await;
         let e = event(&pool, &ctx, EventKind::TempWork, noon()).await;
-        // No affinity row, no memory, nothing under way beside the event.
+        // No affinity row, no memory, no limit, nothing under way beside the
+        // event.
         assert_eq!(
             payload(&state, &ctx, &e).await,
             "[角色人格] Mia，female\n\n\
              [世界]\n奇幻\n\n\
+             [最近对话]\n用户: 在忙吗\nAI: 刚被叫回公司\n\n\
+             [事件]\n临时接到工作（时长约 2 小时）\n\n\
+             [此刻]\n2026-12-29（周二）12:00，白天"
+        );
+
+        seed_limit(&pool, &ctx, "不要叫他宝宝").await;
+        assert_eq!(
+            payload(&state, &ctx, &e).await,
+            "[角色人格] Mia，female\n\n\
+             [世界]\n奇幻\n\n\
+             [界限]\n- 不要叫他宝宝\n\n\
              [最近对话]\n用户: 在忙吗\nAI: 刚被叫回公司\n\n\
              [事件]\n临时接到工作（时长约 2 小时）\n\n\
              [此刻]\n2026-12-29（周二）12:00，白天"
@@ -824,6 +857,7 @@ mod tests {
                 "[亲密度]",
                 "[关系]",
                 "[记忆]",
+                "[界限]",
                 "[最近对话]",
                 "[事件]",
                 "[此刻]"
@@ -909,6 +943,25 @@ mod tests {
         let text = payload(&state, &ctx, &e).await;
         assert!(!text.contains("[记忆]"), "{text}");
         assert_eq!(requests(&mock).await.len(), 1);
+    }
+
+    /// `[界限]` is one line per limit, whatever the request's scope is.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_limits_are_read_in_every_memory_scope(pool: PgPool) {
+        let mock = MockServer::start().await;
+        let state = state_for(&pool, &mock, CONFIG);
+        let mut ctx = seed(&pool).await;
+        let e = event(&pool, &ctx, EventKind::TempWork, noon()).await;
+        seed_limit(&pool, &ctx, "不要提他的前任").await;
+        seed_limit(&pool, &ctx, "不要叫他宝宝").await;
+        for scope in [MemoryScope::default(), MemoryScope::None] {
+            ctx.memory_scope = scope;
+            let text = payload(&state, &ctx, &e).await;
+            assert!(
+                text.contains("\n\n[界限]\n- 不要叫他宝宝\n- 不要提他的前任\n\n[最近对话]\n"),
+                "{scope:?}: {text}"
+            );
+        }
     }
 
     /// The three kinds she is in with the user say so themselves; the event is
