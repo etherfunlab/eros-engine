@@ -456,7 +456,7 @@ and the habit keys add no sentence.
 
 ## Versions
 
-The current version is 1.7.6: [eros-character-v1.7.6.md](eros-character-v1.7.6.md).
+The current version is 2.0: [eros-character-v2.0.md](eros-character-v2.0.md).
 The engine reads a card of every version with 1.7.6's world list: `edo`,
 `great_leap`, `late_qing`, `war_torn`, `doomsday_eve`, `cataclysm`,
 `iron_curtain`, `literati`, `savanna` and `mythology` above read as `modern`;

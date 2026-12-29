@@ -94,7 +94,7 @@ The last eleven are accepted on a BYOC instance, where only four have an effect:
 
 ## Versions
 
-The current version is 1.7.6: [eros-character-v1.7.6.md](eros-character-v1.7.6.md).
+The current version is 2.0: [eros-character-v2.0.md](eros-character-v2.0.md).
 
 - **1.4** adds the `hotpot` and `ice` habit keys and the `lucky_color` key.
   Nothing else about the document changes.

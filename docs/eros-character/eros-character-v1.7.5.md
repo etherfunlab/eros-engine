@@ -547,8 +547,9 @@ and the habit keys add no sentence.
 
 ## Versions
 
-The current version is 1.7.6: [eros-character-v1.7.6.md](eros-character-v1.7.6.md).
-It adds the `children` and `sentimental` keys. The engine reads a card of every
+The current version is 2.0: [eros-character-v2.0.md](eros-character-v2.0.md).
+[1.7.6](eros-character-v1.7.6.md) added the `children` and `sentimental` keys; 2.0
+adds `data.phases`. The engine reads a card of every
 version by 1.7.6's rules: `gaming`, `avoidant` and `health` above each do a
 little more there.
 

@@ -12,7 +12,7 @@ An imported card always starts a new character: a new instance with no history
 from any other instance. The engine does not know where a card came from.
 
 Design: [BYOC design](superpowers/specs/2026-10-16-byoc-design.md). Card
-format: [Eros character card v1.7.6](eros-character/eros-character-v1.7.6.md).
+format: [Eros character card v2.0](eros-character/eros-character-v2.0.md).
 
 ## Turning it on
 
@@ -133,8 +133,10 @@ After create, open sessions with `POST /comp/chat/start` and the new
 ## Sealing a card
 
 The plaintext is the UTF-8 JSON of an
-[Eros character card v1.7.6](eros-character/eros-character-v1.7.6.md), at most 64 KiB. Third-party
-formats are converted by the downstream before sealing.
+[Eros character card v2.0](eros-character/eros-character-v2.0.md), at most 64 KiB. Third-party
+formats are converted by the downstream before sealing. A card's
+[phases](eros-character/eros-character-v2.0.md#phases) travel in it and are read on
+every turn, as the rest of the card is.
 
 ```
 character = base64url( nonce[12] ‖ AES-256-GCM(key, nonce, plaintext) ‖ tag[16] )
