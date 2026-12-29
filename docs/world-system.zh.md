@@ -49,7 +49,7 @@ World Town 额外需要**全部**满足：
    独立可选——缺哪个 section 就只关哪条路径）。
 6. 未设置 `WORLD_TOWN_DISABLED`。
 
-客户端用 [`GET /world/{user_id}/roster`](api-reference.zh.md#世界名单) 读到用户的世界里有谁、谁的人生在往前走。
+客户端用 [`GET /world/{user_id}/roster`](api-reference.zh.md#世界名单) 读到用户的世界里有谁、这个世界是否在往前走、谁的人生在往前走，用[读世界](api-reference.zh.md#读世界)的两个端点读到一个角色的故事事件和两个角色之间的来往。
 
 ## 世界观（Worldview）
 
@@ -121,7 +121,15 @@ World Town 额外需要**全部**满足：
 对每个已注册的 owner，每 `interval_hours`（默认 24）小时，世界 sweeper
 （tick = `WORLD_TICK_SECS`，默认 300 秒）认领该 owner——`FOR UPDATE SKIP
 LOCKED` 加 30 分钟过期回收，并以认领所有权 token 守卫，卡死的 worker 绝不会
-覆盖更新的认领——然后发起**一次**结构化 LLM 调用：
+覆盖更新的认领——然后发起**一次**结构化 LLM 调用。同一个 tick 认领到的 owner（最多五个）各轮并行，
+失败的一轮只释放自己那个 owner 的认领。
+
+**活跃度闸门**可选，默认关闭。在 `[tasks.world_director]` 上写了 `active_window_hours`（最小 1）之后，只认领窗口内活跃过的
+owner：有一个未归档的会话（1:1 或群聊）最近活跃在窗口内，或在窗口内亲自给小镇贴文留过言。其余 owner 的世界暂停，
+自定义世界观改了也一样等着，名单里的 `world_advancing` 会如实说明。owner 回来后，下一个 tick 跑一轮，中间的日子不补跑，
+暂停也不算失败。
+
+这次调用：
 
 | 输入 | 来源 |
 |------|------|
@@ -249,21 +257,47 @@ Philia，但不要求有 digest，所以掉出名单的角色仍保有她的关�
    留言就重新进入扫描；一直没人理的贴文串则自然落出窗口。这把扫描成本限定在
    近期活跃的贴文串上——是索引驱动的成本边界，不改变行为。
 2. **防抖**（`debounce_secs`，默认 90）：*最新一条*用户留言必须已沉淀；连续
-   多条用户留言合并成一次回应，回应能看到整条贴文串。
+   多条用户留言合并成一次回应，回应能看到这条贴文串最新的
+   `thread_comments` 条。
 3. **每日上限**（`daily_cap`，默认每 owner 每 UTC 日 20 条）——在冷却之前
    检查，达到上限的 owner 绝不会白白烧掉冷却戳。到上限：静默跳过，信息流上
    不出现任何失败状态。
 4. **单贴冷却**（`thread_cooldown_secs`，默认 600）——对贴文行的 CAS，同时
    充当多实例认领。
 
+### 小镇的提示词能读到什么
+
+两种调用都以你的 `filter_prompt` 为 system 消息，以一份 JSON payload 加引擎固定的规则为 user 消息。提示词可以依赖下面这些键；
+没有内容的键不出现。
+
+两者里的每条贴文串都只带最新的 `thread_comments` 条评论（默认 20，取值 1 到 100），从旧到新排列；有更早的评论没带上时，
+`earlier_comments` 写明有几条，评论轮里写在各条贴文上，回复里写在最外层。
+
+评论轮的 `personas[]` 除了 `world` 等栏位，还带角色卡自己的 `speech_style`。
+
+回复还带上说话的人是谁、用户对她来说是什么人：
+
+| 键 | 内容 |
+|----|------|
+| `you` | 作者的 `name`、`personality`、`backstory`、`speech_style`，卡上有哪个就带哪个 |
+| `you_and_user` | 她和用户之间：`bond` 和 `chemistry` 的[档位名](affinity-model.zh.md#档位与标签)、`cold_war`，以及有[关系状态](affinity-model.zh.md#关系状态)时的 `status`。两人还没有亲密度时不出现 |
+| `you_now` | 她正处在的[背景事件](life-events-needs.zh.md#生活事件)的标签，出行或生病 |
+| `shared_memories` | 用户在 1:1 聊天里告诉过**她**的事，按用户最新一条留言召回，最多三条。只有两人最近聊过的那个会话最后记录的 `memory_scope` 会读关系层时才有；共享层在这里从不读取 |
+| `limits` | 用户的[界限](memory-layers.zh.md#limits) |
+
+固定规则告诉她：`shared_memories` 可以自然提起，除此之外不能声称知道用户的事；没有 `shared_memories` 时，不说留言以外的事；
+`limits` 要遵守，但不提起。哪一部分读取失败就略过哪一部分，回复照常进行。
+
 ### 信息流 API
 
-两个鉴权端点（与 `/comp/*` 相同的 JWT 约定：路径 `user_id` 必须等于 JWT
+三个鉴权端点（与 `/comp/*` 相同的 JWT 约定：路径 `user_id` 必须等于 JWT
 `sub`）：
 
 - `GET /world/town/{user_id}/feed?limit=&cursor=`——已发布贴文按最新优先，
-  keyset 游标分页，每条贴文内嵌完整评论串。未注册或未开小镇的用户得到
-  **空信息流，而不是报错**。
+  keyset 游标分页，每条贴文内嵌最新的 20 条评论，整条评论串有多少条看
+  `comment_count`。未注册或未开小镇的用户得到**空信息流，而不是报错**。
+- `GET /world/town/{user_id}/posts/{post_id}/comments?limit=&cursor=`——一条
+  贴文的整条评论串，从最新的开始分页。
 - `POST /world/town/{user_id}/posts/{post_id}/comments`——添加一条用户留言
   （上限 1000 字符）；贴文对该用户不可见时返回 404。
 
@@ -274,9 +308,9 @@ schema 见 OpenAPI 规范（`/docs` 的 Scalar UI）。渲染完全是下游的�
 
 Stories 需要**全部条件**同时成立——且按构造骑在 World Memories 之上：
 
-1. World Memories 本身已启用（`[tasks.world_director]` 已配置）——story 扫描
-   是同一次世界 sweeper tick 的第二阶段，紧跟在 WM 导演扫描之后；若
-   `world_director` 未配置，sweeper 根本不会启动，stories 也就不会跑。
+1. World Memories 本身已启用（`[tasks.world_director]` 已配置）。故事 sweeper
+   是一个独立的循环，用同一个 `WORLD_TICK_SECS`，导演回合再慢也不会拖住故事；若
+   `world_director` 未配置，它根本不会启动，stories 也就不会跑。
 2. 模型配置中存在 `[tasks.world_stories_director]` 且 `filter_prompt` 非空白。
 3. 该 owner 的 `world_enrollments` 行上 `stories_enabled = true`（下游写入，
    与 `town_enabled` 同一套注册名单机制）。
@@ -286,7 +320,8 @@ Stories 需要**全部条件**同时成立——且按构造骑在 World Memorie
 
 对每个 `persona_instance`，每 `interval_hours`（默认 8 小时）跑一轮，前置一道
 **活跃度闸门**：只有在 `active_window_hours`（默认 72 小时）内被聊过的角色才
-会推进。安静的角色人生会暂停，一旦聊天重新活跃就自动续上——不做补跑。角色主动发的消息
+会推进。安静的角色人生会暂停，一旦聊天重新活跃就自动续上——不做补跑。同一个 tick 认领到的角色（最多八个）
+各轮并行，失败的一轮只释放自己的认领。角色主动发的消息
 （[生活事件](life-events-needs.zh.md#生活事件)、问候、提出生活选择）和回复一样算活跃：她身上发生了事，
 她的人生就继续往前走。[群聊](group-chat.zh.md)
 里的回合不算：它们不会动成员 session 的活跃时间。唯一的限制就是这道闸门：World Memories 名单的
@@ -300,7 +335,7 @@ Stories 需要**全部条件**同时成立——且按构造骑在 World Memorie
 | 近期事件（12 条） | `persona_story_events`，按时间顺序——保连贯性、防重复 |
 | 亲密度快照 | 最新会话的六轴 + bond + chemistry + 两条线的档位名——仅供参考——以及它的[关系状态](affinity-model.zh.md#关系状态)和冷战标记，这两项是引擎记录的事实 |
 | 聊天证据 | 该 (owner, instance) 最近 `context_days`（默认 7 天）内的「用户→回复」配对，按轮数上限截断；角色主动发的消息（事件消息、生活选择的消息、问候）不算证据，[约会](activities.zh.md)里的回合也不算 |
-| 生活事件（30 条） | 同一窗口内开始的、以及此刻仍在进行的 `persona_events`：标签、类别、相对时间（`3 天前开始，持续 2 小时`），讲述过的附上她讲述时的原文；用户的一起做的动作写下的行，不论哪个种类，都指向发出请求的那条用户消息，不附原文，因为那条消息不是她的讲述。`taking_space` / `fell_out` 只取未归档会话里的；讲述原文在已归档会话里的不给原文；虚惊要结束后才给，并带上结果；天然组种类（`bathing_together`、`showering_together`、`streaking_together`、`free_diving_together`、`naked_horse_riding_together`、`naked_yoga_together`、`naked_hiking_together`、`naked_hot_spring_together`、`naked_dancing_together`、`naked_massaging_together`、`naked_catching_fish_together`）、激情组种类（`having_sex_together`、`body_washing_together`、`hot_tub_together`）、`using_toilet_together`、`asleep_together`、`custom_together` 和 `on_a_date` 一律不给，它们只留在对话里 |
+| 生活事件（30 条） | 同一窗口内开始的、以及此刻仍在进行的 `persona_events`：标签、类别、相对时间（`3 天前开始，持续 2 小时`），讲述过的附上她讲述时的原文；用户的一起做的动作写下的行，不论哪个种类，都指向发出请求的那条用户消息，不附原文，因为那条消息不是她的讲述。`taking_space` / `fell_out` 只取未归档会话里的；讲述原文在已归档会话里的不给原文；虚惊要结束后才给，并带上结果；天然组种类（`bathing_together`、`showering_together`、`free_diving_together`、`naked_horse_riding_together`、`naked_yoga_together`、`naked_hiking_together`、`naked_hot_spring_together`、`naked_dancing_together`、`naked_massaging_together`、`naked_catching_fish_together`）、激情组种类（`having_sex_together`、`body_washing_together`、`hot_tub_together`）、`using_toilet_together`、`asleep_together`、`custom_together` 和 `on_a_date` 一律不给，它们只留在对话里 |
 | 在途背景 | 上述生活事件里此刻仍在进行的那个背景（出行或生病，从不是 `period`），单独再列一次 |
 | 关系选择（10 条） | 这对关系未归档会话里、窗口内种类为 `confess`、`partner_up`、`propose`、`break_up` 的 `life_choices`，以及存量的 `ask_for_space`：她的原话和结果（同意，存量的分开再带上分开多久；拒绝；忽略；一直没回；还在等） |
 
@@ -369,7 +404,7 @@ story 回合从不回读 WM 种子或 `world_memories`。
 |------|------|------|
 | `WORLD_DISABLED` | 关 | 总开关：不起 sweeper、不注入、每回合零查询 |
 | `WORLD_PROMPT_DISABLED` | 关 | 照常模拟、停止注入（隔离阀） |
-| `WORLD_TICK_SECS` | 300 | 导演 sweeper tick；`0` 关停世界 sweeper |
+| `WORLD_TICK_SECS` | 300 | 导演 sweeper 和故事 sweeper 的 tick；`0` 关停世界 sweeper |
 | `WORLD_TOWN_DISABLED` | 关 | 仅小镇：不生成贴文、不起小镇 sweeper；记忆照常运行 |
 | `WORLD_STORIES_DISABLED` | 关 | 仅 stories：不跑故事回合、不注入 `[world_stories]`；记忆照常运行 |
 | `WORLD_STORIES_PROMPT_DISABLED` | 关 | 照常模拟人生、停止注入（隔离阀） |
@@ -383,11 +418,13 @@ model = "..."
 filter_prompt = "..."   # 导演 system instruction——必填
 interval_hours = 24     # 每 owner 回合节奏
 retention_days = 30     # world_memories 片段保留天数
+#active_window_hours = 72 # 活跃度闸门；不写 = 每个注册 owner 一直跑
 
 [tasks.world_comment]
 model = "..."
 filter_prompt = "..."   # 评论轮 system instruction——必填
 round_secs = 3600
+thread_comments = 20    # 评论轮读每条贴文串最新的几条（1..=100）
 
 [tasks.world_reply]
 model = "..."
@@ -396,6 +433,7 @@ debounce_secs = 90
 thread_cooldown_secs = 600
 daily_cap = 20
 reply_window_secs = 604800    # 用户留言后的回复可响应窗口（7 天）
+thread_comments = 20          # 回复读这条贴文串最新的几条（1..=100）
 
 [tasks.world_stories_director]
 model = "..."
@@ -408,7 +446,10 @@ context_days = 7            # 每轮喂给导演的聊天/亲密度证据窗口
 # docs/superpowers/specs/2026-07-23-world-stories-design.md
 ```
 
-启动行为：**section 存在但 `filter_prompt` 空白**会拒绝启动（宁可大声失败，
+每次调用的时限是各任务的 `timeout_secs`（[模型配置 → 时限](model-config.zh.md#时限)）。
+
+启动行为：**section 存在但 `filter_prompt` 空白**、`thread_comments` 不在 1 到 100 之间、
+或某个导演的 `timeout_secs` 超出认领能覆盖的范围，都会拒绝启动（宁可大声失败，
 不要静默错配）。`WORLD_DISABLED` 会跳过全部四个 section 的校验；
 `WORLD_TOWN_DISABLED` 跳过两个小镇 section 的校验，
 `WORLD_STORIES_DISABLED` 跳过 `world_stories_director` 的校验——功能关着的
@@ -449,8 +490,8 @@ world = `…112`、stories = `…113`——按子系统分摊花费）。自 mig
 [LLM / OpenRouter 审计 → LLM 生成记录表](llm-audit.zh.md#llm-生成记录表)。
 稳态下每个注册 owner 每天的成本上界，不管有没有自定义世界观，都是：1 次导演调用 + 至多 `24h/round_secs` 次评论轮
 （且只有有活动的那些）+ 至多 `daily_cap` 条回复 + 每个**近期有聊天的**
-instance 至多 `24h/interval_hours` 次故事回合——没人碰的世界依然恰好只花
-一次导演调用。名单里没有活跃角色的注册 owner 不产生调用：这一轮只盖时间戳，什么都不发。
+instance 至多 `24h/interval_hours` 次故事回合。没人碰的世界依然恰好每天只花
+一次导演调用；`[tasks.world_director]` 写了 `active_window_hours` 的，过了窗口就一次都不花。名单里没有活跃角色的注册 owner 不产生调用：这一轮只盖时间戳，什么都不发。
 想让某个 owner 不跑，就删掉它在 `engine.world_enrollments` 里的那一行。
 
 ## 当前限制
@@ -460,7 +501,7 @@ instance 至多 `24h/interval_hours` 次故事回合——没人碰的世界依�
   `world_memories`），这是刻意的。回复响应扫描由活跃窗口（`reply_window_secs`）
   加一个 partial index 限定，成本与贴文总数无关；未来若要磁盘 retention 旋钮，
   也是独立机制，不与 sweeper 耦合。
-- 无评论分页、点赞/表态、贴文配图、用户发贴、通知——见两份 spec 的
+- 无点赞/表态、贴文配图、用户发贴、通知——见两份 spec 的
   out-of-scope 清单。
 - 自定义世界观如果是由一个事务插入的，而该 owner 的一轮提交时这个事务还没提交，重置可能要等到该 owner 的下一个周期，而不是下一个 tick。
 
@@ -476,3 +517,4 @@ instance 至多 `24h/interval_hours` 次故事回合——没人碰的世界依�
 - [`docs/superpowers/specs/2026-10-23-life-events-world-wiring-design.md`](superpowers/specs/2026-10-23-life-events-world-wiring-design.md)
 - [`docs/superpowers/specs/2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-card-and-four-keys-design.md`](superpowers/specs/2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-card-and-four-keys-design.md)
 - [`docs/superpowers/specs/2026-12-22-persona-relations-frith-and-philia-design.md`](superpowers/specs/2026-12-22-persona-relations-frith-and-philia-design.md)
+- [`docs/superpowers/specs/2026-12-29-world-system-reads-replies-and-round-limits-design.md`](superpowers/specs/2026-12-29-world-system-reads-replies-and-round-limits-design.md)

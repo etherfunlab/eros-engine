@@ -381,12 +381,12 @@ roll can refuse whatever the judge says
   line in its bottom tier (bond −3, chemistry −2) goes to its floor. `give`, `gift`, a thrill together
   action (`adventure_together`, `commit_crime_together`, `play_with_fire_together`,
   `fight_together`, `toilet_together`, `smoke_weed_together`, `ski_together`, `disco_together`,
-  `rock_climb_together`, `mushroom_together`, `spar_together`, `hunt_together`), the outdoor group's
+  `rock_climb_together`, `mushroom_together`, `spar_together`, `hunt_together`, `streak_together`), the outdoor group's
   `scuba_dive_together`, `surf_together` and `windsurf_together`, the bathing actions `shower_together`, `bath_together`,
   `hot_spring_together` and `sauna_together`, an `ask_wear` of `topless` and the outdoor `jog_together`, `hike_together`, `fish_together`,
   `cycle_together`, `ride_horse_together`, `camp_together`, `farm_together` and `catch_fish_together` touch Bond; the naturism counterparts
-  `streak_together`, `hike_naked_together`, `ride_horse_naked_together` and `catch_fish_naked_together`, and a
-  `sex_together` that names its act, touch both lines; a `quarrel_together` touches none; every
+  `hike_naked_together`, `ride_horse_naked_together` and `catch_fish_naked_together`, and a
+  `sex_together` that names its act, touch both lines; every
   other physical action touches Chemistry ([what a refusal costs](life-events-needs.md#what-a-refusal-costs)). A drop that
   ends at or above `0` scales both axes of the line by the same factor, so their ratio is kept;
   one that ends below `0` moves both by the same amount, and an axis that would pass the line's
@@ -446,7 +446,7 @@ roll can refuse whatever the judge says
 - **An intimate event under way:** a fall of the Chemistry tier from something the user did after
   it started ends a naturism event other than
   a shower or a bath, or a passion event, at once
-  (`streaking_together`, `free_diving_together`,
+  (`free_diving_together`,
   `naked_horse_riding_together`, `naked_yoga_together`, `naked_hiking_together`,
   `naked_hot_spring_together`, `naked_dancing_together`, `naked_massaging_together`, `naked_catching_fish_together`,
   `body_washing_together`, `hot_tub_together`, `having_sex_together`;
@@ -481,7 +481,7 @@ a chat turn: no judge runs.
   | `partner_up` | no drop | no drop |
   | `propose` | no drop | bond and chemistry |
   | `break_up` | no drop of this kind: chemistry lands in tier −1 on the status write ([what a break-up costs](#what-a-break-up-costs)) | no drop |
-  | `sleep_together` | no drop | chemistry |
+  | `sleep_together` | no drop | chemistry; no drop when it was asked [out of temper](life-events-needs.md#out-of-temper) |
   | `fall_asleep_together` | no drop | chemistry |
   | `bathe_together` | no drop | no drop |
   | `body_wash_together`, `hot_tub_together` | no drop | no drop |
@@ -965,8 +965,8 @@ independent of every other roll, on the goodwill read at the start of the turn
 (`g`). At `g = 0` none of them acts, unless the user's [fame](#fame) moves the
 action roll. They run on 1:1 chat turns only: not in a
 group, not on voice, not on a message she sends on her own, and not on her life
-choices, whose one use of goodwill, her offer to step a bath up, is a draw of its
-own (below).
+choices, two of which read goodwill in draws of their own: her offer to step a
+bath up and her ask out of temper (below).
 
 | | when | chance | then |
 |---|---|---|---|
@@ -995,7 +995,7 @@ own (below).
   accepts nine in ten of the asks that reach it. When goodwill is below `0` and the
   bond adds its part, one draw settles both: accepted below the bond's part,
   refused in the `0.3 × (−g)` above it. An `fkk` that changes nothing for the
-  pair lifts nothing (a naturism action, a half-undress kind asked by an
+  pair lifts nothing (a naturism action, a streak, a half-undress kind asked by an
   incompatible pair, any `sex_together`), and an incompatible pair's
   `sex_together` sent with `ignore_orientation` is not lifted either. A turn is
   lifted once. A lifted turn's roll reads goodwill alone, never fame, and so
@@ -1025,6 +1025,11 @@ own (below).
   draw allows it; at `0` or below it never does. This is not one of the four
   rolls: it is one draw per bath, fixed by the bath event's id and checked after
   each judged turn while the bath is under way, on the goodwill that turn left ([her offer to step the bath up](life-events-needs.md#her-offer-to-step-the-bath-up)).
+- **Her ask out of temper.** When something has upset her she may ask for sex. Its
+  chance is a quarter plus the share that `g`, where it is above `0`, and the
+  bond take off a refusal's drop ([refused actions](#refused-actions)). This is
+  one draw per cause, not one of the four rolls
+  ([out of temper](life-events-needs.md#out-of-temper)).
 - **Views by chance.** Where a deployment sets [`[tasks.view_extraction.injection]`](insights.md#chat-prompt),
   `g` above `0` adds to the probability that a view line is shown. This is not one of
   the four rolls either: each line has its own, for every text reply, in a group too, and
@@ -1199,7 +1204,11 @@ live in `eros-engine-core/src/fame.rs` and are not knobs.
   decide whether she confesses, offers a partnership, proposes, or asks to
   sleep together or fall asleep together; all but the partnership only for a
   pair the caller's scopes mark as romantic
-  ([the choices](life-events-needs.md#the-romantic-choices)).
+  ([the choices](life-events-needs.md#the-romantic-choices)). The chemistry and
+  bond tiers also decide whether that ask for sex is
+  [without protection](life-events-needs.md#her-ask-without-protection), and
+  the bond tier and a chemistry below zero count in her ask
+  [out of temper](life-events-needs.md#out-of-temper).
 - The trip — the bond tier and the derived `warmth` and `patience` of the
   newest judged turns decide whether she suggests going away together
   ([going away together](life-events-needs.md#going-away-together)).
