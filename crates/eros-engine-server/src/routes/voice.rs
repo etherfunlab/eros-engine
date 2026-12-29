@@ -1654,6 +1654,25 @@ mod tests {
         panic!("pending_turns never reached {n}");
     }
 
+    /// The kinds journaled, once there is one: the journal is written after
+    /// the count.
+    async fn wait_for_journal(pool: &PgPool, instance_id: Uuid) -> Vec<String> {
+        for _ in 0..500 {
+            let kinds: Vec<String> = sqlx::query_scalar(
+                "SELECT kind FROM engine.relationship_journal WHERE instance_id = $1",
+            )
+            .bind(instance_id)
+            .fetch_all(pool)
+            .await
+            .unwrap();
+            if !kinds.is_empty() {
+                return kinds;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("nothing was journaled");
+    }
+
     /// A voice turn counts toward the relationship's scan, and the first one
     /// journals the meeting, but a voice turn never starts a scan, even the
     /// one that brings `SCAN_K` turns.
@@ -1667,14 +1686,7 @@ mod tests {
 
         voice_turn_ok(&mut app, session_id, user_id, "01J9SCANV00000000000000001").await;
         wait_for_pending(&pool, instance_id, 1).await;
-        let kinds: Vec<String> = sqlx::query_scalar(
-            "SELECT kind FROM engine.relationship_journal WHERE instance_id = $1",
-        )
-        .bind(instance_id)
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-        assert_eq!(kinds, ["first_meet"]);
+        assert_eq!(wait_for_journal(&pool, instance_id).await, ["first_meet"]);
 
         sqlx::query(
             "UPDATE engine.relationship_scan_state SET pending_turns = $2 WHERE instance_id = $1",
