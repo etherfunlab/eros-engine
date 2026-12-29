@@ -1080,6 +1080,17 @@ impl EventKind {
         }
     }
 
+    /// Whether a script can be written for the kind (spec
+    /// 2026-12-29-event-scriptwriter-design.md): an incident of her own or a
+    /// background, but not a date, `taking_space` or `fell_out`.
+    pub fn scriptable(self) -> bool {
+        matches!(self.slot(), Slot::Foreground | Slot::Background)
+            && !matches!(
+                self,
+                EventKind::OnADate | EventKind::TakingSpace | EventKind::FellOut
+            )
+    }
+
     /// Whether the scene director and the secretary are told of the kind for
     /// as long as its cooldown runs (spec 2026-12-28-together-events-as-a-
     /// cooldown-design.md §6): an outdoor, thrill or passion kind, or one of
@@ -4122,6 +4133,30 @@ mod tests {
         CycleRows {
             period: Some(anchor),
             scare: None,
+        }
+    }
+
+    #[test]
+    fn scriptable_is_her_own_incidents_and_backgrounds() {
+        use EventKind::*;
+        for k in [
+            TempWork,
+            BusinessTrip,
+            SuddenDesire,
+            HavingSexTogether,
+            AsleepTogether,
+            TravelingTogether,
+        ] {
+            assert!(k.scriptable(), "{k:?}");
+        }
+        for k in [OnADate, TakingSpace, FellOut, Period, PeriodScare] {
+            assert!(!k.scriptable(), "{k:?}");
+        }
+        for k in kinds_in(Slot::Together)
+            .into_iter()
+            .chain(kinds_in(Slot::Cycle))
+        {
+            assert!(!k.scriptable(), "{k:?}");
         }
     }
 
