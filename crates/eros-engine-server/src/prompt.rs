@@ -2448,6 +2448,24 @@ pub(crate) fn rung_line(a: &Affinity) -> String {
     format!("[亲密度] 当前档位=第 {} 档", a.intimacy_rung())
 }
 
+/// The settled status and the cold-war flag as the judge reads them, so
+/// accept/refuse decisions agree with the relationship (spec
+/// 2026-11-23-affinity-50 §9.2); the composed relation is not shown. Only when
+/// there is something to say: at `none` the relationship is read from the
+/// chat, so the line names a cold war alone, and there is none without one.
+pub(crate) fn relationship_line(a: &Affinity) -> Option<String> {
+    use eros_engine_core::relationship::RelationshipStatus;
+    match (a.relationship.status, a.relationship.cold_war()) {
+        (RelationshipStatus::None, false) => None,
+        (RelationshipStatus::None, true) => Some("[关系] 冷战中=是".into()),
+        (status, cold_war) => Some(format!(
+            "[关系] 状态={}；冷战中={}",
+            status.zh(),
+            if cold_war { "是" } else { "否" }
+        )),
+    }
+}
+
 /// What a reply that may search the web is told of it (spec 2026-12-27-web-
 /// search-design.md §3).
 pub(crate) const WEB_SEARCH_LINE: &str = "[联网]\n你可以上网查。只有不查就答不上来的事才查。\

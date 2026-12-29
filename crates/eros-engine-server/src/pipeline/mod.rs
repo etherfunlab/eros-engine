@@ -8,6 +8,9 @@ pub(crate) mod affinity_window;
 pub mod auto_bio;
 pub mod chat_queue;
 pub mod dreaming;
+// Only its tests call it.
+#[cfg_attr(not(test), expect(dead_code))]
+pub(crate) mod event_script;
 pub mod group;
 pub mod group_director;
 pub mod handlers;

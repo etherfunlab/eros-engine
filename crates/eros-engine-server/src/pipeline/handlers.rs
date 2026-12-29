@@ -85,7 +85,7 @@ pub(crate) const HISTORY_WINDOW: i64 = 20;
 /// [`HISTORY_WINDOW`] the fetch holds spare rows, which can replace an
 /// assistant row the leading-sentence strip emptied; from there up the fetch
 /// equals the window, such a row has no replacement and fewer can be sent.
-fn reply_fetch_rows(history_rows: usize, strip: bool) -> i64 {
+pub(crate) fn reply_fetch_rows(history_rows: usize, strip: bool) -> i64 {
     if strip {
         HISTORY_WINDOW.max(history_rows as i64)
     } else {
@@ -758,6 +758,66 @@ pub(crate) async fn recall_memory(
     )
     .await;
     (recalled, Some(embedding))
+}
+
+/// What a reply recalls for `query_text`: both layers as `memory_scope` opens
+/// them, narrowed by the affinity's recall gate, the shared rows rolled once
+/// each when the deployment sets a chance. `window` holds, per session, when
+/// the oldest user message the prompt carries was sent
+/// (`history_window::injected_since`). The second element is the query's
+/// embedding, as [`recall_memory`] returns it.
+pub(crate) async fn recall_for_reply(
+    state: &AppState,
+    user_id: Uuid,
+    instance_id: Uuid,
+    query_text: &str,
+    memory_scope: MemoryScope,
+    affinity: &eros_engine_core::affinity::Affinity,
+    window: std::collections::HashMap<Uuid, chrono::DateTime<chrono::Utc>>,
+) -> (Rendered, Option<Vec<f32>>) {
+    let gate = RecallGate::from_affinity(affinity);
+    let (_, x_on, y_on) = memory_scope.resolve();
+    // Tier 1 recalls no profile-layer row, so it doesn't search that layer.
+    let x_on = x_on && gate.recalls_profile_layer();
+    // Shared rows are shown by chance when the deployment sets one, lifted by
+    // the user's fame (spec 2026-12-26-injection-by-chance-and-view-sources-
+    // design.md §5.2).
+    // A blank query searches nothing, so there is nothing to roll.
+    let chance = state
+        .model_config
+        .recall_chance()
+        .filter(|_| x_on && !query_text.trim().is_empty());
+    let ((recalled, query_embedding), fame) = tokio::join!(
+        recall_memory(
+            state,
+            user_id,
+            instance_id,
+            query_text,
+            x_on,
+            y_on,
+            TEXT_RECALL_TIER,
+            Some(gate),
+        ),
+        async {
+            if chance.is_none() {
+                return 0.0;
+            }
+            UserMetadataRepo { pool: &state.pool }
+                .fame(user_id)
+                .await
+                .unwrap_or_else(|e| {
+                    tracing::warn!(error = %e, "fame read failed; recall rolls without it");
+                    0.0
+                })
+        },
+    );
+    let mut rendered = recalled.render(gate, RawLines::new(query_text, window));
+    if let Some(chance) = chance {
+        let probability = chance.at(&BOND_RUNGS, affinity.bond_tier_signed(), fame);
+        let (chosen, kept) = rendered.roll_profile(probability, || rand::thread_rng().gen::<f64>());
+        tracing::info!(chosen, kept, probability, "shared memories rolled");
+    }
+    (rendered, query_embedding)
 }
 
 /// Pure-DB inner half of memory recall. Takes a pre-computed embedding and
@@ -1481,49 +1541,19 @@ pub(crate) async fn build_reply_request_with(
         )
     };
 
-    // Tier 1 recalls no profile-layer row, so it doesn't search that layer.
-    let x_on = x_on && gate.recalls_profile_layer();
-    // Shared rows are shown by chance when the deployment sets one, lifted by
-    // the user's fame (spec 2026-12-26-injection-by-chance-and-view-sources-
-    // design.md §5.2).
-    // A blank query searches nothing, so there is nothing to roll.
-    let chance = state
-        .model_config
-        .recall_chance()
-        .filter(|_| x_on && !query_text.trim().is_empty());
-    let ((recalled, query_embedding), fame) = tokio::join!(
-        recall_memory(
-            state,
-            user_id,
-            instance_id,
-            &query_text,
-            x_on,
-            y_on,
-            TEXT_RECALL_TIER,
-            Some(gate),
-        ),
-        async {
-            if chance.is_none() {
-                return 0.0;
-            }
-            UserMetadataRepo { pool: &state.pool }
-                .fame(user_id)
-                .await
-                .unwrap_or_else(|e| {
-                    tracing::warn!(error = %e, "fame read failed; recall rolls without it");
-                    0.0
-                })
-        },
-    );
     // What the prompt already carries is what is injected, not what was
     // fetched: a line the window left out stays recallable.
     let window = crate::history_window::injected_since(&injected_history, &user_rows);
-    let mut rendered = recalled.render(gate, RawLines::new(&query_text, window));
-    if let Some(chance) = chance {
-        let probability = chance.at(&BOND_RUNGS, input.affinity.bond_tier_signed(), fame);
-        let (chosen, kept) = rendered.roll_profile(probability, || rand::thread_rng().gen::<f64>());
-        tracing::info!(chosen, kept, probability, "shared memories rolled");
-    }
+    let (rendered, query_embedding) = recall_for_reply(
+        state,
+        user_id,
+        instance_id,
+        &query_text,
+        memory_scope,
+        &input.affinity,
+        window,
+    )
+    .await;
     let Rendered {
         mut profile_groups,
         relationship: relationship_facts,

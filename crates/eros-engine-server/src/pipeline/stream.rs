@@ -3612,22 +3612,9 @@ fn build_pde_ctx(
         eros_engine_core::affinity::PatienceBand::Mid => "中",
         eros_engine_core::affinity::PatienceBand::Low => "低",
     };
-    // The settled status and the cold-war flag, so accept/refuse decisions
-    // agree with the relationship (spec 2026-11-23-affinity-50 §9.2); the
-    // composed relation is not shown. Only when there is something to say:
-    // at `none` the judge reads the relationship from the chat, so the line
-    // names a cold war alone, and is absent without one.
-    let relationship_line = match (a.relationship.status, a.relationship.cold_war()) {
-        (eros_engine_core::relationship::RelationshipStatus::None, false) => String::new(),
-        (eros_engine_core::relationship::RelationshipStatus::None, true) => {
-            "[关系] 冷战中=是\n".to_string()
-        }
-        (status, cold_war) => format!(
-            "[关系] 状态={}；冷战中={}\n",
-            status.zh(),
-            if cold_war { "是" } else { "否" }
-        ),
-    };
+    let relationship_line = crate::prompt::relationship_line(a)
+        .map(|line| format!("{line}\n"))
+        .unwrap_or_default();
     // Always emit the image-capability line — the negative is a signal too, so
     // the judge gets a clear "no images this turn" rather than a missing line.
     let image_flag = if image_available { "是" } else { "否" };
