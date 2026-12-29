@@ -8276,6 +8276,21 @@ pub(crate) fn run_stream_with(
                     Some(crate::pipeline::scene::TurnScene::Before(place)) => (None, Some(place)),
                     None => (None, None),
                 };
+                // The scripts of the events the reply's `正在经历` lists, as of
+                // the turn's user row (spec 2026-12-29-event-scriptwriter-
+                // design.md §8). An accepted together action is listed in the
+                // foreground's place, so that event's script is left out.
+                let mut listed = current.clone();
+                if doing.is_some() {
+                    listed.foreground = None;
+                }
+                let scripts =
+                    crate::pipeline::event_script::under_way(&state, &listed, current.at)
+                        .await
+                        .unwrap_or_else(|e| {
+                            tracing::warn!("stream: event scripts read failed: {e}");
+                            Vec::new()
+                        });
                 let mut facts = crate::pipeline::turn::TurnFacts {
                     now: crate::prompt::NowContext::for_user(
                         &user_msg.user_locale,
@@ -8295,6 +8310,7 @@ pub(crate) fn run_stream_with(
                         compatible,
                         crate::prompt::music_taste(&input.persona),
                     ),
+                    scripts: crate::prompt::script_lines(&listed, &scripts),
                     just_now: event_lines.just_now,
                     date: event_lines.date,
                     body_state: body_state.clone(),
@@ -33149,6 +33165,96 @@ data: [DONE]\n\n"
             chat.contains("- 正在经历：被警察拦下问话（不到 1 小时后结束）"),
             "{chat}"
         );
+    }
+
+    /// The system prompt of a reply during a scripted police stop that began
+    /// ten minutes before the turn: one beat spoken by a message two minutes
+    /// before the turn's user row, the next by one a second after it, the
+    /// last not spoken. `config` is appended to the model config; `action` is
+    /// the user's, accepted.
+    async fn reply_during_a_scripted_stop(
+        pool: &PgPool,
+        config: &str,
+        action: Option<eros_engine_core::types::UserAction>,
+    ) -> String {
+        use chrono::Duration;
+        let (state, msg, mock, _, _) = prepare_scene_turn(
+            pool,
+            0,
+            "在吗",
+            action,
+            None,
+            true,
+            config,
+            vec![],
+            &[],
+            |_| {},
+        )
+        .await;
+        let at = scene_moment();
+        crate::routes::companion::testutil::seed_scripted_event(
+            pool,
+            msg.session_id,
+            "police_encounter",
+            (at - Duration::minutes(10), at + Duration::minutes(50)),
+            "骑车没戴头盔被拦在路口",
+            &["警察要看证件", "证件落在家里了", "警察打电话核实"],
+            &[at - Duration::minutes(2), at + Duration::seconds(1)],
+        )
+        .await;
+        drive(&state, &msg, None).await;
+        system_sent_to(&mock, "deepseek/x").await.remove(0)
+    }
+
+    /// Spec 2026-12-29-event-scriptwriter-design.md §8.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_reply_reads_the_script_of_the_event_under_way(pool: PgPool) {
+        let config = crate::routes::companion::testutil::scriptwriter_on("police_encounter");
+        let system = reply_during_a_scripted_stop(&pool, &config, None).await;
+        assert!(
+            system.contains(
+                "- 正在经历：被警察拦下问话（不到 1 小时后结束）\n\
+                 - 「被警察拦下问话」的经过：骑车没戴头盔被拦在路口。已经发生的：警察要看证件。\n"
+            ),
+            "{system}"
+        );
+        assert!(!system.contains("警察打电话核实"), "{system}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_turn_reads_no_beat_spoken_after_its_user_row(pool: PgPool) {
+        let config = crate::routes::companion::testutil::scriptwriter_on("police_encounter");
+        let system = reply_during_a_scripted_stop(&pool, &config, None).await;
+        assert!(system.contains("已经发生的：警察要看证件。"), "{system}");
+        assert!(!system.contains("证件落在家里了"), "{system}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn no_script_query_without_groups(pool: PgPool) {
+        let system = reply_during_a_scripted_stop(&pool, "", None).await;
+        assert!(
+            system.contains("- 正在经历：被警察拦下问话（不到 1 小时后结束）\n"),
+            "{system}"
+        );
+        assert!(!system.contains("的经过："), "{system}");
+    }
+
+    /// The action the turn accepts stands in the stop's place in `正在经历`,
+    /// so the stop's script is not told either.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_event_the_action_replaces_reads_no_script(pool: PgPool) {
+        let config = crate::routes::companion::testutil::scriptwriter_on("police_encounter");
+        let system = reply_during_a_scripted_stop(
+            &pool,
+            &config,
+            Some(eros_engine_core::types::UserAction::WalkTogether),
+        )
+        .await;
+        assert!(
+            system.contains("- 正在经历：和对方一起散步（刚开始）\n"),
+            "{system}"
+        );
+        assert!(!system.contains("的经过："), "{system}");
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

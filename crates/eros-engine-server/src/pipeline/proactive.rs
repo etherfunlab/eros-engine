@@ -986,6 +986,14 @@ async fn prepare(state: &AppState, g: &Greeting) -> Result<Prepared, AppError> {
     let compatible =
         eros_engine_core::scope::pair_read(g.affinity_scope, input.affinity.chemistry_score())
             .compatible;
+    // What the scripts of the events under way have told so far (spec
+    // 2026-12-29-event-scriptwriter-design.md §8).
+    let scripts = event_script::under_way(state, &current, current.at)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::warn!(session_id = %g.session_id, error = %e, "proactive: event scripts read failed");
+            Vec::new()
+        });
     let mut facts = crate::pipeline::turn::TurnFacts {
         before: before.clone(),
         under_way: crate::prompt::events_reply_text(
@@ -994,6 +1002,7 @@ async fn prepare(state: &AppState, g: &Greeting) -> Result<Prepared, AppError> {
             compatible,
             crate::prompt::music_taste(&g.persona),
         ),
+        scripts: crate::prompt::script_lines(&current, &scripts),
         just_now: crate::prompt::just_now_text(
             offline.as_ref(),
             separation.as_ref(),

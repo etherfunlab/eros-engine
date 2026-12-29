@@ -4,6 +4,7 @@
 //! started, it asks a model what the event is and what happens next in it,
 //! and stores the answer as the event's one row. No response waits for it.
 
+use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -15,8 +16,8 @@ use eros_engine_llm::failure::{AttemptFailure, GatewayError, GatewayKind, Upstre
 use eros_engine_llm::model_config::{ResolvedEventScript, EVENT_SCRIPT_TASK};
 use eros_engine_store::affinity::AffinityRepo;
 use eros_engine_store::chat::ChatRepo;
-use eros_engine_store::event_script::{NewScript, ScriptRepo};
-use eros_engine_store::events::{EventRecord, EventRepo};
+use eros_engine_store::event_script::{NewScript, ScriptRead, ScriptRepo};
+use eros_engine_store::events::{CurrentEvents, EventRecord, EventRepo};
 
 use super::handlers::{
     model_facing_history, recall_for_reply, recall_query_text, reply_fetch_rows, Rendered,
@@ -128,6 +129,24 @@ pub(crate) fn start(
     Some(tokio::spawn(
         async move { write(&state, &ctx, &event).await },
     ))
+}
+
+/// The scripts of `c`'s background and foreground, as of `as_of` (spec §8).
+/// No query when the task has no groups or neither slot holds an event.
+pub(crate) async fn under_way(
+    state: &AppState,
+    c: &CurrentEvents,
+    as_of: DateTime<Utc>,
+) -> Result<Vec<ScriptRead>, sqlx::Error> {
+    let events: Vec<Uuid> = [&c.background, &c.foreground]
+        .into_iter()
+        .flatten()
+        .map(|e| e.id)
+        .collect();
+    if events.is_empty() || !state.model_config.event_script_enabled() {
+        return Ok(Vec::new());
+    }
+    ScriptRepo { pool: &state.pool }.read(&events, as_of).await
 }
 
 // ── The call ─────────────────────────────────────────────────────────────
@@ -296,7 +315,7 @@ async fn history(
     romance_compatible: bool,
 ) -> (
     Vec<Injected>,
-    std::collections::HashMap<Uuid, chrono::DateTime<chrono::Utc>>,
+    std::collections::HashMap<Uuid, DateTime<Utc>>,
 ) {
     let windowed = !state.config.chat_noise_cancellation_disabled;
     let history_rows = state.model_config.history_rows();
@@ -337,7 +356,7 @@ async fn memories(
     ctx: &ScriptContext,
     kind: EventKind,
     affinity: &Affinity,
-    since: std::collections::HashMap<Uuid, chrono::DateTime<chrono::Utc>>,
+    since: std::collections::HashMap<Uuid, DateTime<Utc>>,
 ) -> Option<String> {
     let latest = ChatRepo { pool: &state.pool }
         .latest_user_message(ctx.session_id)
@@ -418,7 +437,6 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
-    use chrono::{DateTime, Utc};
     use eros_engine_core::events::EventKind;
     use eros_engine_core::persona::{PersonaGenome, PersonaInstance};
     use eros_engine_llm::model_config::ModelConfig;

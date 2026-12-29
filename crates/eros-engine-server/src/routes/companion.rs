@@ -1146,6 +1146,7 @@ pub(crate) mod testutil {
         http::{Request, StatusCode},
         Router,
     };
+    use chrono::{DateTime, Utc};
     use jsonwebtoken::{encode, EncodingKey, Header};
     use serde_json::{json, Value};
     use sqlx::PgPool;
@@ -1279,6 +1280,56 @@ pub(crate) mod testutil {
             .filter(|body| body["model"] == "scriptwriter")
             .map(|body| body["messages"][1]["content"].as_str().unwrap().to_string())
             .collect()
+    }
+
+    /// An event of `kind` in `session_id`, under way from `from` to `to`, with
+    /// an `ok` script. Its first beats are spoken, one per moment of `spoken`,
+    /// by messages of the session sent then.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn seed_scripted_event(
+        pool: &PgPool,
+        session_id: Uuid,
+        kind: &str,
+        (from, to): (DateTime<Utc>, DateTime<Utc>),
+        premise: &str,
+        beats: &[&str],
+        spoken: &[DateTime<Utc>],
+    ) {
+        let event_id: Uuid = sqlx::query_scalar(
+            "WITH e AS ( \
+               INSERT INTO engine.persona_events \
+                 (instance_id, session_id, event_key, kind, started_at, ends_at) \
+               SELECT instance_id, id, $2, $2, $3, $4 \
+                 FROM engine.chat_sessions WHERE id = $1 RETURNING id) \
+             INSERT INTO engine.persona_event_scripts \
+               (event_id, status, group_name, premise, beats) \
+             SELECT id, 'ok', 'g', $5, $6 FROM e RETURNING event_id",
+        )
+        .bind(session_id)
+        .bind(kind)
+        .bind(from)
+        .bind(to)
+        .bind(premise)
+        .bind(json!(beats))
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        for (beat, at) in spoken.iter().enumerate() {
+            sqlx::query(
+                "WITH m AS ( \
+                   INSERT INTO engine.chat_messages (session_id, role, content, sent_at) \
+                   VALUES ($1, 'assistant', 'said', $2) RETURNING id) \
+                 INSERT INTO engine.persona_event_beats (event_id, beat, message_id) \
+                 SELECT $3, $4, id FROM m",
+            )
+            .bind(session_id)
+            .bind(at)
+            .bind(event_id)
+            .bind(beat as i16)
+            .execute(pool)
+            .await
+            .unwrap();
+        }
     }
 
     /// The key of the event the only script row is for. The writer is

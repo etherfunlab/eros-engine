@@ -1272,6 +1272,57 @@ mod tests {
         );
     }
 
+    /// Spec 2026-12-29-event-scriptwriter-design.md §8.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_opener_during_a_scripted_trip_reads_its_script(pool: PgPool) {
+        use crate::routes::companion::testutil::{scriptwriter_on, seed_scripted_event};
+        let user_id = Uuid::new_v4();
+        let now = Utc::now();
+        let hours = chrono::Duration::hours;
+        let session_id = session_with_history(&pool, user_id, now - hours(48)).await;
+        seed_scripted_event(
+            &pool,
+            session_id,
+            "short_trip",
+            (now - hours(5), now + hours(43)),
+            "一个人去海边小镇",
+            &["民宿临时换了房间", "赶上渔港开市"],
+            &[now - hours(4)],
+        )
+        .await;
+        let mock = MockServer::start().await;
+        mount_companion(&mock, "我在外面玩呢").await;
+        let mut state = with_companion(test_state(pool.clone()), &mock.uri());
+        state.model_config = Arc::new(
+            eros_engine_llm::model_config::ModelConfig::from_toml_str(&format!(
+                "[tasks.chat_companion]\nmodel = \"companion\"\n{}",
+                scriptwriter_on("short_trip")
+            ))
+            .unwrap(),
+        );
+        open_at(
+            &state,
+            session_id,
+            user_id,
+            opener(OpenOccasion::JustOpened, "visit-1"),
+            now,
+        )
+        .await
+        .unwrap()
+        .greeting
+        .expect("an opener");
+        let calls = companion_calls(&mock).await;
+        let system = calls[0]["messages"][0]["content"].as_str().unwrap();
+        assert!(
+            system.contains(
+                "- 正在经历：短途旅游（约 43 小时后结束）\n\
+                 - 「短途旅游」的经过：一个人去海边小镇。已经发生的：民宿临时换了房间。\n"
+            ),
+            "{system}"
+        );
+        assert!(!system.contains("赶上渔港开市"), "{system}");
+    }
+
     async fn seed_event(
         pool: &PgPool,
         session_id: Uuid,
