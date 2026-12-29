@@ -11,6 +11,9 @@
 //! start of the turn and a uniform `roll` in [0, 1), and at goodwill 0 none of
 //! them acts.
 //!
+//! Its value is written into no prompt; a card's phase can place its author's
+//! text because of it ([`crate::phase`]).
+//!
 //! Two kinds of action turn are lifted ([`Lift`]; spec 2026-12-19-goodwill-
 //! and-bond-lifts-on-fkk-and-unprotected-sex-design.md): positive goodwill
 //! counts double on them, and on unprotected sex the bond tier adds to the
