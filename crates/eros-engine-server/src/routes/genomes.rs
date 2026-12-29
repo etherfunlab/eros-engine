@@ -110,6 +110,7 @@ fn new_genome(card: &Card) -> NewGenome<'_> {
         system_prompt: &card.system_prompt,
         tip_personality: card.tip_personality.as_deref(),
         art_metadata: &card.art_metadata,
+        phases: &card.phases,
     }
 }
 
@@ -157,8 +158,8 @@ async fn create_genome(
 
 /// Overwrite a persona genome from an `eros-character` card.
 ///
-/// Replaces `name`, `system_prompt`, `tip_personality` and `art_metadata` in
-/// place; `created_at` is kept. A rejected card is `400` with a fixed message;
+/// Replaces `name`, `system_prompt`, `tip_personality`, `art_metadata` and
+/// `phases` in place; `created_at` is kept. A rejected card is `400` with a fixed message;
 /// card text is never echoed.
 #[utoipa::path(
     put,
@@ -454,6 +455,94 @@ mod tests {
         let (status, _, _) = update(&app, Uuid::new_v4(), card("Nobody", "sp")).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(genome_count(&pool).await, 0);
+    }
+
+    fn phases() -> Value {
+        json!([
+            { "when": { "bond_tier_max": 2 },
+              "beats": [{ "at": "guidance", "text": "EARLY" }] },
+            { "when": { "bond_tier_min": 4, "status": ["dating"] },
+              "beats": [{ "at": "backstory", "text": "KEY" }, { "at": "length", "text": "LONG" }] },
+        ])
+    }
+
+    fn card_2_0(phases: Option<Value>) -> Value {
+        let mut c = card("Nova", "sp");
+        c["spec_version"] = json!("2.0");
+        if let Some(phases) = phases {
+            c["data"]["phases"] = phases;
+        }
+        c
+    }
+
+    async fn stored_phases(pool: &sqlx::PgPool, id: Uuid) -> Option<Value> {
+        sqlx::query_scalar("SELECT phases FROM engine.persona_genomes WHERE id = $1")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn create_stores_the_cards_phases(pool: sqlx::PgPool) {
+        let app = app(pool.clone(), Some(SECRET));
+        let (status, body, _) = create(&app, None, card_2_0(Some(phases()))).await;
+        assert_eq!(status, StatusCode::CREATED);
+        let id: Uuid = body["id"].as_str().unwrap().parse().unwrap();
+        let stored = stored_phases(&pool, id).await.expect("the column is set");
+        assert_eq!(
+            eros_engine_core::phase::parse(&stored),
+            eros_engine_core::phase::parse(&phases())
+        );
+
+        let (status, body, _) = create(&app, None, card_2_0(None)).await;
+        assert_eq!(status, StatusCode::CREATED);
+        let id: Uuid = body["id"].as_str().unwrap().parse().unwrap();
+        assert_eq!(stored_phases(&pool, id).await, None);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn overwrite_replaces_the_phases(pool: sqlx::PgPool) {
+        let app = app(pool.clone(), Some(SECRET));
+        let (_, body, _) = create(&app, None, card_2_0(Some(phases()))).await;
+        let id: Uuid = body["id"].as_str().unwrap().parse().unwrap();
+
+        let one = json!([phases()[1].clone()]);
+        let (status, _, _) = update(&app, id, card_2_0(Some(one.clone()))).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert_eq!(
+            eros_engine_core::phase::parse(&stored_phases(&pool, id).await.unwrap()),
+            eros_engine_core::phase::parse(&one)
+        );
+
+        let (status, _, _) = update(&app, id, card_2_0(None)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert_eq!(stored_phases(&pool, id).await, None);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn malformed_phases_are_400_and_not_echoed(pool: sqlx::PgPool) {
+        let app = app(pool.clone(), Some(SECRET));
+        let (_, body, _) = create(&app, None, card_2_0(Some(phases()))).await;
+        let id: Uuid = body["id"].as_str().unwrap().parse().unwrap();
+        let kept = stored_phases(&pool, id).await;
+
+        let bad = card_2_0(Some(json!([
+            { "when": { MARKER: 1 }, "beats": [{ "at": "guidance", "text": MARKER }] }
+        ])));
+        let (status, body, text) = create(&app, None, bad.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(!text.contains(MARKER), "{text}");
+        assert!(
+            body.to_string()
+                .contains("data.phases[0].when has an unknown key"),
+            "{body}"
+        );
+        let (status, _, text) = update(&app, id, bad).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(!text.contains(MARKER), "{text}");
+        assert_eq!(genome_count(&pool).await, 1);
+        assert_eq!(stored_phases(&pool, id).await, kept);
     }
 
     /// A card whose serialised form is exactly `len` bytes, the marker in its

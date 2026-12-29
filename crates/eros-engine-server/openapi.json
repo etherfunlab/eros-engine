@@ -1362,7 +1362,7 @@
           "svc"
         ],
         "summary": "Overwrite a persona genome from an `eros-character` card.",
-        "description": "Replaces `name`, `system_prompt`, `tip_personality` and `art_metadata` in\nplace; `created_at` is kept. A rejected card is `400` with a fixed message;\ncard text is never echoed.",
+        "description": "Replaces `name`, `system_prompt`, `tip_personality`, `art_metadata` and\n`phases` in place; `created_at` is kept. A rejected card is `400` with a fixed message;\ncard text is never echoed.",
         "operationId": "update_genome",
         "parameters": [
           {
