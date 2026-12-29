@@ -32,6 +32,10 @@ use crate::state::AppState;
 /// Beats past this many are dropped (spec §3).
 pub(crate) const MAX_BEATS: usize = 8;
 
+/// An event with no more than this left gets no script: one takes seconds to
+/// write.
+const TOO_LATE: chrono::Duration = chrono::Duration::minutes(1);
+
 /// What an event is and what happens next in it, in order (spec §3).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub(crate) struct Script {
@@ -76,10 +80,11 @@ pub(crate) struct ScriptContext {
 }
 
 /// Write the event's script and its row, awaited (spec §6). Does nothing when
-/// the event has ended, no group lists the kind, the event is offline for her,
-/// or the session is not live. Never fails: a chain without a script leaves an `exhausted` row.
+/// the event has ended or is about to ([`TOO_LATE`]), no group lists the kind,
+/// the event is offline for her, or the session is not live. Never fails: a
+/// chain without a script leaves an `exhausted` row.
 pub(crate) async fn write(state: &AppState, ctx: &ScriptContext, event: &EventRecord) {
-    if event.ends_at <= chrono::Utc::now()
+    if event.ends_at <= chrono::Utc::now() + TOO_LATE
         || event.kind.is_offline(&persona_traits(&ctx.persona))
         || state.model_config.event_script_group(event.kind).is_none()
         || !super::post_process::session_still_live(state, ctx.session_id).await
@@ -1019,6 +1024,22 @@ mod tests {
         let ctx = seed(&pool).await;
         let three_hours_ago = Utc::now() - chrono::Duration::hours(3);
         let e = event(&pool, &ctx, EventKind::TempWork, three_hours_ago).await;
+
+        write(&state, &ctx, &e).await;
+
+        assert!(requests(&mock).await.is_empty());
+        assert!(rows(&pool).await.is_empty());
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn no_call_for_an_event_about_to_end(pool: PgPool) {
+        let mock = MockServer::start().await;
+        mount(&mock, "w", PLAIN).await;
+        let state = state_for(&pool, &mock, CONFIG);
+        let ctx = seed(&pool).await;
+        let ends_in_30_seconds =
+            Utc::now() - chrono::Duration::hours(2) + chrono::Duration::seconds(30);
+        let e = event(&pool, &ctx, EventKind::TempWork, ends_in_30_seconds).await;
 
         write(&state, &ctx, &e).await;
 

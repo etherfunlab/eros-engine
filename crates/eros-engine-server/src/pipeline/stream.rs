@@ -17859,6 +17859,37 @@ data: [DONE]\n\n";
         }
     }
 
+    /// Sex on a vehicle leaves a row one second long, which ends before a
+    /// script could be read.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn sex_on_a_vehicle_gets_no_script(pool: PgPool) {
+        use crate::routes::companion::testutil::{assert_scriptwriter_calls, scriptwriter_on};
+        let (frames, mock, umid) = run_together_turn_toned(
+            &pool,
+            eros_engine_core::types::UserAction::sex_together(),
+            Some("accept"),
+            true,
+            &[ev("short_trip", 600, 600), ev("on_a_plane", 1, 120)],
+            false,
+            None,
+            None,
+            &scriptwriter_on("having_sex_together"),
+            |_| {},
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        let act = events_of_kind(&pool, "having_sex_together").await;
+        assert_eq!(act.len(), 1, "{act:?}");
+        assert_eq!(act[0].0, format!("action:{umid}:having_sex_together"));
+        assert_eq!(act[0].3 - act[0].2, chrono::Duration::seconds(1));
+        assert_scriptwriter_calls(&mock, 0).await;
+        let scripts: i64 = sqlx::query_scalar("SELECT count(*) FROM engine.persona_event_scripts")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(scripts, 0);
+    }
+
     /// §5.4: `ignore_orientation` takes the same ask past the gate to the
     /// judge (here there is none, so it is accepted).
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
