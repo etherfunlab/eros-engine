@@ -560,19 +560,7 @@ impl<'a> WorldRepo<'a> {
             .execute(&mut *tx)
             .await?;
         }
-        for post in posts {
-            sqlx::query(
-                "INSERT INTO engine.world_posts \
-                     (owner_uid, instance_id, content, scheduled_at) \
-                 VALUES ($1, $2, $3, $4)",
-            )
-            .bind(owner_uid)
-            .bind(post.instance_id)
-            .bind(&post.content)
-            .bind(post.scheduled_at)
-            .execute(&mut *tx)
-            .await?;
-        }
+        crate::world_town::write_posts(&mut tx, owner_uid, posts).await?;
         for philia in philias {
             write_philia(&mut tx, philia).await?;
         }

@@ -290,6 +290,13 @@ pub struct StoredResponse {
     pub placed: Option<crate::events::EventRecord>,
 }
 
+/// One message of a user's, for a reader of how they write.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct UserLine {
+    pub content: String,
+    pub metadata: Option<serde_json::Value>,
+}
+
 pub struct ChatRepo<'a> {
     pub pool: &'a PgPool,
 }
@@ -2260,6 +2267,29 @@ impl<'a> ChatRepo<'a> {
         .await
     }
 
+    /// The user's `limit` newest messages over all their sessions, newest
+    /// first.
+    pub async fn recent_user_lines(
+        &self,
+        user_id: Uuid,
+        limit: i64,
+    ) -> Result<Vec<UserLine>, sqlx::Error> {
+        sqlx::query_as(
+            "SELECT m.content, m.metadata FROM engine.chat_sessions s \
+             CROSS JOIN LATERAL ( \
+                 SELECT id, content, metadata, sent_at FROM engine.chat_messages \
+                 WHERE session_id = s.id AND role = 'user' \
+                 ORDER BY sent_at DESC, id DESC LIMIT $2 \
+             ) m \
+             WHERE s.user_id = $1 \
+             ORDER BY m.sent_at DESC, m.id DESC LIMIT $2",
+        )
+        .bind(user_id)
+        .bind(limit)
+        .fetch_all(self.pool)
+        .await
+    }
+
     /// The session's newest `role = 'user'` row.
     pub async fn latest_user_message(
         &self,
@@ -3182,6 +3212,37 @@ mod tests {
             .create_session(user, instance_id)
             .await
             .unwrap()
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn recent_user_lines_reads_every_session_of_one_user(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let one = seed_session(&pool, user).await;
+        let group = seed_group(&pool, user).await;
+        let stranger = throwaway_session(&pool).await;
+        for (session, role, content, secs) in [
+            (one.id, "user", "first", 1),
+            (group, "user", "second", 2),
+            (one.id, "assistant", "hers", 3),
+            (stranger.id, "user", "someone else", 4),
+            (one.id, "user", "third", 5),
+        ] {
+            seed_row(&pool, session, role, content, secs, None, None).await;
+        }
+        let read = |limit| {
+            let pool = pool.clone();
+            async move {
+                ChatRepo { pool: &pool }
+                    .recent_user_lines(user, limit)
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .map(|l| l.content)
+                    .collect::<Vec<_>>()
+            }
+        };
+        assert_eq!(read(20).await, ["third", "second", "first"]);
+        assert_eq!(read(2).await, ["third", "second"]);
     }
 
     fn words(ws: &[&str]) -> Vec<String> {
