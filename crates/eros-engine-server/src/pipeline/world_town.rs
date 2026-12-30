@@ -56,6 +56,13 @@ const WORLD_COMMENT_WORLDVIEW_CLAUSE: &str =
 const WORLD_COMMENT_CARD_WORLD_RULE: &str = "\
 4) 每个角色评论的语气与内容必须符合她自己的 world，没有 world 的角色生活在现代，不得出现与其冲突的时代或科技元素。";
 
+/// Rule 5, for a user whose language is known.
+const WORLD_COMMENT_LANGUAGE_RULE: &str =
+    "5) 评论一律用 user_language 指明的语言写，不管角色设定是什么语言。";
+
+/// The language of the reply.
+const WORLD_REPLY_LANGUAGE_RULE: &str = "用用户最近那条留言所用的语言回复。";
+
 /// The last clause of the reply header under a custom worldview.
 const WORLD_REPLY_WORLDVIEW_CLAUSE: &str = "语气与内容须符合 worldview 描述的世界观。";
 
@@ -233,6 +240,10 @@ async fn run_comment_round(
         .await
         .map_err(|e| format!("relations load failed: {e}"))?;
 
+    let voice = crate::user_voice::UserVoice::load(&state.pool, owner)
+        .await
+        .map_err(|e| format!("user voice load failed: {e}"))?;
+
     let payload = comment_round_payload(
         &seed,
         &roster,
@@ -240,6 +251,7 @@ async fn run_comment_round(
         &threads,
         worldview.as_deref(),
         &relations,
+        voice.language.as_deref(),
     );
     let req = ChatRequest {
         model: resolved.model.clone(),
@@ -470,7 +482,7 @@ fn thread_json(thread: &Thread) -> serde_json::Value {
 }
 
 /// The card's speaking style, when it has one.
-fn speech_style(art_metadata: &serde_json::Value) -> Option<&str> {
+pub(super) fn speech_style(art_metadata: &serde_json::Value) -> Option<&str> {
     card_text(art_metadata, "speech_style")
 }
 
@@ -609,7 +621,8 @@ async fn load_relationship(
 /// 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-card-and-
 /// four-keys-design.md §3.1, §3.2). `relations` are the roster's, absent from
 /// the data when there is none (spec 2026-12-22-persona-relations-frith-and-
-/// philia-design.md §8).
+/// philia-design.md §8). `language` is the user's, with its rule; absent when
+/// it is not known (spec 2026-12-31-world-post-task-design.md §5).
 fn comment_round_payload(
     seed: &serde_json::Value,
     roster: &[eros_engine_store::world::RosterEntry],
@@ -617,6 +630,7 @@ fn comment_round_payload(
     threads: &HashMap<Uuid, Thread>,
     worldview: Option<&str>,
     relations: &[RelationRow],
+    language: Option<&str>,
 ) -> String {
     let mut carries_world = false;
     let personas: Vec<serde_json::Value> = roster
@@ -670,6 +684,11 @@ fn comment_round_payload(
             .map(|r| crate::relations::entry(r, now))
             .collect();
     }
+    let mut language_rule = "";
+    if let Some(language) = language {
+        data["user_language"] = language.into();
+        language_rule = WORLD_COMMENT_LANGUAGE_RULE;
+    }
     let rule = super::world::worldview_sentence(
         worldview,
         carries_world,
@@ -678,7 +697,7 @@ fn comment_round_payload(
         WORLD_COMMENT_CARD_WORLD_RULE,
     );
     format!(
-        "为这个世界的贴文串生成新一轮评论。\n\n{}\n\n{WORLD_COMMENT_RULES}{rule}",
+        "为这个世界的贴文串生成新一轮评论。\n\n{}\n\n{WORLD_COMMENT_RULES}{rule}{language_rule}",
         serde_json::to_string_pretty(&data).unwrap_or_default()
     )
 }
@@ -746,7 +765,7 @@ fn reply_payload(
     format!(
         "你是贴文作者「{}」。用户（author 为 user 的留言）在你的贴文下留了言，\
          请以作者身份自然回应最近的用户留言。只输出评论正文，一两句话，口语化，\
-         {clause}{rules}\n\n{}",
+         {clause}{WORLD_REPLY_LANGUAGE_RULE}{rules}\n\n{}",
         post.author_name,
         serde_json::to_string_pretty(&data).unwrap_or_default()
     )
@@ -876,6 +895,27 @@ mod tests {
 
     const COMMENT_TOML: &str = "[tasks.world_comment]\nmodel=\"w/c\"\nfilter_prompt=\"comment\"\n";
     const REPLY_TOML: &str = "[tasks.world_reply]\nmodel=\"w/r\"\nfilter_prompt=\"reply\"\n";
+
+    #[test]
+    fn a_round_of_comments_follows_the_users_language() {
+        let read = |language| {
+            comment_round_payload(
+                &serde_json::json!({}),
+                &[],
+                &[],
+                &HashMap::new(),
+                None,
+                &[],
+                language,
+            )
+        };
+        let p = read(Some("ja"));
+        let data: serde_json::Value =
+            serde_json::from_str(p.split("\n\n").nth(1).unwrap()).unwrap();
+        assert_eq!(data["user_language"], "ja");
+        assert!(p.ends_with("5) 评论一律用 user_language 指明的语言写，不管角色设定是什么语言。"));
+        assert!(!read(None).contains("user_language"));
+    }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn comment_round_inserts_valid_and_drops_invalid(pool: sqlx::PgPool) {
@@ -1141,6 +1181,7 @@ mod tests {
             &HashMap::new(),
             Some("武侠江湖"),
             &[],
+            None,
         );
         assert!(p.contains("\"worldview\""));
         assert!(p.contains("武侠江湖"));
@@ -1250,7 +1291,8 @@ mod tests {
                 std::slice::from_ref(&post),
                 &threads,
                 Some("现代都市"),
-                &[]
+                &[],
+                None
             ),
             format!(
                 "为这个世界的贴文串生成新一轮评论。\n\n{}\n\n{RULES_UNDER_WORLDVIEW}",
@@ -1273,7 +1315,7 @@ mod tests {
                 None,
                 &[], &Speaker::default()),
             format!(
-                "你是贴文作者「Aria」。用户（author 为 user 的留言）在你的贴文下留了言，请以作者身份自然回应最近的用户留言。只输出评论正文，一两句话，口语化，语气与内容须符合 worldview 描述的世界观。除了留言本身，不要声称知道用户的事。\n\n{}",
+                "你是贴文作者「Aria」。用户（author 为 user 的留言）在你的贴文下留了言，请以作者身份自然回应最近的用户留言。只输出评论正文，一两句话，口语化，语气与内容须符合 worldview 描述的世界观。用用户最近那条留言所用的语言回复。除了留言本身，不要声称知道用户的事。\n\n{}",
                 serde_json::to_string_pretty(&data).unwrap()
             )
         );
@@ -1401,6 +1443,7 @@ mod tests {
             &HashMap::new(),
             None,
             &[],
+            None,
         );
         let personas = &data_of(&p)["personas"];
         assert_eq!(personas[0]["speech_style"], "话少");
@@ -1643,7 +1686,7 @@ mod tests {
             philia: None,
         };
         let seed = serde_json::json!({});
-        let p = comment_round_payload(&seed, &roster, &[], &HashMap::new(), None, &[row]);
+        let p = comment_round_payload(&seed, &roster, &[], &HashMap::new(), None, &[row], None);
         assert_eq!(
             data_of(&p)["relationships"],
             serde_json::json!([{
@@ -1690,7 +1733,15 @@ mod tests {
         };
         let seed = serde_json::json!({});
 
-        let p = comment_round_payload(&seed, &roster, &[], &HashMap::new(), Some("武侠江湖"), &[]);
+        let p = comment_round_payload(
+            &seed,
+            &roster,
+            &[],
+            &HashMap::new(),
+            Some("武侠江湖"),
+            &[],
+            None,
+        );
         assert_eq!(worlds(&p)["worldview"], "武侠江湖");
         let rules = format!(
             "{}；角色自带的 world 是她出身的世界，与 worldview 冲突时以 worldview 为准。",
@@ -1702,12 +1753,12 @@ mod tests {
         let by_card = format!(
             "{head}4) 每个角色评论的语气与内容必须符合她自己的 world，没有 world 的角色生活在现代，不得出现与其冲突的时代或科技元素。"
         );
-        let p = comment_round_payload(&seed, &roster, &[], &HashMap::new(), None, &[]);
+        let p = comment_round_payload(&seed, &roster, &[], &HashMap::new(), None, &[], None);
         assert!(worlds(&p).get("worldview").is_none());
         assert!(!p.contains("worldview"), "{p}");
         assert!(p.ends_with(&format!("\n\n{by_card}")), "{p}");
         // Without a custom worldview the wording does not wait for a `world`.
-        let p = comment_round_payload(&seed, &roster[..1], &[], &HashMap::new(), None, &[]);
+        let p = comment_round_payload(&seed, &roster[..1], &[], &HashMap::new(), None, &[], None);
         assert!(p.ends_with(&format!("\n\n{by_card}")), "{p}");
     }
 
@@ -1733,7 +1784,7 @@ mod tests {
         assert_eq!(d["worldview"], "武侠江湖");
         assert!(
             p.starts_with(&format!(
-                "{HEAD}语气与内容须符合 worldview 描述的世界观；post.world 是你出身的世界，与 worldview 冲突时以 worldview 为准。除了留言本身，不要声称知道用户的事。\n\n"
+                "{HEAD}语气与内容须符合 worldview 描述的世界观；post.world 是你出身的世界，与 worldview 冲突时以 worldview 为准。用用户最近那条留言所用的语言回复。除了留言本身，不要声称知道用户的事。\n\n"
             )),
             "{p}"
         );
@@ -1753,7 +1804,7 @@ mod tests {
             assert_eq!(d["post"].get("world").and_then(|w| w.as_str()), world);
             assert!(
                 p.starts_with(&format!(
-                    "{HEAD}语气与内容须符合 post.world 描述的世界，没有 post.world 就按现代。除了留言本身，不要声称知道用户的事。\n\n"
+                    "{HEAD}语气与内容须符合 post.world 描述的世界，没有 post.world 就按现代。用用户最近那条留言所用的语言回复。除了留言本身，不要声称知道用户的事。\n\n"
                 )),
                 "{p}"
             );
@@ -1885,7 +1936,7 @@ mod tests {
             .iter()
             .all(|c| c.get("world").is_none()));
         assert!(
-            p.contains("语气与内容须符合 post.world 描述的世界，没有 post.world 就按现代。除了留言本身，不要声称知道用户的事。\n\n"),
+            p.contains("语气与内容须符合 post.world 描述的世界，没有 post.world 就按现代。用用户最近那条留言所用的语言回复。除了留言本身，不要声称知道用户的事。\n\n"),
             "{p}"
         );
         let replies: i64 = sqlx::query_scalar(

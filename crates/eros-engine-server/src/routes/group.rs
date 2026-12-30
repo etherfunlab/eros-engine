@@ -360,6 +360,12 @@ pub struct GroupSendRequest {
     pub user_country: Option<String>,
     #[serde(default)]
     pub user_region: Option<String>,
+    /// The language the user reads, as a BCP 47 tag (`zh-Hant`, `pt-BR`), for
+    /// what the World system writes them. Absent ⇒ read off their messages;
+    /// not shaped like a tag ⇒ treated as absent. The chat prompt does not
+    /// read it.
+    #[serde(default)]
+    pub user_language: Option<String>,
     /// Member sessions the user @-mentioned; each must be seated.
     #[serde(default)]
     pub mentions: Vec<Uuid>,
@@ -556,8 +562,18 @@ async fn send_group_message_stream(
             )
         })?;
 
-    let metadata =
-        (!req.mentions.is_empty()).then(|| serde_json::json!({ "mentions": req.mentions }));
+    let mut metadata = serde_json::Map::new();
+    if !req.mentions.is_empty() {
+        metadata.insert("mentions".into(), serde_json::json!(req.mentions));
+    }
+    crate::holiday::record_raw(
+        &mut metadata,
+        req.user_timezone.as_deref(),
+        req.user_country.as_deref(),
+        req.user_region.as_deref(),
+    );
+    crate::user_voice::record_language(&mut metadata, req.user_language.as_deref());
+    let metadata = (!metadata.is_empty()).then_some(serde_json::Value::Object(metadata));
     let params = serde_json::to_value(crate::routes::companion_async::QueuedTurnParams {
         tier: req.tier.clone(),
         prompt_traits: req.prompt_traits.clone(),
@@ -1768,9 +1784,19 @@ mod tests {
         let (_, body) = send(
             &mut f,
             json!({"content":"大家好","client_msg_id":"01J9999999999999999999999G",
-                   "mentions":mentions}),
+                   "mentions":mentions, "user_timezone":"Asia/Taipei", "user_language":"zh-Hant"}),
         )
         .await;
+        let metadata: serde_json::Value = sqlx::query_scalar(
+            "SELECT metadata FROM engine.chat_messages WHERE role = 'user' AND content = '大家好'",
+        )
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            metadata,
+            json!({"mentions": mentions, "user_timezone": "Asia/Taipei", "user_language": "zh-Hant"})
+        );
         let a = body
             .find(&format!(r#""member_session_id":"{}""#, f.a))
             .unwrap();

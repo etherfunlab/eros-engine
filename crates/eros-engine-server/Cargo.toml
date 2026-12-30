@@ -25,6 +25,9 @@ sqlx = { workspace = true }
 uuid = { workspace = true }
 chrono = { workspace = true }
 chrono-tz = { workspace = true }
+# The language of a user's messages, when their client names none
+# (spec 2026-12-31-world-post-task-design.md §5).
+whatlang = "0.18"
 async-trait = { workspace = true }
 thiserror = { workspace = true }
 anyhow = { workspace = true }

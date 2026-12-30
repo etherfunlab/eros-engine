@@ -12,6 +12,8 @@ use std::collections::HashMap;
 use std::time::Duration;
 use uuid::Uuid;
 
+use crate::world::PostInsert;
+
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct FeedPost {
     pub post_id: Uuid,
@@ -478,6 +480,65 @@ impl<'a> WorldTownRepo<'a> {
         Ok(res.rows_affected() > 0)
     }
 
+    /// The contents of each author's `each` newest posts of the current
+    /// worldview era, by the time they are scheduled for, those not yet out
+    /// included. An author with none is not in the map.
+    pub async fn recent_posts(
+        &self,
+        instance_ids: &[Uuid],
+        each: i64,
+    ) -> Result<HashMap<Uuid, Vec<String>>, sqlx::Error> {
+        let rows: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT a.id, p.content FROM unnest($1::uuid[]) AS a(id) \
+             CROSS JOIN LATERAL ( \
+                 SELECT wp.content, wp.scheduled_at, wp.id FROM engine.world_posts wp \
+                 JOIN engine.world_states ws ON ws.owner_uid = wp.owner_uid \
+                 WHERE wp.instance_id = a.id AND wp.created_at >= ws.worldview_set_at \
+                 ORDER BY wp.scheduled_at DESC, wp.id DESC LIMIT $2 \
+             ) p \
+             ORDER BY a.id, p.scheduled_at DESC, p.id DESC",
+        )
+        .bind(instance_ids)
+        .bind(each)
+        .fetch_all(self.pool)
+        .await?;
+        let mut posts: HashMap<Uuid, Vec<String>> = HashMap::new();
+        for (author, content) in rows {
+            posts.entry(author).or_default().push(content);
+        }
+        Ok(posts)
+    }
+
+    /// Schedule `posts` for a round that is already stored: only while the
+    /// owner's town is on and their world still runs under `worldview_hash`,
+    /// the one that round stamped. `false`: nothing was written. The state row
+    /// is locked against a round that would reset the world meanwhile, whose
+    /// purge then takes these posts with it.
+    pub async fn insert_posts(
+        &self,
+        owner_uid: Uuid,
+        posts: &[PostInsert],
+        worldview_hash: &str,
+    ) -> Result<bool, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        let current: Option<Uuid> = sqlx::query_scalar(
+            "SELECT ws.owner_uid FROM engine.world_states ws \
+             JOIN engine.world_enrollments we ON we.owner_uid = ws.owner_uid AND we.town_enabled \
+             WHERE ws.owner_uid = $1 AND ws.worldview_hash = $2 \
+             FOR SHARE OF ws",
+        )
+        .bind(owner_uid)
+        .bind(worldview_hash)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if current.is_none() {
+            return Ok(false);
+        }
+        write_posts(&mut tx, owner_uid, posts).await?;
+        tx.commit().await?;
+        Ok(true)
+    }
+
     /// One post with author name, for the reply-responder payload.
     pub async fn get_post(&self, post_id: Uuid) -> Result<Option<FeedPost>, sqlx::Error> {
         sqlx::query_as(
@@ -494,9 +555,104 @@ impl<'a> WorldTownRepo<'a> {
     }
 }
 
+/// Schedule posts, unpublished, in the caller's transaction.
+pub(crate) async fn write_posts(
+    conn: &mut sqlx::PgConnection,
+    owner_uid: Uuid,
+    posts: &[PostInsert],
+) -> Result<(), sqlx::Error> {
+    for post in posts {
+        sqlx::query(
+            "INSERT INTO engine.world_posts \
+                 (owner_uid, instance_id, content, scheduled_at) \
+             VALUES ($1, $2, $3, $4)",
+        )
+        .bind(owner_uid)
+        .bind(post.instance_id)
+        .bind(&post.content)
+        .bind(post.scheduled_at)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn recent_posts_caps_each_author_and_starts_with_the_era(pool: PgPool) {
+        let (owner, aria) = seed_town_owner(&pool).await;
+        let (other_owner, rin) = seed_town_owner(&pool).await;
+        let old = seed_post(&pool, owner, aria, "old era", true).await;
+        sqlx::query(
+            "UPDATE engine.world_posts SET created_at = now() - interval '3 days' WHERE id = $1",
+        )
+        .bind(old)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let now = Utc::now();
+        let mut posts = Vec::new();
+        for i in 0..4 {
+            posts.push(PostInsert {
+                instance_id: aria,
+                content: format!("a{i}"),
+                scheduled_at: now + chrono::Duration::hours(i),
+            });
+        }
+        let mut tx = pool.begin().await.unwrap();
+        write_posts(&mut tx, owner, &posts).await.unwrap();
+        tx.commit().await.unwrap();
+        seed_post(&pool, other_owner, rin, "r", false).await;
+
+        let repo = WorldTownRepo { pool: &pool };
+        let got = repo
+            .recent_posts(&[aria, rin, Uuid::new_v4()], 3)
+            .await
+            .unwrap();
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[&aria], ["a3", "a2", "a1"]);
+        assert_eq!(got[&rin], ["r"]);
+        assert_eq!(
+            repo.recent_posts(&[aria], 9).await.unwrap()[&aria].len(),
+            4,
+            "the old era's post is left out"
+        );
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn insert_posts_needs_the_town_and_the_same_worldview(pool: PgPool) {
+        let (owner, aria) = seed_town_owner(&pool).await;
+        sqlx::query("UPDATE engine.world_states SET worldview_hash = 'h' WHERE owner_uid = $1")
+            .bind(owner)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let posts = [PostInsert {
+            instance_id: aria,
+            content: "hi".into(),
+            scheduled_at: Utc::now() + chrono::Duration::hours(1),
+        }];
+        let repo = WorldTownRepo { pool: &pool };
+        let count = || async {
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM engine.world_posts")
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        };
+        assert!(!repo.insert_posts(owner, &posts, "other").await.unwrap());
+        assert_eq!(count().await, 0);
+        assert!(repo.insert_posts(owner, &posts, "h").await.unwrap());
+        assert_eq!(count().await, 1);
+        sqlx::query("UPDATE engine.world_enrollments SET town_enabled = false")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(!repo.insert_posts(owner, &posts, "h").await.unwrap());
+        assert_eq!(count().await, 1);
+    }
 
     const T_WINDOW: Duration = Duration::from_secs(3600);
     const T_DEBOUNCE: Duration = Duration::from_secs(60);

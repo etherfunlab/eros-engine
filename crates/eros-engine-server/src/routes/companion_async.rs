@@ -706,7 +706,8 @@ mod tests {
             &async_uri(session_id),
             &token,
             json!({"content": "hi", "client_msg_id": "01JV00000000000000000LOC1A",
-                   "user_timezone": "Not/AZone", "user_country": "TW", "user_region": "TPE"}),
+                   "user_timezone": "Not/AZone", "user_country": "TW", "user_region": "TPE",
+                   "user_language": "zh-Hant"}),
         )
         .await;
         assert_eq!(status, StatusCode::ACCEPTED, "body: {body}");
@@ -721,6 +722,7 @@ mod tests {
         assert_eq!(meta["user_timezone"], json!("Not/AZone"));
         assert_eq!(meta["user_country"], json!("TW"));
         assert_eq!(meta["user_region"], json!("TPE"));
+        assert_eq!(meta["user_language"], json!("zh-Hant"));
 
         let params: Value = sqlx::query_scalar(
             "SELECT params FROM engine.chat_turn_queue WHERE user_message_id = $1",
