@@ -111,6 +111,10 @@ const WORLD_TOWN_POST_RULES: &str = "\
 /// The user's time and language as a round's payloads carry them (spec
 /// 2026-12-31-world-post-task-design.md §4, §5).
 pub(super) struct Clock {
+    /// The moment the payloads call `current_time`, in whole seconds as they
+    /// write it. Posts are scheduled from it, however long the calls took.
+    pub start: chrono::DateTime<chrono::Utc>,
+    pub interval: chrono::Duration,
     /// `current_time` and `until`, the end of the interval, on the user's
     /// clock.
     now: String,
@@ -121,9 +125,13 @@ pub(super) struct Clock {
 
 impl Clock {
     pub fn new(voice: UserVoice, now: chrono::DateTime<chrono::Utc>, interval_hours: u32) -> Self {
+        let start = chrono::SubsecRound::trunc_subsecs(now, 0);
+        let interval = chrono::Duration::hours(i64::from(interval_hours));
         Self {
-            now: voice.local(now),
-            until: voice.local(now + chrono::Duration::hours(i64::from(interval_hours))),
+            start,
+            interval,
+            now: voice.local(start),
+            until: voice.local(start + interval),
             zone: voice.timezone,
             language: voice.language,
         }
@@ -573,12 +581,11 @@ async fn direct_world(
     )
     .await?;
     // An emptied seed would start the world over at the next round.
-    let next_seed = match output.seed.as_object() {
-        Some(o) if !o.is_empty() => &output.seed,
-        _ => {
-            tracing::warn!(%owner, "world: empty seed, the previous one stays");
-            &seed
-        }
+    let next_seed = if super::says_nothing(&output.seed) {
+        tracing::warn!(%owner, "world: empty seed, the previous one stays");
+        &seed
+    } else {
+        &output.seed
     };
 
     // Keep only personas that exist in THIS roster; cap fragments per persona.
@@ -654,14 +661,7 @@ async fn direct_world(
         .collect();
 
     let posts = if director_posts {
-        world_post::schedule(
-            &output.posts,
-            &roster_ids,
-            chrono::Utc::now(),
-            resolved.interval_hours,
-            clock.zone,
-            owner,
-        )
+        world_post::schedule(&output.posts, &roster_ids, &clock, owner)
     } else {
         Vec::new()
     };
@@ -696,7 +696,6 @@ async fn direct_world(
             worldview: worldview.as_deref(),
             worldview_hash: &worldview_hash,
             clock: &clock,
-            interval_hours: resolved.interval_hours,
         };
         match world_post::run(state, &post_task, round).await {
             Ok(posts) => tracing::info!(%owner, posts, "world: posts scheduled"),

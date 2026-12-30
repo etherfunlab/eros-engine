@@ -55,7 +55,6 @@ pub(super) struct Round<'a> {
     /// The hash the round stamped.
     pub worldview_hash: &'a str,
     pub clock: &'a Clock,
-    pub interval_hours: u32,
 }
 
 #[derive(Debug, Deserialize)]
@@ -68,7 +67,7 @@ struct Post {
     instance_id: Uuid,
     content: String,
     #[serde(default)]
-    publish_at: String,
+    publish_at: serde_json::Value,
 }
 
 /// Write the round's posts. Comes back with how many were scheduled.
@@ -119,9 +118,7 @@ pub(super) async fn run(
     let posts = schedule(
         &output.posts,
         &ids.into_iter().collect(),
-        Utc::now(),
-        round.interval_hours,
-        round.clock.zone,
+        round.clock,
         round.owner,
     );
     if posts.is_empty() {
@@ -229,20 +226,20 @@ fn response_format() -> serde_json::Value {
 }
 
 /// The posts of `raw` that can go out, each with its moment in the interval
-/// that starts at `now` (§4). An entry that is malformed, blank or of nobody
-/// in the roster is dropped with a warn. A time without an offset is read in
-/// `zone`. One outside the interval keeps its time of day on the first day
-/// that puts it inside; one that has no such day, or cannot be read, is spread
-/// over the interval with the others like it.
+/// of `clock` (§4). An entry that is malformed, blank or of nobody
+/// in the roster is dropped with a warn. A time without an offset is read on
+/// the user's clock. One outside the interval keeps its time of day on the
+/// first day that puts it inside; one that has no such day, cannot be read, or
+/// is another post's already is spread over the interval with the others like
+/// it.
 pub(super) fn schedule(
     raw: &[serde_json::Value],
     roster: &HashSet<Uuid>,
-    now: DateTime<Utc>,
-    interval_hours: u32,
-    zone: Option<Tz>,
+    clock: &Clock,
     owner: Uuid,
 ) -> Vec<PostInsert> {
-    let interval = Duration::hours(i64::from(interval_hours));
+    let (now, interval) = (clock.start, clock.interval);
+    let mut taken = HashSet::new();
     let mut placed: Vec<(PostInsert, bool)> = Vec::new();
     for entry in raw {
         let Ok(post) = Post::deserialize(entry) else {
@@ -254,7 +251,12 @@ pub(super) fn schedule(
             tracing::warn!(%owner, instance = %post.instance_id, "world: post of nobody here, or a blank one, dropped");
             continue;
         }
-        let at = moment(&post.publish_at, zone).and_then(|at| within(at, now, interval));
+        let at = post
+            .publish_at
+            .as_str()
+            .and_then(|text| moment(text, clock.zone))
+            .and_then(|at| within(at, now, interval))
+            .filter(|at| taken.insert(*at));
         placed.push((
             PostInsert {
                 instance_id: post.instance_id,
@@ -308,6 +310,7 @@ fn within(at: DateTime<Utc>, now: DateTime<Utc>, interval: Duration) -> Option<D
 mod tests {
     use super::super::world::tests::{clock, enrolled_persona, generations};
     use super::*;
+    use crate::user_voice::UserVoice;
     use serde_json::json;
 
     fn at(text: &str) -> DateTime<Utc> {
@@ -321,17 +324,15 @@ mod tests {
             .iter()
             .map(|t| json!({"instance_id": her, "content": "c", "publish_at": t}))
             .collect();
-        schedule(
-            &raw,
-            &HashSet::from([her]),
-            at("2026-12-31T04:00:00Z"),
-            interval_hours,
-            Some(chrono_tz::Asia::Taipei),
-            Uuid::new_v4(),
-        )
-        .into_iter()
-        .map(|p| p.scheduled_at.format("%m-%d %H:%M").to_string())
-        .collect()
+        let voice = UserVoice {
+            timezone: Some(chrono_tz::Asia::Taipei),
+            language: None,
+        };
+        let clock = Clock::new(voice, at("2026-12-31T04:00:00.700Z"), interval_hours);
+        schedule(&raw, &HashSet::from([her]), &clock, Uuid::new_v4())
+            .into_iter()
+            .map(|p| p.scheduled_at.format("%m-%d %H:%M").to_string())
+            .collect()
     }
 
     #[test]
@@ -341,13 +342,21 @@ mod tests {
                 &[
                     "2026-12-31T20:30:00+08:00",
                     // No offset: the user's clock.
-                    "2026-12-31T20:30:00",
-                    "2026-12-31 20:30",
+                    "2026-12-31T20:40:00",
+                    "2026-12-31 20:50",
                     "2027-01-01T04:00:00Z",
+                    // The time it was told is now.
+                    "2026-12-31T12:00:00+08:00",
                 ],
                 24
             ),
-            ["12-31 12:30", "12-31 12:30", "12-31 12:30", "01-01 04:00"]
+            [
+                "12-31 12:30",
+                "12-31 12:40",
+                "12-31 12:50",
+                "01-01 04:00",
+                "12-31 04:00"
+            ]
         );
     }
 
@@ -359,11 +368,11 @@ mod tests {
                     "2025-06-01T08:00:00+08:00",
                     "2025-06-01T13:15:00+08:00",
                     "2025-06-02T21:40:00+08:00",
-                    "2027-03-05T21:40:00+08:00",
+                    "2027-03-05T21:50:00+08:00",
                 ],
                 24
             ),
-            ["01-01 00:00", "12-31 05:15", "12-31 13:40", "12-31 13:40"]
+            ["01-01 00:00", "12-31 05:15", "12-31 13:40", "12-31 13:50"]
         );
     }
 
@@ -385,20 +394,32 @@ mod tests {
     }
 
     #[test]
+    fn one_time_for_every_post_is_spread_apart() {
+        assert_eq!(
+            moments(&["2025-06-01T12:00:00+08:00"; 4], 24),
+            ["12-31 04:00", "12-31 10:00", "12-31 16:00", "12-31 22:00"]
+        );
+    }
+
+    #[test]
     fn malformed_blank_and_strange_posts_are_dropped() {
         let her = Uuid::new_v4();
-        let now = Utc::now();
+        let clock = clock();
+        let now = clock.start;
         let raw = [
             json!({"instance_id": her, "content": " 去了海边 "}),
+            json!({"instance_id": her, "content": "回来了", "publish_at": null}),
             json!({"instance_id": her, "content": "  ", "publish_at": now.to_rfc3339()}),
             json!({"instance_id": Uuid::new_v4(), "content": "x", "publish_at": now.to_rfc3339()}),
             json!({"content": "x"}),
             json!("x"),
         ];
-        let posts = schedule(&raw, &HashSet::from([her]), now, 24, None, Uuid::new_v4());
-        assert_eq!(posts.len(), 1);
-        assert_eq!(posts[0].content, "去了海边");
-        assert_eq!(posts[0].scheduled_at, now + Duration::hours(12));
+        let posts = schedule(&raw, &HashSet::from([her]), &clock, Uuid::new_v4());
+        let got: Vec<_> = posts
+            .iter()
+            .map(|p| (p.content.as_str(), (p.scheduled_at - now).num_hours()))
+            .collect();
+        assert_eq!(got, [("去了海边", 8), ("回来了", 16)]);
     }
 
     #[test]
@@ -425,7 +446,6 @@ mod tests {
             worldview,
             worldview_hash: "",
             clock: &clock,
-            interval_hours: 24,
         };
         let recent = HashMap::from([(mio, vec!["昨天的".to_string()])]);
         let p = payload(&round(None), &recent, &[]);
@@ -517,7 +537,7 @@ mod tests {
     fn director_says(her: Uuid) -> serde_json::Value {
         json!({
             "seed": {"arc": "一"},
-            "personas": [{"instance_id": her, "digest": "近况", "script_fragments": []}],
+            "personas": [{"instance_id": her, "digest": "在筹备开店", "script_fragments": []}],
             "posts": [{"instance_id": her, "content": "导演写的", "publish_at": "2020-01-01T09:00:00Z"}],
         })
     }
@@ -539,13 +559,11 @@ mod tests {
             .fetch_one(&state.pool)
             .await
             .unwrap();
-        let posts = sqlx::query_scalar(
-            "SELECT content FROM engine.world_posts \
-             WHERE published_at IS NULL AND scheduled_at > now()",
-        )
-        .fetch_all(&state.pool)
-        .await
-        .unwrap();
+        let posts =
+            sqlx::query_scalar("SELECT content FROM engine.world_posts WHERE published_at IS NULL")
+                .fetch_all(&state.pool)
+                .await
+                .unwrap();
         (done, arc, posts)
     }
 
@@ -574,7 +592,7 @@ mod tests {
         assert!(director.contains("current_time") && director.contains("用户怕高"));
         let writer = sent[1].to_string();
         assert!(
-            writer.contains("近况") && writer.contains("+09:00"),
+            writer.contains("在筹备开店") && writer.contains("+09:00"),
             "{writer}"
         );
         assert!(

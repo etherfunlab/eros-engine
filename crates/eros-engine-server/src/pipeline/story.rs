@@ -392,20 +392,7 @@ fn parse_story_output(raw: &str) -> Option<StoryOutput> {
     }
     serde_json::from_value::<StoryOutput>(value)
         .ok()
-        .filter(|o| says_anything(&o.insight))
-}
-
-/// Whether any field of `insight` holds something.
-fn says_anything(insight: &StoryInsight) -> bool {
-    let fields = serde_json::to_value(insight).unwrap_or_default();
-    fields.as_object().is_some_and(|o| {
-        o.values().any(|v| match v {
-            serde_json::Value::Null => false,
-            serde_json::Value::String(s) => !s.trim().is_empty(),
-            serde_json::Value::Array(a) => !a.is_empty(),
-            _ => true,
-        })
-    })
+        .filter(|o| serde_json::to_value(&o.insight).is_ok_and(|i| !super::says_nothing(&i)))
 }
 
 /// Trim, drop blanks, cap at STORY_EVENTS_CAP (warn on truncation).
@@ -1368,7 +1355,7 @@ mod tests {
         );
         for shell in [
             r#"{"insight":{},"digest":"","events":[]}"#,
-            r#"{"insight":{"city":null,"occupation":" ","interests":[]},"digest":"d"}"#,
+            r#"{"insight":{"city":null,"occupation":" ","interests":[""]},"digest":"d"}"#,
         ] {
             assert!(parse_story_output(shell).is_none(), "{shell}");
         }

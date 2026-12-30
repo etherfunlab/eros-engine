@@ -61,10 +61,11 @@ one the round stamped, so that a worldview changed meanwhile gets no post of the
 - The director payload always carries `current_time`; with posts to write it also carries
   `until`, the end of the interval. Both are RFC 3339 in the user's timezone, the newest valid
   `user_timezone` on their 20 newest messages, else UTC.
+- The interval runs from the `current_time` the writer was told, however long the calls took.
 - `publish_at` without an offset is read as the user's local time.
 - A time outside `[now, until]` moves by whole days to the first moment inside it with the same
-  time of day. One that has none, or cannot be read, is spread evenly over the interval with
-  the others like it.
+  time of day. One that has none, cannot be read, or is another post's already is spread
+  evenly over the interval with the others like it.
 
 ## 5. The user's language
 
@@ -75,8 +76,8 @@ The client's word first, the engine's reading by default:
    `/v2/comp/session/{session_id}/message/async` and
    `/v2/comp/group/{group_id}/message/stream`.
    A BCP 47 tag, `zh-Hant` or `pt-BR`. It is kept in the message's metadata as
-   `user_language`; a value that is not shaped like a tag (letters, digits and hyphens, 35
-   characters at most) is dropped, and the turn goes on. A chat prompt does not read it.
+   `user_language`; a value that is not a language, with a script and a region at
+   most, is dropped, and the turn goes on. A chat prompt does not read it.
 2. Without one on any of the user's 20 newest messages, the language the engine reads off
    their text, by a small detection crate. Chinese is told apart as Simplified or Traditional
    by the characters that differ. Messages that carry an action are left out of the reading,

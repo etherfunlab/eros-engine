@@ -337,6 +337,19 @@ pub(super) fn find_json_block(raw: &str) -> Option<&str> {
     None
 }
 
+/// Whether a value a model wrote holds nothing: the shell of a schema with
+/// every field empty.
+pub(super) fn says_nothing(value: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match value {
+        Value::Null => true,
+        Value::String(s) => s.trim().is_empty(),
+        Value::Array(a) => a.iter().all(says_nothing),
+        Value::Object(o) => o.values().all(says_nothing),
+        Value::Bool(_) | Value::Number(_) => false,
+    }
+}
+
 /// Parse an LLM reply expected to contain a JSON object of type `T`: try the
 /// whole text first, then fall back to the balanced `{…}` block (via
 /// `find_json_block`) for replies that fence or prose-wrap their JSON.
