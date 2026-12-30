@@ -22,8 +22,8 @@ SQL migrations ship inside this crate under [`migrations/`](https://github.com/e
 
 ```toml
 [dependencies]
-eros-engine-store = "3.4"
-eros-engine-core  = "3.4"
+eros-engine-store = "3.5"
+eros-engine-core  = "3.5"
 ```
 
 ## License
