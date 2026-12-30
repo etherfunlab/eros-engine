@@ -513,7 +513,7 @@ engine 用到这份状态的地方有三处：事件抽取的权重（见[下文
 | `employed` | `"free"`、`"part_time"`（默认）、`"full_time"` | 她的一天有多少是工作：`temp_work`、`business_trip`，以及点名上级或客户的八种（见[冲突的对象](#冲突的对象)）在各自类别内分别为三分之一、1 倍、3 倍；`free` 的角色不会抽到 `want_to_quit_job`；其他值按 `part_time` 读。`full_time` 还表示她有事业心：`tones.focused` 大于 0 时，可以抽语气、不在上班、也没有插曲在进行的回合，有八分之一用 `focused` 语气，`avoidant` 也为 `true` 时是四分之一（见[上班时](#上班时)） |
 | `outdoorsy` | `"outdoor"`、`"neutral"`（默认）、`"indoor"` | 每个类别内部：`outdoor` 时户外种类 3 倍、室内种类三分之一，`indoor` 反过来；中性种类不动（见[下文](#户外还是室内)）。为 `outdoor` 或 `indoor` 时，户外组的每个一起做的动作在判官之前掷的是它，排在动作自己的键后面（见[她爱什么、不爱什么](#她爱什么不爱什么)）；其他值按 `neutral` 读 |
 | `moody` | `true`、`false`、不写（默认） | 各自类别内部：`true` 时十三种冲突类种类（见[冲突的对象](#冲突的对象)）3 倍，`false` 时三分之一；`got_bumped` 是意外，不动；不是布尔值的按不写读。`tones.emotional` 大于 0 时，它还和 `sentimental` 一起决定日常回复用 `emotional` 语气的频率（见[聊天语气](model-config.zh.md#tones--聊天语气仅限-chat-任务)）；`tones.mean` 大于 0 时，为 `true` 的角色光凭 `high` 的 `irritability` 就可能让一个回合用 `mean` 语气（见[冷战或心烦的时候](#冷战或心烦的时候)） |
-| `setting` | `"modern"`（默认）以及另外八十二个（见[她的世界](#她的世界)），或由其中几个组成的数组，最多五个地点、八个前提 | 她生活的世界（见[下文](#她的世界)），或她同时生活的几个世界：各世界的清单合并，其中一个成员的禁令对全部成立（见[多个世界](#多个世界)）：她的世界没有的种类不会被抽到；用户的 `fight_together`、`cycle_together`、`disco_together`、`hot_tub_together`、`view_house_together`、`high_speed_rail_together`、`internet_cafe_together` 和 `buy_car_together`，她的世界没有对应的事件时她拒绝（见[一起做的动作](#一起淋浴泡澡和蒸桑拿)）。`"unclothed"` 里她在每张图、每条回复里都什么都没穿，并拒绝用户的 `ask_wear`、`strip`、`ask_strip` 和送衣服的 `gift`（见[没有衣服的世界](#没有衣服的世界)）；`"battle_maidens"` 里中性的 `naturism` 读作 `love`，并肩作战或切磋会撕破她的衣服（见[美斗士的世界](#美斗士的世界)）；`"no_toilets"` 没有厕所，`"undersea"` 没有天气，也没有海可看，`"no_firearms"` 和 `"atlantis"` 拒收递来的武器，`"outbreak"`、`"boom_years"`、`"body_cult"`、`"drinkers"` 和 `"eros_first"` 各把一个角色卡键读成自己的样子，`"crime_city"` 读两个，`"uncanny_powers"` 和 `"crime_city"` 不管叠在哪个地点上都带来 `fighting_together`，`"no_underwear"`、`"no_outerwear"` 和 `"leaf_clothes"` 排除一部分 `ask_wear` 款式，`"always_raining"`、`"artists"` 和 `"no_contraception"` 给种类加权，`"no_contraception"` 还把每个 `sex_together` 按戴套收下，nature 大类的地点或 `"nature"` 改变她的穿着，并给她的回复 prompt 加一句（见[世界规则](#世界规则)）；其他值按 `modern` 读 |
+| `setting` | `"modern"`（默认）以及另外八十三个（见[她的世界](#她的世界)），或由其中几个组成的数组，最多五个地点、八个前提 | 她生活的世界（见[下文](#她的世界)），或她同时生活的几个世界：各世界的清单合并，其中一个成员的禁令对全部成立（见[多个世界](#多个世界)）：她的世界没有的种类不会被抽到；用户的 `fight_together`、`cycle_together`、`disco_together`、`hot_tub_together`、`view_house_together`、`high_speed_rail_together`、`internet_cafe_together` 和 `buy_car_together`，她的世界没有对应的事件时她拒绝（见[一起做的动作](#一起淋浴泡澡和蒸桑拿)）。`"unclothed"` 里她在每张图、每条回复里都什么都没穿，并拒绝用户的 `ask_wear`、`strip`、`ask_strip` 和送衣服的 `gift`（见[没有衣服的世界](#没有衣服的世界)）；`"battle_maidens"` 里中性的 `naturism` 读作 `love`，并肩作战或切磋会撕破她的衣服（见[美斗士的世界](#美斗士的世界)）；`"no_toilets"` 没有厕所，`"undersea"` 没有天气，也没有海可看，`"no_firearms"` 和 `"atlantis"` 拒收递来的武器，`"outbreak"`、`"boom_years"`、`"body_cult"`、`"drinkers"` 和 `"eros_first"` 各把一个角色卡键读成自己的样子，`"jianghu"` 也是，`"crime_city"` 读两个，`"uncanny_powers"`、`"crime_city"` 和 `"jianghu"` 不管叠在哪个地点上都带来 `fighting_together`，`"no_underwear"`、`"no_outerwear"` 和 `"leaf_clothes"` 排除一部分 `ask_wear` 款式，`"always_raining"`、`"artists"` 和 `"no_contraception"` 给种类加权，`"no_contraception"` 还把每个 `sex_together` 按戴套收下，nature 大类的地点或 `"nature"` 改变她的穿着，并给她的回复 prompt 加一句（见[世界规则](#世界规则)）；其他值按 `modern` 读 |
 | `species` | 任意词 | `"robot"` 和 `"android"` 是机器：她没有月经，不会抽到 `pregnancy_scare`、`using_toilet`，也拒绝用户的 `toilet_together`（见[一起做的动作](#一起淋浴泡澡和蒸桑拿)）。`"human"` 以外的其他词让她没有月经，除非 `period` 为 `true`；抽取的其余部分不受影响。这个词对 prompt 的作用见 [eros-character-v1.1.md](eros-character/eros-character-v1.1.md) |
 | `period` | `true`、`false`、不写（默认） | 她有没有月经（见[她的周期](#她的周期)）。不写时，人类女性（`species` 不写、留空或为 `"human"`）有，其他物种的女性没有。`true` 或 `false` 对不是机器的女性说了算；机器，以及 `gender` 不是 `"female"` 的角色，一律没有 |
 | `smoking`、`alcoholic`、`drug`、`coffee`、`gluttony`、`sugar`、`salty`、`spicy`、`hotpot`、`ice`、`milk_tea`、`cooking` | 各为 `true`、`false`、不写（默认） | 她抽不抽烟、喝不喝酒、用不用大麻、喝不喝咖啡、贪不贪吃（`false` 表示她忌口）、爱不爱吃甜、口味重不重咸、爱不爱吃辣、爱不爱吃火锅、爱不爱吃冰的、爱不爱喝奶茶、爱不爱下厨：决定 `indulgence` 静息在哪、回来得多快（见[回合之间的时间](#回合之间的时间)）、`high` 的 `indulgence` 在回复里点名什么，以及她怎么对待递来的这样东西（`sugar` 对应 `dessert`；`ice` 对应 `ice_treat`；`milk_tea` 对应 `milk_tea`；`salty`、`spicy`、`cooking` 不对应任何物品）、怎么对待用户请她一起抽烟、抽大麻、喝酒、吃火锅、下厨、烧烤或吃海鲜，以及用户请她吃饭、喝奶茶或让她请客（见下）；`smoking`、`alcoholic`、`drug` 为 `true` 时，她才会抽到 `smoking`、`drinking`、`smoking_weed`；`gluttony` 或 `cooking` 为 `true` 时，`high` 的 `indulgence` 会让她想和对方一起吃饭（见[一起吃饭或吃正式大餐](#一起吃饭或吃正式大餐)）。在 `drinkers` 里不写的 `alcoholic` 读作 `true`（见[世界规则](#世界规则)） |
@@ -540,6 +540,7 @@ engine 用到这份状态的地方有三处：事件抽取的权重（见[下文
 | `jewelry` | `"love"`、`"neutral"`（默认）、`"dislike"`；其他值按 `neutral` 读 | 没有事件读它。为 `love` 或 `dislike` 时，递来的 `jewelry`、`necklace` 或 `gem` 在判官之前掷的是它，排在 `loves_money` 前面；`necklace` 或 `earrings` 的 `ask_wear_accessory` 掷的也是它（见[她爱什么、不爱什么](#她爱什么不爱什么)）。`love` 和 `dislike` 各给她的回复 prompt 加一句 |
 | `children` | `"love"`、`"neutral"`（默认）、`"dislike"`；其他值按 `neutral` 读 | 她喜不喜欢小孩。没有事件读它，也不掷骰：`love` 和 `dislike` 各给她的回复 prompt 加一句 |
 | `sentimental` | `true`、`false`、不写（默认） | 只有 `true` 算数：她容易被触动。`mid` 内部 `pondering_life` 3 倍；`tones.emotional` 大于 0 时，日常回复用 `emotional` 语气的机会是 3 倍，和 `moody: true` 同时成立也只乘一次（见[聊天语气](model-config.zh.md#tones--聊天语气仅限-chat-任务)）；并给她的回复 prompt 加一句。它不改冲突类种类的权重，也不管 `mean` 语气 |
+| `loyal` | `true`、`false`、不写（默认） | 没有事件的权重读它。`true` 且 `fighting` 为 `neutral` 时，用户的 `fight_together` 三次里有两次她在判官之前就答应，不管 `risky` 怎么写（见[她爱什么、不爱什么](#她爱什么不爱什么)），并给她的回复 prompt 加一句。在 `jianghu` 里读作 `true`，除非卡上写了 `false`（见[世界规则](#世界规则)） |
 | `chronotype` | `"nightowl"`；不写（默认）或其他任何词是普通作息 | 她睡卡上时钟的哪六个小时：01:00 到 07:00，夜猫子是 04:00 到 10:00，也随之决定她在哪几个小时提出躺在一起睡觉（见[浪漫选择](#浪漫选择)）。卡上没有合法的 `timezone` 时它什么都不做，有了 `timezone` 她才会睡觉（见[睡眠](#睡眠)）。没有事件的抽取读它，它也不进任何 prompt |
 
 `prefer_trip` 管她动不动，`homesick` 管她动起来往哪去。两者都为 `true` 的空姐角色经常出行、照常出差，
@@ -1150,13 +1151,13 @@ composer 照着她的话画（见 [api-reference](api-reference.zh.md#post-v2com
 
 ### 她爱什么、不爱什么
 
-十个角色卡键说明她怎么对待某一类动作：`dance`、`naturism`、`risky`、`bet`、`underwear`、`fighting`、`camping`、`sea_activities`、`water`、`jewelry`，各为 `"love"`、`"neutral"` 或 `"dislike"`（见[角色设置](#角色设置)）。另有四个布尔键把某些动作读成其中一种取值：`loves_money`、`loves_stealing`、`fear_cold` 和 `fear_heat`。`outdoorsy` 和 `gaming` 也是：`outdoor` 读作 `love`，`indoor` 读作 `dislike`；`gaming` 的五个平台读作 `love`，`"none"` 读作 `dislike`。
+十个角色卡键说明她怎么对待某一类动作：`dance`、`naturism`、`risky`、`bet`、`underwear`、`fighting`、`camping`、`sea_activities`、`water`、`jewelry`，各为 `"love"`、`"neutral"` 或 `"dislike"`（见[角色设置](#角色设置)）。另有五个布尔键把某些动作读成其中一种取值：`loves_money`、`loves_stealing`、`loyal`、`fear_cold` 和 `fear_heat`。`outdoorsy` 和 `gaming` 也是：`outdoor` 读作 `love`，`indoor` 读作 `dislike`；`gaming` 的五个平台读作 `love`，`"none"` 读作 `dislike`。
 
 | 键 | 它管的动作 |
 |---|---|
 | `dance` | `ask_dancing`、`dance_together`，带不带舞风都算 |
 | `naturism` | 天然组的每个一起做的动作（见[分组](#一起做的动作的分组)），包括 `dance_naked_together`，但不包括带 `fkk` 做的别组动作，以及 `underwear`（`underwear` 键为 `neutral` 时）、`towel`、`leaves`、`leaf` 或 `naked_apron` 的 `ask_wear`（见[请她换衣服](#请她换衣服)）。`battle_maidens` 和 `body_cult` 里为 `neutral` 或不写的键读作 `love`（见[美斗士的世界](#美斗士的世界)、[世界规则](#世界规则)）；`unclothed` 里这个键不管任何动作（见[没有衣服的世界](#没有衣服的世界)） |
-| `risky` | 刺激组的每个一起做的动作，包括 `streak_together`（`fight_together` 和 `spar_together` 只在 `fighting` 为 `neutral` 时，`commit_crime_together` 只在 `loves_stealing` 没读作 `true` 时），`sea_activities` 和 `outdoorsy` 都为 `neutral` 时的 `surf_together`、`windsurf_together` 和 `scuba_dive_together`，`topless` 的 `ask_wear`，以及 `bet` 为 `neutral` 时的 `bet`。在 `crime_city` 里，`neutral` 或不写时读作 `love`（见[世界规则](#世界规则)） |
+| `risky` | 刺激组的每个一起做的动作，包括 `streak_together`（`fight_together` 和 `spar_together` 只在 `fighting` 为 `neutral` 时，`fight_together` 还要 `loyal` 没读作 `true`，`commit_crime_together` 只在 `loves_stealing` 没读作 `true` 时），`sea_activities` 和 `outdoorsy` 都为 `neutral` 时的 `surf_together`、`windsurf_together` 和 `scuba_dive_together`，`topless` 的 `ask_wear`，以及 `bet` 为 `neutral` 时的 `bet`。在 `crime_city` 里，`neutral` 或不写时读作 `love`（见[世界规则](#世界规则)） |
 | `bet` | `bet`、`play_mahjong` 和 `play_poker`，在它为 `love` 或 `dislike` 时。它为 `neutral` 时，`bet` 归 `risky` 管，两种牌局什么都不掷：`risky` 不读它们 |
 | `underwear` | `underwear` 或 `lingerie` 的 `ask_wear`，在它为 `love` 或 `dislike` 时（见[请她换衣服](#请她换衣服)） |
 | `fighting` | `fight_together` 和 `spar_together`，在它为 `love` 或 `dislike` 时 |
@@ -1168,6 +1169,7 @@ composer 照着她的话画（见 [api-reference](api-reference.zh.md#post-v2com
 | `jewelry` | 递来的 `jewelry`、`necklace` 或 `gem`，排在 `loves_money` 前面，以及 `necklace` 或 `earrings` 的 `ask_wear_accessory`（见[请她戴上配饰](#请她戴上配饰)），在它为 `love` 或 `dislike` 时；它为 `neutral` 时，递来的东西归 `loves_money` 管，配饰什么都不掷 |
 | `loves_money: true`，或在 `boom_years` 里不写（见[世界规则](#世界规则)） | `tip`，以及递来的贵重物品，也就是不留余效的物品（`car`、`jewelry`、`book` 等），读作 `love`，其中 `jewelry`、`necklace` 和 `gem` 只在 `jewelry` 为 `neutral` 时；会用掉的东西不读，用户请她吃饭、喝奶茶也不读。`ask_treat_meal` 和 `ask_treat_milk_tea`（见下） |
 | `loves_stealing: true`，或在 `crime_city` 里不写（见[世界规则](#世界规则)） | `commit_crime_together`，读作 `love`，代替 `risky` |
+| `loyal: true`，或在 `jianghu` 里不写（见[世界规则](#世界规则)） | `fighting` 为 `neutral` 时的 `fight_together`，读作 `love`，代替 `risky`；不管 `spar_together` |
 | `fear_cold: true` | `ski_together`（见下） |
 | `fear_heat: true` | `sauna_together`、`hot_spring_together`、`hot_spring_naked_together`、`sunbathe_together` 和 `hotpot_together`（见下） |
 
@@ -1186,7 +1188,7 @@ composer 照着她的话画（见 [api-reference](api-reference.zh.md#post-v2com
 什么都不写入。被重新驱动的回合会重新掷。`smoke_weed_together` 先掷 `drug` 的习惯（见[角色设置](#角色设置)），
 它没有拒绝时才掷 `risky`。她的世界也排在前面：在没有 `fighting_together` 的世界里（`atlantis` 也是），`fight_together` 不管 `fighting` 怎么写都在判官之前被拒，
 而她照样会切磋，因为 `spar_together` 每个世界都适用。`no_firearms` 里递来的 `gun`、`atlantis` 里递来的 `knife` 或 `gun`，以及她的世界不让穿的款式的 `ask_wear` 也一样：
-都在 `loves_money`、`naturism`、`risky` 或 `underwear` 掷骰之前被拒（见[世界规则](#世界规则)）。`dance`、`naturism`、`risky` 和 `outdoorsy` 不进任何 prompt：希望「爱跳舞」带进她说话的角色，要在人设里自己写明。`bet`、`underwear`、`fighting`、`camping`、`sea_activities`、`water`、`jewelry`、`loves_money`、`loves_stealing`、`fear_cold` 和 `fear_heat` 各给她的回复 prompt 加一句（见[角色卡](eros-character/eros-character-v2.0.md#the-trait-sentences)），掷的时候和其他键一样读。
+都在 `loves_money`、`naturism`、`risky` 或 `underwear` 掷骰之前被拒（见[世界规则](#世界规则)）。`dance`、`naturism`、`risky` 和 `outdoorsy` 不进任何 prompt：希望「爱跳舞」带进她说话的角色，要在人设里自己写明。`bet`、`underwear`、`fighting`、`camping`、`sea_activities`、`water`、`jewelry`、`loves_money`、`loves_stealing`、`loyal`、`fear_cold` 和 `fear_heat` 各给她的回复 prompt 加一句（见[角色卡](eros-character/eros-character-v2.0.md#the-trait-sentences)），掷的时候和其他键一样读。
 `fighting` 不读打猎；怕冷、怕热都不读并肩作战、切磋和露营。
 
 不戴套的 `sex_together` 掷的是同一掷，用的是 `risky` 和卡上的 `is_virgin` 合成的一个取值（见[激情组](#激情组)）。
@@ -2221,10 +2223,10 @@ chemistry 第 3 档的性向相容的一对来读：
 
 ### 她的世界
 
-`art_metadata.setting` 说她生活在哪个世界，共八十三个词；`modern` 是默认值，其他值也按它读。**世界只决定她生活在哪一种背景里。**
+`art_metadata.setting` 说她生活在哪个世界，共八十四个词；`modern` 是默认值，其他值也按它读。**世界只决定她生活在哪一种背景里。**
 没有哪个词是今天的某个国家、地区或城市；更细的世界观写在卡的 `backstory` 里，或写在 [World system 的世界观](world-system.zh.md#世界观worldview)里：
 今天的角色就是 `modern`，靠土地过日子的是 `nature`、`steppe` 或 `seaside`，具体的地方写进 `backstory`，她的时钟用 `timezone` 定。
-八十三个词里五十七个是地点，二十六个是前提（见[多个世界](#多个世界)）。
+八十四个词里五十七个是地点，二十七个是前提（见[多个世界](#多个世界)）。
 每个世界是什么样的，见[角色卡](eros-character/eros-character-v2.0.md#the-worlds)。`setting` 也可以是由其中几个词组成的数组，最多五个地点、八个前提：她同时生活在这几个世界里
 （见[多个世界](#多个世界)）。本节从这里到那个小标题之前，说的都是只写一个世界的卡。
 
@@ -2243,7 +2245,7 @@ chemistry 第 3 档的性向相容的一对来读：
 
 | 大类 | 规则 | 世界 | 基础清单 |
 |---|---|---|---|
-| `modern` | 工业革命及之后，工业革命本身也算 | 十二个地点：`modern`、`monster_trainer`、`industrial_revolution`、`communist_utopia`、`dream`、`wartime_spy`、`upheaval`、`rebuilding`、`outbreak`、`boom_years`、`great_depression`、`beastfolk_town`；以及二十四个前提：`unclothed`、`technocracy`、`alien_arrival`、`uncanny_powers`、`artists`、`philosophers`、`economists`、`eternal_night`、`eternal_day`、`survival_crisis`、`crime_city`、`police_state`、`penguin_rule`、`time_currency`、`drinkers`、`eros_first`、`no_underwear`、`no_outerwear`、`leaf_clothes`、`no_firearms`、`always_raining`、`no_toilets`、`undersea`、`no_contraception` | 现代的种类、三种媒体种类、`car_buying_together` |
+| `modern` | 工业革命及之后，工业革命本身也算 | 十二个地点：`modern`、`monster_trainer`、`industrial_revolution`、`communist_utopia`、`dream`、`wartime_spy`、`upheaval`、`rebuilding`、`outbreak`、`boom_years`、`great_depression`、`beastfolk_town`；以及二十五个前提：`unclothed`、`technocracy`、`alien_arrival`、`uncanny_powers`、`artists`、`philosophers`、`economists`、`eternal_night`、`eternal_day`、`survival_crisis`、`crime_city`、`police_state`、`penguin_rule`、`time_currency`、`drinkers`、`eros_first`、`no_underwear`、`no_outerwear`、`leaf_clothes`、`no_firearms`、`always_raining`、`no_toilets`、`undersea`、`no_contraception`、`jianghu` | 现代的种类、三种媒体种类、`car_buying_together` |
 | `fantasy` | 奇幻，以及工业革命之前的每个时代；古代的那些世界是借用历史背景的文学性古代，不是历史还原 | 二十九个地点：`fantasy`、`medieval`、`renaissance`、`age_of_discovery`、`mmorpg`、`ancient_rome`、`ancient_greece`、`ancient_egypt`、`paleolithic`、`shang`、`battle_maidens`、`wizard_school`、`dawn_of_creation`、`dark_age`、`rainforest`、`harmony`、`body_cult`、`arabian_nights`、`ninja_village`、`fairy_tale`、`vikings`、`vedic`、`mesopotamia`、`dinosaur_age`、`atlantis`、`slave_feudal`、`silk_road`、`mesoamerica`、`land_of_the_dead`；以及前提 `ancient` | `on_the_road`、`on_a_carriage`、`fighting_together` |
 | `scifi` | 科幻和蒸汽朋克，废土也算 | `wasteland`、`steampunk`、`space`、`last_train`、`atompunk`、`deep_space`、`mecha_war` | `police_encounter`、`showering`、`watching_show`、`business_trip`、`hospitalized`、`post_surgery`、`temp_work`、`want_to_quit_job`、`on_a_cruise`、`on_a_train`、`saw_bag`、`saw_clothes`、`out_shopping`、`admiring_art`、`cycling_together`、`house_viewing_together`、`on_a_carriage`、`car_buying_together` |
 | `cyber` | 赛博朋克，以及电子游戏里的世界 | `cyberpunk`、`digital`、`video_game` | 现代的种类、`watching_tv`、`listening_to_radio`、`fighting_together`、`car_buying_together` |
@@ -2266,7 +2268,7 @@ chemistry 第 3 档的性向相容的一对来读：
 | `unclothed` |  | `saw_clothes` |
 | `upheaval`、`great_depression` | `on_a_carriage` | `wartime_spy` 去掉的那些 |
 | `rebuilding` |  | `wartime_spy` 去掉的那些 |
-| `uncanny_powers`、`outbreak`、`crime_city` | `fighting_together` |  |
+| `uncanny_powers`、`outbreak`、`crime_city`、`jianghu` | `fighting_together` |  |
 | `boom_years` |  | `taking_selfie` |
 | `fantasy`、`battle_maidens`、`dark_age`、`ninja_village`、`vikings` |  |  |
 | `ancient`、`medieval`、`harmony`、`fairy_tale`、`vedic`、`slave_feudal`、`mesoamerica`、`land_of_the_dead` | `watching_show` |  |
@@ -2400,6 +2402,7 @@ chemistry 第 3 档的性向相容的一对来读：
 | `no_toilets` | 世界：没有厕所的世界 |
 | `undersea` | 世界：海底的水世界，人们生活在水下 |
 | `no_contraception` | 世界：没有避孕措施的世界 |
+| `jianghu` | 世界：江湖，人人讲义气 |
 | `video_game` | 世界：电子游戏里的世界 |
 
 `setting` 不写或是其他词的角色，那一行不写世界。写了多个世界的卡，在一个 `世界：` 后面把它们全部列出，用 ` + ` 连接（见[多个世界](#多个世界)）。
@@ -2468,8 +2471,9 @@ chemistry 第 3 档的性向相容的一对来读：
 | `eros_first` | `sex_addict` | 不写时读作 `true`。卡上写了 `true` 或 `false` 的，照卡上写的 |
 | `crime_city` | `risky` | 人人爱冒险：`neutral` 或不写时读作 `love`。卡上写了 `dislike` 的，照卡上写的 |
 | `crime_city` | `loves_stealing` | 人人爱偷东西：读作 `true`，除非卡上写了 `false` |
+| `jianghu` | `loyal` | 人人讲义气：读作 `true`，除非卡上写了 `false` |
 
-每一条在读这个键的每个地方都成立。在 `outbreak` 里，卡上没写 `hygienic` 的角色，`showering`、`bathing`、`want_hot_spring` 和 `want_sauna` 的权重是 3 倍。在 `boom_years` 里，卡上没写 `loves_money` 的角色，回复 prompt 里有 你很爱钱。，`tip` 或递来的贵重物品三次里有两次在判官之前就收下（`jewelry`、`necklace`、`gem` 只在 `jewelry` 键为 `neutral` 时），用户的 `ask_treat_meal` 和 `ask_treat_milk_tea` 三次里拒绝两次（见[她爱什么、不爱什么](#她爱什么不爱什么)）。在 `drinkers` 里，卡上没写 `alcoholic` 的角色就是喝酒的人：这个键算进她的习惯，影响 `indulgence` 回升的快慢，`indulgence` 高时读作 很想喝一杯，她会抽到 `drinking`，递来的 `alcohol` 和 `drink_together` 不掷习惯那一次（见[角色设置](#角色设置)）。在 `eros_first` 里，卡上没写 `sex_addict` 的角色，`sudden_desire`、`strip`、`streaking` 和 `just_have_sex` 的权重是 3 倍，能抽到 `having_sex` 和 `masturbating`，`tones.erotic` 大于 0 时日常回合有八分之一的机会用 `erotic` 语气（见[她想要你的时候](#她想要你的时候)）。在 `crime_city` 里，两个键都没写的角色，回复 prompt 里有 你爱偷东西。，喜好那一掷凡是读 `risky` 的地方都把它读作 `love`（不戴套的 `sex_together` 照常和 `is_virgin` 合起来算），`commit_crime_together` 也读作 `love`（见[她爱什么、不爱什么](#她爱什么不爱什么)）；`police_encounter` 的权重是 3 倍，她也可能被捕（见[被捕](#被捕)）。
+每一条在读这个键的每个地方都成立。在 `outbreak` 里，卡上没写 `hygienic` 的角色，`showering`、`bathing`、`want_hot_spring` 和 `want_sauna` 的权重是 3 倍。在 `boom_years` 里，卡上没写 `loves_money` 的角色，回复 prompt 里有 你很爱钱。，`tip` 或递来的贵重物品三次里有两次在判官之前就收下（`jewelry`、`necklace`、`gem` 只在 `jewelry` 键为 `neutral` 时），用户的 `ask_treat_meal` 和 `ask_treat_milk_tea` 三次里拒绝两次（见[她爱什么、不爱什么](#她爱什么不爱什么)）。在 `drinkers` 里，卡上没写 `alcoholic` 的角色就是喝酒的人：这个键算进她的习惯，影响 `indulgence` 回升的快慢，`indulgence` 高时读作 很想喝一杯，她会抽到 `drinking`，递来的 `alcohol` 和 `drink_together` 不掷习惯那一次（见[角色设置](#角色设置)）。在 `eros_first` 里，卡上没写 `sex_addict` 的角色，`sudden_desire`、`strip`、`streaking` 和 `just_have_sex` 的权重是 3 倍，能抽到 `having_sex` 和 `masturbating`，`tones.erotic` 大于 0 时日常回合有八分之一的机会用 `erotic` 语气（见[她想要你的时候](#她想要你的时候)）。在 `crime_city` 里，两个键都没写的角色，回复 prompt 里有 你爱偷东西。，喜好那一掷凡是读 `risky` 的地方都把它读作 `love`（不戴套的 `sex_together` 照常和 `is_virgin` 合起来算），`commit_crime_together` 也读作 `love`（见[她爱什么、不爱什么](#她爱什么不爱什么)）；`police_encounter` 的权重是 3 倍，她也可能被捕（见[被捕](#被捕)）。在 `jianghu` 里，卡上没写 `loyal` 的角色，回复 prompt 里有 你很讲义气。，`fighting` 为中性时，用户的 `fight_together` 三次里有两次在判官之前就答应。
 
 **给服装管家的一行。** 三个前提、nature 大类的每个地点和前提 `nature`，各给[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)一行，写在它 payload 的 `[世界规则]` 一段里。三个前提的那一行是规矩，同时只留下一部分 `ask_wear` 款式（见[请她换衣服](#请她换衣服)）：
 
@@ -2495,7 +2499,7 @@ chemistry 第 3 档的性向相容的一对来读：
 
 **`no_contraception` 里的 `sex_together`。** 她的世界里有它时，不管请求带的 `protection` 是什么，`sex_together` 都按戴套收下：发送路由在存下动作之前清掉这个字段。之后每个读它的地方读到的都是普通的 `sex_together`：动作标记不提戴套与否，不对 `risky` 和 `is_virgin` 掷骰，goodwill 和 bond 给不戴套请求的加成都不适用，被接受时那一回合不加 `play`，历史路由不返回 `protection`，[按钮习惯](insights.zh.md#按钮习惯)里也不计作不戴套。判官照任何 `sex_together` 那样决定（见[激情组](#激情组)）。卡上加入这个前提之前存下的动作保持原样。这个前提不增加也不排除任何事件、动作或物品。
 
-**叠在哪个地点上都能并肩作战。** `uncanny_powers` 和 `crime_city` 有 `fighting_together`。这是前提叠在地点上时唯一带来的绑定世界的种类：她的世界里有其中任何一个，不管那些地点有没有，她都有它，所以用户的 `fight_together` 不会因为她的世界被拒。里面有 `atlantis` 时照样拿掉它（见[多个世界](#多个世界)）。
+**叠在哪个地点上都能并肩作战。** `uncanny_powers`、`crime_city` 和 `jianghu` 有 `fighting_together`。这是前提叠在地点上时唯一带来的绑定世界的种类：她的世界里有其中任何一个，不管那些地点有没有，她都有它，所以用户的 `fight_together` 不会因为她的世界被拒。里面有 `atlantis` 时照样拿掉它（见[多个世界](#多个世界)）。
 
 **nature 大类。** 她的世界是 nature 大类的地点（`steppe`、`seaside`、`remote_island`、`wild_west`、`drowned_world` 或 `frozen`）或前提 `nature` 时：
 
@@ -2513,16 +2517,16 @@ chemistry 第 3 档的性向相容的一对来读：
 **怎么读数组。** engine 按卡上的顺序读数组，丢掉不认识的词、不是字符串的值和重复的词，然后在剩下的里面留下前五个地点和前八个前提，两边分开数。第六个地点或第九个前提就在它所在的位置被丢掉，排在它后面的成员照样读，所以 engine 能整个读下的数组最长十三个成员。留下的成员保持卡上的顺序，地点和前提照卡上写的那样交错排列。只剩一个时就是那个世界，和直接写那个词完全一样；
 一个都不剩时读作 `modern`，和不写或写了不认识的词一样。engine 不会因为数组是别的长度而拒收卡片。
 
-**地点和前提。** 一个世界要么是一个地点（一个时代、一片土地、一种题材），要么是一条前提：说事情是怎样的，可以叠在任何地点上。八十三个里有二十六个是前提：
-`ancient`、`unclothed`、`technocracy`、`alien_arrival`、`uncanny_powers`、`artists`、`philosophers`、`economists`、`eternal_night`、`eternal_day`、`survival_crisis`、`crime_city`、`nature`、`police_state`、`penguin_rule`、`time_currency`、`drinkers`、`eros_first`、`no_underwear`、`no_outerwear`、`leaf_clothes`、`no_firearms`、`always_raining`、`no_toilets`、`undersea` 和 `no_contraception`；
-其余五十七个是地点。单独写时，前提和每个世界一样读，清单就是上面几张表给它的那份：`modern` 的，`unclothed` 再去掉 `saw_clothes`，`uncanny_powers` 和 `crime_city` 再加 `fighting_together`；`ancient` 的是 `fantasy` 大类的基础清单加 `watching_show`，`nature` 的是 `nature` 大类的基础清单。放在多个世界里，它带来自己的那一行和自己的规则，不带清单，下表另说的除外。
+**地点和前提。** 一个世界要么是一个地点（一个时代、一片土地、一种题材），要么是一条前提：说事情是怎样的，可以叠在任何地点上。八十四个里有二十七个是前提：
+`ancient`、`unclothed`、`technocracy`、`alien_arrival`、`uncanny_powers`、`artists`、`philosophers`、`economists`、`eternal_night`、`eternal_day`、`survival_crisis`、`crime_city`、`nature`、`police_state`、`penguin_rule`、`time_currency`、`drinkers`、`eros_first`、`no_underwear`、`no_outerwear`、`leaf_clothes`、`no_firearms`、`always_raining`、`no_toilets`、`undersea`、`no_contraception` 和 `jianghu`；
+其余五十七个是地点。单独写时，前提和每个世界一样读，清单就是上面几张表给它的那份：`modern` 的，`unclothed` 再去掉 `saw_clothes`，`uncanny_powers`、`crime_city` 和 `jianghu` 再加 `fighting_together`；`ancient` 的是 `fantasy` 大类的基础清单加 `watching_show`，`nature` 的是 `nature` 大类的基础清单。放在多个世界里，它带来自己的那一行和自己的规则，不带清单，下表另说的除外。
 
 **怎么合并。** 清单取并集，禁令优先，任何一个成员的规则都成立。禁令指说「某样东西不存在」的世界规则：衣服、厕所、天气、热兵器、武器，或某几类衣服（见[世界规则](#世界规则)）。
 
 | 项目 | 多个世界时 |
 |---|---|
-| 绑定世界的种类 | 她的世界里有任何一个地点有它，就适用；前提不添种类，`uncanny_powers` 和 `crime_city` 的打斗除外，所以 `["shang", "ancient"]` 是 `shang` 的清单，`["fantasy", "nature"]` 是 `fantasy` 的。里面一个地点都没有时，有 `ancient` 就是 `ancient` 的清单，没有 `ancient` 而有 `nature` 就是 `nature` 的，都没有就是 `modern` 的：时代先于生计，所以 `["ancient", "nature"]` 是 `ancient` 的清单 |
-| 并肩作战（`uncanny_powers`、`crime_city`） | 里面有其中任何一个，不管那些地点有没有，都有 `fighting_together`；同时有 `atlantis` 时没有 |
+| 绑定世界的种类 | 她的世界里有任何一个地点有它，就适用；前提不添种类，`uncanny_powers`、`crime_city` 和 `jianghu` 的打斗除外，所以 `["shang", "ancient"]` 是 `shang` 的清单，`["fantasy", "nature"]` 是 `fantasy` 的。里面一个地点都没有时，有 `ancient` 就是 `ancient` 的清单，没有 `ancient` 而有 `nature` 就是 `nature` 的，都没有就是 `modern` 的：时代先于生计，所以 `["ancient", "nature"]` 是 `ancient` 的清单 |
+| 并肩作战（`uncanny_powers`、`crime_city`、`jianghu`） | 里面有其中任何一个，不管那些地点有没有，都有 `fighting_together`；同时有 `atlantis` 时没有 |
 | 一个世界缺的东西 | 不算禁令：一个世界从大类基础清单里去掉的种类，只写它自己的清单。`fantasy` 没有飞机，`communist_utopia` 没有购物和警察；旁边放一个 `modern`，`modern` 有的它就有 |
 | 没有衣服（`unclothed`） | 不管排在数组的哪个位置，都对全部成立，[没有衣服的世界](#没有衣服的世界)里的每一条都算：她在每条路径上都 什么都没穿；`strip`、`streaking`、`changing_clothes` 和 `saw_clothes` 从不被抽到，不管哪个地点有 `saw_clothes`；用户的 `ask_wear`、`strip`、`ask_strip` 和送衣服的 `gift` 在判官之前被拒，不付任何代价；`naturism` 键不管任何动作 |
 | 没有厕所（`no_toilets`） | 对全部成立：`using_toilet` 从不被抽到，用户的 `toilet_together` 在判官之前被拒，不付任何代价 |
@@ -2536,6 +2540,7 @@ chemistry 第 3 档的性向相容的一对来读：
 | `alcoholic` | 里面有 `drinkers` 时，不写的键读作 `true` |
 | `sex_addict` | 里面有 `eros_first` 时，不写的键读作 `true` |
 | `risky`、`loves_stealing` | 里面有 `crime_city` 时，`neutral` 或不写的 `risky` 读作 `love`，`loves_stealing` 读作 `true`，除非卡上写了 `false` |
+| `loyal` | 里面有 `jianghu` 时读作 `true`，除非卡上写了 `false` |
 | `naturism` | 里面有 `battle_maidens` 或 `body_cult` 时，喜好那一掷把 `neutral` 或不写的键读作 `love`。没有衣服排在前面：里面同时有 `unclothed` 时，不掷天然组的喜好 |
 | 并肩作战或切磋 | 里面有 `battle_maidens` 时撕破她的衣服（见[美斗士的世界](#美斗士的世界)）；同时有 `unclothed` 时什么都不撕破 |
 | 权重 | 里面有那个世界就成立：有 `always_raining` 时 `raining` 权重 3 倍、`snowing` 从不被抽到；有 `artists` 时 `flash_of_inspiration` 和 `creating` 权重 3 倍；有 `no_contraception` 时 `pregnancy_scare` 权重 3 倍 |
@@ -2558,6 +2563,7 @@ chemistry 第 3 档的性向相容的一对来读：
 | `["paleolithic", "nature", "no_toilets"]` | `paleolithic` 的清单，nature 大类的那句话和那一行，没有厕所 |
 | `["ancient", "philosophers"]` | `ancient` 的清单：里面没有地点 |
 | `["modern", "crime_city"]` | `modern` 的清单，再加 `fighting_together`；中性的 `risky` 读作 `love`，不写的 `loves_stealing` 读作 `true` |
+| `["ancient", "jianghu"]` | `ancient` 的清单，再加 `fighting_together`；不写的 `loyal` 读作 `true` |
 | `["modern", "battle_maidens"]` | 两份清单都有；中性的 `naturism` 读作 `love`，并肩作战或切磋撕破她的衣服 |
 | `["ancient", "no_firearms", "always_raining"]` | `ancient` 的清单；递来的 `gun` 被拒，`raining` 权重 3 倍，从不下雪 |
 | `["wartime_spy", "atlantis"]` | 两份清单都有，只少 `fighting_together`：不能并肩作战，`knife` 和 `gun` 也送不出去 |
@@ -3309,7 +3315,7 @@ engine 不给正式大餐写穿着：开着[服装管家](model-config.zh.md#tas
 - `crates/eros-engine-server/src/pipeline/life_choice.rs`：冷战、各种触发与她的请求（被捕是 `try_bail` 和 `arrested`）、不理会的转换、冷战的增长缩放；`her_state` 与 `Her`，请求读到的她的状态；`card_hour`，约吃饭读的时钟；`ate_together_lately`，压住 `eat_together` 的最近一顿饭；`sex_to_wash_after`，一起洗澡的触发；`sleep_settled` 与 `romantic_kind`，她的哪种同睡请求还能提、这次提哪一种；`try_angry`、`angry_enough` 与 `angry_chance`，为了出气的请求、它的起因和概率；`try_step_up` 与 `step_up_of`，她提议更进一步、哪种洗澡对应哪一种；`fixed_draw`，由起因或那次洗澡的 id 固定的那一掷。
 - `crates/eros-engine-core/src/relationship.rs`：关系状态、`settle`、`leading_line`、冷战的连续规则与 `sleep_ask_is_sex`；`status_ask_streak`、`propose_hits` 与 `cold_war_end_streak`，`avoidant` 定的几个数。
 - `crates/eros-engine-core/src/scope.rs`：`romance_compatible`，浪漫选择读的那条判据；`pair_read`，用户发起的事读到的这一对（不相容的一对到 chemistry 第 5 档，读作第 3 档的相容一对）。
-- `crates/eros-engine-core/src/pde.rs::taste_roll`：`dance`、`naturism`、`risky`、`bet`、`underwear`、`fighting`、`camping`、`sea_activities`、`water`、`jewelry` 十个键、`outdoorsy` 和 `loves_money`、`loves_stealing` 在判官之前的那一掷，以及哪个动作归哪个键管（`taste_of`）；`fears` 与 `lowered`，两种怕让取值降的那一级；`unprotected_taste`：不戴套的 `sex_together` 掷的那个由 `risky` 和 `is_virgin` 合成的取值。
+- `crates/eros-engine-core/src/pde.rs::taste_roll`：`dance`、`naturism`、`risky`、`bet`、`underwear`、`fighting`、`camping`、`sea_activities`、`water`、`jewelry` 十个键、`outdoorsy` 和 `loves_money`、`loves_stealing`、`loyal` 在判官之前的那一掷，以及哪个动作归哪个键管（`taste_of`）；`fears` 与 `lowered`，两种怕让取值降的那一级；`unprotected_taste`：不戴套的 `sex_together` 掷的那个由 `risky` 和 `is_virgin` 合成的取值。
 - `crates/eros-engine-core/src/effects.rs::is_valuable`：`loves_money` 读的那些物品。
 - `crates/eros-engine-core/src/types.rs`：`DanceStyle` 与 `dance_words`，各舞风和它们的措辞。
 - `crates/eros-engine-server/src/prompt.rs`：`strip_rung` 与 `self_stripped_clothing`，被接受的 `ask_strip` 脱到哪一步。
