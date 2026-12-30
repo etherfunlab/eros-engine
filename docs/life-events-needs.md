@@ -4759,4 +4759,4 @@ choice's session with the two wordings in
   the scopes the romantic choices judge a pair by.
 - `crates/eros-engine-store/migrations/0000_baseline.sql`: the events and choices
   tables, the needs index, the cycle's index, and the widened affinity
-  `event_type` check; `0112_life_choice_variant.sql`: `life_choices.variant`.
+  `event_type` check.

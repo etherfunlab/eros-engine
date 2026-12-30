@@ -1,15 +1,15 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 --
--- Baseline: the complete schema as of migration 0109 (engine v3.3, v3.3.1 and
--- v3.3.2), folding the v3.3 baseline and 0104_generation_timing.sql through
--- 0109_drop_insights_snapshot.sql into one file. Migrations 0110+ apply on
--- top of it unchanged.
+-- Baseline: the complete schema as of migration 0112 (engine v3.4, v3.4.1 and
+-- v3.4.2), folding the v3.4 baseline and 0110_chat_turn_merge.sql through
+-- 0112_life_choice_variant.sql into one file. Migrations 0113+ apply on top
+-- of it unchanged.
 --
 -- Existing databases NEVER run this file: the engine's migrate entry
 -- (eros_engine_store::migrate, the `eros-engine migrate` subcommand) first
--- collapses their _sqlx_migrations history — rows 0..109 become one version-0
+-- collapses their _sqlx_migrations history — rows 0..112 become one version-0
 -- row carrying this file's checksum — so sqlx sees it as already applied. A
--- database whose history stops before 0109 (older than v3.3) is refused
+-- database whose history stops before 0112 (older than v3.4.2) is refused
 -- there.
 --
 -- The guard below only fires when raw sqlx is pointed at an existing
@@ -19,7 +19,7 @@
 -- version 0 for every existing database. Schema changes go in new
 -- incremental migrations, never here.
 --
--- Spec: docs/superpowers/specs/2026-12-27-v3-4-migration-baseline-design.md
+-- Spec: docs/superpowers/specs/2026-12-30-v3-5-migration-baseline-design.md
 
 DO $baseline_guard$
 BEGIN
@@ -257,7 +257,8 @@ CREATE TABLE engine.chat_turn_queue (
     last_error text,
     params jsonb,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT chat_turn_queue_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'claimed'::text, 'done'::text, 'failed'::text])))
+    merged_into uuid,
+    CONSTRAINT chat_turn_queue_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'claimed'::text, 'done'::text, 'failed'::text, 'merged'::text])))
 );
 
 
@@ -438,7 +439,9 @@ CREATE TABLE engine.life_choices (
     resolved_at timestamp with time zone,
     message_id uuid,
     event_id uuid,
-    CONSTRAINT life_choices_tier_gap_kind CHECK (((kind = 'ask_for_space'::text) = (tier_gap IS NOT NULL)))
+    variant text,
+    CONSTRAINT life_choices_tier_gap_kind CHECK (((kind = 'ask_for_space'::text) = (tier_gap IS NOT NULL))),
+    CONSTRAINT life_choices_variant_check CHECK (((variant IS NULL) OR ((kind = 'sleep_together'::text) AND (variant = ANY (ARRAY['unprotected'::text, 'angry'::text])))))
 );
 
 
@@ -820,6 +823,10 @@ CREATE TABLE engine.user_metadata (
     views_claimed_at timestamp with time zone,
     views_failures smallint DEFAULT 0 NOT NULL,
     views_presses_after timestamp with time zone,
+    bio text,
+    bio_sources text,
+    bio_changed_at timestamp with time zone,
+    bio_tried_at timestamp with time zone,
     CONSTRAINT user_metadata_fame_range CHECK (((fame >= ('-1'::integer)::double precision) AND (fame <= (1)::double precision)))
 );
 
@@ -1503,6 +1510,13 @@ CREATE INDEX chat_turn_queue_active_idx ON engine.chat_turn_queue USING btree (s
 
 
 --
+-- Name: chat_turn_queue_merged_into_idx; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX chat_turn_queue_merged_into_idx ON engine.chat_turn_queue USING btree (merged_into) WHERE (merged_into IS NOT NULL);
+
+
+--
 -- Name: companion_memories_extracted_owner_idx; Type: INDEX; Schema: engine; Owner: -
 --
 
@@ -2105,6 +2119,13 @@ CREATE UNIQUE INDEX uq_relationship_journal_dedup ON engine.relationship_journal
 
 
 --
+-- Name: user_metadata_bio_changed_idx; Type: INDEX; Schema: engine; Owner: -
+--
+
+CREATE INDEX user_metadata_bio_changed_idx ON engine.user_metadata USING btree (bio_changed_at, user_id) WHERE (bio_changed_at IS NOT NULL);
+
+
+--
 -- Name: user_view_evidence_message_idx; Type: INDEX; Schema: engine; Owner: -
 --
 
@@ -2319,6 +2340,14 @@ ALTER TABLE ONLY engine.chat_session_members
 
 ALTER TABLE ONLY engine.chat_sessions
     ADD CONSTRAINT chat_sessions_instance_id_fkey FOREIGN KEY (instance_id) REFERENCES engine.persona_instances(id) ON DELETE CASCADE;
+
+
+--
+-- Name: chat_turn_queue chat_turn_queue_merged_into_fkey; Type: FK CONSTRAINT; Schema: engine; Owner: -
+--
+
+ALTER TABLE ONLY engine.chat_turn_queue
+    ADD CONSTRAINT chat_turn_queue_merged_into_fkey FOREIGN KEY (merged_into) REFERENCES engine.chat_turn_queue(id) ON DELETE SET NULL;
 
 
 --

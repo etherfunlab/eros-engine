@@ -97,7 +97,7 @@ docker compose up -d engine
 
 **已有部署要跨 v1.6.x–v1.7.2 升级？** 这段是一条四个版本的链，每个迁移只对前一跳的代码安全——跳过任何一跳，rollout 期间线上流量就会出问题——有的路径丢写入，有的路径读全挂。跨版本前先读 [migrating/v1-7-2-llm-generations.md](migrating/v1-7-2-llm-generations.md)（英文；全新安装不受影响）。
 
-**要从 v3.3 之前的版本升级？** 基线是 v3.3.2 的 schema，迁移历史停在 `0109`（v3.3、v3.3.1 和 v3.3.2 的最后一个迁移）之前的数据库会被 `migrate` 拒绝。先升到 v3.3.2 并跑完它的迁移，再升到当前版本；v3.3 的迁移会删表，请按[它自己的指南](migrating/v3-3-insight-3-0.md#the-upgrade-in-order)（英文）里的顺序做。早于 v3.2.1 的数据库途中要先经过 v3.2.2，早于 v3.1.4 的在那之前先经过 v3.1.5，早于 v2.3.1 的再之前先经过 v2.3.1。见 [migrating/v3-4-migration-baseline.md](migrating/v3-4-migration-baseline.md)（英文）。
+**要从 v3.4.2 之前的版本升级？** 基线是 v3.4.2 的 schema，迁移历史停在 `0112`（v3.4.2 的最后一个迁移）之前的数据库会被 `migrate` 拒绝。先升到 v3.4.2 并跑完它的迁移，再升到当前版本。早于 v3.3 的数据库途中要先经过 v3.3.2：v3.3 的迁移会删表，请按[它自己的指南](migrating/v3-3-insight-3-0.md#the-upgrade-in-order)（英文）里的顺序做；早于 v3.2.1 的在那之前先经过 v3.2.2，早于 v3.1.4 的再之前先经过 v3.1.5，早于 v2.3.1 的更之前先经过 v2.3.1。见 [migrating/v3-5-migration-baseline.md](migrating/v3-5-migration-baseline.md)（英文）。
 
 至少要接一个 auth 来源——非对称 JWKS 校验用 `SUPABASE_URL`（或 `SUPABASE_JWKS_URL`），或者一个非空的旧版 `SUPABASE_JWT_SECRET`。两者都没有时引擎会拒绝启动——这是刻意设计，让配错的部署直接报错，而不是默默拒掉每一个请求。
 
@@ -302,7 +302,6 @@ World Stories 按实例生活模拟）默认完全关闭：模型配置里没有
   - 迁移 `0093` 建 `engine.chat_scene_state`，每个角色实例一行，存她所在的地方和她上次的穿着。不论两个任务开没开，聊天回合都读它；画图时写入她的穿着，两个任务写入她所在的地方。启动带它的镜像之前先跑 `migrate`：没有这张表时，聊天回合照常进行，只是没有带入的地方和穿着；有地方要存的场景秘书行会丢掉；归档一段关系会失败；抹除路由会在提交墓碑之后失败（表建好之后再调用一次即可把抹除做完）。见 [v2.9.5 迁移指南](migrating/v2-9-5-turn-facts-and-scene-state.md)。
   - 回滚这个功能是一次配置部署，删掉两个 `filter_prompt` 即可；表可以留着。
 - **生活事件：** 角色一天里发生的事件是 `engine.persona_events` 里的行（见[生活事件与需求](life-events-needs.zh.md)）。
-- **迁移 `0110` 与 `0111`：** 先跑 `migrate`，再启动 v3.4。它们只加列和索引，并允许队列行的状态为 `merged`；都不改写已有的行，v3.3 的实例可以在迁移后的 schema 上运行。见[基线指南](migrating/v3-4-migration-baseline.md)（英文）。
 - **迁移 `0114`（角色卡的 phases）：** 先跑 `migrate`，再启动带它的镜像：它给 `engine.persona_genomes` 加一个可空的列，新镜像每次载入角色都会读这一列。等没有旧镜像在服务之后，再发带 `data.phases` 或 `spec_version` 为 `"2.0"` 的卡。见[指南](migrating/v3-5-card-2-0-phases.md)（英文）。
 - **迁移 `0113`（事件剧本）：** 不论用不用[事件编剧](model-config.zh.md#tasksevent_script--事件编剧opt-in)，都要先跑 `migrate`，再启动带它的镜像：没有这两张表时，归档一段关系和抹除用户都会失败。任务的分组要比代码晚一次部署再加。见[指南](migrating/v3-5-event-scriptwriter.md)（英文）。
 - **自带密钥（可选）：** 让下游把终端用户的回复放到该用户自己的端点和 key 上生成；见 [byok.zh.md](byok.zh.md)。

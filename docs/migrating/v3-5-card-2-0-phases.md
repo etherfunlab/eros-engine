@@ -7,7 +7,7 @@
 
 A downstream that sends the cards it sends today has nothing to change: no card it already writes is read differently.
 
-The other notes for this release: [the event scriptwriter](v3-5-event-scriptwriter.md).
+The other notes for this release: [the event scriptwriter](v3-5-event-scriptwriter.md), [the migration baseline](v3-5-migration-baseline.md).
 
 **Design:** [`2026-12-30-phases-and-card-2-0-design.md`](../superpowers/specs/2026-12-30-phases-and-card-2-0-design.md)
 
