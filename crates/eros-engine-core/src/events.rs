@@ -1897,12 +1897,15 @@ pub enum Setting {
     /// recall-domains-view-rotation-scan-basis-and-no-contraception-design.md
     /// §5.6). It rules nothing in or out.
     NoContraception,
+    /// A premise: the jianghu, where everyone stands by their friends (spec
+    /// 2026-12-31-jianghu-and-the-loyal-key-design.md §3).
+    Jianghu,
     /// The world inside a video game (§7): a place of the `cyber` class.
     VideoGame,
 }
 
 impl Setting {
-    pub const ALL: [Setting; 83] = [
+    pub const ALL: [Setting; 84] = [
         Setting::Modern,
         Setting::Fantasy,
         Setting::Cyberpunk,
@@ -1985,6 +1988,7 @@ impl Setting {
         Setting::NoToilets,
         Setting::Undersea,
         Setting::NoContraception,
+        Setting::Jianghu,
         Setting::VideoGame,
     ];
 
@@ -2064,7 +2068,8 @@ impl Setting {
     /// keys-design.md §2.2; spec 2026-12-10-one-pass-over-the-worlds-the-
     /// nature-class-world-rules-four-give-items-and-two-life-events-design.md
     /// §3.2). Among several worlds a premise brings its rules and no list,
-    /// but for `fighting_together` with `uncanny_powers` or `crime_city`,
+    /// but for `fighting_together` with `uncanny_powers`, `crime_city` or
+    /// `jianghu`,
     /// and `ancient` or `nature` give the list when no place does (spec
     /// 2026-12-12-worlds-into-premises-eight-premises-card-v1-7-2-and-event-
     /// cue-absence-design.md §5.1, §5.3); alone it is read as every world
@@ -2098,6 +2103,7 @@ impl Setting {
                 | Setting::NoToilets
                 | Setting::Undersea
                 | Setting::NoContraception
+                | Setting::Jianghu
         )
     }
 
@@ -2132,6 +2138,13 @@ impl Setting {
         card.unwrap_or(self == Setting::CrimeCity)
     }
 
+    /// `art_metadata.loyal` as this world reads it (spec 2026-12-31-jianghu-
+    /// and-the-loyal-key-design.md §4): what the card writes; an absent key
+    /// reads `true` in `jianghu` and `false` everywhere else.
+    pub fn loyal(self, card: Option<bool>) -> bool {
+        card.unwrap_or(self == Setting::Jianghu)
+    }
+
     /// `art_metadata.alcoholic` as this world reads it (spec 2026-12-10-one-
     /// pass-over-the-worlds-the-nature-class-world-rules-four-give-items-and-
     /// two-life-events-design.md §5.2): what the card writes, and in
@@ -2162,7 +2175,7 @@ impl Setting {
             | Outbreak | SurvivalCrisis | BoomYears | GreatDepression | CrimeCity
             | BeastfolkTown | PoliceState | PenguinRule | TimeCurrency | Drinkers | ErosFirst
             | NoUnderwear | NoOuterwear | LeafClothes | NoFirearms | AlwaysRaining | NoToilets
-            | Undersea | NoContraception => WorldClass::Modern,
+            | Undersea | NoContraception | Jianghu => WorldClass::Modern,
             Fantasy | Ancient | Medieval | Renaissance | AgeOfDiscovery | Mmorpg | AncientRome
             | AncientGreece | AncientEgypt | Paleolithic | Shang | BattleMaidens | WizardSchool
             | DawnOfCreation | DarkAge | Rainforest | Harmony | BodyCult | ArabianNights
@@ -2228,6 +2241,7 @@ impl Setting {
             | Setting::Outbreak
             | Setting::LastTrain
             | Setting::CrimeCity
+            | Setting::Jianghu
             | Setting::WildWest
             | Setting::DrownedWorld
             | Setting::Frozen => &[FightingTogether],
@@ -2676,6 +2690,7 @@ impl Setting {
             "no_toilets" => Some(Setting::NoToilets),
             "undersea" => Some(Setting::Undersea),
             "no_contraception" => Some(Setting::NoContraception),
+            "jianghu" => Some(Setting::Jianghu),
             "video_game" => Some(Setting::VideoGame),
             _ => None,
         }
@@ -2865,6 +2880,12 @@ impl Worlds {
         self.members().iter().any(|s| s.loves_stealing(card))
     }
 
+    /// `art_metadata.loyal` as her worlds read it: `true` when any of them
+    /// reads it so ([`Setting::loyal`]).
+    pub fn loyal(&self, card: Option<bool>) -> bool {
+        self.members().iter().any(|s| s.loyal(card))
+    }
+
     /// `art_metadata.alcoholic` as her worlds read it: what the card writes,
     /// else what any of them gives an absent key ([`Setting::alcoholic`]).
     pub fn alcoholic(&self, card: Option<bool>) -> Option<bool> {
@@ -2882,7 +2903,7 @@ impl Worlds {
     /// world by its own list; several when any place among them has it, a
     /// premise ([`Setting::is_premise`]) bringing no list. With no place
     /// among them the list is `ancient`'s, else `nature`'s, else `modern`'s;
-    /// and `uncanny_powers` or `crime_city` among them gives
+    /// and `uncanny_powers`, `crime_city` or `jianghu` among them gives
     /// `fighting_together` whatever the places have (spec 2026-12-12-worlds-
     /// into-premises-eight-premises-card-v1-7-2-and-event-cue-absence-
     /// design.md §5.1, §5.3).
@@ -2891,7 +2912,9 @@ impl Worlds {
             return alone.has_bound(kind);
         }
         let fights = kind == EventKind::FightingTogether
-            && (self.contains(Setting::UncannyPowers) || self.contains(Setting::CrimeCity));
+            && [Setting::UncannyPowers, Setting::CrimeCity, Setting::Jianghu]
+                .into_iter()
+                .any(|s| self.contains(s));
         let mut places = self.members().iter().filter(|s| !s.is_premise()).peekable();
         if places.peek().is_none() {
             let lister = [Setting::Ancient, Setting::Nature]
@@ -3111,6 +3134,11 @@ pub struct PersonaTraits {
     /// `crime_city`. A reply sentence, and the taste roll reads a
     /// `commit_crime_together` as `love`, in place of `risky` (§4).
     pub loves_stealing: bool,
+    /// `art_metadata.loyal` as her worlds read it ([`Worlds::loyal`]): a JSON
+    /// `true`, or absent in `jianghu`. A reply sentence, and the taste roll
+    /// reads a `fight_together` as `love` in place of `risky` (spec
+    /// 2026-12-31-jianghu-and-the-loyal-key-design.md §4).
+    pub loyal: bool,
     /// `art_metadata.sea_activities`, `water`, `tv`, `radio` and `jewelry`
     /// (spec 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-
     /// windsurf-five-life-events-served-model-and-card-v1-7-3-design.md §6):
@@ -6227,12 +6255,13 @@ mod tests {
     }
 
     /// §5.3: `uncanny_powers` and `crime_city` give the fight over any place,
-    /// and nothing else; a world without weapons still takes it away.
+    /// and nothing else, as `jianghu` does (spec 2026-12-31-jianghu-and-the-
+    /// loyal-key-design.md §3); a world without weapons still takes it away.
     #[test]
-    fn uncanny_powers_and_crime_city_give_the_fight() {
+    fn three_premises_give_the_fight() {
         use Setting::*;
         assert!(!FightingTogether.fits(Modern));
-        for p in [UncannyPowers, CrimeCity] {
+        for p in [UncannyPowers, CrimeCity, Jianghu] {
             assert!(FightingTogether.fits(p));
             assert!(FightingTogether.fits(Worlds::of(&[Modern, p])));
             assert!(FightingTogether.fits(Worlds::of(&[p, Artists])));
@@ -6276,6 +6305,29 @@ mod tests {
         }
     }
 
+    /// Spec 2026-12-31-jianghu-and-the-loyal-key-design.md §3: `jianghu`,
+    /// alone or among her worlds, reads an absent `loyal` as `true`, keeps
+    /// what the card writes, and reads no other key its own way.
+    #[test]
+    fn jianghu_reads_loyal() {
+        use Setting::*;
+        for w in [
+            Worlds::from(Jianghu),
+            Worlds::of(&[Ancient, Jianghu]),
+            Worlds::of(&[Jianghu, Modern]),
+        ] {
+            assert!(w.loyal(None), "{w:?}");
+            assert!(w.loyal(Some(true)), "{w:?}");
+            assert!(!w.loyal(Some(false)), "{w:?}");
+            assert_eq!(w.risky(Taste::Neutral), Taste::Neutral, "{w:?}");
+            assert!(!w.loves_stealing(None), "{w:?}");
+        }
+        for s in Setting::ALL.into_iter().filter(|s| *s != Jianghu) {
+            assert!(!Worlds::from(s).loyal(None), "{s:?}");
+            assert!(Worlds::from(s).loyal(Some(true)), "{s:?}");
+        }
+    }
+
     /// §5.2: the nature premise over any place carries the class's effects,
     /// its steward line once.
     #[test]
@@ -6294,10 +6346,10 @@ mod tests {
 
     /// Spec 2026-12-12-worlds-into-premises-eight-premises-card-v1-7-2-and-
     /// event-cue-absence-design.md §4, §5: eighty worlds, six keys gone with
-    /// no alias, `no_toilets` new, and twenty-six premises.
+    /// no alias, `no_toilets` new, and twenty-seven premises.
     #[test]
     fn six_worlds_are_gone_and_no_toilets_is_new() {
-        assert_eq!(Setting::ALL.len(), 83);
+        assert_eq!(Setting::ALL.len(), 84);
         for gone in [
             "doomsday_eve",
             "cataclysm",
@@ -6312,7 +6364,7 @@ mod tests {
         assert!(Setting::NoToilets.is_premise());
         assert!(!Setting::NoToilets.has_toilets());
         assert_eq!(Setting::ALL.iter().filter(|s| !s.has_toilets()).count(), 1);
-        assert_eq!(Setting::ALL.iter().filter(|s| s.is_premise()).count(), 26);
+        assert_eq!(Setting::ALL.iter().filter(|s| s.is_premise()).count(), 27);
         for p in [
             Setting::Ancient,
             Setting::Nature,
@@ -6417,12 +6469,13 @@ mod tests {
             ("no_toilets", Setting::NoToilets),
             ("undersea", Setting::Undersea),
             ("no_contraception", Setting::NoContraception),
+            ("jianghu", Setting::Jianghu),
             ("video_game", Setting::VideoGame),
         ] {
             assert_eq!(Setting::parse(word), Some(world), "{word}");
             assert!(Setting::ALL.contains(&world), "{word}");
         }
-        assert_eq!(Setting::ALL.len(), 83);
+        assert_eq!(Setting::ALL.len(), 84);
         for (i, s) in Setting::ALL.into_iter().enumerate() {
             assert!(!Setting::ALL[..i].contains(&s), "{s:?} listed twice");
         }
@@ -6654,7 +6707,7 @@ mod tests {
                 assert_eq!(kind.fits(setting), cell == 'x', "{kind:?} in {setting:?}");
             }
         }
-        // With the twenty-four of `FIT_COLUMNS` and the thirty-seven of
+        // With the twenty-four of `FIT_COLUMNS` and the thirty-eight of
         // `MORE_WORLD_ROWS`, every world there is.
         for s in Setting::ALL {
             assert_eq!(
@@ -6801,7 +6854,7 @@ mod tests {
     /// class, and `harmony`; then the new places by class (modern, fantasy,
     /// scifi, nature) and the new premises, which read `modern`'s list.
     #[rustfmt::skip]
-    const MORE_WORLD_ROWS: [(Setting, &str); 37] = [
+    const MORE_WORLD_ROWS: [(Setting, &str); 38] = [
         (Setting::Steppe, "xxxxxxxxxxxxxxxxxxx.x...xx.x"),
         (Setting::Harmony, "....x...................xxx."),
         (Setting::GreatDepression, "xx..xxxxxxxxxxxxxxxxx.x..x.x"),
@@ -6844,6 +6897,9 @@ mod tests {
         // Spec 2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-
         // no-contraception-design.md §5.6: a premise that rules nothing out.
         (Setting::NoContraception, "xxxxxxxxxxxxxxxxxxxxxxxx...x"),
+        // Spec 2026-12-31-jianghu-and-the-loyal-key-
+        // design.md §3: `crime_city`'s list.
+        (Setting::Jianghu, "xxxxxxxxxxxxxxxxxxxxxxxx..xx"),
     ];
 
     #[test]
@@ -6859,7 +6915,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(Setting::ALL.len(), 83);
+        assert_eq!(Setting::ALL.len(), 84);
         for (i, (s, _)) in MORE_WORLD_ROWS.into_iter().enumerate() {
             assert!(
                 !MORE_WORLD_ROWS[..i].iter().any(|(w, _)| *w == s),
@@ -7045,9 +7101,9 @@ mod tests {
         ])));
     }
 
-    /// The twenty-six premises (§3.2; spec 2026-12-12-worlds-into-premises-
+    /// The twenty-seven premises (§3.2; spec 2026-12-12-worlds-into-premises-
     /// eight-premises-card-v1-7-2-and-event-cue-absence-design.md §5).
-    const PREMISES: [Setting; 26] = [
+    const PREMISES: [Setting; 27] = [
         Setting::Unclothed,
         Setting::Technocracy,
         Setting::AlienArrival,
@@ -7074,10 +7130,12 @@ mod tests {
         Setting::NoToilets,
         Setting::Undersea,
         Setting::NoContraception,
+        Setting::Jianghu,
     ];
 
     /// The premises that bring no list of their own: every premise but the
-    /// four that were places before v3.0.2 (§5.1, §5.3).
+    /// four that were places before v3.0.2 (§5.1, §5.3) and `jianghu`, which
+    /// brings the fight.
     const LISTLESS: [Setting; 22] = [
         Setting::Unclothed,
         Setting::Technocracy,
@@ -7104,7 +7162,7 @@ mod tests {
     ];
 
     /// §3.2: a listless premise alone reads `modern`'s list, and laid over a
-    /// place it brings none of it; fifty-seven of the eighty-three worlds are
+    /// place it brings none of it; fifty-seven of the eighty-four worlds are
     /// places.
     #[test]
     fn a_premise_brings_no_list() {
@@ -7248,6 +7306,7 @@ mod tests {
                     S::NoToilets,
                     S::Undersea,
                     S::NoContraception,
+                    S::Jianghu,
                 ][..],
             ),
             (
@@ -10431,7 +10490,7 @@ mod tests {
                 assert_eq!(both.has_clothes(), clothed);
                 for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
                     // With no place, `ancient`, then `nature`, then `modern`
-                    // gives the list; two premises give the fight over any
+                    // gives the list; three premises give the fight over any
                     // place (spec 2026-12-12-worlds-into-premises-eight-
                     // premises-card-v1-7-2-and-event-cue-absence-design.md
                     // §5.1, §5.3).
@@ -10440,9 +10499,12 @@ mod tests {
                         .find(|s| *s == a || *s == b)
                         .unwrap_or(Setting::Modern);
                     let fights = k == FightingTogether
-                        && [a, b]
-                            .iter()
-                            .any(|s| matches!(s, Setting::UncannyPowers | Setting::CrimeCity));
+                        && [a, b].iter().any(|s| {
+                            matches!(
+                                s,
+                                Setting::UncannyPowers | Setting::CrimeCity | Setting::Jianghu
+                            )
+                        });
                     let united = fights
                         || match (a.is_premise(), b.is_premise()) {
                             (false, false) => k.fits(a) || k.fits(b),

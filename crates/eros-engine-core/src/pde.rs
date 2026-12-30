@@ -141,7 +141,9 @@ fn fears(action: &UserAction, persona: &crate::events::PersonaTraits) -> bool {
 /// 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-rules-four-
 /// give-items-and-two-life-events-design.md §5.3). A `fight_together` or
 /// `spar_together` reads `fighting` when it is `love` or `dislike`, `risky`
-/// otherwise, and a `camp_together` reads `camping` (spec 2026-12-09-world-
+/// otherwise, but for a `fight_together` with a `loyal` persona, which reads
+/// `love` then (spec 2026-12-31-jianghu-and-the-loyal-key-design.md §4), and
+/// a `camp_together` reads `camping` (spec 2026-12-09-world-
 /// classes-six-together-actions-leaf-makeup-thunder-design.md §5). A
 /// `commit_crime_together` reads `love` for a persona who `loves_stealing`,
 /// in place of `risky` (spec 2026-12-10-card-v1-7-composite-worlds-world-
@@ -177,6 +179,7 @@ fn taste_of(
             Some(persona.bet)
         }
         UserAction::FightTogether | UserAction::SparTogether => Some(match persona.fighting {
+            Taste::Neutral if persona.loyal && *action == UserAction::FightTogether => Taste::Love,
             Taste::Neutral => persona.risky,
             fighting => fighting,
         }),
@@ -4252,6 +4255,67 @@ mod tests {
                 "{a:?}"
             );
         }
+    }
+
+    /// Spec 2026-12-31-jianghu-and-the-loyal-key-design.md §4: `loyal` reads
+    /// a `fight_together` as `love` in place of `risky`; `fighting` still
+    /// decides, a world with no fight still refuses, and a spar does not
+    /// read the key.
+    #[test]
+    fn loyal_takes_a_fight_over_risky() {
+        use crate::events::{PersonaTraits, Setting, Taste, Worlds};
+        let fight = action_msg(UserAction::FightTogether);
+        let spar = action_msg(UserAction::SparTogether);
+        let friend = |risky, fighting| PersonaTraits {
+            setting: Worlds::from(Setting::Jianghu),
+            loyal: true,
+            risky,
+            fighting,
+            ..Default::default()
+        };
+        for risky in [Taste::Love, Taste::Neutral, Taste::Dislike] {
+            let p = friend(risky, Taste::Neutral);
+            assert_eq!(
+                taste_roll(&fight, &p, 0.0, LOVER_ACCEPT - 1e-9),
+                Some(ActionResponse::Accept),
+                "{risky:?}"
+            );
+            assert_eq!(taste_roll(&fight, &p, 0.0, LOVER_ACCEPT), None, "{risky:?}");
+        }
+        let peaceable = friend(Taste::Neutral, Taste::Dislike);
+        assert_eq!(
+            taste_roll(&fight, &peaceable, 0.0, 0.99),
+            Some(ActionResponse::Refuse)
+        );
+        let brawler = friend(Taste::Dislike, Taste::Love);
+        assert_eq!(
+            taste_roll(&fight, &brawler, 0.0, LOVER_ACCEPT - 1e-9),
+            Some(ActionResponse::Accept)
+        );
+        // The key decides, not the world.
+        let loner = PersonaTraits {
+            loyal: false,
+            ..friend(Taste::Dislike, Taste::Neutral)
+        };
+        assert_eq!(
+            taste_roll(&fight, &loner, 0.0, 0.99),
+            Some(ActionResponse::Refuse)
+        );
+        let elsewhere = PersonaTraits {
+            setting: Worlds::from(Setting::CrimeCity),
+            ..friend(Taste::Dislike, Taste::Neutral)
+        };
+        assert_eq!(
+            taste_roll(&fight, &elsewhere, 0.0, LOVER_ACCEPT - 1e-9),
+            Some(ActionResponse::Accept)
+        );
+        let wary = friend(Taste::Dislike, Taste::Neutral);
+        assert_eq!(
+            taste_roll(&spar, &wary, 0.0, 0.99),
+            Some(ActionResponse::Refuse)
+        );
+        assert!(world_ruled_out(&fight, Worlds::from(Setting::Modern)));
+        assert!(!world_ruled_out(&fight, Worlds::from(Setting::Jianghu)));
     }
 
     /// Spec 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-
