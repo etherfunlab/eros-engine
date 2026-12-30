@@ -23,7 +23,7 @@ A card can carry `data.phases`: conditions on where the relationship stands (the
 2. **Start the new image.**
 3. **Only then send a card with `data.phases` or `"2.0"`.** `data` is a closed list: an engine older than v3.5 refuses the whole card for the field it does not know, and refuses `"2.0"` as an unknown version. Wait until no older image is still serving: an older engine that overwrites a genome leaves the `phases` column as it was, so a card replaced through it would keep the phases of the card before.
 
-Rolling the engine back below v3.5 after step 3 has the same effect: a genome write with such a card is a `400`, and every BYOC request that carries one is refused. Genomes already stored keep working under the older engine, without their phases.
+Rolling the engine back below v3.5 after step 3 has the same effect: a genome write with such a card is a `400`, and every BYOC request that carries one is refused. Genomes already stored keep working under the older engine, without their phases. Start the older image without its `migrate` step: its `migrate` refuses a database that has run a migration it does not carry.
 
 ## What a downstream changes to use it
 
@@ -33,7 +33,7 @@ Rolling the engine back below v3.5 after step 3 has the same effect: a genome wr
 
 ## What to know before letting authors write them
 
-- **A `length` text takes the engine's length limit away.** On a turn where a matched phase carries one, the `[reply_length]` block is left out of the prompt and the author's line stands after `[output]`, after the deployment's own [`styles`](../model-config.md#styles) lines. A downstream that wants a ceiling on what its authors can ask for checks the text before it writes the card.
+- **A `length` text takes the `[reply_length]` limit away.** On a turn where a matched phase carries one, the block, with the engine's ceiling on sentences and characters, is left out of the prompt and the author's line stands after `[output]`, after the deployment's own [`styles`](../model-config.md#styles) lines. A downstream that wants a ceiling on what its authors can ask for checks the text before it writes the card.
 - **The engine does not read the text**, and does not reconcile two phases that both match. It checks shape only.
 - **Chemistry conditions need a romance-compatible scope.** A request that sends no `affinity_scope` runs under the default scope, under which a chemistry condition reads score 0 and tier 1 on every turn ([the condition](../eros-character/eros-character-v2.0.md#the-condition)).
 - **Fame costs one read.** A card that names `fame_min` or `fame_max` adds one read of the user's fame to each of its 1:1 text turns, made alongside the turn's other reads. A card that does not name it adds none.

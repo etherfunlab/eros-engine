@@ -925,7 +925,7 @@ how they treat her. The two lines say where the pair stands; goodwill stands
 apart from them, and from the status. It is one value per relationship (per
 session, as the axes are), so each persona has her own view of a user, in
 `−1..=1`, starting at `0`. It has no judge of its own: the affinity judge's
-endpoint levels move it. It changes probabilities only, and its value is written
+endpoint levels move it. It changes probabilities, and its value is written
 into no prompt, no composer input and no reply text; a card's
 [phase](eros-character/eros-character-v2.0.md#phases) can place its author's
 text in her reply prompt because of it.

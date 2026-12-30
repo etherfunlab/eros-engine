@@ -624,7 +624,7 @@ Chemistry is read under the `affinity_scope` the turn's request carries:
   opens a cold war, are built under the default scope
   whatever the pair's own, so on that one message chemistry reads the same
   way.
-- Under an empty scope the reply prompt says nothing of the relationship, and
+- Under an empty scope the reply prompt has no `[relationship]` block, and
   phases are still matched.
 
 ### Where a beat's text goes
@@ -636,11 +636,13 @@ all its beats, in the order written.
 |---|---|---|
 | `backstory` | A line at the end of `[backstory]`, after the card's own `backstory`. | Each on its own line, in order. |
 | `guidance` | A bullet under `[additional_guidance]`, after the bullets of the request's `prompt_traits`. | Each its own bullet, in order. |
-| `length` | A line directly after `[output]`. The `[reply_length]` block, with the engine's limit on sentences and characters, is left out of the prompt. | Only the last one matched is used. |
+| `length` | A line after `[output]`, following the deployment's style lines when the turn has any. The `[reply_length]` block, with the engine's limit on sentences and characters, is left out of the prompt. | Only the last one matched is used. |
 
-A `length` text takes the engine's length limit away whole: how long she
-writes on that turn is what the text says and nothing else. Where the
-deployment sets [`styles`](../model-config.md#styles)
+A `length` text takes the `[reply_length]` block away whole: the engine's
+ceiling on sentences and characters is gone for that turn. What asks for
+brevity elsewhere in the prompt stays: the lines of the `focused`, `mean` and
+`drowsy` tones, and the engine's own `speech_style` on a card that writes
+none. Where the deployment sets [`styles`](../model-config.md#styles)
 for the turn's tone, its lines come first and the card's line after them.
 
 ### Which messages
@@ -656,8 +658,8 @@ or the World system. A phase changes how she talks, not what she agrees to.
 A card is refused, with a message that names the place and quotes none of the
 card, when:
 
-- `phases` is not an array, or a phase is not an object of exactly `when` and
-  `beats`;
+- `phases` is neither an array nor `null`, or a phase is not an object of
+  exactly `when` and `beats`;
 - `when` is empty or holds a key not listed above;
 - a bound is not a number, a tier bound is not an integer, or `status` is not
   a non-empty array of the eight names;
@@ -841,8 +843,8 @@ sections above and is not repeated here.
 - Write the stages as a ladder of tiers, each closed with a `_max` except the
   last, so that one stage holds at a time. Two phases that both match both
   speak, and the engine does not reconcile them.
-- A `length` text replaces the engine's limit on how much she writes, on
-  every turn its phase holds. Write one only when that stage should sound
+- A `length` text replaces the engine's `[reply_length]` limit, on every turn
+  its phase holds. Write one only when that stage should sound
   different in length, and say in it how long.
 - Do not condition on chemistry for a character whose deployment does not
   run romance: there a chemistry condition never moves
