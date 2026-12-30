@@ -10585,6 +10585,7 @@ mod tests {
                 system_prompt: "You are Mia.".into(),
                 tip_personality: Some("normal".into()),
                 art_metadata: serde_json::json!({}),
+                phases: Vec::new(),
             },
             instance: PersonaInstance {
                 id: iid,
@@ -17858,6 +17859,7 @@ data: [DONE]\n\n";
                     system_prompt: "sp".into(),
                     tip_personality: None,
                     art_metadata: serde_json::json!({}),
+                    phases: Vec::new(),
                 },
                 instance: eros_engine_core::persona::PersonaInstance {
                     id: msg.instance_id,
@@ -29537,6 +29539,7 @@ data: [DONE]\n\n"
                 system_prompt: "You are Mia.".into(),
                 tip_personality: Some("normal".into()),
                 art_metadata: serde_json::json!({ "appearance": appearance }),
+                phases: Vec::new(),
             },
             instance: PersonaInstance {
                 id: iid,
@@ -37397,6 +37400,7 @@ data: [DONE]\n\n"
                     system_prompt: "sp".into(),
                     tip_personality: None,
                     art_metadata: serde_json::json!({}),
+                    phases: Vec::new(),
                 },
                 instance: eros_engine_core::persona::PersonaInstance {
                     id: instance_id,

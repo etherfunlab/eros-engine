@@ -114,22 +114,31 @@ fn run_print_openapi() -> Result<()> {
     Ok(())
 }
 
+/// A persona seed file (`examples/personas/*.toml`): a card's `data`, field
+/// for field.
+#[derive(Debug, serde::Deserialize)]
+struct PersonaFile {
+    name: String,
+    tip_personality: Option<String>,
+    system_prompt: String,
+    #[serde(default)]
+    art_metadata: serde_json::Value,
+    #[serde(default)]
+    phases: serde_json::Value,
+}
+
+impl PersonaFile {
+    /// The file's phases, checked as a card's `data.phases` are.
+    fn phases(&self) -> Result<Vec<eros_engine_core::phase::Phase>, String> {
+        eros_engine_core::phase::parse(&self.phases)
+    }
+}
+
 /// Read a directory of `*.toml` persona files and insert each into
 /// `engine.persona_genomes`. Idempotent: rows are matched by `name`, so
 /// re-running won't create duplicate rows — an existing row is updated in
 /// place (id stable, content refreshed, FK references preserved).
 async fn run_seed_personas(dir: &str) -> Result<()> {
-    use serde::Deserialize;
-
-    #[derive(Debug, Deserialize)]
-    struct PersonaFile {
-        name: String,
-        tip_personality: Option<String>,
-        system_prompt: String,
-        #[serde(default)]
-        art_metadata: serde_json::Value,
-    }
-
     let database_url = std::env::var("DATABASE_URL").context("DATABASE_URL is required")?;
     let pool = eros_engine_store::pool::build(&database_url)
         .await
@@ -147,6 +156,9 @@ async fn run_seed_personas(dir: &str) -> Result<()> {
         }
         let text = std::fs::read_to_string(&path).with_context(|| format!("read {path:?}"))?;
         let f: PersonaFile = toml::from_str(&text).with_context(|| format!("parse {path:?}"))?;
+        let phases = f
+            .phases()
+            .map_err(|msg| anyhow::anyhow!("{path:?}: {msg}"))?;
 
         let (id, created) = repo
             .upsert_genome(
@@ -154,6 +166,7 @@ async fn run_seed_personas(dir: &str) -> Result<()> {
                 &f.system_prompt,
                 f.tip_personality.as_deref(),
                 f.art_metadata,
+                &phases,
             )
             .await
             .with_context(|| format!("upsert {}", f.name))?;
@@ -642,6 +655,73 @@ fn resolve_legacy_secret(has_jwks: bool, jwt_secret: Option<String>) -> Result<O
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_seed_file_reads_its_phases() {
+        let file: super::PersonaFile = toml::from_str(
+            r#"
+name = "Aria"
+system_prompt = "You are Aria."
+
+[art_metadata]
+age = 27
+
+[[phases]]
+when = { bond_tier_min = 3, goodwill_min = 1 }
+
+[[phases.beats]]
+at = "guidance"
+text = "CLOSE"
+
+[[phases.beats]]
+at = "length"
+text = "LONG"
+"#,
+        )
+        .unwrap();
+        let phases = file.phases().unwrap();
+        assert_eq!(phases.len(), 1);
+        assert_eq!(phases[0].when.bond_tier_min, Some(3));
+        assert_eq!(phases[0].when.goodwill_min, Some(1.0));
+        assert_eq!(phases[0].beats.len(), 2);
+    }
+
+    /// The shipped example personas load as seed files, and Aria shows phases.
+    #[test]
+    fn the_example_personas_read_with_their_phases() {
+        let phases = |text: &str| {
+            toml::from_str::<super::PersonaFile>(text)
+                .expect("the example parses")
+                .phases()
+                .expect("its phases are a card's")
+        };
+        let aria = phases(include_str!("../../../examples/personas/aria.toml"));
+        assert_eq!(aria.len(), 2);
+        assert_eq!(aria[0].when.bond_tier_max, Some(2));
+        assert_eq!(aria[1].when.bond_tier_min, Some(4));
+        assert!(phases(include_str!("../../../examples/personas/kenji.toml")).is_empty());
+        assert!(phases(include_str!("../../../examples/personas/miel.toml")).is_empty());
+    }
+
+    #[test]
+    fn a_seed_file_without_phases_has_none() {
+        let file: super::PersonaFile =
+            toml::from_str("name = \"Aria\"\nsystem_prompt = \"sp\"\n").unwrap();
+        assert!(file.phases().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_seed_file_with_a_fractional_tier_is_refused() {
+        let file: super::PersonaFile = toml::from_str(
+            "name = \"Aria\"\nsystem_prompt = \"sp\"\n\n[[phases]]\n\
+             when = { bond_tier_min = 3.0 }\n\n[[phases.beats]]\nat = \"guidance\"\ntext = \"x\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            file.phases().unwrap_err(),
+            "data.phases[0].when.bond_tier_min must be an integer"
+        );
+    }
+
     use super::resolve_legacy_secret;
     use eros_engine_llm::model_config::ModelConfig;
 

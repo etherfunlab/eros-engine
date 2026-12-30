@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use eros_engine_core::chance::{shows, BOND_RUNGS};
 use eros_engine_core::memory_domain::{recall_filter, RecallFilter};
+use eros_engine_core::phase::{self, Matched, Standing};
 use eros_engine_core::scope::{AffinityScope, MemoryScope, RecallGate};
 use eros_engine_core::types::{ActionPlan, DecisionInput, Event, LlmAudit, PromptTrait};
 use eros_engine_llm::model_config::RecallFloors;
@@ -1622,7 +1623,7 @@ pub(crate) async fn build_reply_request_with(
     // raw rows in [relationship_memories]. 1:1 prompts only. A group seat, a turn
     // with the layer off, or a relationship with none of the three yet gets
     // `None` and renders the block as before.
-    let (relationship_ctx, situation, limits, views) = tokio::join!(
+    let (relationship_ctx, situation, limits, views, fame) = tokio::join!(
         async {
             match group {
                 Some(_) => None,
@@ -1653,7 +1654,24 @@ pub(crate) async fn build_reply_request_with(
             },
             &input.affinity,
         ),
+        phase_fame(
+            &state.pool,
+            user_id,
+            group.is_none() && phase::names_fame(&input.persona.genome.phases),
+        ),
     );
+    // What her card's phases add to a 1:1 message, matched once against
+    // where the relationship stands (spec 2026-12-30-phases-and-card-2-0-
+    // design.md §5). A group seat reads none.
+    let phased = match group {
+        Some(_) => Matched::default(),
+        None => phase::matched(
+            &input.persona.genome.phases,
+            &Standing::read(&input.affinity, affinity_scope, fame),
+        ),
+    };
+    let persona = crate::prompt::in_phase(&input.persona, &phased.backstory);
+    let prompt_traits = crate::prompt::with_guidance(&kept_traits, &phased.guidance);
     // The first group of [user_profile] is the user's views.
     if !views.lines.is_empty() {
         profile_groups.insert(0, (VIEWS_HEADER.into(), views.lines));
@@ -1709,14 +1727,14 @@ pub(crate) async fn build_reply_request_with(
             crate::prompt::build_focused_prompt
         };
         build(
-            &input.persona,
+            &persona,
             &profile_groups,
             &relationship_facts,
             Some(&input.affinity),
             &plan.context_hints,
             plan.reply_mode,
             outfit.as_deref(),
-            &kept_traits,
+            &prompt_traits,
             affinity_scope,
             world.as_ref(),
             stories.as_ref(),
@@ -1731,14 +1749,14 @@ pub(crate) async fn build_reply_request_with(
         )
     } else {
         build_prompt(
-            &input.persona,
+            &persona,
             &profile_groups,
             &relationship_facts,
             Some(&input.affinity),
             &plan.context_hints,
             plan.reply_mode,
             outfit.as_deref(),
-            &kept_traits,
+            &prompt_traits,
             affinity_scope,
             &emotional_context,
             world.as_ref(),
@@ -1757,7 +1775,11 @@ pub(crate) async fn build_reply_request_with(
 
     // Directly under `[output]`, ahead of everything appended below.
     if group.is_none() {
-        crate::prompt::apply_styles(&mut system_prompt, &state.model_config.chat_styles(tone));
+        crate::prompt::apply_output_lines(
+            &mut system_prompt,
+            &state.model_config.chat_styles(tone),
+            phased.length,
+        );
     }
     push_limits(&mut system_prompt, &limits);
 
@@ -1850,6 +1872,22 @@ async fn read_situation(pool: &PgPool, user_id: Uuid, instance_id: Uuid, on: boo
         })
 }
 
+/// The user's fame as a card's phases read it (spec
+/// 2026-12-30-phases-and-card-2-0-design.md §5.1). Read only when `named`: a
+/// phase of the card names it, on a 1:1 message. A failed read counts as 0.
+async fn phase_fame(pool: &PgPool, user_id: Uuid, named: bool) -> f64 {
+    if !named {
+        return 0.0;
+    }
+    UserMetadataRepo { pool }
+        .fame(user_id)
+        .await
+        .unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "fame read failed; phases read it as 0");
+            0.0
+        })
+}
+
 /// The limit lines of a turn, read in every `memory_scope` (spec
 /// 2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md
 /// §5.2). A failed read is no line.
@@ -1938,10 +1976,22 @@ pub(crate) async fn build_emotional_system_request(
     }
 
     let (_, _, y_on) = memory_scope.resolve();
-    let (episodes, limits) = tokio::join!(
+    let (episodes, limits, fame) = tokio::join!(
         crate::relationship_context::load_recent_episodes(state, instance_id, y_on),
         read_limits(&state.pool, user_id),
+        phase_fame(
+            &state.pool,
+            user_id,
+            phase::names_fame(&input.persona.genome.phases),
+        ),
     );
+    // What her card's phases add, as on the default path.
+    let phased = phase::matched(
+        &input.persona.genome.phases,
+        &Standing::read(&input.affinity, affinity_scope, fame),
+    );
+    let persona = crate::prompt::in_phase(&input.persona, &phased.backstory);
+    let prompt_traits = crate::prompt::with_guidance(&kept_traits, &phased.guidance);
     let relationship_memories = crate::relationship_context::render_relationship_memories(
         &[],
         episodes.as_ref(),
@@ -1974,10 +2024,10 @@ pub(crate) async fn build_emotional_system_request(
             crate::prompt::build_erotic_prompt
         };
         build(
-            &input.persona,
+            &persona,
             plan.reply_mode,
             outfit.as_deref(),
-            &kept_traits,
+            &prompt_traits,
             world.as_ref(),
             stories.as_ref(),
             quote,
@@ -1992,10 +2042,10 @@ pub(crate) async fn build_emotional_system_request(
         )
     } else {
         crate::prompt::build_emotional_prompt(
-            &input.persona,
+            &persona,
             plan.reply_mode,
             outfit.as_deref(),
-            &kept_traits,
+            &prompt_traits,
             world.as_ref(),
             stories.as_ref(),
             quote,
@@ -2008,7 +2058,11 @@ pub(crate) async fn build_emotional_system_request(
         )
     };
     // Directly under `[output]`, ahead of everything appended below.
-    crate::prompt::apply_styles(&mut system_prompt, &state.model_config.chat_styles(tone));
+    crate::prompt::apply_output_lines(
+        &mut system_prompt,
+        &state.model_config.chat_styles(tone),
+        phased.length,
+    );
     push_limits(&mut system_prompt, &limits);
 
     let injected_tags: Vec<String> = kept_traits.iter().map(|t| t.tag.clone()).collect();
@@ -3736,6 +3790,7 @@ mod tests {
                 system_prompt: "You are TestPersona.".into(),
                 tip_personality: None,
                 art_metadata: serde_json::Value::Object(meta),
+                phases: Vec::new(),
             },
             instance: PersonaInstance {
                 id: iid,
@@ -4487,6 +4542,7 @@ mod tests {
                 system_prompt: "You are Mia.".into(),
                 tip_personality: None,
                 art_metadata: serde_json::json!({}),
+                phases: Vec::new(),
             },
             instance: PersonaInstance {
                 id: instance_id,
@@ -4809,11 +4865,22 @@ mod tests {
     /// `styled_turn`, at one fixed clock.
     async fn styled_system(
         state: &AppState,
-        (owner, instance_id, session_id, user_message_id): (Uuid, Uuid, Uuid, Uuid),
+        turn: (Uuid, Uuid, Uuid, Uuid),
         tone: eros_engine_core::tone::Tone,
         group: Option<&crate::pipeline::group::GroupSpeakerView>,
     ) -> String {
-        use eros_engine_core::tone::Tone;
+        turn_system(state, turn, tone, group, |_| {}).await
+    }
+
+    /// `styled_system`, on a turn `tweak` has changed: its card, its
+    /// affinity, its scope.
+    async fn turn_system(
+        state: &AppState,
+        (owner, instance_id, session_id, user_message_id): (Uuid, Uuid, Uuid, Uuid),
+        tone: eros_engine_core::tone::Tone,
+        group: Option<&crate::pipeline::group::GroupSpeakerView>,
+        tweak: impl FnOnce(&mut DecisionInput),
+    ) -> String {
         let plan = ActionPlan {
             action_type: eros_engine_core::types::ActionType::ReplyText,
             reply_style: eros_engine_core::types::ReplyStyle::Neutral,
@@ -4829,7 +4896,7 @@ mod tests {
             action_response: None,
             refusal_free: false,
         };
-        let input = DecisionInput {
+        let mut input = DecisionInput {
             event: Event::UserMessage {
                 content: String::new(),
                 message_id: user_message_id,
@@ -4852,6 +4919,7 @@ mod tests {
                 hours_since_last_ghost: None,
             },
         };
+        tweak(&mut input);
         let now = crate::prompt::NowContext {
             now: relationship_turn_now(),
             user_timezone: Some(chrono_tz::Asia::Taipei),
@@ -4859,7 +4927,7 @@ mod tests {
         };
         let facts = TurnFacts::default();
         let built = match tone {
-            Tone::Emotional => {
+            tone if tone.on_emotional_template() => {
                 build_emotional_reply_request(
                     state,
                     &input,
@@ -4990,6 +5058,347 @@ mod tests {
         assert!(system.ends_with("[群聊]\nTEST-BLOCK"), "{system}");
         assert!(!system.contains("ALL"), "{system}");
         assert!(reply_length_line(&system).contains("最多 "), "{system}");
+    }
+
+    // ─── a card's phases (spec 2026-12-30-phases-and-card-2-0-design.md) ───
+
+    const PLAIN: &str = "[tasks.chat_companion]\nmodel = \"x/y\"\n";
+    const ALL_TONES: [eros_engine_core::tone::Tone; 6] = {
+        use eros_engine_core::tone::Tone;
+        [
+            Tone::Default,
+            Tone::Emotional,
+            Tone::Focused,
+            Tone::Erotic,
+            Tone::Mean,
+            Tone::Drowsy,
+        ]
+    };
+
+    fn phases_of(card: serde_json::Value) -> Vec<eros_engine_core::phase::Phase> {
+        eros_engine_core::phase::parse(&card).unwrap()
+    }
+
+    /// An early phase (bond tier 2 and under) and a close one (tier 4 and up).
+    fn early_and_close() -> Vec<eros_engine_core::phase::Phase> {
+        phases_of(serde_json::json!([
+            { "when": { "bond_tier_max": 2 },
+              "beats": [ { "at": "guidance", "text": "EARLY" } ] },
+            { "when": { "bond_tier_min": 4 },
+              "beats": [ { "at": "backstory", "text": "CLOSE-B" },
+                         { "at": "guidance",  "text": "CLOSE-G" },
+                         { "at": "length",    "text": "CLOSE-L" } ] }
+        ]))
+    }
+
+    /// One phase with `when` and one `guidance` beat saying `text`.
+    fn guided(when: serde_json::Value, text: &str) -> serde_json::Value {
+        serde_json::json!({ "when": when, "beats": [{ "at": "guidance", "text": text }] })
+    }
+
+    /// Bond tier 4, the middle of it.
+    fn close(input: &mut DecisionInput) {
+        input.affinity.trust = 0.7;
+        input.affinity.intrigue = 0.7;
+        assert_eq!(input.affinity.bond_tier_signed(), 4);
+    }
+
+    /// Bond tier 1.
+    fn early(input: &mut DecisionInput) {
+        input.affinity.trust = 0.05;
+        input.affinity.intrigue = 0.05;
+        assert_eq!(input.affinity.bond_tier_signed(), 1);
+    }
+
+    fn scoped(input: &mut DecisionInput, scope: AffinityScope) {
+        let Event::UserMessage { affinity_scope, .. } = &mut input.event else {
+            unreachable!()
+        };
+        *affinity_scope = scope;
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_card_without_phases_builds_the_same_prompt(pool: PgPool) {
+        let turn = styled_turn(&pool).await;
+        let state = config_state(&pool, STYLED);
+        for tone in ALL_TONES {
+            let plain = styled_system(&state, turn, tone, None).await;
+            let never = turn_system(&state, turn, tone, None, |input| {
+                input.persona.genome.phases = phases_of(serde_json::json!([guided(
+                    serde_json::json!({ "bond_tier_min": 5 }),
+                    "NEVER"
+                )]));
+            })
+            .await;
+            assert_eq!(plain, never, "{tone:?}");
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_matching_phase_is_placed_in_all_three_positions(pool: PgPool) {
+        let turn = styled_turn(&pool).await;
+        seed_limits(&pool, turn.2, turn.0, &["不要叫他宝宝"]).await;
+        let system = turn_system(
+            &config_state(&pool, PLAIN),
+            turn,
+            eros_engine_core::tone::Tone::Default,
+            None,
+            |input| {
+                input.persona.genome.phases = early_and_close();
+                close(input);
+            },
+        )
+        .await;
+        assert!(system.contains("CLOSE-B\n\n[speech_style]"), "{system}");
+        assert!(
+            system.contains("[additional_guidance]\n- CLOSE-G\n"),
+            "{system}"
+        );
+        assert!(!system.contains("[reply_length]"), "{system}");
+        assert!(!system.contains("最多 "), "{system}");
+        let output = output_line(&system);
+        assert!(
+            system.contains(&format!("{output}\nCLOSE-L\n\n[limits]")),
+            "{system}"
+        );
+        assert!(!system.contains("EARLY"), "{system}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_phase_that_stops_matching_stops_injecting(pool: PgPool) {
+        let turn = styled_turn(&pool).await;
+        let state = config_state(&pool, PLAIN);
+        let tone = eros_engine_core::tone::Tone::Default;
+        let system = turn_system(&state, turn, tone, None, |input| {
+            input.persona.genome.phases = early_and_close();
+            early(input);
+        })
+        .await;
+        assert!(
+            system.contains("[additional_guidance]\n- EARLY\n"),
+            "{system}"
+        );
+        assert!(!system.contains("CLOSE-"), "{system}");
+        assert!(reply_length_line(&system).contains("最多 "), "{system}");
+
+        // Tier 3 is neither phase's: the prompt is the card's without phases.
+        let between = turn_system(&state, turn, tone, None, |input| {
+            input.persona.genome.phases = early_and_close();
+            input.affinity.trust = 0.5;
+            input.affinity.intrigue = 0.5;
+        })
+        .await;
+        let plain = turn_system(&state, turn, tone, None, |input| {
+            input.affinity.trust = 0.5;
+            input.affinity.intrigue = 0.5;
+        })
+        .await;
+        assert_eq!(between, plain);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn phases_reach_every_tone(pool: PgPool) {
+        let turn = styled_turn(&pool).await;
+        let state = config_state(&pool, PLAIN);
+        for tone in ALL_TONES {
+            let system = turn_system(&state, turn, tone, None, |input| {
+                input.persona.genome.phases = early_and_close();
+                close(input);
+            })
+            .await;
+            assert!(
+                system.contains("CLOSE-B\n\n[speech_style]"),
+                "{tone:?}: {system}"
+            );
+            assert!(system.contains("- CLOSE-G\n"), "{tone:?}: {system}");
+            assert!(!system.contains("[reply_length]"), "{tone:?}: {system}");
+            let output = output_line(&system);
+            assert!(
+                system.contains(&format!("{output}\nCLOSE-L")),
+                "{tone:?}: {system}"
+            );
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_group_seat_reads_no_phase(pool: PgPool) {
+        let turn = styled_turn(&pool).await;
+        let (owner, _, member, _) = turn;
+        let group: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.chat_sessions (user_id, channel) VALUES ($1, 'group') RETURNING id",
+        )
+        .bind(owner)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let driving = emotional_row(&pool, group, "user", "", 0.0, None).await;
+        let view = crate::pipeline::group::GroupSpeakerView {
+            group_session_id: group,
+            speaker_session_id: member,
+            names: std::collections::HashMap::from([(member, "小美".to_string())]),
+            block: "\n\n[群聊]\nTEST-BLOCK".to_string(),
+            reactions: String::new(),
+        };
+        let state = config_state(&pool, PLAIN);
+        let seat = (turn.0, turn.1, turn.2, driving);
+        let tone = eros_engine_core::tone::Tone::Default;
+        let phased = turn_system(&state, seat, tone, Some(&view), |input| {
+            input.persona.genome.phases = phases_of(serde_json::json!([
+                { "when": { "bond_tier_min": 4, "fame_max": 1 },
+                  "beats": [ { "at": "backstory", "text": "CLOSE-B" },
+                             { "at": "guidance",  "text": "CLOSE-G" },
+                             { "at": "length",    "text": "CLOSE-L" } ] }
+            ]));
+            close(input);
+        })
+        .await;
+        assert!(!phased.contains("CLOSE-"), "{phased}");
+        assert_eq!(
+            phased,
+            turn_system(&state, seat, tone, Some(&view), close).await
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_deployments_style_comes_before_the_cards_length(pool: PgPool) {
+        let turn = styled_turn(&pool).await;
+        let state = config_state(&pool, STYLED);
+        for tone in [
+            eros_engine_core::tone::Tone::Default,
+            eros_engine_core::tone::Tone::Emotional,
+        ] {
+            let system = turn_system(&state, turn, tone, None, |input| {
+                input.persona.genome.phases = early_and_close();
+                close(input);
+            })
+            .await;
+            let output = output_line(&system);
+            assert!(
+                system.contains(&format!("{output}\n手机聊天\nCLOSE-L")),
+                "{tone:?}: {system}"
+            );
+            assert!(!system.contains("[reply_length]"), "{tone:?}: {system}");
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_incompatible_pair_never_matches_a_chemistry_phase(pool: PgPool) {
+        let turn = styled_turn(&pool).await;
+        let state = config_state(&pool, PLAIN);
+        let tone = eros_engine_core::tone::Tone::Default;
+        let card = || {
+            phases_of(serde_json::json!([
+                guided(serde_json::json!({ "chem_tier_min": 4 }), "CHEM-HIGH"),
+                guided(
+                    serde_json::json!({ "chem_tier_max": 1, "chem_max": 0 }),
+                    "CHEM-NONE"
+                ),
+            ]))
+        };
+        let hot = |input: &mut DecisionInput| {
+            input.persona.genome.phases = card();
+            input.affinity.intimacy = 0.95;
+            input.affinity.tension = 0.95;
+        };
+        let apart = turn_system(&state, turn, tone, None, |input| {
+            hot(input);
+            scoped(input, AffinityScope::bond());
+        })
+        .await;
+        assert!(!apart.contains("CHEM-HIGH"), "{apart}");
+        assert!(apart.contains("- CHEM-NONE"), "{apart}");
+
+        let together = turn_system(&state, turn, tone, None, |input| {
+            hot(input);
+            scoped(input, AffinityScope::full());
+        })
+        .await;
+        assert!(together.contains("- CHEM-HIGH"), "{together}");
+        assert!(!together.contains("CHEM-NONE"), "{together}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn fame_reads_zero_without_a_row(pool: PgPool) {
+        let turn = styled_turn(&pool).await;
+        let state = config_state(&pool, PLAIN);
+        let card = |input: &mut DecisionInput| {
+            input.persona.genome.phases = phases_of(serde_json::json!([
+                guided(serde_json::json!({ "fame_max": 0 }), "FAME-0"),
+                guided(serde_json::json!({ "fame_min": 0.01 }), "FAME-UP"),
+            ]));
+        };
+        for tone in [
+            eros_engine_core::tone::Tone::Default,
+            eros_engine_core::tone::Tone::Emotional,
+        ] {
+            let system = turn_system(&state, turn, tone, None, card).await;
+            assert!(system.contains("- FAME-0"), "{tone:?}: {system}");
+            assert!(!system.contains("FAME-UP"), "{tone:?}: {system}");
+        }
+
+        sqlx::query("INSERT INTO engine.user_metadata (user_id, fame) VALUES ($1, 0.5)")
+            .bind(turn.0)
+            .execute(&pool)
+            .await
+            .unwrap();
+        for tone in [
+            eros_engine_core::tone::Tone::Default,
+            eros_engine_core::tone::Tone::Emotional,
+        ] {
+            let system = turn_system(&state, turn, tone, None, card).await;
+            assert!(system.contains("- FAME-UP"), "{tone:?}: {system}");
+            assert!(!system.contains("FAME-0"), "{tone:?}: {system}");
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_status_phase_follows_the_status(pool: PgPool) {
+        let turn = styled_turn(&pool).await;
+        let state = config_state(&pool, PLAIN);
+        let tone = eros_engine_core::tone::Tone::Default;
+        let card = || {
+            phases_of(serde_json::json!([guided(
+                serde_json::json!({ "status": ["ex"] }),
+                "AS-EX"
+            )]))
+        };
+        let before = turn_system(&state, turn, tone, None, |input| {
+            input.persona.genome.phases = card();
+        })
+        .await;
+        assert!(!before.contains("AS-EX"), "{before}");
+        let after = turn_system(&state, turn, tone, None, |input| {
+            input.persona.genome.phases = card();
+            input.affinity.relationship.status =
+                eros_engine_core::relationship::RelationshipStatus::Ex;
+        })
+        .await;
+        assert!(after.contains("- AS-EX"), "{after}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_goodwill_phase_follows_goodwill(pool: PgPool) {
+        let turn = styled_turn(&pool).await;
+        let state = config_state(&pool, PLAIN);
+        let tone = eros_engine_core::tone::Tone::Default;
+        let card = || {
+            phases_of(serde_json::json!([guided(
+                serde_json::json!({ "goodwill_min": 0.2 }),
+                "LIKED"
+            )]))
+        };
+        let cool = turn_system(&state, turn, tone, None, |input| {
+            input.persona.genome.phases = card();
+            input.affinity.goodwill = 0.19;
+        })
+        .await;
+        assert!(!cool.contains("LIKED"), "{cool}");
+        let warm = turn_system(&state, turn, tone, None, |input| {
+            input.persona.genome.phases = card();
+            input.affinity.goodwill = 0.2;
+        })
+        .await;
+        assert!(warm.contains("- LIKED"), "{warm}");
     }
 
     /// A group turn reads the group transcript (bounded to this turn), seen

@@ -1371,6 +1371,7 @@ mod tests {
             system_prompt: "You are Mia.".into(),
             tip_personality: None,
             art_metadata: serde_json::json!({}),
+            phases: Vec::new(),
         }
     }
 

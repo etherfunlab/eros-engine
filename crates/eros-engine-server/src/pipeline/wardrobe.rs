@@ -539,6 +539,7 @@ mod tests {
                 system_prompt: "You are TestPersona.".into(),
                 tip_personality: None,
                 art_metadata: art,
+                phases: Vec::new(),
             },
             instance: PersonaInstance {
                 id: iid,

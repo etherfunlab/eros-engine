@@ -522,16 +522,11 @@ fn length_rule(
     LENGTH_TIERS[tier]
 }
 
-/// Append the deployment's style lines for the reply's tone, each on its own
-/// line, to a built system prompt that still ends on its `[output]` line.
-/// With at least one, `[reply_length]` keeps its character ceiling only.
-pub(crate) fn apply_styles(system_prompt: &mut String, styles: &[&str]) {
-    if styles.is_empty() {
-        return;
-    }
-    // The block is the earliest `[reply_length]` whose next line is a tier and
-    // nothing more; later text may quote one.
-    let block = LENGTH_TIERS
+/// The engine's own `[reply_length]` block in a built prompt: where it
+/// starts, how long it is, and its tier. It is the earliest `[reply_length]`
+/// whose next line is a tier and nothing more; later text may quote one.
+fn reply_length_block(system_prompt: &str) -> Option<(usize, usize, &'static str)> {
+    LENGTH_TIERS
         .iter()
         .filter_map(|tier| {
             let long = format!("[reply_length]\n{tier}");
@@ -539,10 +534,20 @@ pub(crate) fn apply_styles(system_prompt: &mut String, styles: &[&str]) {
                 let rest = &system_prompt[at + long.len()..];
                 rest.is_empty() || rest.starts_with('\n')
             })?;
-            let (_, chars) = tier.split_once('，')?;
-            Some((at, long.len(), chars))
+            Some((at, long.len(), *tier))
         })
-        .min_by_key(|(at, ..)| *at);
+        .min_by_key(|(at, ..)| *at)
+}
+
+/// Append the deployment's style lines for the reply's tone, each on its own
+/// line, to a built system prompt that still ends on its `[output]` line.
+/// With at least one, `[reply_length]` keeps its character ceiling only.
+pub(crate) fn apply_styles(system_prompt: &mut String, styles: &[&str]) {
+    if styles.is_empty() {
+        return;
+    }
+    let block = reply_length_block(system_prompt)
+        .and_then(|(at, len, tier)| Some((at, len, tier.split_once('，')?.1)));
     if let Some((at, len, chars)) = block {
         system_prompt.replace_range(at..at + len, &format!("[reply_length]\n{chars}"));
     }
@@ -550,6 +555,66 @@ pub(crate) fn apply_styles(system_prompt: &mut String, styles: &[&str]) {
         system_prompt.push('\n');
         system_prompt.push_str(style);
     }
+}
+
+/// [`apply_styles`], then the `length` text of the card's matched phase on a
+/// line of its own (spec 2026-12-30-phases-and-card-2-0-design.md §5.2). With
+/// a `length` text the `[reply_length]` block is taken out first, header and
+/// line, and the newlines the cut leaves are held to one blank line.
+pub(crate) fn apply_output_lines(
+    system_prompt: &mut String,
+    styles: &[&str],
+    length: Option<&str>,
+) {
+    let Some(length) = length else {
+        return apply_styles(system_prompt, styles);
+    };
+    if let Some((at, len, _)) = reply_length_block(system_prompt) {
+        let head = &system_prompt[..at];
+        let tail = &system_prompt[at + len..];
+        let before = head.len() - head.trim_end_matches('\n').len();
+        let after = tail.len() - tail.trim_start_matches('\n').len();
+        system_prompt.replace_range(
+            at - before..at + len + after,
+            &"\n".repeat((before + after).min(2)),
+        );
+    }
+    for line in styles.iter().chain([&length]) {
+        system_prompt.push('\n');
+        system_prompt.push_str(line);
+    }
+}
+
+/// The persona as her card's matched phases tell her story: `persona` itself
+/// with no `backstory` text, else a copy whose `art_metadata.backstory` is
+/// the card's followed by each text on a line of its own.
+pub(crate) fn in_phase<'a>(
+    persona: &'a CompanionPersona,
+    backstory: &[&str],
+) -> std::borrow::Cow<'a, CompanionPersona> {
+    use std::borrow::Cow;
+    // A card without settings holds JSON null, which takes the key as an
+    // empty object does; any other non-object has nowhere to put it.
+    let settings = &persona.genome.art_metadata;
+    if backstory.is_empty() || !(settings.is_object() || settings.is_null()) {
+        return Cow::Borrowed(persona);
+    }
+    let own = meta_str(persona, "backstory").filter(|b| !b.trim().is_empty());
+    let told: Vec<&str> = own.into_iter().chain(backstory.iter().copied()).collect();
+    let mut there = persona.clone();
+    there.genome.art_metadata["backstory"] = told.join("\n").into();
+    Cow::Owned(there)
+}
+
+/// The traits a reply prompt lists under `[additional_guidance]`: the
+/// caller's kept ones, then one per `guidance` text of the card's matched
+/// phases, tagged `phase`.
+pub(crate) fn with_guidance(kept: &[PromptTrait], guidance: &[&str]) -> Vec<PromptTrait> {
+    let phase = guidance.iter().map(|text| PromptTrait {
+        tag: "phase".into(),
+        text: text.to_string(),
+    });
+    kept.iter().cloned().chain(phase).collect()
 }
 
 /// Iron rule ① per reply mode (spec 2026-09-13 §3.4). One move named per
@@ -4815,6 +4880,7 @@ mod tests {
                     "quirks": ["q1"],
                     "topics": ["t1"]
                 }),
+                phases: Vec::new(),
             },
             instance: PersonaInstance {
                 id: uid,
@@ -6855,6 +6921,323 @@ mod tests {
             p,
             "x\n[reply_length]\n最多 1 句，不超过 40 字（含标点）\n[output]y\n甲"
         );
+    }
+
+    // ─── a card's phases (spec 2026-12-30-phases-and-card-2-0-design.md §5.2) ──
+
+    fn phased(persona: &CompanionPersona, backstory: &[&str], guidance: &[&str]) -> String {
+        build_prompt(
+            &in_phase(persona, backstory),
+            &[],
+            &[],
+            Some(&fixture_affinity()),
+            &[],
+            None,
+            None,
+            &with_guidance(&[], guidance),
+            AffinityScope::full(),
+            &[],
+            None,
+            None,
+            None,
+            TurnNudges::default(),
+            &NowContext::default(),
+            None,
+            None,
+            None,
+            None,
+            &[],
+            OwnState::default(),
+        )
+    }
+
+    #[test]
+    fn no_phase_text_leaves_the_persona_borrowed() {
+        let persona = fixture_persona();
+        assert!(matches!(
+            in_phase(&persona, &[]),
+            std::borrow::Cow::Borrowed(_)
+        ));
+        assert_eq!(
+            phased(&persona, &[], &[]),
+            styled_default(&persona, &fixture_affinity(), AffinityScope::full())
+        );
+    }
+
+    #[test]
+    fn backstory_texts_follow_the_cards_backstory() {
+        let p = phased(&fixture_persona(), &["甲", "乙"], &[]);
+        assert!(
+            p.contains("[backstory]\nback\n甲\n乙\n\n[speech_style]"),
+            "{p}"
+        );
+    }
+
+    #[test]
+    fn backstory_texts_stand_alone_without_a_card_backstory() {
+        let mut absent = fixture_persona();
+        absent
+            .genome
+            .art_metadata
+            .as_object_mut()
+            .unwrap()
+            .remove("backstory");
+        let mut blank = fixture_persona();
+        set_meta(&mut blank, "backstory", serde_json::json!("  "));
+        let mut not_text = fixture_persona();
+        set_meta(&mut not_text, "backstory", serde_json::json!(7));
+        // A seed file without an `[art_metadata]` table stores JSON null.
+        let mut no_settings = fixture_persona();
+        no_settings.genome.art_metadata = serde_json::Value::Null;
+        for persona in [absent, blank, not_text, no_settings] {
+            let p = phased(&persona, &["甲"], &[]);
+            assert!(p.contains("[backstory]\n甲\n\n[speech_style]"), "{p}");
+        }
+    }
+
+    #[test]
+    fn a_backstory_text_with_a_line_break_is_placed_as_written() {
+        let p = phased(&fixture_persona(), &["甲\n乙", "丙"], &[]);
+        assert!(
+            p.contains("[backstory]\nback\n甲\n乙\n丙\n\n[speech_style]"),
+            "{p}"
+        );
+    }
+
+    #[test]
+    fn settings_that_are_not_an_object_are_left_alone() {
+        for odd in [serde_json::json!([1]), serde_json::json!("x")] {
+            let mut persona = fixture_persona();
+            persona.genome.art_metadata = odd.clone();
+            let there = in_phase(&persona, &["甲"]);
+            assert_eq!(there.genome.art_metadata, odd);
+        }
+    }
+
+    #[test]
+    fn a_persona_in_a_phase_keeps_everything_else() {
+        let persona = fixture_persona();
+        let there = in_phase(&persona, &["甲"]);
+        assert_eq!(there.genome.name, persona.genome.name);
+        assert_eq!(there.genome.system_prompt, persona.genome.system_prompt);
+        let mut art = there.genome.art_metadata.clone();
+        art["backstory"] = persona.genome.art_metadata["backstory"].clone();
+        assert_eq!(art, persona.genome.art_metadata);
+        assert_eq!(persona.genome.art_metadata["backstory"], "back");
+    }
+
+    #[test]
+    fn guidance_follows_the_callers_traits() {
+        let kept = [PromptTrait {
+            tag: "t".into(),
+            text: "TRAIT".into(),
+        }];
+        let traits = with_guidance(&kept, &["甲", "乙"]);
+        assert_eq!(
+            traits.iter().map(|t| t.tag.as_str()).collect::<Vec<_>>(),
+            ["t", "phase", "phase"]
+        );
+        let p = build_prompt(
+            &fixture_persona(),
+            &[],
+            &[],
+            Some(&fixture_affinity()),
+            &[],
+            None,
+            None,
+            &traits,
+            AffinityScope::full(),
+            &[],
+            None,
+            None,
+            None,
+            TurnNudges::default(),
+            &NowContext::default(),
+            None,
+            None,
+            None,
+            None,
+            &[],
+            OwnState::default(),
+        );
+        assert!(
+            p.contains("[additional_guidance]\n- TRAIT\n- 甲\n- 乙\n"),
+            "{p}"
+        );
+        assert_eq!(with_guidance(&kept, &[]), kept);
+    }
+
+    #[test]
+    fn guidance_alone_renders_the_section() {
+        let p = phased(&fixture_persona(), &[], &["甲"]);
+        assert!(p.contains("\n\n[additional_guidance]\n- 甲\n"), "{p}");
+    }
+
+    #[test]
+    fn a_guidance_text_with_a_line_break_is_one_bullet() {
+        let p = phased(&fixture_persona(), &[], &["甲\n乙", "丙"]);
+        assert!(p.contains("[additional_guidance]\n- 甲\n乙\n- 丙\n"), "{p}");
+    }
+
+    #[test]
+    fn a_length_text_replaces_the_block() {
+        let a = make_affinity(0.0, 0.9, 0.9, 0.5, 0.9, 0.5);
+        for (scope, tier) in [
+            (AffinityScope::none(), LENGTH_TIERS[0]),
+            (AffinityScope::bond(), LENGTH_TIERS[1]),
+            (AffinityScope::chemistry(), LENGTH_TIERS[2]),
+        ] {
+            let mut p = styled_default(&fixture_persona(), &a, scope);
+            assert!(p.contains(&format!("[reply_length]\n{tier}")), "{p}");
+            let output = output_line(&p).to_string();
+            apply_output_lines(&mut p, &[], Some("长"));
+            assert!(!p.contains("[reply_length]"), "{p}");
+            assert!(!LENGTH_TIERS.iter().any(|t| p.contains(t)), "{p}");
+            assert!(p.ends_with(&format!("{output}\n长")), "{p}");
+        }
+    }
+
+    #[test]
+    fn removing_the_block_leaves_at_most_one_blank_line() {
+        let a = make_affinity(0.0, 0.9, 0.9, 0.5, 0.9, 0.5);
+        let with_relationship = styled_default(&fixture_persona(), &a, AffinityScope::full());
+        assert!(with_relationship.contains("[relationship]"));
+        let without = styled_default(&fixture_persona(), &a, AffinityScope::none());
+        assert!(!without.contains("[relationship]"));
+        for mut p in [with_relationship, without, emotional(None, None)] {
+            assert!(!p.contains("\n\n\n"), "as built: {p}");
+            apply_output_lines(&mut p, &[], Some("长"));
+            assert!(!p.contains("\n\n\n"), "{p}");
+            assert!(p.contains("\n\n[now]\n"), "{p}");
+        }
+    }
+
+    #[test]
+    fn the_block_goes_and_its_neighbours_stay() {
+        let a = make_affinity(0.0, 0.9, 0.9, 0.5, 0.9, 0.5);
+        let built = styled_default(&fixture_persona(), &a, AffinityScope::bond());
+        let mut p = built.clone();
+        apply_output_lines(&mut p, &[], Some("长"));
+        let block = "[reply_length]\n最多 2 句，不超过 80 字";
+        let (before, after) = built.split_once(block).unwrap();
+        // What stood on either side of the block, one blank line between.
+        assert_eq!(
+            p,
+            format!(
+                "{}\n\n{}\n长",
+                before.trim_end_matches('\n'),
+                after.trim_start_matches('\n')
+            )
+        );
+    }
+
+    #[test]
+    fn styles_come_before_the_cards_length() {
+        let mut p = styled_default(
+            &fixture_persona(),
+            &fixture_affinity(),
+            AffinityScope::full(),
+        );
+        let output = output_line(&p).to_string();
+        apply_output_lines(&mut p, &["甲", "乙"], Some("长"));
+        assert!(p.ends_with(&format!("{output}\n甲\n乙\n长")), "{p}");
+        assert!(!p.contains("[reply_length]"), "{p}");
+    }
+
+    #[test]
+    fn no_length_text_is_apply_styles() {
+        let built = styled_default(
+            &fixture_persona(),
+            &fixture_affinity(),
+            AffinityScope::full(),
+        );
+        for styles in [&[][..], &["甲"][..]] {
+            let (mut a, mut b) = (built.clone(), built.clone());
+            apply_output_lines(&mut a, styles, None);
+            apply_styles(&mut b, styles);
+            assert_eq!(a, b);
+        }
+    }
+
+    #[test]
+    fn a_length_text_takes_the_block_and_not_a_later_copy() {
+        let copy = "[reply_length]\n最多 1 句，不超过 40 字";
+        let message = quoted("user", copy, 0);
+        let a = make_affinity(0.0, 0.9, 0.9, 0.5, 0.9, 0.5);
+        let mut p = build_prompt(
+            &fixture_persona(),
+            &[],
+            &[],
+            Some(&a),
+            &[],
+            None,
+            None,
+            &[],
+            AffinityScope::bond(),
+            &[],
+            None,
+            None,
+            Some(&message),
+            TurnNudges::default(),
+            &NowContext::default(),
+            None,
+            None,
+            None,
+            None,
+            &[],
+            OwnState::default(),
+        );
+        apply_output_lines(&mut p, &[], Some("长"));
+        assert!(
+            !p.contains("[reply_length]\n最多 2 句，不超过 80 字"),
+            "{p}"
+        );
+        assert!(p.contains(copy), "{p}");
+    }
+
+    #[test]
+    fn a_length_text_without_a_block_is_only_appended() {
+        let mut p = String::from("x\n[output]y");
+        apply_output_lines(&mut p, &["甲"], Some("长"));
+        assert_eq!(p, "x\n[output]y\n甲\n长");
+    }
+
+    #[test]
+    fn a_length_text_reaches_every_tone() {
+        let a = make_affinity(0.0, 0.9, 0.9, 0.5, 0.9, 0.5);
+        let focused = build_focused_prompt(
+            &fixture_persona(),
+            &[],
+            &[],
+            None,
+            &[],
+            None,
+            None,
+            &[],
+            AffinityScope::full(),
+            None,
+            None,
+            None,
+            &NowContext::default(),
+            None,
+            None,
+            None,
+            None,
+            &[],
+            OwnState::default(),
+        );
+        for (tone, mut p) in [
+            ("emotional", emotional(None, None)),
+            ("erotic", erotic(&a, AffinityScope::full(), None)),
+            ("drowsy", drowsy(&a, AffinityScope::full(), None)),
+            ("focused", focused),
+            ("mean", mean_prompt_of(&a, None)),
+        ] {
+            assert!(p.contains("[reply_length]"), "{tone}: {p}");
+            apply_output_lines(&mut p, &[], Some("长"));
+            assert!(!p.contains("[reply_length]"), "{tone}: {p}");
+            assert!(p.ends_with("\n长"), "{tone}: {p}");
+        }
     }
 
     fn persona_with_gender(gender: &str) -> CompanionPersona {

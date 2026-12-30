@@ -5,6 +5,7 @@ use chrono::{DateTime, Utc};
 use eros_engine_core::persona::{
     merge_items, CompanionPersona, PersonaGenome, PersonaInstance, PersonaItem,
 };
+use eros_engine_core::phase::{self, Phase};
 use eros_engine_core::types::ItemKind;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -17,6 +18,29 @@ struct GenomeRow {
     system_prompt: String,
     tip_personality: Option<String>,
     art_metadata: serde_json::Value,
+    phases: Option<serde_json::Value>,
+}
+
+/// A genome's `phases` column as the card's phases. The column holds what
+/// [`phase::parse`] accepted when the card was written; a value it no longer
+/// accepts reads as no phases.
+fn stored_phases(genome_id: Option<Uuid>, phases: Option<serde_json::Value>) -> Vec<Phase> {
+    let Some(phases) = phases else {
+        return Vec::new();
+    };
+    phase::parse(&phases).unwrap_or_else(|error| {
+        tracing::warn!(
+            ?genome_id,
+            error,
+            "stored phases do not parse; read as none"
+        );
+        Vec::new()
+    })
+}
+
+/// What a write binds for the column: `NULL` for a card without phases.
+fn phases_column(phases: &[Phase]) -> Option<sqlx::types::Json<&[Phase]>> {
+    (!phases.is_empty()).then_some(sqlx::types::Json(phases))
 }
 
 /// Narrow gate-field view of a genome for the chat-start path: just
@@ -48,6 +72,7 @@ impl From<GenomeRow> for PersonaGenome {
             system_prompt: r.system_prompt,
             tip_personality: r.tip_personality,
             art_metadata: r.art_metadata,
+            phases: stored_phases(Some(r.id), r.phases),
         }
     }
 }
@@ -131,12 +156,13 @@ pub struct InstanceItemRow {
     pub created_at: DateTime<Utc>,
 }
 
-/// The four card columns of a genome, as a write takes them.
+/// The five card columns of a genome, as a write takes them.
 pub struct NewGenome<'a> {
     pub name: &'a str,
     pub system_prompt: &'a str,
     pub tip_personality: Option<&'a str>,
     pub art_metadata: &'a serde_json::Value,
+    pub phases: &'a [Phase],
 }
 
 pub struct PersonaRepo<'a> {
@@ -147,7 +173,7 @@ impl<'a> PersonaRepo<'a> {
     pub async fn get_genome(&self, genome_id: Uuid) -> Result<Option<PersonaGenome>, sqlx::Error> {
         let row = sqlx::query_as::<_, GenomeRow>(
             "SELECT id, name, system_prompt, tip_personality, \
-                    art_metadata \
+                    art_metadata, phases \
              FROM engine.persona_genomes \
              WHERE id = $1",
         )
@@ -190,6 +216,7 @@ impl<'a> PersonaRepo<'a> {
             system_prompt: String,
             tip_personality: Option<String>,
             art_metadata: serde_json::Value,
+            phases: Option<serde_json::Value>,
             items: serde_json::Value,
         }
 
@@ -204,6 +231,7 @@ impl<'a> PersonaRepo<'a> {
                 pg.system_prompt    AS system_prompt, \
                 pg.tip_personality  AS tip_personality, \
                 pg.art_metadata     AS art_metadata, \
+                pg.phases           AS phases, \
                 {INSTANCE_ITEMS_SQL} \
              FROM engine.persona_instances pi \
              JOIN engine.persona_genomes pg ON pg.id = pi.genome_id \
@@ -225,6 +253,7 @@ impl<'a> PersonaRepo<'a> {
                     system_prompt: r.system_prompt,
                     tip_personality: r.tip_personality,
                     art_metadata: r.art_metadata,
+                    phases: stored_phases(r.g_id, r.phases),
                 },
                 instance: PersonaInstance {
                     id: r.instance_id,
@@ -316,6 +345,7 @@ impl<'a> PersonaRepo<'a> {
         system_prompt: &str,
         tip_personality: Option<&str>,
         art_metadata: serde_json::Value,
+        phases: &[Phase],
     ) -> Result<(Uuid, bool), sqlx::Error> {
         if let Some(id) =
             sqlx::query_scalar::<_, Uuid>("SELECT id FROM engine.persona_genomes WHERE name = $1")
@@ -327,26 +357,29 @@ impl<'a> PersonaRepo<'a> {
                 "UPDATE engine.persona_genomes SET \
                     system_prompt = $2, \
                     tip_personality = $3, \
-                    art_metadata = $4 \
+                    art_metadata = $4, \
+                    phases = $5 \
                  WHERE id = $1",
             )
             .bind(id)
             .bind(system_prompt)
             .bind(tip_personality)
             .bind(art_metadata)
+            .bind(phases_column(phases))
             .execute(self.pool)
             .await?;
             return Ok((id, false));
         }
         let id = sqlx::query_scalar::<_, Uuid>(
             "INSERT INTO engine.persona_genomes \
-                (name, system_prompt, tip_personality, art_metadata) \
-             VALUES ($1, $2, $3, $4) RETURNING id",
+                (name, system_prompt, tip_personality, art_metadata, phases) \
+             VALUES ($1, $2, $3, $4, $5) RETURNING id",
         )
         .bind(name)
         .bind(system_prompt)
         .bind(tip_personality)
         .bind(art_metadata)
+        .bind(phases_column(phases))
         .fetch_one(self.pool)
         .await?;
         Ok((id, true))
@@ -362,8 +395,8 @@ impl<'a> PersonaRepo<'a> {
     ) -> Result<(Uuid, bool), sqlx::Error> {
         let row = sqlx::query_scalar::<_, Uuid>(
             "INSERT INTO engine.persona_genomes \
-                (id, name, system_prompt, tip_personality, art_metadata) \
-             VALUES (COALESCE($1, gen_random_uuid()), $2, $3, $4, $5) \
+                (id, name, system_prompt, tip_personality, art_metadata, phases) \
+             VALUES (COALESCE($1, gen_random_uuid()), $2, $3, $4, $5, $6) \
              ON CONFLICT (id) DO NOTHING \
              RETURNING id",
         )
@@ -372,6 +405,7 @@ impl<'a> PersonaRepo<'a> {
         .bind(card.system_prompt)
         .bind(card.tip_personality)
         .bind(card.art_metadata)
+        .bind(phases_column(card.phases))
         .fetch_optional(self.pool)
         .await?;
         match (row, id) {
@@ -383,7 +417,7 @@ impl<'a> PersonaRepo<'a> {
         }
     }
 
-    /// Overwrite the four card columns of a genome in place. `false` when no
+    /// Overwrite the five card columns of a genome in place. `false` when no
     /// genome has `id`.
     pub async fn update_genome(&self, id: Uuid, card: &NewGenome<'_>) -> Result<bool, sqlx::Error> {
         let r = sqlx::query(
@@ -391,7 +425,8 @@ impl<'a> PersonaRepo<'a> {
                 name = $2, \
                 system_prompt = $3, \
                 tip_personality = $4, \
-                art_metadata = $5 \
+                art_metadata = $5, \
+                phases = $6 \
              WHERE id = $1",
         )
         .bind(id)
@@ -399,6 +434,7 @@ impl<'a> PersonaRepo<'a> {
         .bind(card.system_prompt)
         .bind(card.tip_personality)
         .bind(card.art_metadata)
+        .bind(phases_column(card.phases))
         .execute(self.pool)
         .await?;
         Ok(r.rows_affected() == 1)
@@ -1030,6 +1066,7 @@ mod tests {
                     system_prompt: "you are Nova",
                     tip_personality: Some("shy"),
                     art_metadata: &art,
+                    phases: &[],
                 },
             )
             .await
@@ -1056,6 +1093,7 @@ mod tests {
                     system_prompt: "sp",
                     tip_personality: None,
                     art_metadata: &art,
+                    phases: &[],
                 },
             )
             .await
@@ -1076,6 +1114,7 @@ mod tests {
                     system_prompt: "first prompt",
                     tip_personality: Some("first tip"),
                     art_metadata: &first_art,
+                    phases: &[],
                 },
             )
             .await
@@ -1091,6 +1130,7 @@ mod tests {
                     system_prompt: "second prompt",
                     tip_personality: None,
                     art_metadata: &other_art,
+                    phases: &[],
                 },
             )
             .await
@@ -1116,6 +1156,7 @@ mod tests {
                     system_prompt: "old prompt",
                     tip_personality: Some("old tip"),
                     art_metadata: &old_art,
+                    phases: &[],
                 },
             )
             .await
@@ -1131,6 +1172,7 @@ mod tests {
                     system_prompt: "new prompt",
                     tip_personality: None,
                     art_metadata: &new_art,
+                    phases: &[],
                 },
             )
             .await
@@ -1148,6 +1190,155 @@ mod tests {
         );
     }
 
+    /// The two phases of spec 2026-12-30-phases-and-card-2-0-design.md §4.1.
+    fn spec_phases() -> Vec<eros_engine_core::phase::Phase> {
+        eros_engine_core::phase::parse(&serde_json::json!([
+            { "when": { "bond_tier_max": 2 },
+              "beats": [{ "at": "guidance", "text": "EARLY" }] },
+            { "when": { "bond_tier_min": 4, "status": ["dating", "engaged"], "goodwill_min": 0.2 },
+              "beats": [{ "at": "backstory", "text": "KEY" }, { "at": "length", "text": "LONG" }] },
+        ]))
+        .unwrap()
+    }
+
+    async fn phases_column(pool: &PgPool, id: Uuid) -> Option<serde_json::Value> {
+        sqlx::query_scalar("SELECT phases FROM engine.persona_genomes WHERE id = $1")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    async fn genome_with(pool: &PgPool, phases: &[eros_engine_core::phase::Phase]) -> Uuid {
+        let art = serde_json::json!({});
+        PersonaRepo { pool }
+            .create_genome(
+                None,
+                &NewGenome {
+                    name: "Aria",
+                    system_prompt: "sp",
+                    tip_personality: None,
+                    art_metadata: &art,
+                    phases,
+                },
+            )
+            .await
+            .unwrap()
+            .0
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_genome_keeps_its_phases(pool: PgPool) {
+        let repo = PersonaRepo { pool: &pool };
+        let id = genome_with(&pool, &spec_phases()).await;
+        assert_eq!(
+            repo.get_genome(id).await.unwrap().unwrap().phases,
+            spec_phases()
+        );
+        let instance = repo.create_instance(id, Uuid::new_v4()).await.unwrap();
+        assert_eq!(
+            repo.load_companion(instance)
+                .await
+                .unwrap()
+                .unwrap()
+                .genome
+                .phases,
+            spec_phases()
+        );
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_genome_without_phases_stores_null(pool: PgPool) {
+        let id = genome_with(&pool, &[]).await;
+        assert_eq!(phases_column(&pool, id).await, None);
+        let genome = PersonaRepo { pool: &pool }.get_genome(id).await.unwrap();
+        assert!(genome.unwrap().phases.is_empty());
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn an_overwrite_without_phases_clears_them(pool: PgPool) {
+        let repo = PersonaRepo { pool: &pool };
+        let id = genome_with(&pool, &spec_phases()).await;
+        assert!(phases_column(&pool, id).await.is_some());
+        let art = serde_json::json!({});
+        let card = |phases| NewGenome {
+            name: "Aria",
+            system_prompt: "sp",
+            tip_personality: None,
+            art_metadata: &art,
+            phases,
+        };
+        assert!(repo.update_genome(id, &card(&[])).await.unwrap());
+        assert_eq!(phases_column(&pool, id).await, None);
+
+        let one = &spec_phases()[..1];
+        assert!(repo.update_genome(id, &card(one)).await.unwrap());
+        assert_eq!(repo.get_genome(id).await.unwrap().unwrap().phases, one);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_row_that_never_named_the_column_loads(pool: PgPool) {
+        let repo = PersonaRepo { pool: &pool };
+        let id: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.persona_genomes (name, system_prompt, art_metadata) \
+             VALUES ('Old', 'sp', '{}'::jsonb) RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let instance = repo.create_instance(id, Uuid::new_v4()).await.unwrap();
+        let persona = repo.load_companion(instance).await.unwrap().unwrap();
+        assert!(persona.genome.phases.is_empty());
+        assert_eq!(persona.genome.name, "Old");
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_stored_value_that_does_not_parse_reads_as_none(pool: PgPool) {
+        let repo = PersonaRepo { pool: &pool };
+        let id = genome_with(&pool, &spec_phases()).await;
+        sqlx::query("UPDATE engine.persona_genomes SET phases = '{\"x\":1}'::jsonb WHERE id = $1")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(repo
+            .get_genome(id)
+            .await
+            .unwrap()
+            .unwrap()
+            .phases
+            .is_empty());
+        let instance = repo.create_instance(id, Uuid::new_v4()).await.unwrap();
+        let persona = repo.load_companion(instance).await.unwrap().unwrap();
+        assert!(persona.genome.phases.is_empty());
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn upsert_carries_phases(pool: PgPool) {
+        let repo = PersonaRepo { pool: &pool };
+        let art = serde_json::json!({});
+        let (id, created) = repo
+            .upsert_genome("Seeded", "sp", None, art.clone(), &spec_phases())
+            .await
+            .unwrap();
+        assert!(created);
+        assert_eq!(
+            repo.get_genome(id).await.unwrap().unwrap().phases,
+            spec_phases()
+        );
+        let one = &spec_phases()[1..];
+        let (again, created) = repo
+            .upsert_genome("Seeded", "sp", None, art.clone(), one)
+            .await
+            .unwrap();
+        assert_eq!((again, created), (id, false));
+        assert_eq!(repo.get_genome(id).await.unwrap().unwrap().phases, one);
+        repo.upsert_genome("Seeded", "sp", None, art, &[])
+            .await
+            .unwrap();
+        assert_eq!(phases_column(&pool, id).await, None);
+    }
+
     #[sqlx::test(migrations = "./migrations")]
     async fn update_genome_of_a_missing_id_is_false(pool: PgPool) {
         let repo = PersonaRepo { pool: &pool };
@@ -1160,6 +1351,7 @@ mod tests {
                     system_prompt: "sp",
                     tip_personality: None,
                     art_metadata: &art,
+                    phases: &[],
                 },
             )
             .await

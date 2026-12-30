@@ -1769,6 +1769,7 @@ mod tests {
                 system_prompt: format!("You are {name}."),
                 tip_personality: None,
                 art_metadata: serde_json::json!({}),
+                phases: Vec::new(),
             },
             instance: PersonaInstance {
                 id: instance_id,
