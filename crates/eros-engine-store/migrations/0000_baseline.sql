@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 --
--- Baseline: the complete schema as of migration 0112 (engine v3.4, v3.4.1 and
--- v3.4.2), folding the v3.4 baseline and 0110_chat_turn_merge.sql through
+-- Baseline: the complete schema as of migration 0112 (engine v3.4.2), folding
+-- the v3.4 baseline and 0110_chat_turn_merge.sql through
 -- 0112_life_choice_variant.sql into one file. Migrations 0113+ apply on top
 -- of it unchanged.
 --

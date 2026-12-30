@@ -238,12 +238,14 @@ mod tests {
 
         // 0113 and 0114 applied on the v3.4.2 schema, and the row that was
         // there is still there, without phases.
-        let scripts: bool =
-            sqlx::query_scalar("SELECT to_regclass('engine.persona_event_scripts') IS NOT NULL")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
-        assert!(scripts, "0113 creates the event script tables");
+        let scripts: bool = sqlx::query_scalar(
+            "SELECT to_regclass('engine.persona_event_scripts') IS NOT NULL \
+                AND to_regclass('engine.persona_event_beats') IS NOT NULL",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(scripts, "0113 creates the two event script tables");
         let no_phases: bool =
             sqlx::query_scalar("SELECT phases IS NULL FROM engine.persona_genomes WHERE id = $1")
                 .bind(genome)
