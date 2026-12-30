@@ -60,6 +60,8 @@ World Town additionally needs **all** of:
    downstream-written).
 5. `[tasks.world_comment]` / `[tasks.world_reply]` sections (each path is
    individually optional — a missing section disables just that path).
+   `[tasks.world_post]` is optional too: it gives the [posts](#posts) a call of
+   their own.
 6. `WORLD_TOWN_DISABLED` is not set.
 
 A client reads who is in a user's world, whether the world is advancing and
@@ -87,6 +89,7 @@ no known world, carries no `world` field. Where a payload has the card's
 |---------|--------------------|
 | World Memories director | `personas[].world` |
 | Story director | `persona.world` |
+| Town posts, with a task of their own | `personas[].world` |
 | Town comment round | `personas[].world` |
 | Town reply | `post.world`, the world of the post's author; the thread's other authors carry none |
 
@@ -97,18 +100,19 @@ the engine only ever SELECTs it; downstream INSERTs/UPDATEs/DELETEs rows over
 the service_role/owner connection. The text is optional. An owner with no row,
 or with blank content, has no custom worldview: its rounds run on the worlds
 its characters' cards name, and the payloads have no `worldview` key. With a
-custom worldview, the four payloads carry it verbatim as `worldview`, and it
+custom worldview, every payload above carries it verbatim as `worldview`, and it
 wins wherever a character's `world` conflicts with it.
 
 **The fixed sentence.** Each payload has one engine-owned sentence that ties
 it to its world: rule 5 of the World Memories director, rule 7 of the story
-director, rule 4 of the town comment round, and the last clause of the town
-reply's header. It has three wordings, chosen per payload:
+director, rule 5 of the town posts, rule 4 of the town comment round, and the
+last clause of the town reply's header. It has three wordings, chosen per payload:
 
 | Payload | A custom worldview, and no `world` in the payload |
 |---------|---------------------------------------------------|
 | World Memories director | `5) 一切设定（时代、科技、地点、职业、事件）必须符合 worldview 描述的世界观，不得引入与其冲突的元素。` |
 | Story director | `7) 一切生活设定（职业、居所、日常事件）必须发生在 worldview 描述的世界观内，不得引入与其冲突的元素。` |
+| Town posts | `5) 贴文的语气与内容必须符合 worldview 描述的世界观，不得出现与其冲突的时代或科技元素。` |
 | Town comment round | `4) 评论的语气与内容必须符合 worldview 描述的世界观，不得出现与其冲突的时代或科技元素。` |
 | Town reply | `语气与内容须符合 worldview 描述的世界观。` |
 
@@ -116,6 +120,7 @@ reply's header. It has three wordings, chosen per payload:
 |---------|--------------------------------------------------------------------------------|
 | World Memories director | `；角色自带的 world 是她出身的世界，与 worldview 冲突时以 worldview 为准。` |
 | Story director | `；persona 的 world 是她出身的世界，与 worldview 冲突时以 worldview 为准。` |
+| Town posts | `；角色自带的 world 是她出身的世界，与 worldview 冲突时以 worldview 为准。` |
 | Town comment round | `；角色自带的 world 是她出身的世界，与 worldview 冲突时以 worldview 为准。` |
 | Town reply | `；post.world 是你出身的世界，与 worldview 冲突时以 worldview 为准。` |
 
@@ -123,10 +128,11 @@ reply's header. It has three wordings, chosen per payload:
 |---------|---------------------|
 | World Memories director | `5) 每个角色的设定（时代、科技、地点、职业、事件）必须符合她自己的 world，没有 world 的角色生活在现代；world 不同的角色如何相遇由你安排，但不得改写任何角色的 world。` |
 | Story director | `7) 一切生活设定（职业、居所、日常事件）必须发生在 persona 的 world 里，没有 world 就发生在现代，不得引入与其冲突的元素。` |
+| Town posts | `5) 每个角色贴文的语气与内容必须符合她自己的 world，没有 world 的角色生活在现代，不得出现与其冲突的时代或科技元素。` |
 | Town comment round | `4) 每个角色评论的语气与内容必须符合她自己的 world，没有 world 的角色生活在现代，不得出现与其冲突的时代或科技元素。` |
 | Town reply | `语气与内容须符合 post.world 描述的世界，没有 post.world 就按现代。` |
 
-"A `world` in the payload" is any character of `personas` for the two payloads
+"A `world` in the payload" is any character of `personas` for the payloads
 that carry the roster, the persona for the story director, and the post for
 the reply. Characters of one roster may name different worlds: without a
 custom worldview the director is told to arrange how they meet and to rewrite
@@ -185,6 +191,7 @@ The call:
 
 | Input | Source |
 |-------|--------|
+| The time | `current_time`, on the [user's clock](#the-users-clock-and-language) |
 | Previous world seed | `world_states.seed` (opaque JSONB; the engine never interprets it) |
 | Active roster (cap 8) | `persona_instances` with `status = 'active'` and a genome, the most recently chatted-with first (by the newest activity of her unarchived one-to-one sessions); those with no session come last, earliest-created first. A character that leaves the eight has no digest from the next round on, and returns with the user's next chat; her own story is untouched. A [BYOC](byoc.md) instance has no genome and never joins |
 | Relations (roster of two or more) | `persona_friths` and `persona_philias` of the pairs in the roster: labels, the last three meetings, the asks open this round ([below](#relations-between-personas)) |
@@ -193,12 +200,13 @@ The call:
 
 | Output | Where it goes |
 |--------|---------------|
-| New seed (how they meet + arc notes) | `world_states.seed`, versioned |
+| New seed (how they meet + arc notes) | `world_states.seed`, versioned. An empty one leaves the previous seed in place |
 | Per-persona digest (1-2 sentences) | `world_states.digests`, resident injection |
 | Per-persona script fragments | `engine.world_memories`, embedded via one batched Voyage call (512-dim) |
 | Pairs that met (optional) | graded, settled by the engine into `persona_philias` and `persona_philia_events` |
 
-A reply that does not parse, or none within 100 seconds, is tried once more,
+A reply that does not parse or says nothing of any character in the roster, or none within
+100 seconds, is tried once more,
 on the next model of the task's `fallback`. Persistence is a single transaction; any failure (LLM,
 parse, embed, DB) rolls back completely, the claim is released, and the owner
 waits before the next try: 15 minutes after the first failure in a row, twice
@@ -311,12 +319,38 @@ be traced. It has no retention limit.
 
 ### Posts
 
-For town-enabled owners the **same director call** also emits scheduled
-posts (`instance_id`, `content`, `publish_at`) — no extra round trip. The
-engine validates each entry against the active roster, clamps `publish_at`
-into the coming interval, and inserts them **unpublished** in the same
-transaction. Publishing is a pure-SQL status flip when the time arrives —
-zero LLM cost, zero latency at publish time.
+With `[tasks.world_post]` configured, a town's posts come from **a call of their
+own**: one per town-enabled owner per director round, made once the round is
+stored. An output that does not parse, or a timeout, is tried once more on the
+next model of the task's `fallback`, so a round adds one call, two at most. A
+failed call costs that round's posts and nothing else. Without the section, the
+director writes the posts in the same output as the rest of the round, with no
+extra call.
+
+The payload, with your `filter_prompt` as the system message and the engine's
+fixed rules after the data. A key with nothing to say is absent:
+
+| Key | Content |
+|-----|---------|
+| `current_time`, `until` | The [user's time](#the-users-clock-and-language) now and at the end of the interval |
+| `user_language` | The [language](#the-users-clock-and-language) to write in |
+| `personas[]` | `instance_id`, `name`, `personality`, `speech_style`, `world` |
+| `personas[].material` | What she lived through: this round's `digest` and `script_fragments`, and `recent_life` and `current_background` as the director got them |
+| `personas[].recent_posts` | Her five newest posts under the current worldview, scheduled ones included |
+| `relationships` | The [relations](#relations-between-personas) among the roster, after the round |
+| `worldview` | The custom worldview |
+
+The user's memories and bio are not in it. The rules say that `material` is
+source material and not something to retell, that no two posts are about the same
+thing, that `recent_posts` are not repeated, and that nothing is made up about the
+user, or said of them that `material` does not say.
+
+Either way the engine checks each entry against the active roster and stores it
+**unpublished**. A `publish_at` without an offset is read on the user's clock. One
+outside the coming interval keeps its time of day on the first day that puts it
+inside; one that has no such day, or cannot be read, is spread evenly over the
+interval with the others like it. Publishing is a pure-SQL status flip when the
+time arrives: no LLM cost and no delay at publish time.
 
 `WORLD_TOWN_DISABLED` stops post *generation* too, not just the sweeper — so
 flipping town back on never floods feeds with a stale backlog.
@@ -381,6 +415,24 @@ The fixed rules tell her that she may bring up `shared_memories` naturally and
 may claim to know nothing else about the user, that without them she claims
 nothing beyond the comments, and that she keeps to `limits` without mentioning
 them. A part that fails to load is left out, and the reply goes on without it.
+
+### The user's clock and language
+
+The world runs with no request of the user's at hand, so it reads both off the
+user's 20 newest messages, over all their sessions:
+
+- **The clock** is the newest valid `user_timezone` among them, else UTC. A
+  one-to-one turn and a group send record it.
+- **The language** is the newest [`user_language`](api-reference.md#post-compchatsession_idmessagestream)
+  a client sent with one of them. With none, the engine detects it from their
+  text, on the server, leaving out messages that carry an action; Simplified and
+  Traditional Chinese are told apart. When the reading is not reliable, nothing is
+  said about the language and the model goes by the characters.
+
+The posts and the comment round are written in that language, whatever the
+characters' cards say. An author's reply is written in the language of the user's
+newest comment on the post. Only the tag or the language's name reaches a prompt,
+never the messages it was read from.
 
 ### Feed API
 
@@ -471,7 +523,7 @@ settings.
 
 Persistence mirrors World Memories: single transaction, both
 `persona_story_events` and `persona_story_memories` pruned by
-`retention_days` (default 30). A reply that does not parse or does not come gets the same second
+`retention_days` (default 30). A reply that does not parse, sets no field of `insight` or does not come gets the same second
 try, and a failed round the same growing wait, kept on the instance's own
 `persona_story_insights` row. A failed first round leaves `last_run_at` empty,
 so the next one is a first round again.
@@ -539,6 +591,10 @@ interval_hours = 24     # per-owner round cadence
 retention_days = 30     # world_memories fragment retention
 #active_window_hours = 72 # activity gate; unset = every enrolled owner, always
 
+[tasks.world_post]      # optional: posts from a call of their own
+model = "..."
+filter_prompt = "..."   # post-writer system instruction — REQUIRED
+
 [tasks.world_comment]
 model = "..."
 filter_prompt = "..."   # comment-round system instruction — REQUIRED
@@ -571,8 +627,8 @@ The call limits are each task's `timeout_secs`
 Boot behavior: a section that is **present but has a blank `filter_prompt`**, a
 `thread_comments` outside 1 to 100, or a `timeout_secs` a director's claim
 cannot cover refuses to boot (fail loudly over silent misconfig). `WORLD_DISABLED` skips
-that validation for all four sections; `WORLD_TOWN_DISABLED` skips it for the
-two town sections and `WORLD_STORIES_DISABLED` skips it for
+that validation for every section; `WORLD_TOWN_DISABLED` skips it for the
+three town sections and `WORLD_STORIES_DISABLED` skips it for
 `world_stories_director` — a staged or broken config can never block boot
 while its feature is switched off.
 
@@ -602,17 +658,17 @@ re-enrolling resumes the same world/life.
 
 ## Audit & cost
 
-The three World Memories / Town tasks tag every call with the shared world
+The World Memories / Town tasks tag every call with the shared world
 sentinel user `11111111-1111-1111-1111-111111111112`; `world_stories_director`
 tags its own calls with sentinel `11111111-1111-1111-1111-111111111113`
 (dreaming = `…111`, world = `…112`, stories = `…113` — per-subsystem spend
-attribution). Since migration `0059`, all four also write one row per call to
+attribution). Every call also writes one row to
 `engine.llm_generations` (`task = world_director` / `world_stories_director` /
-`world_comment` / `world_reply`), in addition to the `openrouter: call
+`world_post` / `world_comment` / `world_reply`), in addition to the `openrouter: call
 completed` tracing line — previously they left no database trace at all. See
 [LLM / OpenRouter audit → LLM generations
 ledger](llm-audit.md#llm-generations-ledger). Steady-state cost per enrolled owner
-per day, with or without a custom worldview, is bounded by: 1 director call + at most
+per day, with or without a custom worldview, is bounded by: 1 director call + 1 post call where the task is configured + at most
 `24h/round_secs` comment rounds (only those with activity) + at most
 `daily_cap` replies + up to `24h/interval_hours` story calls per
 **actively-chatted** instance. A world nobody touches still costs exactly one

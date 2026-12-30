@@ -851,6 +851,7 @@ history_rows = 3
 | `dreaming_scan`、`arc_rewrite`、`view_extraction`、`auto_bio`、`turn_signal` | 120 | 整次调用，含 fallback |
 | `chat_video_prompt_compose` | 120 | 每次尝试 |
 | `world_director`、`world_stories_director` | 100 | 至多两次调用，每次各算 |
+| `world_post` | 300 | 至多两次调用，每次各算 |
 | `world_comment`、`world_reply` | 300 | 整次调用，含 fallback |
 
 借用别的块的模型的任务，时限仍是自己的：没有自己的块时，`chat_image_edit_compose` 仍是 15，`activity_judge` 仍是 45，不管被借用的块把 `timeout_secs` 设成多少。
@@ -912,6 +913,7 @@ dreaming 清扫器一次认领最多十段关系，轮到哪一段才刷新哪�
 | `chat_speech` | `pipeline::speech::run_speech`，由 `routes::speech`（`POST /comp/chat/{session_id}/messages/speech`）经 `resolve_speech()` 到达（把她发过的聊天消息标注成给 TTS 的文本；`filter_prompt` 为空白会回退到内置基础指令；任务块缺失时关闭） | live（opt-in） |
 | `world_director` | `pipeline::world::sweeper`，经由 `resolve_world_director()`（后台按 owner 逐一执行的世界状态 director 轮次；任务块缺失/空白、设置了 `WORLD_DISABLED`，或 `WORLD_TICK_SECS=0` 时关闭） | live（opt-in） |
 | `world_stories_director` | `pipeline::story::sweeper`，经由 `resolve_world_stories_director()`（按角色执行的故事轮次，有自己的循环，还要求 `world_director` 已配置；任务块缺失/空白、设置了 `WORLD_DISABLED` 或 `WORLD_STORIES_DISABLED`，或 `WORLD_TICK_SECS=0` 时关闭） | live（opt-in） |
+| `world_post` | `pipeline::world_post::run`，在 `pipeline::world::sweeper` 的一轮存好之后，经由 `resolve_world_post()`（[小镇的贴文](world-system.zh.md#贴文)由单独一次调用来写；任务块缺失时由导演写；小镇关着的 owner、或设置了 `WORLD_TOWN_DISABLED` 时不调用） | live（opt-in） |
 | `world_comment` | `pipeline::world_town::sweeper`，经由 `resolve_world_comment()`（每小时一次的 world-town 评论轮次，还要求 `world_director` 已配置——贴文只能在它下游产生；任务块缺失/空白、设置了 `WORLD_DISABLED` 或 `WORLD_TOWN_DISABLED`、或 `WORLD_TICK_SECS=0` 时关闭） | live（opt-in） |
 | `world_reply` | `pipeline::world_town::sweeper`，经由 `resolve_world_reply()`（对 world-town 帖子上用户评论的去抖/冷却/限额 responder 回复，还要求 `world_director` 已配置；任务块缺失/空白、设置了 `WORLD_DISABLED` 或 `WORLD_TOWN_DISABLED`、或 `WORLD_TICK_SECS=0` 时关闭） | live（opt-in） |
 | `embedding` | 启动时的 `EmbeddingRouter::from_config()`（`main.rs`），经由 `ModelConfig::resolve_embedding()`——把 `embed_query`/`embed_document`/`embed_documents` 路由到原生 Voyage、内置 OpenRouter embeddings 端点、或某个 `[providers]` 条目；块缺失 = 原生 Voyage `voyage-4-lite` | live |
@@ -926,7 +928,7 @@ dreaming 清扫器一次认领最多十段关系，轮到哪一段才刷新哪�
 - `crates/eros-engine-server/src/pipeline/view_extraction.rs` → `view_extraction`，通过 `resolve_view_extraction()`（观念的抽取，opt-in；入口有三个：post-process、观念清扫器、`backfill-views` 子命令）
 - `crates/eros-engine-server/src/routes/voice.rs` → `chat_voice`，通过 `resolve_voice()`
 - `crates/eros-engine-server/src/routes/speech.rs` → `chat_speech`，通过 `resolve_speech()`
-- `crates/eros-engine-server/src/pipeline/world.rs`、`story.rs`、`world_town.rs` → `world_director`、`world_stories_director`、`world_comment`、`world_reply`（world 各 sweeper，opt-in）
+- `crates/eros-engine-server/src/pipeline/world.rs`、`story.rs`、`world_post.rs`、`world_town.rs` → `world_director`、`world_stories_director`、`world_post`、`world_comment`、`world_reply`（world 各 sweeper，opt-in）
 - `crates/eros-engine-server/src/pipeline/activity.rs` → `activity_judge`，通过 `resolve_activity_judge()`（约会的结算，来自结束路由、一次发送或 `/open`）
 - `crates/eros-engine-server/src/pipeline/dreaming/scan.rs` → `dreaming_scan`，通过 `resolve_dreaming_scan()`；`arc_rewrite`，通过 `resolve_arc_rewrite()`（关系扫描和它发起的弧线改写；入口有三个：待扫轮数到 20 时的 post-process、dreaming 清扫器、`backfill-dreaming` 子命令）
 - `crates/eros-engine-server/src/pipeline/proactive.rs` → `chat_image_prompt_compose`，通过 `build_delegated_image_prompt_for`（`taking_selfie` 事件的图，events 请求带 `image` 时；审计 `source = event`）
@@ -1066,7 +1068,7 @@ dreaming 清扫器一次认领最多十段关系，轮到哪一段才刷新哪�
 `response_format` JSON-schema 约束。如果你的供应商或模型不接受这个参数（有些会
 直接返 HTTP 400），把 `structured_output = false` 关掉——引擎会退回到只在 prompt
 里要求 JSON，解析方式不变。`[tasks.group_director]`、`[tasks.world_director]`、
-`[tasks.world_stories_director]`、`[tasks.world_comment]` 也有这个字段，默认值
+`[tasks.world_stories_director]`、`[tasks.world_post]`、`[tasks.world_comment]` 也有这个字段，默认值
 相同。
 
 **`ghosting` 字段**（bool，默认 `true`）：面向下游产品的安全开关。设置 `ghosting = false` 后不会有任何 ghost，companion 永不沉默。适用于不希望出现静默轮次的产品。开关关闭时，离线类生活事件（`away_from_phone`、`busy`、`in_battle`、`napping`、两个聚会、`having_sex`，以及女性角色的 `out_shopping`）也永远不会被抽到，已经在进行的一段（包括存量的分开）也不再让轮次沉默（见 [ghost-mechanics.zh.md](ghost-mechanics.zh.md#engine-强制的-ghost)），也没有轮次会因 [goodwill](affinity-model.zh.md#goodwill) 被 ghost（见 [ghost-mechanics.zh.md](ghost-mechanics.zh.md#因-goodwill-而-ghost)）。
@@ -2291,6 +2293,7 @@ key，引用 preset 的任务于是跑在 `defaults.fallback_model` 或编译时
 - `vision_models`（可选，位于 `[tasks.chat_companion]`）、`output_filter` 的
   `"inline"` 取值，以及 `inline_prompt`（可选，位于 `[tasks.chat_output_filter]`
   和 per-tier 中）：v3.1.5 新增。三者都不用的配置照旧加载，行为不变。
+- `[tasks.world_post]`（新任务）：v3.5.1 新增。默认不存在，这时小镇的贴文照旧由导演写。
 - `[tasks.event_script]`（新任务，带 `groups` 表）：v3.5 新增。默认不存在，
   没有它的配置载入结果不变。
 - v3.4.2 新增：`[tasks.world_director]` 的 `active_window_hours`，以及 `[tasks.world_comment]` 和

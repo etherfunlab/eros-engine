@@ -362,6 +362,12 @@ curl -N -X POST -H "Authorization: Bearer $JWT" -H "Content-Type: application/js
 
 非法值不会让这一轮失败：解析不了的时区当没传。原始值记在用户消息行的 metadata 里。
 
+**可选：用户语言。** `user_language` 是用户阅读的语言，用 BCP 47 标签：`ja`、`pt-BR`、`zh-Hant`。中文请写明文字，
+`zh-Hans` 或 `zh-Hant`；只写 `zh` 就由模型自己决定。[World Town](world-system.zh.md#用户的时钟与语言) 用它来写贴文和评论。
+用户最新的 20 条消息都没带时，engine 从他们写的文字里识别。聊天 prompt 不读它：用户说什么语言，角色就用什么语言回。
+不是由字母、数字和连字符组成、或超过 35 个字符的值当没传，从不让这一轮失败；有效的值记在用户消息行的 metadata 里。
+async 端点和群聊发送接受同一个字段。
+
 **可选：用户性别。** `user_gender` 是用户的性别，`"male"` 或 `"female"`。只有画图合成器读它：进行中的事件里有一件是她和用户一起做的（`traveling_together`、`on_a_date` 或任何 `…_together` 种类，这一轮被接受的一起做的动作写入的那种也算），或者户外组、刺激组、激情组种类或自由潜水的[冷却期](life-events-needs.zh.md#一起做的动作的冷却期)正在进行时，合成器会被告知这个性别，图里画到用户时就按它画（见 [model-config.zh.md](model-config.zh.md#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)）；没写 `active` 的 `sex_together` 的 1:1 图里，它还决定谁主动（见[激情组](life-events-needs.zh.md#激情组)）。判官、回复 prompt、性向相容和任何门槛都不读它。其他值（包括不是字符串的值）按没传处理，从不让这一轮失败。async 端点同样接受它，改图端点不接受。它存在这一轮的队列行（`chat_turn_queue.params`）里，所以从队列跑的、或部署后复活的回合照样按请求画；合成器的审计 `inputs` 里以 `partner_gender` 记录它；用户消息行上不记录。
 
 <a id="web-search"></a>

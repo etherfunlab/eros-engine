@@ -417,6 +417,16 @@ carried, to date its transcript and journal; see
 Invalid values never fail the turn: an unparseable timezone is treated as
 absent. The raw values are recorded on the user row's metadata.
 
+**Optional: user language.** `user_language` is the language the user reads, as a
+BCP 47 tag: `ja`, `pt-BR`, `zh-Hant`. For Chinese name the script, `zh-Hans` or
+`zh-Hant`; a bare `zh` leaves it to the model. The [World Town](world-system.md#the-users-clock-and-language)
+writes its posts and comments in it. Without it on any of the user's 20 newest
+messages, the engine detects the language of what they write. The chat prompt does
+not read it: a character answers in the language she is spoken to. A value that is
+not letters, digits and hyphens, or is longer than 35 characters, is treated as
+absent and never fails the turn; a valid one is recorded on the user row's metadata.
+The async endpoint and the group send take the same field.
+
 **Optional: user gender.** `user_gender` is the user's gender, `"male"` or
 `"female"`. Only the image composer reads it: when one of the events under way
 is something she does with the user (`traveling_together`, `on_a_date` or any

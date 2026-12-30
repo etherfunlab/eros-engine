@@ -83,7 +83,7 @@
 `POST /v2/comp/group/{group_id}/message/stream` → SSE。只有流式，没有异步版本。
 
 请求体：`content`、`client_msg_id`、`tier`、`prompt_traits`、
-`user_timezone` / `user_country` / `user_region`、1:1 的 `image` 块、1:1 的 `audit` 块，
+`user_timezone` / `user_country` / `user_region` / `user_language`、1:1 的 `image` 块、1:1 的 `audit` 块，
 可选的 `mentions: [member_session_id]`（客户端 @ 用），以及可选的 `member_scopes`：以 `member_session_id`
 为键的对象，每个值是 `{memory_scope?, affinity_scope?}`，类型与 1:1 发送相同。每位发言人用自己那份；
 没给的成员，或份里缺的那个字段，走 engine 默认（`neutral_and_relationship`、`bond`），和以前每位发言人一样。

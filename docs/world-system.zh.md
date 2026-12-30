@@ -46,7 +46,7 @@ World Town 额外需要**全部**满足：
 
 4. 该 owner 的 enrollment 行上 `town_enabled = true`（同样由下游写入）。
 5. 存在 `[tasks.world_comment]` / `[tasks.world_reply]` section（两条路径各自
-   独立可选——缺哪个 section 就只关哪条路径）。
+   独立可选——缺哪个 section 就只关哪条路径）。`[tasks.world_post]` 也是可选的：有了它，[贴文](#贴文)由单独一次调用来写。
 6. 未设置 `WORLD_TOWN_DISABLED`。
 
 客户端用 [`GET /world/{user_id}/roster`](api-reference.zh.md#世界名单) 读到用户的世界里有谁、这个世界是否在往前走、谁的人生在往前走，用[读世界](api-reference.zh.md#读世界)的两个端点读到一个角色的故事事件和两个角色之间的来往。
@@ -66,21 +66,23 @@ World Town 额外需要**全部**满足：
 |---------|--------------|
 | World Memories 导演 | `personas[].world` |
 | 故事导演 | `persona.world` |
+| 小镇贴文（有自己的任务时） | `personas[].world` |
 | 小镇评论轮 | `personas[].world` |
 | 小镇回复 | `post.world`，贴文作者的世界；贴文串里其他作者不带 |
 
 **自定义世界观保留，作为框架。** 它存放于 `engine.world_worldviews`（`owner_uid` 主键，`content` 1..=10000 字符，`updated_at`）。
 与 `world_enrollments` 一样，这张表**由下游管理**：引擎只做 SELECT；下游通过 service_role/owner 连接执行 INSERT/UPDATE/DELETE。
 这段文本是可选的。没有这一行、或内容为空白的 owner 没有自定义世界观：它的各轮按角色卡写的世界运行，payload 里没有 `worldview` 键。
-有自定义世界观时，四个 payload 都以 `worldview` 原样携带全文；角色的 `world` 与它冲突时，以它为准。
+有自定义世界观时，上面每个 payload 都以 `worldview` 原样携带全文；角色的 `world` 与它冲突时，以它为准。
 
 **固定的那一句。** 每个 payload 里有一句引擎固定的话，把它绑到所在的世界上：World Memories 导演的规则 5、故事导演的规则 7、
-小镇评论轮的规则 4、小镇回复标题句的最后一个分句。它有三种措辞，按 payload 各自选：
+小镇贴文的规则 5、小镇评论轮的规则 4、小镇回复标题句的最后一个分句。它有三种措辞，按 payload 各自选：
 
 | Payload | 有自定义世界观，payload 里没有 `world` |
 |---------|----------------------------------------|
 | World Memories 导演 | `5) 一切设定（时代、科技、地点、职业、事件）必须符合 worldview 描述的世界观，不得引入与其冲突的元素。` |
 | 故事导演 | `7) 一切生活设定（职业、居所、日常事件）必须发生在 worldview 描述的世界观内，不得引入与其冲突的元素。` |
+| 小镇贴文 | `5) 贴文的语气与内容必须符合 worldview 描述的世界观，不得出现与其冲突的时代或科技元素。` |
 | 小镇评论轮 | `4) 评论的语气与内容必须符合 worldview 描述的世界观，不得出现与其冲突的时代或科技元素。` |
 | 小镇回复 | `语气与内容须符合 worldview 描述的世界观。` |
 
@@ -88,6 +90,7 @@ World Town 额外需要**全部**满足：
 |---------|--------------------------------------------------------|
 | World Memories 导演 | `；角色自带的 world 是她出身的世界，与 worldview 冲突时以 worldview 为准。` |
 | 故事导演 | `；persona 的 world 是她出身的世界，与 worldview 冲突时以 worldview 为准。` |
+| 小镇贴文 | `；角色自带的 world 是她出身的世界，与 worldview 冲突时以 worldview 为准。` |
 | 小镇评论轮 | `；角色自带的 world 是她出身的世界，与 worldview 冲突时以 worldview 为准。` |
 | 小镇回复 | `；post.world 是你出身的世界，与 worldview 冲突时以 worldview 为准。` |
 
@@ -95,10 +98,11 @@ World Town 额外需要**全部**满足：
 |---------|------------------|
 | World Memories 导演 | `5) 每个角色的设定（时代、科技、地点、职业、事件）必须符合她自己的 world，没有 world 的角色生活在现代；world 不同的角色如何相遇由你安排，但不得改写任何角色的 world。` |
 | 故事导演 | `7) 一切生活设定（职业、居所、日常事件）必须发生在 persona 的 world 里，没有 world 就发生在现代，不得引入与其冲突的元素。` |
+| 小镇贴文 | `5) 每个角色贴文的语气与内容必须符合她自己的 world，没有 world 的角色生活在现代，不得出现与其冲突的时代或科技元素。` |
 | 小镇评论轮 | `4) 每个角色评论的语气与内容必须符合她自己的 world，没有 world 的角色生活在现代，不得出现与其冲突的时代或科技元素。` |
 | 小镇回复 | `语气与内容须符合 post.world 描述的世界，没有 post.world 就按现代。` |
 
-「payload 里有 `world`」，对带名单的两个 payload 是指 `personas` 里任何一个角色带了，对故事导演是指这个角色带了，对回复是指贴文带了。
+「payload 里有 `world`」，对带名单的几个 payload 是指 `personas` 里任何一个角色带了，对故事导演是指这个角色带了，对回复是指贴文带了。
 同一份名单里的角色可以写不同的世界：没有自定义世界观时，导演被告知由它安排她们如何相遇，且不得改写任何角色的世界；
 没有 `world` 的角色生活在现代。
 
@@ -133,6 +137,7 @@ owner：有一个未归档的会话（1:1 或群聊）最近活跃在窗口内�
 
 | 输入 | 来源 |
 |------|------|
+| 时间 | `current_time`，按[用户的时钟](#用户的时钟与语言) |
 | 上一轮世界种子 | `world_states.seed`（不透明 JSONB；引擎从不解读） |
 | 活跃角色名单（上限 8） | `persona_instances` 中 `status = 'active'` 且有 genome 的实例，最近聊过的优先（看她未归档的一对一会话里最新的活跃时间）；没有会话的排在最后，按创建先后。掉出前八的角色从下一轮起没有 digest，用户再和她聊就会回来；她自己的故事不受影响。[BYOC](byoc.zh.md) 实例没有 genome，从不入选 |
 | 关系（名单至少两人） | 名单内各对的 `persona_friths` 与 `persona_philias`：标签、最近三次来往、本轮开放的请求（[见下](#角色之间的关系)） |
@@ -141,12 +146,12 @@ owner：有一个未归档的会话（1:1 或群聊）最近活跃在窗口内�
 
 | 输出 | 去向 |
 |------|------|
-| 新种子（如何相遇 + 剧情弧线） | `world_states.seed`，带版本号 |
+| 新种子（如何相遇 + 剧情弧线） | `world_states.seed`，带版本号；交回空的种子时保留上一轮的 |
 | 每角色摘要（1-2 句） | `world_states.digests`，常驻注入 |
 | 每角色剧本片段 | `engine.world_memories`，经一次批量 Voyage 调用嵌入（512 维） |
 | 本轮有来往的各对（可选） | 导演打分，引擎结算后写入 `persona_philias` 与 `persona_philia_events` |
 
-解析不了、或 100 秒内没有回来的回复会换任务 `fallback` 里的下一个模型再试一次。持久化是单个事务；任何失败
+解析不了、对名单里的角色一句都没写、或 100 秒内没有回来的回复会换任务 `fallback` 里的下一个模型再试一次。持久化是单个事务；任何失败
 （LLM、解析、嵌入、DB）完整回滚并释放认领，该 owner 要等一段时间才再试：连续第一次失败后等
 15 分钟，之后每次翻倍，最多 6 小时（`world_states` 上的 `failed_rounds` 和 `retry_after`；
 清空 `retry_after` 就会在下一个 tick 再试）。成功的一轮把两者都归位。运行途中世界观被改动的
@@ -228,10 +233,28 @@ Philia，但不要求有 digest，所以掉出名单的角色仍保有她的关�
 
 ### 贴文
 
-对开启小镇的 owner，**同一次导演调用**额外产出定时贴文（`instance_id`、
-`content`、`publish_at`）——没有额外往返。引擎按活跃名单校验每条贴文、把
-`publish_at` 收敛到下一个周期窗口内，并在同一事务中以**未发布**状态插入。
-到点发布只是一次纯 SQL 状态翻转——发布时刻零 LLM 成本、零延迟。
+配置了 `[tasks.world_post]` 时，小镇的贴文由**单独一次调用**来写：每个开启小镇的 owner 每个导演回合一次，在回合存好之后发起。
+输出解析不了或超时，会换任务 `fallback` 里的下一个模型再试一次，所以一轮多一次调用，最多两次。失败只损失这一轮的贴文。
+没有这个 section 时，导演把贴文和本轮其他内容写在同一次输出里，没有额外调用。
+
+payload 如下，你的 `filter_prompt` 是 system 消息，数据之后跟着引擎固定的规则。没有内容的键不出现：
+
+| 键 | 内容 |
+|----|------|
+| `current_time`、`until` | [用户当地](#用户的时钟与语言)的现在，以及这个周期结束的时间 |
+| `user_language` | 用哪种[语言](#用户的时钟与语言)写 |
+| `personas[]` | `instance_id`、`name`、`personality`、`speech_style`、`world` |
+| `personas[].material` | 她这一期的经历：本轮的 `digest` 和 `script_fragments`，以及导演读到的 `recent_life` 和 `current_background` |
+| `personas[].recent_posts` | 她在当前世界观下最新的五条贴文，含还没发出的 |
+| `relationships` | 名单内各对的[关系](#角色之间的关系)，本轮结算之后的 |
+| `worldview` | 自定义世界观 |
+
+用户的记忆和小传不在里面。规则写明：`material` 只当素材，不复述；任意两条贴文不写同一件事；不重复 `recent_posts`；
+不编造用户的言行，`material` 里没有写到的用户的事一概不提。
+
+两种写法的贴文，引擎都按活跃名单逐条校验，以**未发布**状态存下。没带时区偏移的 `publish_at` 按用户的时钟读。
+落在下一个周期之外的，保留钟点，挪到第一个能放进周期的日子；挪不进去的、或读不出时间的，和同类贴文一起均匀排在周期里。
+到点发布只是一次纯 SQL 状态翻转，发布时没有 LLM 成本，也没有延迟。
 
 `WORLD_TOWN_DISABLED` 同时停掉贴文*生成*，而不只是 sweeper——所以重新打开
 小镇绝不会把积压的过期贴文一次性灌进信息流。
@@ -287,6 +310,17 @@ Philia，但不要求有 digest，所以掉出名单的角色仍保有她的关�
 
 固定规则告诉她：`shared_memories` 可以自然提起，除此之外不能声称知道用户的事；没有 `shared_memories` 时，不说留言以外的事；
 `limits` 要遵守，但不提起。哪一部分读取失败就略过哪一部分，回复照常进行。
+
+### 用户的时钟与语言
+
+世界系统运行时手边没有用户的请求，所以这两样都从用户最新的 20 条消息里读，不分会话：
+
+- **时钟**取其中最新一个有效的 `user_timezone`，没有就按 UTC。1:1 的回合和群聊发送都会记录它。
+- **语言**取客户端随消息传来的最新一个 [`user_language`](api-reference.zh.md)。一个都没有时，引擎在服务端从消息文字里识别，
+  带动作的消息不算，简体和繁体分得开。识别不可靠时就不提语言，由模型看着角色写。
+
+贴文和评论轮都用这种语言写，不管角色卡是什么语言。作者回复用户时，用的是用户在这条贴文下最新那条留言的语言。
+进到提示词里的只有语言标签或语言名，不会有读到的那些消息。
 
 ### 信息流 API
 
@@ -420,6 +454,10 @@ interval_hours = 24     # 每 owner 回合节奏
 retention_days = 30     # world_memories 片段保留天数
 #active_window_hours = 72 # 活跃度闸门；不写 = 每个注册 owner 一直跑
 
+[tasks.world_post]      # 可选：贴文由单独一次调用来写
+model = "..."
+filter_prompt = "..."   # 写贴文的 system instruction——必填
+
 [tasks.world_comment]
 model = "..."
 filter_prompt = "..."   # 评论轮 system instruction——必填
@@ -450,8 +488,8 @@ context_days = 7            # 每轮喂给导演的聊天/亲密度证据窗口
 
 启动行为：**section 存在但 `filter_prompt` 空白**、`thread_comments` 不在 1 到 100 之间、
 或某个导演的 `timeout_secs` 超出认领能覆盖的范围，都会拒绝启动（宁可大声失败，
-不要静默错配）。`WORLD_DISABLED` 会跳过全部四个 section 的校验；
-`WORLD_TOWN_DISABLED` 跳过两个小镇 section 的校验，
+不要静默错配）。`WORLD_DISABLED` 会跳过全部 section 的校验；
+`WORLD_TOWN_DISABLED` 跳过三个小镇 section 的校验，
 `WORLD_STORIES_DISABLED` 跳过 `world_stories_director` 的校验——功能关着的
 时候，暂存的或写坏的配置绝不会挡住启动。
 
@@ -479,16 +517,16 @@ context_days = 7            # 每轮喂给导演的聊天/亲密度证据窗口
 
 ## 审计与成本
 
-World Memories / Town 三个任务都用共享的世界哨兵用户
+World Memories / Town 的任务都用共享的世界哨兵用户
 `11111111-1111-1111-1111-111111111112` 标记每次调用；`world_stories_director`
 用自己的哨兵 `11111111-1111-1111-1111-111111111113`（dreaming = `…111`、
-world = `…112`、stories = `…113`——按子系统分摊花费）。自 migration `0059`
-起，这四个任务的每次调用也都会在 `engine.llm_generations` 里各落一行
-（`task = world_director` / `world_stories_director` / `world_comment` /
+world = `…112`、stories = `…113`——按子系统分摊花费）。每次调用也都会在
+`engine.llm_generations` 里各落一行
+（`task = world_director` / `world_stories_director` / `world_post` / `world_comment` /
 `world_reply`），在 `openrouter: call completed` 这行 tracing 之外——此前它们
 在数据库里完全没有留下任何痕迹。见
 [LLM / OpenRouter 审计 → LLM 生成记录表](llm-audit.zh.md#llm-生成记录表)。
-稳态下每个注册 owner 每天的成本上界，不管有没有自定义世界观，都是：1 次导演调用 + 至多 `24h/round_secs` 次评论轮
+稳态下每个注册 owner 每天的成本上界，不管有没有自定义世界观，都是：1 次导演调用 + 配置了贴文任务时的 1 次贴文调用 + 至多 `24h/round_secs` 次评论轮
 （且只有有活动的那些）+ 至多 `daily_cap` 条回复 + 每个**近期有聊天的**
 instance 至多 `24h/interval_hours` 次故事回合。没人碰的世界依然恰好每天只花
 一次导演调用；`[tasks.world_director]` 写了 `active_window_hours` 的，过了窗口就一次都不花。名单里没有活跃角色的注册 owner 不产生调用：这一轮只盖时间戳，什么都不发。

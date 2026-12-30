@@ -103,7 +103,7 @@ they belong to the members' relationships.
 async variant.
 
 Request body: `content`, `client_msg_id`, `tier`, `prompt_traits`,
-`user_timezone` / `user_country` / `user_region`, the 1:1 `image` block, the
+`user_timezone` / `user_country` / `user_region` / `user_language`, the 1:1 `image` block, the
 1:1 `audit` block, an optional `mentions: [member_session_id]` for a
 client-side @, and an optional `member_scopes`: an object keyed by
 `member_session_id`, each value `{memory_scope?, affinity_scope?}` with the
