@@ -7120,8 +7120,15 @@ mod tests {
         apply_output_lines(&mut p, &[], Some("长"));
         let block = "[reply_length]\n最多 2 句，不超过 80 字";
         let (before, after) = built.split_once(block).unwrap();
-        assert!(p.starts_with(before.trim_end_matches('\n')), "{p}");
-        assert!(p.contains(after.trim_start_matches('\n')), "{p}");
+        // What stood on either side of the block, one blank line between.
+        assert_eq!(
+            p,
+            format!(
+                "{}\n\n{}\n长",
+                before.trim_end_matches('\n'),
+                after.trim_start_matches('\n')
+            )
+        );
     }
 
     #[test]
