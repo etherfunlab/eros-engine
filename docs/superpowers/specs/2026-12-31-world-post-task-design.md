@@ -59,8 +59,8 @@ one the round stamped, so that a worldview changed meanwhile gets no post of the
 ## 4. Time
 
 - The director payload always carries `current_time`; with posts to write it also carries
-  `until`, the end of the interval. Both are RFC 3339 in the user's timezone, the newest
-  `user_timezone` recorded on a message of theirs, else UTC.
+  `until`, the end of the interval. Both are RFC 3339 in the user's timezone, the newest valid
+  `user_timezone` on their 20 newest messages, else UTC.
 - `publish_at` without an offset is read as the user's local time.
 - A time outside `[now, until]` moves by whole days to the first moment inside it with the same
   time of day. One that has none, or cannot be read, is spread evenly over the interval with
@@ -68,17 +68,29 @@ one the round stamped, so that a worldview changed meanwhile gets no post of the
 
 ## 5. The user's language
 
-| | Trade-off |
-|---|---|
-| **A. The engine reads it off the user's 20 newest messages** (chosen) | Works at once and follows how they chat. Needs a small detection crate. |
-| B. The client sends it | The language of an interface is not always the one the user chats in. |
-| C. Sample messages go to the model | Private chat could surface in a post. |
+The client's word first, the engine's reading by default:
 
-Only the language's name reaches a prompt. Chinese is told apart as Simplified or Traditional
-by the characters that differ. An unreliable reading counts as none, and the key is left out.
+1. **`user_language`**, an optional string beside `user_timezone` on the bodies that carry a
+   user message: `/comp/chat/{session_id}/message/stream`,
+   `/v2/comp/session/{session_id}/message/async` and
+   `/v2/comp/group/{group_id}/message/stream`.
+   A BCP 47 tag, `zh-Hant` or `pt-BR`. It is kept in the message's metadata as
+   `user_language`; a value that is not shaped like a tag (letters, digits and hyphens, 35
+   characters at most) is dropped, and the turn goes on. A chat prompt does not read it.
+2. Without one on any of the user's 20 newest messages, the language the engine reads off
+   their text, by a small detection crate. Chinese is told apart as Simplified or Traditional
+   by the characters that differ. Messages that carry an action are left out of the reading,
+   since a client writes their text. An unreliable reading counts as none.
+3. With neither, the key is left out of the payload.
+
+Only a tag or a language's name reaches a prompt. Sending sample messages to the model was
+rejected: private chat could surface in a post.
 
 `user_language` goes to whichever call writes the posts and to the comment round, each with a
 rule. The reply is told to answer in the language of the user's comment, which it already reads.
+
+A group send also records `user_timezone`, `user_country` and `user_region` on the message, as
+a one-to-one turn does, so that an owner who only chats in groups has a clock here too.
 
 ## 6. An empty shell is a failure
 
@@ -90,5 +102,6 @@ rule. The reply is told to answer in the language of the user's comment, which i
 
 ## 7. Rollout
 
-No migration, and no change on the wire. An older engine can share the database. The section
+No migration. On the wire there is one new optional request field, which an older engine
+ignores. An older engine can share the database. The section
 has to land with an engine that knows it.
