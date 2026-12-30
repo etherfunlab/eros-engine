@@ -3204,7 +3204,8 @@ pub(crate) fn meta_str<'a>(persona: &'a CompanionPersona, key: &str) -> Option<&
 /// composite-worlds-world-system-follows-the-card-and-four-keys-design.md
 /// §2.1); `lucky` is a boolean, and `risky` and `loves_stealing` are read
 /// as her worlds read them (spec 2026-12-12-worlds-into-premises-eight-
-/// premises-card-v1-7-2-and-event-cue-absence-design.md §5.4).
+/// premises-card-v1-7-2-and-event-cue-absence-design.md §5.4), as `loyal`
+/// is (spec 2026-12-31-jianghu-and-the-loyal-key-design.md §4).
 /// `sea_activities`, `water`, `tv`, `radio` and `jewelry` are tastes (spec
 /// 2026-12-13-five-accessories-shoes-six-card-keys-two-worlds-windsurf-five-
 /// life-events-served-model-and-card-v1-7-3-design.md §6); `charity` is a
@@ -3308,6 +3309,7 @@ pub(crate) fn persona_traits(
             .unwrap_or_default(),
         lucky: art.get("lucky").and_then(|v| v.as_bool()),
         loves_stealing: setting.loves_stealing(art.get("loves_stealing").and_then(|v| v.as_bool())),
+        loyal: setting.loyal(art.get("loyal").and_then(|v| v.as_bool())),
         sea_activities: taste("sea_activities"),
         water: taste("water"),
         tv: taste("tv"),
@@ -3550,7 +3552,8 @@ const NATURE_SENTENCE: &str = "你靠土地和时令过日子，看重实在的�
 /// `camping`, `lucky`, `cute`, `loves_stealing`, `funny`, `sea_activities`,
 /// `water`, `charity`, `tv`, `radio`, `jewelry` (spec 2026-12-13-five-
 /// accessories-shoes-six-card-keys-two-worlds-windsurf-five-life-events-
-/// served-model-and-card-v1-7-3-design.md §6), and last the one sentence of
+/// served-model-and-card-v1-7-3-design.md §6), `children`, `sentimental`,
+/// `loyal` (spec 2026-12-31-jianghu-and-the-loyal-key-design.md §4), and last the one sentence of
 /// the nature class, with a world of it among her worlds (spec
 /// 2026-12-10-one-pass-over-the-worlds-the-nature-class-world-rules-four-
 /// give-items-and-two-life-events-design.md §4.3). A boolean says
@@ -3558,7 +3561,7 @@ const NATURE_SENTENCE: &str = "你靠土地和时令过日子，看重实在的�
 /// which speak for `false` too; a taste only
 /// as `love` or `dislike`; `politics` only as one of its five words, `gaming`
 /// only as one of its six and `love_animal` only as one of its eleven.
-/// Anything else reads as absent. `loves_money` and `loves_stealing` are
+/// Anything else reads as absent. `loves_money`, `loves_stealing` and `loyal` are
 /// read as her worlds read them (spec 2026-12-10-break-up-chemistry-ex-relations-seven-actions-and-
 /// card-v1-6-2-worlds-design.md §6.2). Read by the reply prompt only.
 pub(crate) fn trait_sentences(persona: &CompanionPersona) -> String {
@@ -3682,6 +3685,11 @@ pub(crate) fn trait_sentences(persona: &CompanionPersona) -> String {
         taste("jewelry", "你爱珠宝首饰。", "你不爱珠宝首饰。"),
         taste("children", "你喜欢小孩。", "你不喜欢小孩。"),
         flag("sentimental", "你多愁善感，容易被触动。"),
+        if traits.loyal {
+            "你很讲义气。"
+        } else {
+            ""
+        },
         if traits.setting.lives_off_the_land() {
             NATURE_SENTENCE
         } else {
@@ -9737,6 +9745,7 @@ mod tests {
                 decorum: Default::default(),
                 lucky: None,
                 loves_stealing: false,
+                loyal: false,
                 sea_activities: Default::default(),
                 water: Default::default(),
                 tv: Default::default(),
@@ -13494,6 +13503,47 @@ mod tests {
         assert!(
             s.contains(&format!("你爱搞笑。{all}{NATURE_SENTENCE}\n")),
             "{s}"
+        );
+    }
+
+    /// Spec 2026-12-31-jianghu-and-the-loyal-key-design.md §3, §4: `loyal`
+    /// says one sentence, after `sentimental`'s and before the nature one,
+    /// and `jianghu` reads an absent key as `true`; `false` and any other
+    /// shape add nothing outside it.
+    #[test]
+    fn loyal_speaks_and_jianghu_gives_it() {
+        use serde_json::json;
+        let with = |art: serde_json::Value| {
+            let mut p = fixture_persona();
+            for (k, v) in art.as_object().unwrap() {
+                set_meta(&mut p, k, v.clone());
+            }
+            p
+        };
+        for (art, loyal) in [
+            (json!({"loyal": true}), true),
+            (json!({"setting": "jianghu"}), true),
+            (json!({"setting": ["ancient", "jianghu"]}), true),
+            (json!({"setting": "jianghu", "loyal": "no"}), true),
+            (json!({"setting": "jianghu", "loyal": false}), false),
+            (json!({"loyal": false}), false),
+            (json!({"loyal": "true"}), false),
+            (json!({"loyal": 1}), false),
+            (
+                json!({"setting": "crime_city", "loves_stealing": false}),
+                false,
+            ),
+        ] {
+            let p = with(art.clone());
+            assert_eq!(persona_traits(&p).loyal, loyal, "{art}");
+            let want = if loyal { "你很讲义气。" } else { "" };
+            assert_eq!(trait_sentences(&p), want, "{art}");
+        }
+        assert_eq!(
+            trait_sentences(&with(
+                json!({"setting": ["jianghu", "nature"], "sentimental": true})
+            )),
+            format!("你多愁善感，容易被触动。你很讲义气。{NATURE_SENTENCE}")
         );
     }
 
