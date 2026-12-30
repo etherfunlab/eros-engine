@@ -101,6 +101,9 @@ prompt_tokens=… completion_tokens=… total_tokens=… cost=…
   `interval_hours` 调一次。`user` = `11111111-1111-1111-1111-111111111112`
   （world 子系统哨兵，与 dreaming 的 `11111111-1111-1111-1111-111111111111`
   不同）。落库时 `task = "world_director"`；不出现在任何 client 帧上。
+- `world_post` —— World Town 的贴文（后台）。每个开启小镇的 owner 在每个存好的
+  `world_director` 回合之后调一次；第一次超时或解析不了时，换下一个 fallback 模型再调一次。
+  同一个哨兵 user；落库时 `task = "world_post"`；不出现在任何 client 帧上。
 - `world_comment` —— World Town 每小时评论轮（后台）。每个有新动态的 owner
   批量调一次。`user` = `11111111-1111-1111-1111-111111111112`（world 子系统
   共享哨兵）。落库时 `task = "world_comment"`；不出现在任何 client 帧上。
@@ -204,10 +207,10 @@ GROUP BY model ORDER BY calls DESC;
 `chat_image_prompt_compose`、`chat_image_edit_compose`、`chat_video_prompt_compose`、`pde_decision`、
 `pde_wardrobe`、`pde_scene`、`group_director`、`affinity_evaluation`、`affinity_summary`、`activity_judge`、`scene_extraction`、`chat_reaction`、`turn_signal`、
 `dreaming_scan`、`arc_rewrite`、`view_extraction`、`world_director`、
-`world_stories_director`、`world_comment`、`world_reply`。较早的行里可能有引擎并不认识的任务名。
+`world_stories_director`、`world_post`、`world_comment`、`world_reply`。较早的行里可能有引擎并不认识的任务名。
 
-**其中四个在数据库里不留任何别的记录**——`world_director`、
-`world_stories_director`、`world_comment`、`world_reply`。`engine.llm_generations`
+**其中五个在数据库里不留任何别的记录**——`world_director`、
+`world_stories_director`、`world_post`、`world_comment`、`world_reply`。`engine.llm_generations`
 是它们唯一的记录。`dreaming_scan` 和 `arc_rewrite` 另外还会在
 `engine.relationship_scan_events` 里留一行只含计数的记录（[见下文](#关系扫描)），
 `view_extraction` 则在 `engine.view_extraction_events` 里留一行（[见下文](#观念抽取)）。
@@ -300,7 +303,7 @@ provider 响应——所以一次降级的父行写入，连同这一轮客户�
 **子表已经没有这两列了**——一次 generation 的模型和花费只有
 `engine.llm_generations` 一份，靠 `generation_id` join 过去取。父行写入降级时，
 子行存 `NULL`，也就没有东西可 join，剩下的只有上面那行 tracing 和 provider
-自己的日志。四个世界 sweeper（`world_director`、`world_stories_director`、
+自己的日志。世界系统的几个任务（`world_director`、`world_stories_director`、
 `world_comment`、`world_reply`）本来就没有子表行，一直是这样；现在所有任务都一样。
 
 **响应里没有 `generation_id` 时同理。** `record_generation` 打完日志就短路，
@@ -408,7 +411,7 @@ material 会直接拒绝加载，而不是像以前那样在构造时 warn-and-d
   过滤那节。自
   migration `0059` 起，上面这些调用——加上 `chat_voice`、
   `chat_input_filter`、`chat_output_filter`、`chat_reaction`、`turn_signal`，以及此前一行都不写的后台任务（`world_director`、
-  `world_stories_director`、`world_comment`、`world_reply`、`dreaming_scan`、`arc_rewrite`）——现在也都会在 `engine.llm_generations` 里各落一行；见上面的
+  `world_stories_director`、`world_post`、`world_comment`、`world_reply`、`dreaming_scan`、`arc_rewrite`）——现在也都会在 `engine.llm_generations` 里各落一行；见上面的
   [LLM 生成记录表](#llm-生成记录表)。
 - **不 hash。**引擎不会变换 `user` —— caller 负责送 hash。
 - **不消毒。**`metadata` 的 key / value 只检查 size / shape，不查内容。

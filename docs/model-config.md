@@ -1079,6 +1079,7 @@ anything else refuses to boot. What one deadline covers differs by task:
 | `dreaming_scan`, `arc_rewrite`, `view_extraction`, `auto_bio`, `turn_signal` | 120 | The call, fallbacks included |
 | `chat_video_prompt_compose` | 120 | Each attempt |
 | `world_director`, `world_stories_director` | 100 | Each of up to two calls |
+| `world_post` | 300 | Each of up to two calls |
 | `world_comment`, `world_reply` | 300 | The call, fallbacks included |
 
 A task that borrows another block's model keeps its own deadline: with no block of
@@ -1152,6 +1153,7 @@ The example configuration keeps reasoning off for every task but
 | `chat_speech` | `pipeline::speech::run_speech`, reached from `routes::speech` (`POST /comp/chat/{session_id}/messages/speech`) via `resolve_speech()` (speech markup of her stored chat messages for a TTS model; a blank `filter_prompt` falls back to the built-in base directive; off when the task block is absent) | live (opt-in) |
 | `world_director` | `pipeline::world::sweeper` via `resolve_world_director()` (background per-owner world-state director round; off when the task block is absent/blank, `WORLD_DISABLED` is set, or `WORLD_TICK_SECS=0`) | live (opt-in) |
 | `world_stories_director` | `pipeline::story::sweeper` via `resolve_world_stories_director()` (per-persona story round in a loop of its own, gated on `world_director` also being configured; off when the task block is absent/blank, `WORLD_DISABLED` or `WORLD_STORIES_DISABLED` is set, or `WORLD_TICK_SECS=0`) | live (opt-in) |
+| `world_post` | `pipeline::world_post::run`, after a stored round of `pipeline::world::sweeper`, via `resolve_world_post()` (the [town's posts](world-system.md#posts) in a call of their own; when the task block is absent the director writes them; never called for an owner with the town off or while `WORLD_TOWN_DISABLED` is set) | live (opt-in) |
 | `world_comment` | `pipeline::world_town::sweeper` via `resolve_world_comment()` (hourly world-town comment round, gated on `world_director` also being configured — posts only exist downstream of it; off when the task block is absent/blank, `WORLD_DISABLED` or `WORLD_TOWN_DISABLED` is set, or `WORLD_TICK_SECS=0`) | live (opt-in) |
 | `world_reply` | `pipeline::world_town::sweeper` via `resolve_world_reply()` (debounced/cooldown/capped responder reply to user comments on world-town posts, gated on `world_director` also being configured; off when the task block is absent/blank, `WORLD_DISABLED` or `WORLD_TOWN_DISABLED` is set, or `WORLD_TICK_SECS=0`) | live (opt-in) |
 | `embedding` | `EmbeddingRouter::from_config()` at boot (`main.rs`), via `ModelConfig::resolve_embedding()` — routes `embed_query`/`embed_document`/`embed_documents` to native Voyage, the built-in OpenRouter embeddings endpoint, or a custom `[providers]` entry; absent block = native Voyage `voyage-4-lite` | live |
@@ -1166,7 +1168,7 @@ A `[tasks.<name>]` entry is only meaningful if the engine actually calls `model_
 - `crates/eros-engine-server/src/pipeline/view_extraction.rs` → `view_extraction` via `resolve_view_extraction()` (the views reader, opt-in; reached from post-process, from the views sweeper, and from the `backfill-views` subcommand)
 - `crates/eros-engine-server/src/routes/voice.rs` → `chat_voice` via `resolve_voice()`
 - `crates/eros-engine-server/src/routes/speech.rs` → `chat_speech` via `resolve_speech()`
-- `crates/eros-engine-server/src/pipeline/world.rs`, `story.rs`, `world_town.rs` → `world_director`, `world_stories_director`, `world_comment`, `world_reply` (the world sweepers, opt-in)
+- `crates/eros-engine-server/src/pipeline/world.rs`, `story.rs`, `world_post.rs`, `world_town.rs` → `world_director`, `world_stories_director`, `world_post`, `world_comment`, `world_reply` (the world sweepers, opt-in)
 - `crates/eros-engine-server/src/pipeline/activity.rs` → `activity_judge` via `resolve_activity_judge()` (a date's settlement, from the end route, a send or `/open`)
 - `crates/eros-engine-server/src/pipeline/dreaming/scan.rs` → `dreaming_scan` via `resolve_dreaming_scan()` and `arc_rewrite` via `resolve_arc_rewrite()` (the relationship scan and the arc rewrite it starts; reached from post-process at 20 pending turns, from the dreaming sweeper, and from the `backfill-dreaming` subcommand)
 - `crates/eros-engine-server/src/pipeline/proactive.rs` → `chat_image_prompt_compose` via `build_delegated_image_prompt_for` (a `taking_selfie` event's picture, when the events request carries `image`; audit `source = event`)
@@ -1319,8 +1321,8 @@ A turn without a picture says nothing about pictures. Group seats, voice, `/open
 `response_format` JSON-schema constraint. Set `structured_output = false` if your
 provider or model rejects that parameter (some return HTTP 400) — the engine then
 asks for JSON in the prompt alone and parses the reply the same way. Also available on `[tasks.group_director]`,
-`[tasks.world_director]`, `[tasks.world_stories_director]`, and
-`[tasks.world_comment]`, with the same default.
+`[tasks.world_director]`, `[tasks.world_stories_director]`,
+`[tasks.world_post]`, and `[tasks.world_comment]`, with the same default.
 
 **`ghosting` field** (bool, default `true`): a safety switch for downstream products. Set `ghosting = false` to disable ghosting, so the companion never goes silent. Useful for products where silent turns are undesirable. With the switch off, no offline life event (`away_from_phone`, `busy`, `in_battle`, `napping`, the two gatherings, `having_sex`, and `out_shopping` for a female persona) is drawn either, and one already under way, a stored separation included, no longer silences turns (see [ghost-mechanics.md](ghost-mechanics.md#ghosting-the-engine-imposes)), and no turn ghosts on [goodwill](affinity-model.md#goodwill) ([ghost-mechanics.md](ghost-mechanics.md#ghosting-on-goodwill)).
 
@@ -2851,6 +2853,8 @@ What may still change without notice:
   `output_filter`, and `inline_prompt` (optional, `[tasks.chat_output_filter]`
   and per-tier): added in v3.1.5. A config that uses none of them loads and
   behaves as before.
+- `[tasks.world_post]` (new task): added in v3.5.1. Absent by default, and the
+  director then writes the town's posts as before.
 - `[tasks.event_script]` (new task, with `groups` tables): added in v3.5. Absent
   by default, and a config without it loads as before.
 - v3.4.2 adds `active_window_hours` on `[tasks.world_director]` and

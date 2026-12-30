@@ -113,6 +113,10 @@ prompt_tokens=… completion_tokens=… total_tokens=… cost=…
   `11111111-1111-1111-1111-111111111112` (world subsystem sentinel, distinct
   from dreaming's `11111111-1111-1111-1111-111111111111`). Recorded as
   `task = "world_director"`; nothing on any client frame.
+- `world_post` — World Town posts (background). One call per town-enabled
+  owner after each stored `world_director` round, a second on the next fallback
+  model when the first times out or does not parse. Same sentinel user;
+  recorded as `task = "world_post"`; nothing on any client frame.
 - `world_comment` — World Town hourly comment round (background). One
   batched call per owner with new feed activity. `user` =
   `11111111-1111-1111-1111-111111111112` (shared world-subsystem sentinel).
@@ -232,11 +236,11 @@ call now writes here: `chat_companion`, `chat_voice`, `chat_speech`,
 `chat_image_prompt_compose`, `chat_image_edit_compose`, `chat_video_prompt_compose`, `pde_decision`,
 `pde_wardrobe`, `pde_scene`, `group_director`, `affinity_evaluation`, `affinity_summary`, `activity_judge`, `scene_extraction`, `chat_reaction`, `turn_signal`,
 `dreaming_scan`, `arc_rewrite`, `view_extraction`, `world_director`,
-`world_stories_director`, `world_comment`, `world_reply`. Older rows can carry the
+`world_stories_director`, `world_post`, `world_comment`, `world_reply`. Older rows can carry the
 name of a task the engine does not have.
 
-**Four of those write nothing else to the database** — `world_director`,
-`world_stories_director`, `world_comment`, `world_reply`.
+**Five of those write nothing else to the database** — `world_director`,
+`world_stories_director`, `world_post`, `world_comment`, `world_reply`.
 `engine.llm_generations` is their only record. `dreaming_scan` and
 `arc_rewrite` also leave a counts-only row in
 `engine.relationship_scan_events` ([below](#relationship-scanner)), and
@@ -349,8 +353,8 @@ longer carry those columns at all** — `engine.llm_generations` is the one
 place a generation's model and spend live, reached by joining on
 `generation_id`. So when the parent write degrades, the child row stores
 `NULL` and there is nothing to join to; the tracing line above and the
-provider's own log are what is left. That was already true of the four
-world sweepers (`world_director`, `world_stories_director`, `world_comment`,
+provider's own log are what is left. That was already true of the
+world tasks (`world_director`, `world_stories_director`, `world_post`, `world_comment`,
 `world_reply`), which write no child row at all. It is now true of
 everything.
 
@@ -477,7 +481,7 @@ as shown above.
   filtering note above. Since migration `0059`, every one of the calls
   above — plus `chat_voice`, `chat_input_filter`,
   `chat_output_filter`, `chat_reaction`, `turn_signal`, and the background tasks that wrote none of the above
-  (`world_director`, `world_stories_director`, `world_comment`, `world_reply`,
+  (`world_director`, `world_stories_director`, `world_post`, `world_comment`, `world_reply`,
   `dreaming_scan`, `arc_rewrite`) — also lands one row in `engine.llm_generations`; see [LLM
   generations ledger](#llm-generations-ledger) above.
 - **Hash.** The engine does not transform `user` — callers are
