@@ -18,7 +18,7 @@ The same card is the body of the service routes that create and overwrite a pers
 ```json
 {
   "spec": "eros-character",
-  "spec_version": "1.7.5",
+  "spec_version": "1.7.6",
   "data": {
     "name": "Aria",
     "system_prompt": "You are Aria, a 27-year-old rare-books librarian …",
@@ -37,7 +37,7 @@ The same card is the body of the service routes that create and overwrite a pers
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `spec` | string | yes | Always `"eros-character"`. |
-| `spec_version` | string | yes | `"1.7.5"`. A `"1"`, `"1.1"`, `"1.2"`, `"1.3"`, `"1.4"`, `"1.5"`, `"1.6"`, `"1.6.1"`, `"1.6.2"`, `"1.7"`, `"1.7.1"`, `"1.7.2"`, `"1.7.3"` or `"1.7.4"` card is read the same way. |
+| `spec_version` | string | yes | `"1.7.6"`. A `"1"`, `"1.1"`, `"1.2"`, `"1.3"`, `"1.4"`, `"1.5"`, `"1.6"`, `"1.6.1"`, `"1.6.2"`, `"1.7"`, `"1.7.1"`, `"1.7.2"`, `"1.7.3"`, `"1.7.4"` or `"1.7.5"` card is read the same way. |
 | `data.name` | string | yes | Non-blank. The character's name wherever the engine names her. |
 | `data.system_prompt` | string | yes | Non-blank. The character definition, placed in the reply prompt as written. |
 | `data.tip_personality` | string \| null | no | How she closes a tip turn. Absent, null or blank: no closing line. |
@@ -552,6 +552,9 @@ composer and the scene tasks do not read them. `dance`, `naturism`, `risky`
 and the habit keys add no sentence.
 
 ## Versions
+
+The current version is 2.0: [eros-character-v2.0.md](eros-character-v2.0.md).
+It adds `data.phases`, and nothing in `art_metadata` changes.
 
 - **1.7.6** adds two keys, `children` and `sentimental`. `gaming` also decides
   how she takes an internet café, `avoidant` moves the `focused` tone, and

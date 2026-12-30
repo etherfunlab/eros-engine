@@ -925,8 +925,10 @@ how they treat her. The two lines say where the pair stands; goodwill stands
 apart from them, and from the status. It is one value per relationship (per
 session, as the axes are), so each persona has her own view of a user, in
 `−1..=1`, starting at `0`. It has no judge of its own: the affinity judge's
-endpoint levels move it. It changes probabilities only, and it reaches no prompt,
-no composer input and no reply text.
+endpoint levels move it. It changes probabilities, and its value is written
+into no prompt, no composer input and no reply text; a card's
+[phase](eros-character/eros-character-v2.0.md#phases) can place its author's
+text in her reply prompt because of it.
 
 ### How goodwill moves
 
@@ -1052,7 +1054,9 @@ by the affinity judge's levels; fame belongs to the user and is moved by the
 answers their actions get. It has no judge of its own and no decay, and deleting
 a session or a persona leaves it where it is. It changes the odds of one roll
 and, where a deployment sets it, of a [shared memory being shown](memory-layers.md#recall),
-and it reaches no prompt, no composer input and no reply text.
+and its value is written into no prompt, no composer input and no reply text; a
+card's [phase](eros-character/eros-character-v2.0.md#phases) can place its
+author's text in her reply prompt because of it.
 
 ### How fame moves
 

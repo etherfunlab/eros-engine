@@ -8,6 +8,8 @@
 
 A client that ignores unknown keys has nothing to change.
 
+The other notes for this release: [card 2.0 and phases](v3-5-card-2-0-phases.md).
+
 **Design:** [`2026-12-29-event-scriptwriter-design.md`](../superpowers/specs/2026-12-29-event-scriptwriter-design.md)
 
 ## 1. Run the migration first

@@ -491,10 +491,10 @@ and the habit keys add no sentence.
 
 ## Versions
 
-The current version is 1.7.6: [eros-character-v1.7.6.md](eros-character-v1.7.6.md).
+The current version is 2.0: [eros-character-v2.0.md](eros-character-v2.0.md).
 [1.7.4](eros-character-v1.7.4.md) added the `chronotype` key, which six hours of
 her day she sleeps; [1.7.5](eros-character-v1.7.5.md) added the premise
-`no_contraception`; 1.7.6 adds the `children` and `sentimental` keys. The
+`no_contraception`; [1.7.6](eros-character-v1.7.6.md) added the `children` and `sentimental` keys; 2.0 adds `data.phases`. The
 engine reads a card of every version by 1.7.6's rules: a card that sets a valid
 `timezone` sleeps ([her sleep](eros-character-v1.7.6.md#her-sleep)), the
 life-event kind of a nap is `napping`, in `prefer_events` above too, and

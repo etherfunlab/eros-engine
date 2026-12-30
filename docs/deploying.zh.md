@@ -303,6 +303,7 @@ World Stories 按实例生活模拟）默认完全关闭：模型配置里没有
   - 回滚这个功能是一次配置部署，删掉两个 `filter_prompt` 即可；表可以留着。
 - **生活事件：** 角色一天里发生的事件是 `engine.persona_events` 里的行（见[生活事件与需求](life-events-needs.zh.md)）。
 - **迁移 `0110` 与 `0111`：** 先跑 `migrate`，再启动 v3.4。它们只加列和索引，并允许队列行的状态为 `merged`；都不改写已有的行，v3.3 的实例可以在迁移后的 schema 上运行。见[基线指南](migrating/v3-4-migration-baseline.md)（英文）。
+- **迁移 `0114`（角色卡的 phases）：** 先跑 `migrate`，再启动带它的镜像：它给 `engine.persona_genomes` 加一个可空的列，新镜像每次载入角色都会读这一列。等没有旧镜像在服务之后，再发带 `data.phases` 或 `spec_version` 为 `"2.0"` 的卡。见[指南](migrating/v3-5-card-2-0-phases.md)（英文）。
 - **迁移 `0113`（事件剧本）：** 不论用不用[事件编剧](model-config.zh.md#tasksevent_script--事件编剧opt-in)，都要先跑 `migrate`，再启动带它的镜像：没有这两张表时，归档一段关系和抹除用户都会失败。任务的分组要比代码晚一次部署再加。见[指南](migrating/v3-5-event-scriptwriter.md)（英文）。
 - **自带密钥（可选）：** 让下游把终端用户的回复放到该用户自己的端点和 key 上生成；见 [byok.zh.md](byok.zh.md)。
   - `BYOK_CALLER_SECRET` 开启该功能：至少 32 字节（更短会导致启动失败），保存在下游的服务器上，以 `X-Byok-Caller-Secret` 发送。未设置 ⇒ 所有 `byok` 块都返回 `403 byok_forbidden`，除非设置了万能 secret（见下）。
@@ -326,7 +327,7 @@ World Stories 按实例生活模拟）默认完全关闭：模型配置里没有
   - `VIEWS_EXPORT_SECRET`（`x-views-export-secret`）挂载 `GET /svc/v1/views/changes`，即以 keyset 流形式交出的用户[观念](insights.zh.md)，`GET /svc/v1/views/deletions`，供观念镜像使用的同一条已抹除用户流，以及 `GET /svc/v1/bios/changes`，用户的[小传](insights.zh.md#小传)。观念里包含政治和宗教立场，所以单独用一个 secret；`SUPER_SECRET` 和 `ADMIN_SECRET` 覆盖这些路由，设了任意一个的部署不配 `VIEWS_EXPORT_SECRET` 也会提供它们。
   - 两个导出 secret 任设一个，还会挂载 `GET /svc/v1/rows/deletions`：已经消失的单条记忆与观念的 id，包括用户本人删除的、引擎淘汰或合并掉的观念，以及迁移 `0105` 移走或删除的记忆。这两种镜像也都必须读取它。任一 header 都能打开它。
   - `USER_ERASE_SECRET`（`x-user-erase-secret`）挂载 `POST /svc/v1/users/{user_id}/erase`，删除或清空引擎关于某个用户派生出的数据（[抹除留下什么](insights.zh.md#抹除留下什么)）。即使部署没有启用任何导出，它也能用。请在删除该用户的 session 之前调用。抹除是永久的：此后引擎不再为该用户写观念、记忆、关系扫描和 fame，也不存地方、穿着和语音 bootstrap，即使部署保留了聊天历史。该用户之后发来的消息照常回复。那一轮写在自己消息行上的内容属于聊天历史，例如配置了 `[tasks.chat_vision]` 时对用户所发图片的描述：抹除不碰 `chat_messages`，由你删除那条消息或那个 session 时才消失。抹除那一刻正在进行中的写入仍可能落库，再调用一次即可删掉（[洞察 → 抹除](insights.zh.md#抹除)）。
-  - `GENOME_WRITE_SECRET`（`x-genome-write-secret`）挂载 `POST /svc/v1/genomes` 与 `PUT /svc/v1/genomes/{id}`，用一张 [eros-character](eros-character/eros-character-v1.7.6.md) 卡片创建、覆盖一个角色 genome，这样自己编写角色的下游服务器就不必直接写 `engine.persona_genomes`。这两条路由不做归属检查：请求里没有用户，归属由调用方自己负责。即使部署没有启用任何导出和抹除，它们也能用。
+  - `GENOME_WRITE_SECRET`（`x-genome-write-secret`）挂载 `POST /svc/v1/genomes` 与 `PUT /svc/v1/genomes/{id}`，用一张 [eros-character](eros-character/eros-character-v2.0.md) 卡片创建、覆盖一个角色 genome，这样自己编写角色的下游服务器就不必直接写 `engine.persona_genomes`。这两条路由不做归属检查：请求里没有用户，归属由调用方自己负责。即使部署没有启用任何导出和抹除，它们也能用。
 - **健康探針：** `GET /healthz` 返 200，響應 `{ status: "ok", service, version, timestamp }`。把這個接到平台的健康檢查上。
 - **OpenAPI / Scalar：** `GET /docs` 提供實時的 Scalar 參考。原始 OpenAPI JSON 不走 HTTP——用 `print-openapi` 子命令导出。
 - **给前端的好感度：** `GET /bff/v1/comp/affinity/{session_id}` 返回读时刷新过的绝对向量，`.../event` 返回逐轮 delta 加该轮结束时的状态；`GET /bff/v1/comp/affinities/{user_id}` 是第一条的列表形态 —— 一次分页往返拿到该用户所有伴侣刷新后的值，给渲染会话列表的客户端用。三条都做 JWT + ownership 检查、都常驻——`v1.3.1` 起 `EXPOSE_AFFINITY_DEBUG` 开关和它挡着的 debug 路由都已删除。见 [migrating/v1-3-1-affinity-4-0.md](migrating/v1-3-1-affinity-4-0.md)。
