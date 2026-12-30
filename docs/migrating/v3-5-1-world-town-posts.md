@@ -4,6 +4,8 @@
 
 **Coming from before v3.5?** v3.5's migrations, `0113` and `0114`, still have to run before the new image starts: see [event scripts](v3-5-event-scriptwriter.md) and [card phases](v3-5-card-2-0-phases.md).
 
+**The other note for this release:** [the `jianghu` world and the `loyal` card key](v3-5-1-jianghu-and-loyal.md)
+
 **Design:** [World Town posts from a call of their own](../superpowers/specs/2026-12-31-world-post-task-design.md)
 
 ## What is new to use
