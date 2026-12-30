@@ -2041,6 +2041,21 @@ pub struct ResolvedWorldComment {
     pub sampling: Sampling,
 }
 
+/// Resolved world-town post task (`world_post`): the posts of a round, written
+/// apart from the director. The configured `filter_prompt` is the system
+/// instruction; the server assembles the payload as a separate user message.
+#[derive(Debug, Clone)]
+pub struct ResolvedWorldPost {
+    pub model: String,
+    pub fallback_model: Vec<String>,
+    pub temperature: f64,
+    pub max_tokens: u32,
+    pub post_prompt: String,
+    pub structured_output: bool,
+    /// Optional sampling knobs from the task block (issue #246).
+    pub sampling: Sampling,
+}
+
 /// Resolved world-town reply-responder task (`world_reply`). Plain-text
 /// completion; `filter_prompt` is the system instruction.
 #[derive(Debug, Clone)]
@@ -2898,7 +2913,7 @@ impl ModelConfig {
             "world_director" | "world_stories_director" => {
                 Some(DEFAULT_WORLD_DIRECTOR_TIMEOUT_SECS)
             }
-            "world_comment" | "world_reply" => Some(300),
+            "world_post" | "world_comment" | "world_reply" => Some(300),
             _ => None,
         }
     }
@@ -4056,6 +4071,26 @@ impl ModelConfig {
         })
     }
 
+    /// Resolve the world-town post bundle. `None` when `[tasks.world_post]` is
+    /// absent OR its `filter_prompt` is blank — the director writes the posts.
+    pub fn resolve_world_post(&self) -> Option<ResolvedWorldPost> {
+        let task_cfg = self.tasks.get("world_post")?;
+        let post_prompt = plain_or_empty(task_cfg.filter_prompt.as_ref());
+        if post_prompt.trim().is_empty() {
+            return None;
+        }
+        let m = self.resolve("world_post", None);
+        Some(ResolvedWorldPost {
+            model: m.model,
+            fallback_model: m.fallback_model,
+            temperature: m.temperature,
+            max_tokens: m.max_tokens,
+            post_prompt,
+            structured_output: task_cfg.structured_output.unwrap_or(true),
+            sampling: m.sampling,
+        })
+    }
+
     /// Resolve the world-town comment-round bundle. `None` when
     /// `[tasks.world_comment]` is absent OR its `filter_prompt` is blank —
     /// the comment-round path goes inert.
@@ -4696,6 +4731,7 @@ pub const KNOWN_CHAT_TASKS: &[&str] = &[
     ACTIVITY_JUDGE_TASK,
     "world_director",
     "world_stories_director",
+    "world_post",
     "world_comment",
     "world_reply",
     "group_director",
@@ -5234,11 +5270,11 @@ impl ModelConfig {
     }
 
     /// Boot gate, mirroring `validate_extraction_prompts`: any present world
-    /// task section (`world_director` / `world_comment` / `world_reply` /
+    /// task section (`world_director` / `world_post` / `world_comment` / `world_reply` /
     /// `world_stories_director`) must carry a usable `filter_prompt`.
-    /// `world_director` is always checked; the two town sections
-    /// (`world_comment` / `world_reply`) are checked only when `include_town`
-    /// is true. `include_town = false` (WORLD_TOWN_DISABLED) skips the two
+    /// `world_director` is always checked; the three town
+    /// sections (`world_post` / `world_comment` / `world_reply`) are checked only when `include_town`
+    /// is true. `include_town = false` (WORLD_TOWN_DISABLED) skips the
     /// town sections so a staged/broken town config cannot block boot — same
     /// isolation rationale as WORLD_DISABLED for the whole block.
     /// `world_stories_director` is checked only when `include_stories` is
@@ -5251,6 +5287,7 @@ impl ModelConfig {
     ) -> Result<(), String> {
         let mut checks = vec![("world_director", self.resolve_world_director().is_none())];
         if include_town {
+            checks.push(("world_post", self.resolve_world_post().is_none()));
             checks.push(("world_comment", self.resolve_world_comment().is_none()));
             checks.push(("world_reply", self.resolve_world_reply().is_none()));
         }
@@ -7775,6 +7812,7 @@ filter_prompt = "   "
             ("chat_video_prompt_compose", 120),
             ("world_director", 100),
             ("world_stories_director", 100),
+            ("world_post", 300),
             ("world_comment", 300),
             ("world_reply", 300),
         ] {
@@ -10851,6 +10889,33 @@ output_regex = [ { models = ["x/y"], pattern = '[' } ]
     }
 
     #[test]
+    fn resolve_world_post_defaults_and_overrides() {
+        let cfg = ModelConfig::from_toml_str(
+            "[tasks.world_post]\nmodel = \"w/p\"\nfallback = [\"w/f\"]\n\
+             filter_prompt = \"post\"\ntemperature = 1.1\nmax_tokens = 900\ntop_p = 0.9\n",
+        )
+        .unwrap();
+        let r = cfg.resolve_world_post().expect("configured");
+        assert_eq!((r.model.as_str(), r.post_prompt.as_str()), ("w/p", "post"));
+        assert_eq!(r.fallback_model, ["w/f"]);
+        assert_eq!((r.temperature, r.max_tokens), (1.1, 900));
+        assert_eq!(r.sampling.top_p, Some(0.9));
+        assert!(r.structured_output, "default true");
+        let cfg = ModelConfig::from_toml_str(
+            "[tasks.world_post]\nmodel = \"w/p\"\nfilter_prompt = \"post\"\nstructured_output = false\n",
+        )
+        .unwrap();
+        assert!(!cfg.resolve_world_post().unwrap().structured_output);
+        for blank in [
+            "",
+            "[tasks.world_post]\nmodel = \"w/p\"\nfilter_prompt = \" \"\n",
+        ] {
+            let cfg = ModelConfig::from_toml_str(blank).unwrap();
+            assert!(cfg.resolve_world_post().is_none());
+        }
+    }
+
+    #[test]
     fn resolve_world_town_tasks_none_when_absent_or_blank_prompt() {
         let cfg = ModelConfig::from_toml_str("").unwrap();
         assert!(cfg.resolve_world_comment().is_none());
@@ -10889,7 +10954,7 @@ output_regex = [ { models = ["x/y"], pattern = '[' } ]
 
         // world_comment / world_reply only err when include_town is true —
         // WORLD_TOWN_DISABLED isolates a staged/broken town section.
-        for section in ["world_comment", "world_reply"] {
+        for section in ["world_post", "world_comment", "world_reply"] {
             let cfg = ModelConfig::from_toml_str(&format!("[tasks.{section}]\nmodel = \"w/m\"\n"))
                 .unwrap();
             let err = cfg.validate_world_prompts(true, false).unwrap_err();

@@ -374,6 +374,8 @@ fn story_response_format() -> serde_json::Value {
 }
 
 /// Lenient parse: direct JSON, then the shared balanced-brace extractor.
+/// An `insight` with no field set is a schema's empty shell, not a life: it
+/// would replace the whole insight, so it reads as no output.
 /// Warns (once per round) on unknown insight keys — the fixed field list is
 /// the contract; unknown keys are dropped by the typed deserialize.
 fn parse_story_output(raw: &str) -> Option<StoryOutput> {
@@ -388,7 +390,22 @@ fn parse_story_output(raw: &str) -> Option<StoryOutput> {
             tracing::warn!(?unknown, "story: unknown insight keys dropped");
         }
     }
-    serde_json::from_value::<StoryOutput>(value).ok()
+    serde_json::from_value::<StoryOutput>(value)
+        .ok()
+        .filter(|o| says_anything(&o.insight))
+}
+
+/// Whether any field of `insight` holds something.
+fn says_anything(insight: &StoryInsight) -> bool {
+    let fields = serde_json::to_value(insight).unwrap_or_default();
+    fields.as_object().is_some_and(|o| {
+        o.values().any(|v| match v {
+            serde_json::Value::Null => false,
+            serde_json::Value::String(s) => !s.trim().is_empty(),
+            serde_json::Value::Array(a) => !a.is_empty(),
+            _ => true,
+        })
+    })
 }
 
 /// Trim, drop blanks, cap at STORY_EVENTS_CAP (warn on truncation).
@@ -1349,13 +1366,19 @@ mod tests {
             parse_story_output(r#"{"digest":"d"}"#).is_none(),
             "missing insight ⇒ None"
         );
+        for shell in [
+            r#"{"insight":{},"digest":"","events":[]}"#,
+            r#"{"insight":{"city":null,"occupation":" ","interests":[]},"digest":"d"}"#,
+        ] {
+            assert!(parse_story_output(shell).is_none(), "{shell}");
+        }
     }
 
     #[test]
     fn events_truncated_at_cap() {
         let events: Vec<String> = (0..10).map(|i| format!("e{i}")).collect();
         let json = serde_json::json!({
-            "insight": {},
+            "insight": {"city": "东京"},
             "digest": "d",
             "events": events.iter().map(|c| serde_json::json!({"category":"life","content":c})).collect::<Vec<_>>()
         });
@@ -1677,7 +1700,7 @@ mod tests {
         assert_eq!(failed, [(failing, 1)]);
     }
 
-    const GOOD_STORY: &str = r#"{"insight": {}, "digest": "近况", "events": []}"#;
+    const GOOD_STORY: &str = r#"{"insight": {"city": "东京"}, "digest": "近况", "events": []}"#;
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_story_reply_that_does_not_parse_goes_to_the_fallback(pool: sqlx::PgPool) {

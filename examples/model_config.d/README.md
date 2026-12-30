@@ -19,7 +19,7 @@ MODEL_CONFIG_PATH= MODEL_CONFIG_DIR=examples/model_config.d eros-engine serve
 | `decision.toml` | `pde_decision`, and the optional `pde_wardrobe`, `pde_scene` |
 | `affinity.toml` | `affinity_evaluation`, `activity_judge`, `affinity_summary`, and the optional `scene_extraction`, `event_script`, `chat_reaction`, `turn_signal` |
 | `group.toml` | `group_director` |
-| `world.toml` | `world_director`, `world_stories_director`, `world_comment`, `world_reply` |
+| `world.toml` | `world_director`, `world_stories_director`, `world_post`, `world_comment`, `world_reply` |
 | `embedding.toml` | `embedding` |
 
 Each `[tasks.<name>]` and every other top-level key lives in exactly one file;

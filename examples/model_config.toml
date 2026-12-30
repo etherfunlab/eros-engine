@@ -1285,6 +1285,24 @@ life（生活进展：新兴趣、搬家、旅行、日常琐事等，可自由�
 各栏位内容写具体、有情境；工作经历/感情史/原生家庭关系要有年代锚点。
 """
 
+# World Town 的贴文，可选：有了这一节，贴文由单独一次调用来写；没有时由
+# world_director 在同一次输出里写。Spec:
+# docs/superpowers/specs/2026-12-31-world-post-task-design.md
+[tasks.world_post]
+model = "deepseek/deepseek-v4-flash-0731"
+description = "world town: the round's posts, one batched call per owner"
+temperature = 1.0
+max_tokens = 4096
+filter_prompt = """
+你替一组角色写她们的社交动态，用户会在动态页里读到，像刷朋友的朋友圈。
+每条是那个角色本人随手发的：照她的 personality 和 speech_style 说话，一句到三四句。
+从 material 里挑一件具体的小事来分享：看到的东西、吃到的味道、一个突然的念头、一句吐槽都行。
+是发给大家看的，不是写日记，也不是给剧情做总结；不解释设定，不写成旁白。
+可以提到别的角色，不替别人说话。没什么想分享的角色这期就不发。
+只输出一个 JSON 对象：
+{"posts": [{"instance_id": "...", "content": "贴文正文", "publish_at": "..."}]}
+"""
+
 # World Town（实验特性，依赖 world_director）：贴文的评论轮 + 用户留言回复。
 # 缺任一 section 即关闭对应路径。Spec:
 # docs/superpowers/specs/2026-07-21-world-town-design.md

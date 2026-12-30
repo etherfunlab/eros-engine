@@ -6948,6 +6948,13 @@
               "null"
             ]
           },
+          "user_language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The language the user reads, as a BCP 47 tag (`zh-Hant`, `pt-BR`), for\nwhat the World system writes them. Absent ⇒ read off their messages;\nnot shaped like a tag ⇒ treated as absent. The chat prompt does not\nread it."
+          },
           "user_region": {
             "type": [
               "string",
@@ -9176,6 +9183,13 @@
             ],
             "description": "The user's gender, `male` or `female`. Read by the image composer alone,\nand only for a picture of something she does with the user; any other\nvalue reads as absent. Takes no part in any judgment or gate.",
             "example": "male"
+          },
+          "user_language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The language the user reads, as a BCP 47 tag (`zh-Hant`, `pt-BR`), for\nwhat the World system writes them. Absent ⇒ read off their messages;\nnot shaped like a tag ⇒ treated as absent. The chat prompt does not\nread it."
           },
           "user_region": {
             "type": [

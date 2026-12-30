@@ -1189,6 +1189,12 @@ pub struct StreamSendRequest {
     /// only beside `user_country`; unknown ⇒ national holidays.
     #[serde(default)]
     pub user_region: Option<String>,
+    /// The language the user reads, as a BCP 47 tag (`zh-Hant`, `pt-BR`), for
+    /// what the World system writes them. Absent ⇒ read off their messages;
+    /// not shaped like a tag ⇒ treated as absent. The chat prompt does not
+    /// read it.
+    #[serde(default)]
+    pub user_language: Option<String>,
     /// The user's gender, `male` or `female`. Read by the image composer alone,
     /// and only for a picture of something she does with the user; any other
     /// value reads as absent. Takes no part in any judgment or gate.
@@ -1691,6 +1697,7 @@ pub(crate) fn build_user_row_metadata(
         req.user_country.as_deref(),
         req.user_region.as_deref(),
     );
+    crate::user_voice::record_language(&mut meta_map, req.user_language.as_deref());
     // A quote that resolved is the anchor the history routes hand back; one the
     // caller asked for but we could not find leaves an audit-only error marker.
     match (quote, req.reply_to_message_id) {
@@ -2233,6 +2240,7 @@ mod tests {
             user_timezone: None,
             user_country: None,
             user_region: None,
+            user_language: None,
             user_gender: None,
             action: None,
             byok: None,
@@ -5692,6 +5700,7 @@ mod validate_payload_tests {
             user_timezone: None,
             user_country: None,
             user_region: None,
+            user_language: None,
             user_gender: None,
             action: None,
             byok: None,
@@ -5795,6 +5804,7 @@ mod validate_payload_tests {
             user_timezone: None,
             user_country: None,
             user_region: None,
+            user_language: None,
             user_gender: None,
             action: None,
             byok: None,

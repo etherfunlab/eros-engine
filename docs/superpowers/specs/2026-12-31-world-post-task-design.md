@@ -26,7 +26,7 @@ A failure even if it works: a character writing about something the user told so
 
 ## 3. `[tasks.world_post]`
 
-Keys: `model` (or `model_preset`), `fallback_model`, `filter_prompt`, `temperature`,
+Keys: `model` (or `model_preset`), `fallback`, `filter_prompt`, `temperature`,
 `max_tokens`, `timeout_secs` (default 300), `structured_output` (default true) and the sampling
 keys. No section: the director writes the posts, as before. A section whose `filter_prompt` is
 blank refuses to boot, unless `WORLD_TOWN_DISABLED` is set.

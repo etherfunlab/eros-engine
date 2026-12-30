@@ -4,7 +4,9 @@
 //! Per tick: backfill state rows for new enrollments, claim due owners
 //! (SKIP LOCKED, dreaming-style), and run one structured LLM round per
 //! claimed owner: previous seed + active roster + extracted memory feedback
-//! → new seed + per-persona digests + script fragments. Persistence is a
+//! → new seed + per-persona digests + script fragments. A town's posts come
+//! out of the same call, or, with `[tasks.world_post]`, of one more once the
+//! round is stored (`world_post`). Persistence is a
 //! single transaction; ANY failure releases the claim and the owner retries
 //! at its next due scan. No retry queue, no partial writes.
 
@@ -15,9 +17,11 @@ use eros_engine_core::memory_domain::recall_filter;
 use eros_engine_llm::model_config::ResolvedWorldDirector;
 use eros_engine_llm::openrouter::{ChatMessage, ChatRequest};
 use eros_engine_store::story::StoryRepo;
-use eros_engine_store::world::{FragmentInsert, PostInsert, RosterEntry, WorldRepo};
+use eros_engine_store::world::{FragmentInsert, RosterEntry, WorldRepo};
 
+use super::world_post;
 use crate::state::AppState;
+use crate::user_voice::UserVoice;
 
 pub(super) const WORLD_TASK: &str = "world_director";
 /// Sentinel OpenRouter `user` for world-subsystem background calls. Distinct
@@ -97,11 +101,58 @@ pub(crate) fn worldview_sentence(
     }
 }
 
-/// Appended to WORLD_DIRECTOR_RULES only for town-enabled owners.
+/// Appended to WORLD_DIRECTOR_RULES, with [`Clock::post_rule`] after it, only
+/// when the director writes the town's posts: for a town-enabled owner, in a
+/// deployment with no `[tasks.world_post]`.
 const WORLD_TOWN_POST_RULES: &str = "\
 6) posts：为部分角色生成朋友圈式贴文（不是每个角色都要发；没有合适内容就输出空数组）。\
-每条含 instance_id、content（贴文正文，第一人称）、publish_at（ISO-8601 时间戳，\
-安排在未来一个周期内的自然时刻）。";
+每条含 instance_id、content（贴文正文，第一人称）、publish_at。";
+
+/// The user's time and language as a round's payloads carry them (spec
+/// 2026-12-31-world-post-task-design.md §4, §5).
+pub(super) struct Clock {
+    /// `current_time` and `until`, the end of the interval, on the user's
+    /// clock.
+    now: String,
+    until: String,
+    pub zone: Option<chrono_tz::Tz>,
+    language: Option<String>,
+}
+
+impl Clock {
+    pub fn new(voice: UserVoice, now: chrono::DateTime<chrono::Utc>, interval_hours: u32) -> Self {
+        Self {
+            now: voice.local(now),
+            until: voice.local(now + chrono::Duration::hours(i64::from(interval_hours))),
+            zone: voice.timezone,
+            language: voice.language,
+        }
+    }
+
+    /// Into a payload's data: the time, and what a writer of posts needs with
+    /// it.
+    pub fn put(&self, data: &mut serde_json::Value, posts: bool) {
+        data["current_time"] = self.now.as_str().into();
+        if posts {
+            data["until"] = self.until.as_str().into();
+            if let Some(language) = &self.language {
+                data["user_language"] = language.as_str().into();
+            }
+        }
+    }
+
+    /// The rest of a posts rule: when, and in which language.
+    pub fn post_rule(&self) -> String {
+        let mut rule =
+            "publish_at 是带时区偏移的 ISO-8601 时间戳，排在 current_time 与 until 之间的\
+                        自然时刻，各条互相错开。"
+                .to_string();
+        if self.language.is_some() {
+            rule.push_str("贴文一律用 user_language 指明的语言写，不管角色设定是什么语言。");
+        }
+        rule
+    }
+}
 
 /// Appended to WORLD_DIRECTOR_RULES only when the owner is stories-active
 /// (spec §4): scripts must stay consistent with each persona's recent_life;
@@ -161,11 +212,17 @@ struct DirectorPersona {
     script_fragments: Vec<String>,
 }
 
-#[derive(Debug, Deserialize)]
-struct DirectorPost {
-    instance_id: Uuid,
-    content: String,
-    publish_at: String,
+impl DirectorOutput {
+    /// Whether the round says anything of a character in the roster. A model
+    /// can answer a schema with its empty shell, which is no round (spec
+    /// 2026-12-31-world-post-task-design.md §6).
+    fn tells_of(&self, roster: &std::collections::HashSet<Uuid>) -> bool {
+        self.personas.iter().any(|p| {
+            roster.contains(&p.instance_id)
+                && (!p.digest.trim().is_empty()
+                    || p.script_fragments.iter().any(|f| !f.trim().is_empty()))
+        })
+    }
 }
 
 /// Run forever; spawn once at boot. Inert when WORLD_DISABLED is set or
@@ -227,7 +284,7 @@ pub(crate) async fn advancing(state: &AppState, owner: Uuid) -> Result<bool, sql
 
 /// One tick: backfill, claim, and the claimed owners' rounds side by side. A
 /// failed round releases its own owner's claim and no other.
-async fn run_round(
+pub(super) async fn run_round(
     state: &AppState,
     resolved: &ResolvedWorldDirector,
 ) -> Result<usize, sqlx::Error> {
@@ -463,11 +520,21 @@ async fn direct_world(
         .await
         .map_err(|e| format!("relations load failed: {e}"))?;
 
+    let voice = UserVoice::load(&state.pool, owner)
+        .await
+        .map_err(|e| format!("user voice load failed: {e}"))?;
+    let clock = Clock::new(voice, now, resolved.interval_hours);
+    // With a task of their own the posts are not the director's to write.
+    let post_task = state.model_config.resolve_world_post().filter(|_| town);
+    let director_posts = town && post_task.is_none();
+    let roster_ids: std::collections::HashSet<Uuid> = roster_instances.iter().copied().collect();
+
     let payload = director_user_payload(
         &seed,
         &roster,
         &memories,
-        town,
+        &clock,
+        director_posts,
         recent_life.as_ref(),
         &backgrounds,
         worldview.as_deref(),
@@ -493,7 +560,7 @@ async fn direct_world(
         user: Some(WORLD_AUDIT_USER.into()),
         response_format: resolved
             .structured_output
-            .then(|| world_director_response_format(town, roster.len() >= 2)),
+            .then(|| world_director_response_format(director_posts, roster.len() >= 2)),
         task: Some(WORLD_TASK.into()),
         ..Default::default()
     };
@@ -502,13 +569,19 @@ async fn direct_world(
         WORLD_TASK,
         req,
         state.model_config.deadline(WORLD_TASK),
-        parse_director_output,
+        |raw| parse_director_output(raw).filter(|o| o.tells_of(&roster_ids)),
     )
     .await?;
+    // An emptied seed would start the world over at the next round.
+    let next_seed = match output.seed.as_object() {
+        Some(o) if !o.is_empty() => &output.seed,
+        _ => {
+            tracing::warn!(%owner, "world: empty seed, the previous one stays");
+            &seed
+        }
+    };
 
     // Keep only personas that exist in THIS roster; cap fragments per persona.
-    let roster_ids: std::collections::HashSet<Uuid> =
-        roster.iter().map(|r| r.instance_id).collect();
     let mut digests = serde_json::Map::new();
     let mut fragments: Vec<(Uuid, String)> = Vec::new();
     for p in output.personas {
@@ -535,6 +608,34 @@ async fn direct_world(
         fragments.extend(frags.into_iter().map(|f| (p.instance_id, f)));
     }
 
+    // What the post writer writes from, before the fragments move on.
+    let mut material = std::collections::HashMap::new();
+    if post_task.is_some() {
+        for id in &roster_instances {
+            let mut m = serde_json::Map::new();
+            if let Some(digest) = digests.get(&id.to_string()) {
+                m.insert("digest".into(), digest.clone());
+            }
+            let lived: Vec<&str> = fragments
+                .iter()
+                .filter(|(of, _)| of == id)
+                .map(|(_, f)| f.as_str())
+                .collect();
+            if !lived.is_empty() {
+                m.insert("script_fragments".into(), lived.into());
+            }
+            if let Some(events) = recent_life.as_ref().and_then(|life| life.get(id)) {
+                m.insert("recent_life".into(), life_json(events));
+            }
+            if let Some(background) = backgrounds.get(id) {
+                m.insert("current_background".into(), background.as_str().into());
+            }
+            if !m.is_empty() {
+                material.insert(*id, serde_json::Value::Object(m));
+            }
+        }
+    }
+
     // Batch-embed all fragments in one Voyage call (order-preserving).
     let texts: Vec<&str> = fragments.iter().map(|(_, f)| f.as_str()).collect();
     let embeddings = state
@@ -552,12 +653,13 @@ async fn direct_world(
         })
         .collect();
 
-    let posts = if town {
-        validate_director_posts(
+    let posts = if director_posts {
+        world_post::schedule(
             &output.posts,
             &roster_ids,
             chrono::Utc::now(),
             resolved.interval_hours,
+            clock.zone,
             owner,
         )
     } else {
@@ -569,7 +671,7 @@ async fn direct_world(
     let script_date = chrono::Utc::now().date_naive();
     repo.persist_round(
         owner,
-        &output.seed,
+        next_seed,
         &serde_json::Value::Object(digests),
         &inserts,
         &posts,
@@ -582,13 +684,41 @@ async fn direct_world(
         token,
     )
     .await
-    .map_err(|e| format!("persist_round failed: {e}"))
+    .map_err(|e| format!("persist_round failed: {e}"))?;
+
+    // The round is stored and its claim is gone: from here on only this
+    // round's posts can be lost.
+    if let Some(post_task) = post_task {
+        let round = world_post::Round {
+            owner,
+            roster: &roster,
+            material,
+            worldview: worldview.as_deref(),
+            worldview_hash: &worldview_hash,
+            clock: &clock,
+            interval_hours: resolved.interval_hours,
+        };
+        match world_post::run(state, &post_task, round).await {
+            Ok(posts) => tracing::info!(%owner, posts, "world: posts scheduled"),
+            Err(e) => tracing::warn!(%owner, "world: a round goes without posts: {e}"),
+        }
+    }
+    Ok(())
+}
+
+/// Her recent story events as a payload lists them.
+fn life_json(events: &[(String, String)]) -> serde_json::Value {
+    events
+        .iter()
+        .map(|(cat, c)| serde_json::json!({"category": cat, "content": c}))
+        .collect()
 }
 
 /// Assemble the director's user message: framing header + structured JSON of
 /// previous seed / roster / memory feedback / worldview + the fixed rules.
-/// `town` appends `WORLD_TOWN_POST_RULES` (the posts rule) for town-enabled
-/// owners only — memories-only owners see no mention of posts. `recent_life`
+/// The data always has the time; `posts`, whether the director writes the
+/// town's posts, appends `WORLD_TOWN_POST_RULES` and adds what they need of
+/// `clock`, and a round without them has no mention of posts. `recent_life`
 /// is `Some` only for stories-active owners (World System v2, spec §4): each
 /// persona's JSON entry gains a `recent_life` array and
 /// `WORLD_STORIES_WM_RULES` is appended. `None` adds no `recent_life` key
@@ -609,7 +739,8 @@ fn director_user_payload(
     seed: &serde_json::Value,
     roster: &[RosterEntry],
     memories: &[String],
-    town: bool,
+    clock: &Clock,
+    posts: bool,
     recent_life: Option<&std::collections::HashMap<Uuid, Vec<(String, String)>>>,
     backgrounds: &std::collections::HashMap<Uuid, String>,
     worldview: Option<&str>,
@@ -628,15 +759,7 @@ fn director_user_payload(
                 "profile": r.art_metadata,
             });
             if let Some(life) = recent_life {
-                let events: Vec<serde_json::Value> = life
-                    .get(&r.instance_id)
-                    .map(|evs| {
-                        evs.iter()
-                            .map(|(cat, c)| serde_json::json!({"category": cat, "content": c}))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                p["recent_life"] = serde_json::Value::Array(events);
+                p["recent_life"] = life_json(life.get(&r.instance_id).map_or(&[], Vec::as_slice));
             }
             if let Some(bg) = backgrounds.get(&r.instance_id) {
                 p["current_background"] = serde_json::Value::String(bg.clone());
@@ -653,6 +776,7 @@ fn director_user_payload(
         "personas": personas,
         "recent_user_memories": memories,
     });
+    clock.put(&mut data, posts);
     if let Some(worldview) = worldview {
         data["worldview"] = serde_json::Value::String(worldview.to_string());
     }
@@ -684,8 +808,9 @@ fn director_user_payload(
         WORLD_DIRECTOR_WORLDVIEW_CLAUSE,
         WORLD_DIRECTOR_CARD_WORLD_RULE,
     ));
-    if town {
+    if posts {
         rules.push_str(WORLD_TOWN_POST_RULES);
+        rules.push_str(&clock.post_rule());
     }
     if recent_life.is_some() {
         rules.push_str(WORLD_STORIES_WM_RULES);
@@ -709,11 +834,11 @@ fn director_user_payload(
 }
 
 /// OpenRouter `response_format` for the director round. `strict` is false —
-/// `seed` is deliberately free-form (the engine stores it opaquely). `town`
-/// attaches the `posts` array (schema + required) only for town-enabled
-/// owners — memories-only owners get no posts key in the schema at all.
+/// `seed` is deliberately free-form (the engine stores it opaquely). `posts`
+/// attaches the `posts` array (schema + required) only where the director
+/// writes them — any other round gets no posts key in the schema at all.
 /// `pairs` attaches the optional `pairs` array for a roster of two or more.
-fn world_director_response_format(town: bool, pairs: bool) -> serde_json::Value {
+fn world_director_response_format(posts: bool, pairs: bool) -> serde_json::Value {
     let mut v = serde_json::json!({
         "type": "json_schema",
         "json_schema": {
@@ -743,19 +868,8 @@ fn world_director_response_format(town: bool, pairs: bool) -> serde_json::Value 
             }
         }
     });
-    if town {
-        v["json_schema"]["schema"]["properties"]["posts"] = serde_json::json!({
-            "type": "array",
-            "items": {
-                "type": "object",
-                "required": ["instance_id", "content", "publish_at"],
-                "properties": {
-                    "instance_id": { "type": "string" },
-                    "content": { "type": "string" },
-                    "publish_at": { "type": "string" }
-                }
-            }
-        });
+    if posts {
+        v["json_schema"]["schema"]["properties"]["posts"] = world_post::posts_schema();
         v["json_schema"]["schema"]["required"] = serde_json::json!(["seed", "personas", "posts"]);
     }
     if pairs {
@@ -775,51 +889,63 @@ fn parse_director_output(raw: &str) -> Option<DirectorOutput> {
     serde_json::from_str::<DirectorOutput>(block).ok()
 }
 
-/// Validate + clamp the director's raw `posts` entries (spec town §2): keep
-/// only roster instances with non-blank content and a parseable ISO-8601
-/// publish_at, clamped into `[now, now + horizon_hours]`. Malformed entries
-/// are dropped with a warn, mirroring unknown-persona handling.
-fn validate_director_posts(
-    raw: &[serde_json::Value],
-    roster_ids: &std::collections::HashSet<Uuid>,
-    now: chrono::DateTime<chrono::Utc>,
-    horizon_hours: u32,
-    owner: Uuid,
-) -> Vec<PostInsert> {
-    let max_at = now + chrono::Duration::hours(i64::from(horizon_hours));
-    let mut out = Vec::new();
-    for entry in raw {
-        let Ok(p) = serde_json::from_value::<DirectorPost>(entry.clone()) else {
-            tracing::warn!(%owner, "world: malformed post entry dropped");
-            continue;
-        };
-        if !roster_ids.contains(&p.instance_id) {
-            tracing::warn!(%owner, instance = %p.instance_id, "world: post for unknown instance dropped");
-            continue;
-        }
-        let content = p.content.trim().to_string();
-        if content.is_empty() {
-            tracing::warn!(%owner, "world: blank post content dropped");
-            continue;
-        }
-        let Ok(at) = chrono::DateTime::parse_from_rfc3339(&p.publish_at) else {
-            tracing::warn!(%owner, publish_at = %p.publish_at, "world: unparseable publish_at dropped");
-            continue;
-        };
-        let scheduled_at = at.with_timezone(&chrono::Utc).clamp(now, max_at);
-        out.push(PostInsert {
-            instance_id: p.instance_id,
-            content,
-            scheduled_at,
-        });
-    }
-    out
-}
-
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
     use crate::pipeline::world_pairs::WORLD_PAIRS_RULES;
+
+    /// Noon in Taipei, for a round of 24 hours and a user of no known
+    /// language.
+    pub(in crate::pipeline) fn clock() -> Clock {
+        let voice = UserVoice {
+            timezone: Some(chrono_tz::Asia::Taipei),
+            language: None,
+        };
+        Clock::new(voice, "2026-12-31T04:00:00Z".parse().unwrap(), 24)
+    }
+
+    #[test]
+    fn the_payload_has_the_time_and_posts_have_their_window_and_language() {
+        let roster = roster_of(&[Uuid::new_v4()]);
+        let voice = UserVoice {
+            timezone: None,
+            language: Some("zh-Hant".into()),
+        };
+        let spoken = Clock::new(voice, "2026-12-31T04:00:00Z".parse().unwrap(), 6);
+        let read = |clock: &Clock, posts| {
+            director_user_payload(
+                &serde_json::json!({}),
+                &roster,
+                &[],
+                clock,
+                posts,
+                None,
+                &std::collections::HashMap::new(),
+                None,
+                None,
+                None,
+            )
+        };
+        let plain = read(&spoken, false);
+        assert_eq!(data_of(&plain)["current_time"], "2026-12-31T04:00:00+00:00");
+        for absent in ["until", "user_language", "publish_at"] {
+            assert!(!plain.contains(absent), "{absent}");
+        }
+        let posts = read(&spoken, true);
+        let d = data_of(&posts);
+        assert_eq!(d["until"], "2026-12-31T10:00:00+00:00");
+        assert_eq!(d["user_language"], "zh-Hant");
+        assert!(posts.contains("用 user_language 指明的语言写"));
+
+        let posts = read(&clock(), true);
+        let d = data_of(&posts);
+        assert_eq!(d["current_time"], "2026-12-31T12:00:00+08:00");
+        assert_eq!(d["until"], "2027-01-01T12:00:00+08:00");
+        assert!(
+            !posts.contains("user_language"),
+            "nothing known, nothing said"
+        );
+    }
 
     #[test]
     fn world_audit_user_is_distinct_from_dreaming() {
@@ -863,6 +989,7 @@ pub(super) mod tests {
             &serde_json::json!({}),
             &roster,
             &[],
+            &clock(),
             false,
             None,
             &std::collections::HashMap::new(),
@@ -879,6 +1006,7 @@ pub(super) mod tests {
             &serde_json::json!({"arc": "opening"}),
             &roster,
             &["用户喜欢旅行".into()],
+            &clock(),
             false,
             None,
             &std::collections::HashMap::new(),
@@ -904,6 +1032,7 @@ pub(super) mod tests {
             &serde_json::json!({}),
             &roster,
             &[],
+            &clock(),
             false,
             None,
             &std::collections::HashMap::new(),
@@ -923,6 +1052,7 @@ pub(super) mod tests {
             &serde_json::json!({}),
             &roster,
             &[],
+            &clock(),
             false,
             Some(&life),
             &std::collections::HashMap::new(),
@@ -947,42 +1077,6 @@ pub(super) mod tests {
         let required = v["json_schema"]["schema"]["required"].as_array().unwrap();
         assert!(required.iter().any(|r| r == "seed"));
         assert!(required.iter().any(|r| r == "personas"));
-    }
-
-    #[test]
-    fn director_posts_validated_clamped_and_dropped() {
-        let inst = Uuid::new_v4();
-        let stranger = Uuid::new_v4();
-        let roster_ids: std::collections::HashSet<Uuid> = [inst].into_iter().collect();
-        let now = chrono::Utc::now();
-        let horizon_hours = 24u32;
-        let raw = serde_json::json!([
-            // valid, inside window
-            {"instance_id": inst, "content": "去了海边", "publish_at": (now + chrono::Duration::hours(2)).to_rfc3339()},
-            // beyond window ⇒ clamped to now + horizon
-            {"instance_id": inst, "content": "远期计划", "publish_at": (now + chrono::Duration::hours(100)).to_rfc3339()},
-            // past ⇒ clamped up to now
-            {"instance_id": inst, "content": "旧闻", "publish_at": (now - chrono::Duration::hours(5)).to_rfc3339()},
-            // unknown instance ⇒ dropped
-            {"instance_id": stranger, "content": "x", "publish_at": now.to_rfc3339()},
-            // malformed timestamp ⇒ dropped
-            {"instance_id": inst, "content": "y", "publish_at": "not-a-date"},
-            // blank content ⇒ dropped
-            {"instance_id": inst, "content": "  ", "publish_at": now.to_rfc3339()},
-        ]);
-        let posts = validate_director_posts(
-            raw.as_array().unwrap(),
-            &roster_ids,
-            now,
-            horizon_hours,
-            Uuid::new_v4(),
-        );
-        assert_eq!(posts.len(), 3);
-        let max_at = now + chrono::Duration::hours(i64::from(horizon_hours));
-        assert!(posts
-            .iter()
-            .all(|p| p.scheduled_at >= now && p.scheduled_at <= max_at));
-        assert_eq!(posts[2].scheduled_at, now, "past publish_at clamps to now");
     }
 
     #[test]
@@ -1016,6 +1110,7 @@ pub(super) mod tests {
             &serde_json::json!({}),
             &roster,
             &[],
+            &clock(),
             false,
             None,
             &std::collections::HashMap::new(),
@@ -1028,6 +1123,7 @@ pub(super) mod tests {
             &serde_json::json!({}),
             &roster,
             &[],
+            &clock(),
             true,
             None,
             &std::collections::HashMap::new(),
@@ -1064,6 +1160,7 @@ pub(super) mod tests {
             &serde_json::json!({}),
             &roster,
             &[],
+            &clock(),
             false,
             None,
             &std::collections::HashMap::new(),
@@ -1083,6 +1180,7 @@ pub(super) mod tests {
             &serde_json::json!({}),
             &roster,
             &[],
+            &clock(),
             true,
             None,
             &std::collections::HashMap::new(),
@@ -1100,6 +1198,7 @@ pub(super) mod tests {
             &serde_json::json!({}),
             &roster,
             &[],
+            &clock(),
             false,
             Some(&life),
             &std::collections::HashMap::new(),
@@ -1131,6 +1230,7 @@ pub(super) mod tests {
             &serde_json::json!({"arc": "opening"}),
             roster,
             &["用户喜欢旅行".into()],
+            &clock(),
             false,
             None,
             &std::collections::HashMap::new(),
@@ -1171,6 +1271,7 @@ pub(super) mod tests {
             .collect();
         let data = serde_json::json!({
             "worldview": "现代都市",
+            "current_time": "2026-12-31T12:00:00+08:00",
             "previous_seed": {"arc": "opening"},
             "personas": personas,
             "recent_user_memories": ["用户喜欢旅行"],
@@ -1264,6 +1365,7 @@ pub(super) mod tests {
             &serde_json::json!({}),
             &roster,
             &[],
+            &clock(),
             true,
             None,
             &std::collections::HashMap::new(),
@@ -1302,6 +1404,7 @@ pub(super) mod tests {
             &serde_json::json!({}),
             &roster,
             &[],
+            &clock(),
             true,
             None,
             &std::collections::HashMap::new(),
@@ -1323,6 +1426,7 @@ pub(super) mod tests {
             &serde_json::json!({}),
             &roster,
             &[],
+            &clock(),
             false,
             None,
             &bg,
@@ -1351,6 +1455,7 @@ pub(super) mod tests {
             &serde_json::json!({}),
             &roster,
             &[],
+            &clock(),
             true,
             Some(&life),
             &bg,
@@ -1965,9 +2070,11 @@ pub(super) mod tests {
     /// one whose round fails gives back its own claim alone.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_claimed_batch_runs_side_by_side(pool: sqlx::PgPool) {
-        let mut owners = Vec::new();
+        let (mut owners, mut instances) = (Vec::new(), Vec::new());
         for _ in 0..4 {
-            owners.push(enrolled_persona(&pool).await.0);
+            let (owner, instance) = enrolled_persona(&pool).await;
+            owners.push(owner);
+            instances.push(instance);
         }
         let failing = owners[1];
         sqlx::query("INSERT INTO engine.world_worldviews (owner_uid, content) VALUES ($1, '坏')")
@@ -1976,7 +2083,7 @@ pub(super) mod tests {
             .await
             .unwrap();
         let (mut state, _unused) = director_state(&pool, WORLD_TASK, &[], &[]).await;
-        let _mock = slow_director(&mut state, GOOD_WORLD).await;
+        let _mock = slow_director(&mut state, &good_world(&instances)).await;
         let resolved = state.model_config.resolve_world_director().unwrap();
         let started = std::time::Instant::now();
         assert_eq!(run_round(&state, &resolved).await.unwrap(), 3);
@@ -1991,16 +2098,76 @@ pub(super) mod tests {
         assert_eq!(failed, [(failing, 1)]);
     }
 
-    const GOOD_WORLD: &str = r#"{"seed": {"arc": "一"}, "personas": []}"#;
+    /// A round with a word on each of `instances`.
+    fn good_world(instances: &[Uuid]) -> String {
+        let personas: Vec<serde_json::Value> = instances
+            .iter()
+            .map(|i| serde_json::json!({"instance_id": i, "digest": "近况"}))
+            .collect();
+        serde_json::json!({"seed": {"arc": "一"}, "personas": personas}).to_string()
+    }
+
+    /// A schema's empty shell, and a round about nobody in the roster, are
+    /// replies that did not parse.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_empty_shell_goes_to_the_fallback(pool: sqlx::PgPool) {
+        let (owner, instance) = enrolled_persona(&pool).await;
+        let good = good_world(&[instance]);
+        let (state, _mock) = director_state(
+            &pool,
+            WORLD_TASK,
+            &["b/m"],
+            &[
+                ("a/m", r#"{"seed": {}, "personas": [], "posts": []}"#),
+                ("b/m", &good),
+            ],
+        )
+        .await;
+        assert_eq!(
+            tick(&state, owner).await,
+            (1, serde_json::json!({"arc": "一"}), 0)
+        );
+
+        let (owner, _) = enrolled_persona(&pool).await;
+        let stranger = good_world(&[Uuid::new_v4()]);
+        let (state, _mock) = director_state(&pool, WORLD_TASK, &[], &[("a/m", &stranger)]).await;
+        assert_eq!(tick(&state, owner).await, (0, serde_json::json!({}), 1));
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_empty_seed_leaves_the_previous_one(pool: sqlx::PgPool) {
+        let (owner, instance) = enrolled_persona(&pool).await;
+        // A world already under way: the hash of no custom worldview.
+        sqlx::query(
+            "UPDATE engine.world_states SET seed = '{\"arc\": \"旧\"}', worldview_hash = $2 \
+             WHERE owner_uid = $1",
+        )
+        .bind(owner)
+        .bind(worldview_sha256_hex(""))
+        .execute(&pool)
+        .await
+        .unwrap();
+        let reply = serde_json::json!({
+            "seed": {},
+            "personas": [{"instance_id": instance, "digest": "近况"}],
+        })
+        .to_string();
+        let (state, _mock) = director_state(&pool, WORLD_TASK, &[], &[("a/m", &reply)]).await;
+        assert_eq!(
+            tick(&state, owner).await,
+            (1, serde_json::json!({"arc": "旧"}), 0)
+        );
+    }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_reply_that_does_not_parse_goes_to_the_fallback(pool: sqlx::PgPool) {
-        let (owner, _) = enrolled_persona(&pool).await;
+        let (owner, instance) = enrolled_persona(&pool).await;
+        let good = good_world(&[instance]);
         let (state, _mock) = director_state(
             &pool,
             WORLD_TASK,
             &["b/m", "c/m"],
-            &[("a/m", "not json"), ("b/m", GOOD_WORLD)],
+            &[("a/m", "not json"), ("b/m", &good)],
         )
         .await;
         assert_eq!(
@@ -2088,6 +2255,7 @@ pub(super) mod tests {
                 &serde_json::json!({}),
                 &[],
                 &[],
+                &clock(),
                 false,
                 None,
                 &std::collections::HashMap::new(),
@@ -2115,6 +2283,7 @@ pub(super) mod tests {
                 seed,
                 roster,
                 &[],
+                &clock(),
                 false,
                 None,
                 &std::collections::HashMap::new(),
