@@ -570,6 +570,6 @@ eros-engine backfill-views [--user UUID]... [--dry-run] [--skip-history]
 - `crates/eros-engine-server/src/routes/svc.rs` —— `/svc/v1/*` 各子树
 - `crates/eros-engine-server/src/backfill.rs` —— `backfill-views`
 - `crates/eros-engine-store/src/chat.rs` —— `set_voice_bootstrap`、`action_presses`
-- `crates/eros-engine-store/migrations/0000_baseline.sql`：`user_views`、`view_extraction_events` 与 `user_metadata` 的 `views_*` 各列；`0111_user_bio.sql`：小传的各列
+- `crates/eros-engine-store/migrations/0000_baseline.sql`：`user_views`、`view_extraction_events` 与 `user_metadata` 的 `views_*` 各列，以及小传的各列
 - `examples/model_config.d/views.toml` —— `[tasks.view_extraction]`
 - 设计：[2026-12-24-insight-3-0-views-design.md](superpowers/specs/2026-12-24-insight-3-0-views-design.md)；观念需要的来源与掷骰：[2026-12-26-injection-by-chance-and-view-sources-design.md](superpowers/specs/2026-12-26-injection-by-chance-and-view-sources-design.md)；prompt 里各行的顺序，以及列表满时怎么腾位置：[2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md](superpowers/specs/2026-12-26-v3-3-2-recall-domains-view-rotation-scan-basis-and-no-contraception-design.md)

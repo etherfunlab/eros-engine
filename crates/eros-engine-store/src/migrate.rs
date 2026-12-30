@@ -2,9 +2,9 @@
 //! The migrate entry: collapse legacy `_sqlx_migrations` history onto the
 //! baseline, then run the embedded sqlx migrator.
 //!
-//! `0000_baseline.sql` holds the v3.3.2 schema (the folded 0000–0109). A
-//! database that lived through those files carries rows at or under 109 in
-//! `_sqlx_migrations` (the earlier baseline's row 0 and rows 104–109) and
+//! `0000_baseline.sql` holds the v3.4.2 schema (the folded 0000–0112). A
+//! database that lived through those files carries rows at or under 112 in
+//! `_sqlx_migrations` (the earlier baseline's row 0 and rows 110–112) and
 //! must never run the baseline; [`migrate`] rewrites that history instead —
 //! those rows become one version-0 row with the baseline's checksum — and
 //! sqlx then treats the baseline as applied. A fresh database skips the
@@ -18,21 +18,22 @@ use sqlx::PgPool;
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
 /// Highest folded version: history rows `0..=FLOOR` collapse onto the
-/// baseline. 0109 is the last migration of v3.3, v3.3.1 and v3.3.2; a database
-/// that never reached it predates v3.3, and its pending migrations below
+/// baseline. 0112 is the last migration of v3.4.2; a database that never
+/// reached it predates v3.4.2, and its pending migrations below
 /// the floor no longer exist as files. Each minor release moves the floor to
 /// the last migration of the release before it (spec
 /// 2026-12-21-v3-2-0-migration-baseline-design.md §2).
-const FLOOR: i64 = 109;
+const FLOOR: i64 = 112;
 
 /// [`migrate`]'s failures: the collapse's own refusal, or anything sqlx
 /// raises.
 #[derive(Debug, thiserror::Error)]
 pub enum MigrateFailure {
     #[error(
-        "this database predates v3.3 (its migration history stops before \
-         0109); upgrade to v3.3.2 and run its migrations first (a database \
-         older than v3.2.1 goes through v3.2.2 on the way, one older than \
+        "this database predates v3.4.2 (its migration history stops before \
+         0112); upgrade to v3.4.2 and run its migrations first (a database \
+         older than v3.3 goes through v3.3.2 on the way, one older than \
+         v3.2.1 through v3.2.2 before that, one older than \
          v3.1.4 through v3.1.5 before that, and one older than v2.3.1 \
          through v2.3.1 before that)"
     )]
@@ -175,19 +176,19 @@ mod tests {
     }
 
     /// The history of a database on the release whose last migration is
-    /// `last`, once the v3.3 collapse has run on it: the old baseline's
+    /// `last`, once the v3.4 collapse has run on it: the old baseline's
     /// row and one row per migration since.
     fn collapsed_through(last: i64) -> impl Iterator<Item = i64> {
-        std::iter::once(0).chain(104..=last)
+        std::iter::once(0).chain(110..=last)
     }
 
-    /// A database that lived through v3.3.2: its schema (the baseline body
+    /// A database that lived through v3.4.2: its schema (the baseline body
     /// is exactly that) plus the bookkeeping rows of the old baseline and
-    /// 0104..=0109.
-    async fn fabricate_v3_3_2(pool: &PgPool) {
+    /// 0110..=0112.
+    async fn fabricate_v3_4_2(pool: &PgPool) {
         stub_bookkeeping(pool).await;
         sqlx::raw_sql(BASELINE_SQL).execute(pool).await.unwrap();
-        fake_history(pool, collapsed_through(109)).await;
+        fake_history(pool, collapsed_through(112)).await;
     }
 
     async fn bookkeeping(pool: &PgPool) -> Vec<(i64, Vec<u8>)> {
@@ -214,23 +215,20 @@ mod tests {
     }
 
     #[sqlx::test(migrations = false)]
-    async fn upgrade_from_v3_3_2_collapses_and_applies_the_increments(pool: PgPool) {
-        fabricate_v3_3_2(&pool).await;
-        let user = uuid::Uuid::new_v4();
-        sqlx::query("INSERT INTO engine.user_metadata (user_id) VALUES ($1)")
-            .bind(user)
-            .execute(&pool)
-            .await
-            .unwrap();
+    async fn upgrade_from_v3_4_2_collapses_and_applies_the_increments(pool: PgPool) {
+        fabricate_v3_4_2(&pool).await;
+        let genome: uuid::Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.persona_genomes (name, system_prompt) \
+             VALUES ('Aria', 'sp') RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
         migrate(&pool).await.unwrap();
 
         let rows = bookkeeping(&pool).await;
         let versions: Vec<i64> = rows.iter().map(|r| r.0).collect();
-        assert_eq!(
-            versions,
-            [0, 110, 111, 112, 113, 114],
-            "collapsed + the increments"
-        );
+        assert_eq!(versions, [0, 113, 114], "collapsed + the increments");
         let baseline = MIGRATOR.iter().find(|m| m.version == 0).unwrap();
         assert_eq!(
             rows[0].1,
@@ -238,26 +236,23 @@ mod tests {
             "row 0 carries the baseline checksum"
         );
 
-        // 0110 and 0111 applied on the v3.3.2 schema, and the row that was
-        // there is still there, without a bio.
-        let merged_into: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM information_schema.columns \
-              WHERE table_schema = 'engine' AND table_name = 'chat_turn_queue' \
-                AND column_name = 'merged_into')",
+        // 0113 and 0114 applied on the v3.4.2 schema, and the row that was
+        // there is still there, without phases.
+        let scripts: bool = sqlx::query_scalar(
+            "SELECT to_regclass('engine.persona_event_scripts') IS NOT NULL \
+                AND to_regclass('engine.persona_event_beats') IS NOT NULL",
         )
         .fetch_one(&pool)
         .await
         .unwrap();
-        assert!(merged_into, "0110 adds chat_turn_queue.merged_into");
-        let no_bio: bool = sqlx::query_scalar(
-            "SELECT bio IS NULL AND bio_tried_at IS NULL \
-               FROM engine.user_metadata WHERE user_id = $1",
-        )
-        .bind(user)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert!(no_bio, "0111 adds the bio columns, empty");
+        assert!(scripts, "0113 creates the two event script tables");
+        let no_phases: bool =
+            sqlx::query_scalar("SELECT phases IS NULL FROM engine.persona_genomes WHERE id = $1")
+                .bind(genome)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert!(no_phases, "0114 adds the phases column, empty");
         let phrases: i32 = sqlx::query_scalar(
             "SELECT jsonb_array_length(payload) FROM engine.error_handling_config \
               WHERE kind = 'chat_stream_failure_fallback_phrases'",
@@ -272,7 +267,7 @@ mod tests {
     async fn fresh_database_applies_baseline_and_increments(pool: PgPool) {
         migrate(&pool).await.unwrap();
         let versions: Vec<i64> = bookkeeping(&pool).await.iter().map(|r| r.0).collect();
-        assert_eq!(versions, [0, 110, 111, 112, 113, 114]);
+        assert_eq!(versions, [0, 113, 114]);
         let phrases: i32 = sqlx::query_scalar(
             "SELECT jsonb_array_length(payload) FROM engine.error_handling_config \
               WHERE kind = 'chat_stream_failure_fallback_phrases'",
@@ -285,13 +280,14 @@ mod tests {
 
     /// A history that never reached the floor cannot be folded: its pending
     /// migrations below it no longer exist as files. One that stops right
-    /// below it, one on v3.2.2, one on v3.1.5, and one from before the first
-    /// baseline.
+    /// below it (v3.4 and v3.4.1), one on v3.3.2, one on v3.2.2, one on
+    /// v3.1.5, and one from before the first baseline.
     #[sqlx::test(migrations = false)]
     async fn a_history_that_stops_before_the_floor_is_refused_untouched(pool: PgPool) {
         stub_bookkeeping(&pool).await;
-        let histories: [Vec<i64>; 4] = [
-            collapsed_through(108).collect(),
+        let histories: [Vec<i64>; 5] = [
+            collapsed_through(111).collect(),
+            std::iter::once(0).chain(104..=109).collect(),
             std::iter::once(0).chain(101..=103).collect(),
             std::iter::once(0).chain(78..=100).collect(),
             (0..=60).collect(),
@@ -308,7 +304,7 @@ mod tests {
                 matches!(err, MigrateFailure::PredatesBaseline),
                 "got: {err}"
             );
-            assert!(err.to_string().contains("v3.3.2"), "{err}");
+            assert!(err.to_string().contains("v3.4.2"), "{err}");
             assert_eq!(bookkeeping(&pool).await, before, "history untouched");
         }
     }
@@ -317,21 +313,21 @@ mod tests {
     /// schema; folding it away would erase the marker sqlx itself refuses on.
     #[sqlx::test(migrations = false)]
     async fn a_dirty_folded_row_is_refused_untouched(pool: PgPool) {
-        fabricate_v3_3_2(&pool).await;
-        sqlx::query("UPDATE _sqlx_migrations SET success = false WHERE version = 106")
+        fabricate_v3_4_2(&pool).await;
+        sqlx::query("UPDATE _sqlx_migrations SET success = false WHERE version = 111")
             .execute(&pool)
             .await
             .unwrap();
         let before = bookkeeping(&pool).await;
         let err = migrate(&pool).await.unwrap_err();
         assert!(
-            matches!(err, MigrateFailure::DirtyHistory(106)),
+            matches!(err, MigrateFailure::DirtyHistory(111)),
             "got: {err}"
         );
-        assert!(err.to_string().contains("version 106"), "{err}");
+        assert!(err.to_string().contains("version 111"), "{err}");
         assert_eq!(bookkeeping(&pool).await, before, "history untouched");
         let still_failed: bool =
-            sqlx::query_scalar("SELECT NOT success FROM _sqlx_migrations WHERE version = 106")
+            sqlx::query_scalar("SELECT NOT success FROM _sqlx_migrations WHERE version = 111")
                 .fetch_one(&pool)
                 .await
                 .unwrap();
@@ -340,7 +336,7 @@ mod tests {
 
     #[sqlx::test(migrations = false)]
     async fn migrate_is_idempotent_after_the_collapse(pool: PgPool) {
-        fabricate_v3_3_2(&pool).await;
+        fabricate_v3_4_2(&pool).await;
         migrate(&pool).await.unwrap();
         let first = bookkeeping(&pool).await;
         migrate(&pool).await.unwrap();

@@ -3330,4 +3330,4 @@ engine 不给正式大餐写穿着：开着[服装管家](model-config.zh.md#tas
 - `crates/eros-engine-store/src/life_choices.rs::LifeChoiceRepo`：选择行、`pending`、`resolve_in_tx`、`settled`、`settled_by_her_ask`、`unprotected_settled`、`ordinary_sleep_accepted`、`angry_asked_since`、`settled_since`、`answered_since`、`asked_since`、`accepted_kind_that_placed`（写下某个事件的是哪次请求）、`streak_anchor`；`LifeChoiceKind::step_up_event`，她的提议开始的事件，`is_bath`，哪几种被接受时带她的图。
 - `crates/eros-engine-store/src/affinity.rs::AffinityRepo`：`persist_life_choice_drop_in_tx`、`last_judged_endpoints`、`latest_status_change`、`write_relationship_in_tx`、`set_cold_war`。
 - `crates/eros-engine-store/src/chat.rs::ChatRepo`：`set_needs` 与 `latest_needs`；`turn_timing`、`user_message_times` 与 `last_user_message_at`，时机信号和她的睡眠读的那些时间；`latest_needs_through` 与 `user_messages_before`，请求读她状态时用的两次读取；`messages_with_user`，为了出气的请求数的消息；`latest_scopes`，浪漫选择据以判断一对关系的 scope。
-- `crates/eros-engine-store/migrations/0000_baseline.sql`：事件表与选择表、needs 索引、周期用的索引，以及放宽后的 affinity `event_type` 检查；`0112_life_choice_variant.sql`：`life_choices.variant`。
+- `crates/eros-engine-store/migrations/0000_baseline.sql`：事件表与选择表、needs 索引、周期用的索引，以及放宽后的 affinity `event_type` 检查。
