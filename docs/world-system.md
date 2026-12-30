@@ -348,8 +348,8 @@ user, or said of them that `material` does not say.
 Either way the engine checks each entry against the active roster and stores it
 **unpublished**. A `publish_at` without an offset is read on the user's clock. One
 outside the coming interval keeps its time of day on the first day that puts it
-inside; one that has no such day, or cannot be read, is spread evenly over the
-interval with the others like it. Publishing is a pure-SQL status flip when the
+inside; one that has no such day, cannot be read, or is another post's already, is
+spread evenly over the interval with the others like it. Publishing is a pure-SQL status flip when the
 time arrives: no LLM cost and no delay at publish time.
 
 `WORLD_TOWN_DISABLED` stops post *generation* too, not just the sweeper — so

@@ -24,7 +24,7 @@ The output is `{"posts": [{"instance_id", "content", "publish_at"}]}`. What the 
 ## What changes without touching anything
 
 - **The director reads the time.** Its payload has `current_time`, on the clock of the user's newest `user_timezone`, else UTC. When it writes the posts it also has `until`, the end of the interval, and `user_language`.
-- **Posts no longer come out all at once.** A `publish_at` with the wrong date used to become the current moment. It now keeps its time of day and moves into the coming interval; one with no place there, or that cannot be read, is spread over the interval.
+- **Posts no longer come out all at once.** A `publish_at` with the wrong date used to become the current moment. It now keeps its time of day and moves into the coming interval; one with no place there, that cannot be read, or that is another post's already is spread over the interval.
 - **The town follows the user's language** in posts, comments and the author's replies, whatever language the characters' cards are in.
 - **An empty shell is no round.** A director's reply that says nothing of any character, or a story director's whose `insight` sets no field, goes to the next fallback model, and fails the round when that one does the same. An empty `seed` in an otherwise good round leaves the previous seed. Before, such a reply was stored: the next round started the world over, or the character's `insight` was emptied.
 - **A group send records** `user_timezone`, `user_country`, `user_region` and `user_language` on the user's message, as a one-to-one send does.
