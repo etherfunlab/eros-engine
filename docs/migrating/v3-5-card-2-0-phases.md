@@ -21,7 +21,7 @@ A card can carry `data.phases`: conditions on where the relationship stands (the
 
 1. **Run the migrations.** `0114` adds one nullable column, `engine.persona_genomes.phases`. An engine of this release names the column whenever it loads a persona, so no turn is answered without it.
 2. **Start the new image.**
-3. **Only then send a card with `data.phases` or `"2.0"`.** `data` is a closed list: an engine older than v3.5 refuses the whole card for the field it does not know, and refuses `"2.0"` as an unknown version.
+3. **Only then send a card with `data.phases` or `"2.0"`.** `data` is a closed list: an engine older than v3.5 refuses the whole card for the field it does not know, and refuses `"2.0"` as an unknown version. Wait until no older image is still serving: an older engine that overwrites a genome leaves the `phases` column as it was, so a card replaced through it would keep the phases of the card before.
 
 Rolling the engine back below v3.5 after step 3 has the same effect: a genome write with such a card is a `400`, and every BYOC request that carries one is refused. Genomes already stored keep working under the older engine, without their phases.
 
