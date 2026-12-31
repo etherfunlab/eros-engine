@@ -22,6 +22,7 @@ pub(crate) struct DirectorSeat<'a> {
     pub bond: BondLabel,
     pub chemistry: ChemistryLabel,
     pub rung: u8,
+    pub admin: bool,
 }
 
 /// The engine-owned user message (spec §5.3). Byte layout pinned by test.
@@ -45,10 +46,12 @@ pub(crate) fn director_context(
             Some(p) => format!("{}（{}）", seat.name, p.trim()),
             None => format!("{} ", seat.name),
         };
+        let role = if seat.admin { "[管理员] " } else { "" };
         s.push_str(&format!(
-            "- {}：{}bond={} chemistry={} 亲密度=第 {} 档\n",
+            "- {}：{}{}bond={} chemistry={} 亲密度=第 {} 档\n",
             handle(i),
             who,
+            role,
             seat.bond.as_key(),
             seat.chemistry.as_key(),
             seat.rung
@@ -233,6 +236,7 @@ mod tests {
                 bond: BondLabel::Friend,
                 chemistry: ChemistryLabel::Crush,
                 rung: 2,
+                admin: false,
             },
             DirectorSeat {
                 name: "阿哲",
@@ -240,6 +244,7 @@ mod tests {
                 bond: BondLabel::Acquaintance,
                 chemistry: ChemistryLabel::Spark,
                 rung: 1,
+                admin: false,
             },
         ];
         let got = director_context(
@@ -274,6 +279,7 @@ mod tests {
             bond: BondLabel::Friend,
             chemistry: ChemistryLabel::Spark,
             rung: 1,
+            admin: false,
         };
         let got = director_context(
             None,
@@ -296,6 +302,34 @@ mod tests {
     }
 
     #[test]
+    fn the_director_reads_who_is_an_admin() {
+        let seat = |name, personality| DirectorSeat {
+            name,
+            personality,
+            bond: BondLabel::Friend,
+            chemistry: ChemistryLabel::Spark,
+            rung: 1,
+            admin: true,
+        };
+        let got = director_context(
+            None,
+            &[seat("小美", Some("温柔")), seat("阿哲", None)],
+            false,
+            "",
+            &[],
+            &[],
+            "嗨",
+        );
+        assert!(
+            got.contains(
+                "- m1：小美（温柔）[管理员] bond=friend chemistry=spark 亲密度=第 1 档\n\
+                 - m2：阿哲 [管理员] bond=friend chemistry=spark 亲密度=第 1 档\n"
+            ),
+            "{got}"
+        );
+    }
+
+    #[test]
     fn director_context_names_seven_handles() {
         let seats: Vec<DirectorSeat<'_>> = (0..7)
             .map(|_| DirectorSeat {
@@ -304,6 +338,7 @@ mod tests {
                 bond: BondLabel::Friend,
                 chemistry: ChemistryLabel::Spark,
                 rung: 1,
+                admin: false,
             })
             .collect();
         let got = director_context(None, &seats, true, "", &[], &[], "嗨");
@@ -321,6 +356,7 @@ mod tests {
             bond: BondLabel::Friend,
             chemistry: ChemistryLabel::Spark,
             rung: 1,
+            admin: false,
         }];
         let got = director_context(None, &seats, false, "", &[], &[], "嗨");
         assert!(!got.contains("[成员关系]"));

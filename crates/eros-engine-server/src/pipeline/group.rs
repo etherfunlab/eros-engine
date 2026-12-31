@@ -105,32 +105,57 @@ pub(crate) fn speaker_view(
         .collect()
 }
 
-/// The speaker's `[群聊]` block. `others` are the other seated members'
-/// names, one-line personalities, and what each is to the speaker.
+/// Another seated member as the speaker's `[群聊]` block names her.
+pub(crate) struct Present {
+    pub name: String,
+    pub personality: Option<String>,
+    /// What she is to the speaker.
+    pub relation: Option<String>,
+    pub admin: bool,
+}
+
+/// The speaker's `[群聊]` block. `admin` is the speaker's own role.
+/// `joined`: the fully worded join sentence, or None.
 pub(crate) fn group_block(
     title: Option<&str>,
-    others: &[(String, Option<String>, Option<String>)],
+    admin: bool,
+    others: &[Present],
+    joined: Option<&str>,
 ) -> String {
     let mut s = String::from("\n\n[群聊]\n");
     match title {
         Some(t) => s.push_str(&format!("你现在在群聊「{t}」里。\n")),
         None => s.push_str("你现在在一个群聊里。\n"),
     }
+    if admin {
+        s.push_str("你是这个群的管理员。\n");
+    }
     if others.is_empty() {
         s.push_str("群里只有你和对方。\n");
     } else {
         s.push_str("在场的还有：\n");
-        for (name, personality, relation) in others {
+        for Present {
+            name,
+            personality,
+            relation,
+            admin,
+        } in others
+        {
+            let role = if *admin { "（管理员）" } else { "" };
             let about: Vec<&str> = [personality, relation]
                 .into_iter()
                 .filter_map(|p| p.as_deref().map(str::trim).filter(|p| !p.is_empty()))
                 .collect();
             if about.is_empty() {
-                s.push_str(&format!("- {name}\n"));
+                s.push_str(&format!("- {name}{role}\n"));
             } else {
-                s.push_str(&format!("- {name}：{}\n", about.join("；")));
+                s.push_str(&format!("- {name}{role}：{}\n", about.join("；")));
             }
         }
+    }
+    if let Some(j) = joined {
+        s.push_str(j);
+        s.push('\n');
     }
     s.push_str("只说你自己的话，不替别人说话，不在开头写名字。");
     s
@@ -258,6 +283,7 @@ struct Seat {
     persona: CompanionPersona,
     affinity: Affinity,
     signals: ConversationSignals,
+    admin: bool,
 }
 
 impl GroupTurn {
@@ -351,6 +377,7 @@ async fn load_seat(state: &AppState, group_session_id: Uuid, m: &GroupMember) ->
         persona,
         affinity,
         signals,
+        admin: m.is_admin,
     })
 }
 
@@ -514,6 +541,7 @@ pub(crate) fn run_group_turn(
                         bond: s.affinity.bond_label(),
                         chemistry: s.affinity.chemistry_label(),
                         rung: s.affinity.intimacy_rung(),
+                        admin: s.admin,
                     })
                     .collect();
                 let mention_names: Vec<String> = turn
@@ -907,23 +935,26 @@ pub(crate) fn run_group_turn(
                 AbortOnDrop(None)
             };
 
-            let others: Vec<(String, Option<String>, Option<String>)> = seats
+            let others: Vec<Present> = seats
                 .iter()
                 .filter(|s| s.member_session_id != seat.member_session_id)
-                .map(|s| {
-                    (
-                        s.persona.genome.name.clone(),
-                        s.persona.genome.tip_personality.clone(),
-                        crate::relations::between(&relations, seat.instance_id, s.instance_id)
-                            .and_then(|r| crate::relations::body(r, seat.instance_id)),
+                .map(|s| Present {
+                    name: s.persona.genome.name.clone(),
+                    personality: s.persona.genome.tip_personality.clone(),
+                    relation: crate::relations::between(
+                        &relations,
+                        seat.instance_id,
+                        s.instance_id,
                     )
+                    .and_then(|r| crate::relations::body(r, seat.instance_id)),
+                    admin: s.admin,
                 })
                 .collect();
             let view = GroupSpeakerView {
                 group_session_id: turn.group_session_id,
                 speaker_session_id: seat.member_session_id,
                 names: names.clone(),
-                block: group_block(turn.title.as_deref(), &others),
+                block: group_block(turn.title.as_deref(), seat.admin, &others, None),
                 reactions: group_reactions_fragment(
                     &reacted,
                     seat.member_session_id,
@@ -1485,12 +1516,20 @@ mod tests {
 
     #[test]
     fn group_block_is_byte_exact() {
+        let present = |name: &str, personality: Option<&str>, relation: Option<&str>| Present {
+            name: name.into(),
+            personality: personality.map(Into::into),
+            relation: relation.map(Into::into),
+            admin: false,
+        };
         let b = group_block(
             Some("周末爬山"),
+            false,
             &[
-                ("小美".into(), Some("活泼".into()), None),
-                ("阿哲".into(), None, None),
+                present("小美", Some("活泼"), None),
+                present("阿哲", None, None),
             ],
+            None,
         );
         assert_eq!(
             b,
@@ -1498,19 +1537,40 @@ mod tests {
         );
         let known = group_block(
             None,
+            false,
             &[
-                ("小美".into(), Some("活泼".into()), Some("姐妹。".into())),
-                ("阿哲".into(), None, Some("同事。".into())),
+                present("小美", Some("活泼"), Some("姐妹。")),
+                present("阿哲", None, Some("同事。")),
             ],
+            None,
         );
         assert!(
             known.contains("在场的还有：\n- 小美：活泼；姐妹。\n- 阿哲：同事。\n只说"),
             "{known}"
         );
-        let alone = group_block(None, &[]);
+        let alone = group_block(None, false, &[], None);
         assert_eq!(
             alone,
             "\n\n[群聊]\n你现在在一个群聊里。\n群里只有你和对方。\n只说你自己的话，不替别人说话，不在开头写名字。"
+        );
+    }
+    #[test]
+    fn group_block_names_the_admins_and_the_join() {
+        let admin = |name: &str, personality: Option<&str>| Present {
+            name: name.into(),
+            personality: personality.map(Into::into),
+            relation: None,
+            admin: true,
+        };
+        let b = group_block(
+            Some("周末爬山"),
+            true,
+            &[admin("小美", Some("活泼")), admin("阿哲", None)],
+            Some("小林刚进群。"),
+        );
+        assert_eq!(
+            b,
+            "\n\n[群聊]\n你现在在群聊「周末爬山」里。\n你是这个群的管理员。\n在场的还有：\n- 小美（管理员）：活泼\n- 阿哲（管理员）\n小林刚进群。\n只说你自己的话，不替别人说话，不在开头写名字。"
         );
     }
 }

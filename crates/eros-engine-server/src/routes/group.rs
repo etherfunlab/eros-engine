@@ -2266,6 +2266,60 @@ mod tests {
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_admin_reads_her_role_and_the_others_read_it_too(pool: PgPool) {
+        let verdict = r#"{"speakers":[{"member":"m1","action":"reply_text","inner_state":null,"reply_mode":null,"clothing":null},{"member":"m2","action":"reply_text","inner_state":null,"reply_mode":null,"clothing":null}],"reason":null}"#;
+        let mut f = fixture(pool, Some(director_sse(verdict)), 200, None).await;
+        eros_engine_store::group::GroupRepo { pool: &f.pool }
+            .set_admin(f.group, f.user, f.a, true)
+            .await
+            .unwrap();
+        let (s, body) = send(
+            &mut f,
+            json!({"content":"嗨","client_msg_id":"01JRRRRRRRRRRRRRRRRRRRRRRA"}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let requests: Vec<String> = f
+            ._server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| r.body_json::<Value>().unwrap())
+            .filter_map(|b| {
+                Some(
+                    b["messages"]
+                        .as_array()?
+                        .iter()
+                        .filter_map(|m| m["content"].as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                )
+            })
+            .collect();
+        let director: Vec<&String> = requests.iter().filter(|p| p.contains("[成员]")).collect();
+        assert_eq!(director.len(), 1, "{requests:#?}");
+        assert!(director[0].contains("[管理员] bond="), "{}", director[0]);
+        let speakers: Vec<&String> = requests
+            .iter()
+            .filter(|p| p.contains("[群聊]\n你现在"))
+            .collect();
+        assert_eq!(speakers.len(), 2, "{requests:#?}");
+        assert!(
+            speakers[0].contains("你是这个群的管理员。"),
+            "{}",
+            speakers[0]
+        );
+        assert!(!speakers[0].contains("（管理员）"), "{}", speakers[0]);
+        assert!(speakers[1].contains("- 小美（管理员）"), "{}", speakers[1]);
+        assert!(
+            !speakers[1].contains("你是这个群的管理员。"),
+            "{}",
+            speakers[1]
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn director_reads_the_members_1to1_affinity(pool: PgPool) {
         let verdict = r#"{"speakers":[{"member":"m1","action":"reply_text","inner_state":null,"reply_mode":null,"clothing":null}],"reason":null}"#;
         let mut f = fixture(pool, Some(director_sse(verdict)), 200, None).await;
