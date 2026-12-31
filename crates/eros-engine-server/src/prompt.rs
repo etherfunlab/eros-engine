@@ -4219,9 +4219,8 @@ fn render_prompt(
     // before), the events she is in and what their scripts have told so far,
     // then what she has not yet said about an offline stretch or a false
     // alarm, then the date she is on. They are drawn facts of this moment, so
-    // they sit under `[now]`, outside `[character_state]`, which is where the
-    // relationship stands and outranks the world blocks only: a story digest
-    // written before an event started must not override it.
+    // they sit under `[now]`; `[character_state]` holds where the relationship
+    // stands.
     let event_line = |label: &str, v: &Option<String>| {
         v.as_deref()
             .map(str::trim)

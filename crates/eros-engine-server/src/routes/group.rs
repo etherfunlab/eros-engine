@@ -3104,6 +3104,36 @@ mod tests {
         );
     }
 
+    /// Spec 2027-01-01-group-join-turn-group-admins-town-pictures-and-town-
+    /// mentions-design.md §4.2: the composer reads the join line.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_join_turns_picture_reads_the_join_line(pool: PgPool) {
+        let verdict = r#"{"speakers":[{"member":"m2","action":"reply_image","inner_state":null,"reply_mode":null,"clothing":null}],"reason":null}"#;
+        let mut f = fixture_with(
+            pool,
+            Some(director_sse(verdict)),
+            200,
+            None,
+            COMPOSE_TASK,
+            |_| {},
+        )
+        .await;
+        mount_composer(&f._server).await;
+        let b = f.b;
+        let (s, body) = send(
+            &mut f,
+            json!({"content":"","client_msg_id":"01JJOINTTTTTTTTTTTTTTTTTTG",
+                   "joined":[b],"image":{}}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(cast_of(&body), vec![b], "{body}");
+        let composer = sent_to(&f, "composer-model").await;
+        assert_eq!(composer.len(), 1, "{body}");
+        let read = texts(&composer[0]).join("\n");
+        assert!(read.contains("（把阿哲拉进了群聊）"), "{read}");
+    }
+
     async fn mount_failing_composer(server: &wiremock::MockServer) {
         wiremock::Mock::given(wiremock::matchers::path("/api/v1/chat/completions"))
             .and(wiremock::matchers::body_partial_json(
@@ -4572,5 +4602,30 @@ mod tests {
         assert_eq!(s, StatusCode::OK, "{body}");
         assert_eq!(settled_status(&f.pool, f.group).await, "done");
         assert_eq!(last_message(&mut f).await["role"], "assistant");
+    }
+
+    /// With no newcomer to seat and nobody mentioned, the rule casts as on an
+    /// ordinary turn.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_join_turn_with_nobody_seatable_falls_back_to_the_ordinary_cast(pool: PgPool) {
+        let mut f = fixture(pool, None, 200, None).await;
+        sqlx::query(
+            "UPDATE engine.persona_instances SET status = 'archived' \
+             WHERE id = (SELECT instance_id FROM engine.chat_sessions WHERE id = $1)",
+        )
+        .bind(f.b)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+        let b = f.b;
+        let (s, body) = send(
+            &mut f,
+            json!({"content":"","client_msg_id":"01JJOINVVVVVVVVVVVVVVVVVVG",
+                   "joined":[b],"mentions":[]}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(cast_of(&body), vec![f.a], "{body}");
+        assert!(body.contains(r#""type":"final""#), "{body}");
     }
 }

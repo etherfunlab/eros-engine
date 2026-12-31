@@ -139,10 +139,10 @@ pub(crate) fn group_block(
             name,
             personality,
             relation,
-            admin,
+            admin: is_admin,
         } in others
         {
-            let role = if *admin { "（管理员）" } else { "" };
+            let role = if *is_admin { "（管理员）" } else { "" };
             let about: Vec<&str> = [personality, relation]
                 .into_iter()
                 .filter_map(|p| p.as_deref().map(str::trim).filter(|p| !p.is_empty()))
@@ -1721,6 +1721,7 @@ mod tests {
             "\n\n[群聊]\n你现在在一个群聊里。\n群里只有你和对方。\n只说你自己的话，不替别人说话，不在开头写名字。"
         );
     }
+
     #[test]
     fn group_block_names_the_admins_and_the_join() {
         let admin = |name: &str, personality: Option<&str>| Present {
