@@ -65,6 +65,16 @@ pub struct ReplyCandidate {
     pub author_instance_id: Uuid,
 }
 
+/// What the picture of a post is composed from, and the prompt kept for it.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct PostPicture {
+    pub instance_id: Uuid,
+    pub content: String,
+    pub published_at: DateTime<Utc>,
+    pub with_image: bool,
+    pub image_request: Option<serde_json::Value>,
+}
+
 pub struct WorldTownRepo<'a> {
     pub pool: &'a PgPool,
 }
@@ -555,6 +565,42 @@ impl<'a> WorldTownRepo<'a> {
         .fetch_optional(self.pool)
         .await
     }
+
+    /// The post as the owner's feed shows it (owner, published, town on),
+    /// else `None`.
+    pub async fn post_picture(
+        &self,
+        owner_uid: Uuid,
+        post_id: Uuid,
+    ) -> Result<Option<PostPicture>, sqlx::Error> {
+        sqlx::query_as(
+            "SELECT p.instance_id, p.content, p.published_at, p.with_image, p.image_request \
+             FROM engine.world_posts p \
+             JOIN engine.world_enrollments we \
+               ON we.owner_uid = p.owner_uid AND we.town_enabled \
+             WHERE p.id = $1 AND p.owner_uid = $2 AND p.published_at IS NOT NULL",
+        )
+        .bind(post_id)
+        .bind(owner_uid)
+        .fetch_optional(self.pool)
+        .await
+    }
+
+    /// Stores `request` if none is stored; returns what is stored afterwards.
+    pub async fn keep_image_request(
+        &self,
+        post_id: Uuid,
+        request: &serde_json::Value,
+    ) -> Result<serde_json::Value, sqlx::Error> {
+        sqlx::query_scalar(
+            "UPDATE engine.world_posts SET image_request = COALESCE(image_request, $2) \
+             WHERE id = $1 RETURNING image_request",
+        )
+        .bind(post_id)
+        .bind(request)
+        .fetch_one(self.pool)
+        .await
+    }
 }
 
 /// Schedule posts, unpublished, in the caller's transaction.
@@ -729,6 +775,50 @@ mod tests {
         .fetch_one(pool)
         .await
         .unwrap()
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn post_picture_is_the_owners_published_post_only(pool: PgPool) {
+        let (owner, aria) = seed_town_owner(&pool).await;
+        let (other_owner, _) = seed_town_owner(&pool).await;
+        let post = seed_post(&pool, owner, aria, "sunset", true).await;
+        let unpublished = seed_post(&pool, owner, aria, "later", false).await;
+        let repo = WorldTownRepo { pool: &pool };
+
+        let got = repo.post_picture(owner, post).await.unwrap().unwrap();
+        assert_eq!(got.instance_id, aria);
+        assert_eq!(got.content, "sunset");
+        assert!(!got.with_image);
+        assert!(got.image_request.is_none());
+
+        assert!(repo
+            .post_picture(other_owner, post)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(repo
+            .post_picture(owner, unpublished)
+            .await
+            .unwrap()
+            .is_none());
+        sqlx::query("UPDATE engine.world_enrollments SET town_enabled = false")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(repo.post_picture(owner, post).await.unwrap().is_none());
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn keep_image_request_keeps_the_first(pool: PgPool) {
+        let (owner, aria) = seed_town_owner(&pool).await;
+        let post = seed_post(&pool, owner, aria, "sunset", true).await;
+        let repo = WorldTownRepo { pool: &pool };
+        let first = serde_json::json!({"composed_prompt": "a", "style": "anime"});
+        let second = serde_json::json!({"composed_prompt": "b", "style": "realistic"});
+        assert_eq!(repo.keep_image_request(post, &first).await.unwrap(), first);
+        assert_eq!(repo.keep_image_request(post, &second).await.unwrap(), first);
+        let stored = repo.post_picture(owner, post).await.unwrap().unwrap();
+        assert_eq!(stored.image_request, Some(first));
     }
 
     /// Spec 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-

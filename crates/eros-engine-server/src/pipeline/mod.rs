@@ -30,7 +30,7 @@ pub mod voice;
 pub mod wardrobe;
 pub mod world;
 pub(crate) mod world_pairs;
-mod world_post;
+pub(crate) mod world_post;
 pub mod world_town;
 
 use eros_engine_llm::model_config::{

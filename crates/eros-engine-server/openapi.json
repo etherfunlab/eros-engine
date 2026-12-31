@@ -4165,6 +4165,108 @@
         ]
       }
     },
+    "/world/town/{user_id}/posts/{post_id}/image-request": {
+      "post": {
+        "tags": [
+          "world_town"
+        ],
+        "summary": "The prompt of a post's picture, composed once and kept.",
+        "description": "The first successful call composes it; every later one returns what was\nkept and ignores its body. The engine never draws.",
+        "operationId": "compose_post_image",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "description": "Owner user id (must equal JWT sub)",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "post_id",
+            "in": "path",
+            "description": "A post whose `image` is true",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostImageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostImageResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "missing or invalid bearer"
+          },
+          "403": {
+            "description": "user_id does not match JWT"
+          },
+          "404": {
+            "description": "post not visible to this user, or it wants no picture"
+          },
+          "409": {
+            "description": "`image_unavailable`: nothing is kept for the post, and either [tasks.world_post_image] is not configured or the author's card cannot be loaded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamPreErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamPreErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: the per-user in-flight cap",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamPreErrorBody"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Composer chain exhausted, where the provider itself answered with a 4xx: see the 5XX entry."
+          },
+          "5XX": {
+            "description": "Composer chain exhausted. Status and body are those of `POST /persona/{instance_id}/image/compose` on an exhausted chain: the provider's own status, `\"error\": \"upstream\"`. Nothing is kept, so a later call tries again."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/world/{user_id}/meetings": {
       "get": {
         "tags": [
@@ -8563,6 +8665,51 @@
           "to_other": {
             "$ref": "#/components/schemas/PhiliaSideView",
             "description": "What this persona feels for the other."
+          }
+        }
+      },
+      "PostImageRequest": {
+        "type": "object",
+        "properties": {
+          "image": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ImageReplyParams",
+                "description": "The chat send's `image` block. `force` is ignored."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "PostImageResponse": {
+        "type": "object",
+        "required": [
+          "post_id",
+          "composed_prompt",
+          "image_ref"
+        ],
+        "properties": {
+          "aspect_ratio": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The ratio the prompt was composed for; absent when none was asked for."
+          },
+          "composed_prompt": {
+            "type": "string",
+            "description": "base64 (standard alphabet) of the UTF-8 prompt, to be used verbatim."
+          },
+          "image_ref": {
+            "type": "string",
+            "description": "The reference image to draw from: always `face`, the author's portrait."
+          },
+          "post_id": {
+            "type": "string",
+            "format": "uuid"
           }
         }
       },

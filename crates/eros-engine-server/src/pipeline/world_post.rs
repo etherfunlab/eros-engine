@@ -11,12 +11,14 @@ use chrono_tz::Tz;
 use serde::Deserialize;
 use uuid::Uuid;
 
+use eros_engine_core::persona::CompanionPersona;
 use eros_engine_llm::model_config::ResolvedWorldPost;
 use eros_engine_llm::openrouter::{ChatMessage, ChatRequest};
 use eros_engine_store::relations::{RelationRepo, RelationRow};
 use eros_engine_store::world::{PostInsert, RosterEntry};
 use eros_engine_store::world_town::WorldTownRepo;
 
+use super::stream::render_compose_payload_with;
 use super::world::{call_director, worldview_sentence, Clock, WORLD_AUDIT_USER};
 use crate::state::AppState;
 
@@ -338,11 +340,41 @@ fn within(at: DateTime<Utc>, now: DateTime<Utc>, interval: Duration) -> Option<D
     (at <= until).then_some(at)
 }
 
+/// The chat composer's payload for a post: `[最近场景]` and `[对方最新消息]`
+/// read （无）, and a last section `[贴文]` holds the post (spec 2027-01-01-group-
+/// join-turn-group-admins-town-pictures-and-town-mentions-design.md §6.5).
+pub(crate) fn picture_payload(
+    persona: &CompanionPersona,
+    content: &str,
+    style: &str,
+    aspect_ratio: Option<&str>,
+    day_part: &str,
+) -> String {
+    let chat = render_compose_payload_with(
+        persona,
+        crate::prompt::world_clothing(persona).as_deref(),
+        "",
+        "",
+        aspect_ratio,
+        style,
+        None,
+        None,
+        None,
+        None,
+        Some(day_part),
+        None,
+        None,
+        None,
+    );
+    format!("{chat}\n\n[贴文]\n{content}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::world::tests::{clock, enrolled_persona, generations};
     use super::*;
     use crate::user_voice::UserVoice;
+    use eros_engine_core::persona::{PersonaGenome, PersonaInstance};
     use serde_json::json;
 
     fn at(text: &str) -> DateTime<Utc> {
@@ -550,6 +582,46 @@ mod tests {
                 "{plain}content 写的是她此刻看得见的样子或所在时，可以给这条贴文加 \"image\": true，\
                  表示配一张她的照片；一轮最多 2 条。"
             )
+        );
+    }
+
+    #[test]
+    fn a_pictures_payload_ends_with_the_post() {
+        let persona = |setting: &str| CompanionPersona {
+            instance_id: Uuid::nil(),
+            genome: PersonaGenome {
+                id: None,
+                name: "她".into(),
+                system_prompt: "p".into(),
+                tip_personality: None,
+                art_metadata: json!({"appearance": "银发红瞳", "setting": setting}),
+                phases: vec![],
+            },
+            instance: PersonaInstance {
+                id: Uuid::nil(),
+                genome_id: None,
+                owner_uid: Uuid::nil(),
+                status: "active".into(),
+            },
+            items: Default::default(),
+        };
+        assert_eq!(
+            picture_payload(
+                &persona("modern"),
+                "今晚的风很轻。",
+                "anime",
+                Some("3:4"),
+                "晚上"
+            ),
+            "[人物外观]\n银发红瞳\n\n[此刻穿着]\n（无）\n\n[身体状态]\n（无）\n\n\
+             [此刻时段]\n晚上\n\n[最近场景]\n（无）\n\n[对方最新消息]\n（无）\n\n\
+             [风格]\nanime\n\n[画幅]\n3:4\n\n[贴文]\n今晚的风很轻。"
+        );
+        let bare = picture_payload(&persona("unclothed"), "早。", "realistic", None, "清晨");
+        assert!(bare.contains("[此刻穿着]\n什么都没穿\n"), "{bare}");
+        assert!(
+            bare.contains("[画幅]\n（未指定）\n\n[贴文]\n早。"),
+            "{bare}"
         );
     }
 
