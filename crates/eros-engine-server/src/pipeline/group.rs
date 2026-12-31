@@ -230,12 +230,19 @@ pub(crate) const PICTURE_ONLY: &str = "（发了一张照片）";
 
 /// The director's and the composer's plain-text transcript. An empty assistant
 /// row is a photo when it carries the `image` marker; any other empty row (a
-/// failed attempt's truncated bubble, an empty-reply ghost) said nothing.
+/// failed attempt's truncated bubble, an empty-reply ghost) said nothing. A
+/// join row reads as its join line.
 pub(crate) fn transcript_text(rows: &[ChatMessage], names: &HashMap<Uuid, String>) -> String {
     rows.iter()
         .filter(|m| m.channel.is_none())
         .filter_map(|m| match m.role.as_str() {
-            "user" => Some(format!("用户：{}", m.content)),
+            "user" => {
+                let joined = joined_of(m.metadata.as_ref());
+                Some(format!(
+                    "用户：{}",
+                    said_with_joined(&joined, names, &m.content)
+                ))
+            }
             "assistant" => {
                 let name = m
                     .speaker_session_id
@@ -553,14 +560,16 @@ pub(crate) fn run_group_turn(
             .iter()
             .map(|s| (s.member_session_id, s.persona.genome.name.clone()))
             .collect();
-        // Speakers in the window, reactors, the speakers of reacted lines and
-        // the turn's newcomers whose names are not yet known: one lookup.
+        // Speakers in the window, reactors, the speakers of reacted lines, the
+        // newcomers of this turn and of the window's join rows whose names are
+        // not yet known: one lookup.
         let unknown: Vec<Uuid> = window
             .iter()
             .filter_map(|m| m.speaker_session_id)
             .chain(reacted.iter().filter_map(|r| r.member_session_id))
             .chain(reacted.iter().filter_map(|r| r.speaker_session_id))
             .chain(turn.joined.iter().copied())
+            .chain(window.iter().flat_map(|m| joined_of(m.metadata.as_ref())))
             .filter(|s| !names.contains_key(s))
             .collect();
         if !unknown.is_empty() {
@@ -1610,6 +1619,22 @@ mod tests {
         assert_eq!(
             text.split('\n').collect::<Vec<_>>(),
             vec!["用户：早", "A：（发了一张照片）", "A：嗨"]
+        );
+    }
+
+    #[test]
+    fn transcript_words_a_join_row() {
+        let (a, gone) = (Uuid::new_v4(), Uuid::new_v4());
+        let joined = |ids: &[Uuid]| Some(serde_json::json!({ "joined": ids }));
+        let rows = vec![
+            row("user", "", None, joined(&[a])),
+            row("user", "大家好", None, joined(&[a])),
+            row("user", "", None, joined(&[gone])),
+        ];
+        let names = HashMap::from([(a, "小美".to_string())]);
+        assert_eq!(
+            transcript_text(&rows, &names),
+            "用户：（把小美拉进了群聊）\n用户：（把小美拉进了群聊）大家好\n用户：（把某位群友拉进了群聊）"
         );
     }
 

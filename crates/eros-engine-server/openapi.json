@@ -4973,6 +4973,17 @@
             "type": "boolean",
             "description": "Present (always `true`) only on assistant rows whose turn was ruled a\npicture while its request carried no `image` block: she answered with\ntext alone, and no prompt was written. Never beside `image`."
           },
+          "joined": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The member sessions the user added to the group with this `user` row's\nsend; its `content` may be blank. Omitted on every other row."
+          },
           "life_choice": {
             "oneOf": [
               {
@@ -5536,6 +5547,17 @@
           "image_withheld": {
             "type": "boolean",
             "description": "Present (always `true`) only on assistant rows whose turn was ruled a\npicture while its request carried no `image` block: she answered with\ntext alone, and no prompt was written. Never beside `image`."
+          },
+          "joined": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The member sessions the user added to the group with this `user` row's\nsend; its `content` may be blank. Omitted on every other row. The BFF\nhistory entry carries the same field."
           },
           "life_choice": {
             "oneOf": [

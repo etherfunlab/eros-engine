@@ -139,6 +139,10 @@ pub struct BffHistoryEntry {
     /// edits, old rows).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub turn: Option<crate::routes::companion_async::TurnView>,
+    /// The member sessions the user added to the group with this `user` row's
+    /// send; its `content` may be blank. Omitted on every other row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub joined: Option<Vec<Uuid>>,
 }
 
 /// Parse the raw `metadata->>'reply_to_message_id'` text the slim projection
@@ -298,6 +302,7 @@ async fn bff_get_history(
                     .as_deref()
                     .and_then(crate::routes::session_open::GreetingOccasion::from_name),
                 speaker_session_id: r.speaker_session_id,
+                joined: crate::routes::companion::joined_view(r.joined.as_ref()),
             })
             .collect();
     let total = messages.len();
@@ -380,6 +385,7 @@ async fn bff_start_chat(
                     .as_deref()
                     .and_then(crate::routes::session_open::GreetingOccasion::from_name),
                 speaker_session_id: r.speaker_session_id,
+                joined: crate::routes::companion::joined_view(r.joined.as_ref()),
             })
             .collect()
     };

@@ -4468,4 +4468,109 @@ mod tests {
             "the resend called no model"
         );
     }
+
+    /// Spec 2027-01-01-group-join-turn-group-admins-town-pictures-and-town-
+    /// mentions-design.md §4.2: a later turn's director and speakers read the
+    /// join row as the join line, naming a newcomer who has since left.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_later_turn_reads_the_join_row_and_a_removed_newcomer_keeps_her_name(pool: PgPool) {
+        let mut f = fixture(pool, Some(director_sse(&text_verdict(&["m1"]))), 200, None).await;
+        let b = f.b;
+        let (s, body) = send(
+            &mut f,
+            json!({"content":"","client_msg_id":"01JJOINNNNNNNNNNNNNNNNNNNG","joined":[b]}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(settled_status(&f.pool, f.group).await, "done");
+        assert!(eros_engine_store::group::GroupRepo { pool: &f.pool }
+            .remove_member(f.group, f.user, b)
+            .await
+            .unwrap());
+        let (s, body) = send(
+            &mut f,
+            json!({"content":"嗨","client_msg_id":"01JJOINPPPPPPPPPPPPPPPPPPG"}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let line = "用户：（把阿哲拉进了群聊）";
+        let director = sent_to(&f, "dir-model").await;
+        let read = texts(&director[1]);
+        let recent = read[1].split("[最近群聊]").nth(1).expect("a transcript");
+        assert!(recent.contains(line), "{}", read[1]);
+        let speakers = sent_to(&f, "chat-model").await;
+        let read = texts(&speakers[1]);
+        assert!(read.contains(&line), "{read:?}");
+    }
+
+    /// Both history routes give `joined` on the join row and on no other.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn history_carries_joined_on_the_join_row_only(pool: PgPool) {
+        use tower::Service;
+        let mut f = fixture(pool, None, 200, None).await;
+        let b = f.b;
+        for msg in [
+            json!({"content":"","client_msg_id":"01JJOINQQQQQQQQQQQQQQQQQQG",
+                   "mentions":[],"joined":[b]}),
+            json!({"content":"嗨","client_msg_id":"01JJOINRRRRRRRRRRRRRRRRRRG","mentions":[b]}),
+        ] {
+            let (s, body) = send(&mut f, msg).await;
+            assert_eq!(s, StatusCode::OK, "{body}");
+            assert_eq!(settled_status(&f.pool, f.group).await, "done");
+        }
+        for uri in [
+            format!("/comp/chat/{}/history", f.group),
+            format!("/bff/v1/comp/chat/{}/history", f.group),
+        ] {
+            let r = f.app.call(req("GET", &uri, f.user, None)).await.unwrap();
+            assert_eq!(r.status(), StatusCode::OK, "{uri}");
+            let bytes = axum::body::to_bytes(r.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let v: Value = serde_json::from_slice(&bytes).unwrap();
+            let rows = v["messages"].as_array().unwrap();
+            let users: Vec<&Value> = rows.iter().filter(|m| m["role"] == "user").collect();
+            assert_eq!(users.len(), 2, "{uri}: {v}");
+            assert_eq!(users[0]["joined"], json!([b]), "{uri}: {v}");
+            assert_eq!(users[0]["content"], "", "{uri}: {v}");
+            assert!(users[1].get("joined").is_none(), "{uri}: {v}");
+            for m in rows.iter().filter(|m| m["role"] == "assistant") {
+                assert!(m.get("joined").is_none(), "{uri}: {v}");
+            }
+        }
+    }
+
+    /// A join row with no text is not a row a client shows.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_blank_join_row_is_no_last_message(pool: PgPool) {
+        use tower::Service;
+        async fn last_message(f: &mut Fixture) -> Value {
+            let uri = format!("/v2/comp/group/{}", f.group);
+            let r = f.app.call(req("GET", &uri, f.user, None)).await.unwrap();
+            assert_eq!(r.status(), StatusCode::OK);
+            let bytes = axum::body::to_bytes(r.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            serde_json::from_slice::<Value>(&bytes).unwrap()["last_message"].clone()
+        }
+        let msg = |b: Uuid| {
+            json!({"content":"","client_msg_id":"01JJOINSSSSSSSSSSSSSSSSSSG",
+                   "mentions":[],"joined":[b]})
+        };
+
+        let mut failed = fixture(pool.clone(), None, 500, None).await;
+        clear_fallback_phrases(&failed.pool).await;
+        let b = failed.b;
+        let (s, body) = send(&mut failed, msg(b)).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        settled_status(&failed.pool, failed.group).await;
+        assert_eq!(last_message(&mut failed).await, Value::Null);
+
+        let mut f = fixture(pool, None, 200, None).await;
+        let b = f.b;
+        let (s, body) = send(&mut f, msg(b)).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(settled_status(&f.pool, f.group).await, "done");
+        assert_eq!(last_message(&mut f).await["role"], "assistant");
+    }
 }
