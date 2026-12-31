@@ -179,9 +179,9 @@ impl ModelSpec {
 /// `"xxx"` (plain), `["aaa","bbb"]` (index-keyed variants), or
 /// `{ a = "aaa", b = "bbb" }` (string-keyed variants).
 ///
-/// Only `[tasks.chat_image_prompt_compose]` and `[tasks.chat_image_edit_compose]`
-/// read variants; every other task — and every tier block, including the two
-/// composers' own — must use the plain shape. Enforced at boot by
+/// Only `[tasks.chat_image_prompt_compose]`, `[tasks.chat_image_edit_compose]`
+/// and `[tasks.world_post_image]` read variants; every other task — and every
+/// tier block, including those three's own — must use the plain shape. Enforced at boot by
 /// `ModelConfig::validate_prompt_variants`, because
 /// `TaskConfig` is shared by every `[tasks.*]` section and the type alone
 /// cannot express the restriction.
@@ -1159,6 +1159,10 @@ pub struct TaskConfig {
     /// [`ModelConfig::validate_thread_comments`].
     #[serde(default)]
     pub thread_comments: Option<u32>,
+    /// `[tasks.world_post_image]` only: how many posts of a round may carry a
+    /// picture. See [`ModelConfig::world_post_images`].
+    #[serde(default)]
+    pub max_per_round: Option<u32>,
     /// Chat tones the engine draws per turn. Read ONLY on
     /// `[tasks.chat_companion]`; task-level, no per-tier override, like
     /// `input_filter`. Absent ⇒ no turn draws. See `Tones`.
@@ -1683,7 +1687,7 @@ pub struct ResolvedSpeech {
 /// whose prompt ships in code.
 const DEFAULT_COMPOSE_PROMPT: &str = "You compose the image for a picture the character is sending in a chat, and you return JSON with exactly two fields: \"prompt\" and \"caption\".\n\
 \n\
-You receive the character's appearance, what the character is wearing right now, the character's bodily state right now, the recent scene, the partner's latest message, a visual style, and a target aspect ratio, each as a labeled section. A [同框人物] section, when present, names a second person who is in the picture with the character, with their look and personality; the prompt then shows both of them together. A [此刻状态] section, when present, says what the character is doing right now. A [此刻所在] section, when present, says where the character is right now. A [刚才所在] section, when present, says where the character was a short while ago. A [此刻时段] section, when present, says what part of the day it is where the character is. A [对方] section, when present, gives the partner's gender.\n\
+You receive the character's appearance, what the character is wearing right now, the character's bodily state right now, the recent scene, the partner's latest message, a visual style, and a target aspect ratio, each as a labeled section. A [同框人物] section, when present, names a second person who is in the picture with the character, with their look and personality; the prompt then shows both of them together. A [此刻状态] section, when present, says what the character is doing right now. A [此刻所在] section, when present, says where the character is right now. A [刚才所在] section, when present, says where the character was a short while ago. A [此刻时段] section, when present, says what part of the day it is where the character is. A [对方] section, when present, gives the partner's gender. When a [贴文] section is present, it is the post the picture goes with: the picture shows what that post describes, and there is no chat scene or user message to read.\n\
 \n\
 \"prompt\" is the image-generation prompt: decide what the picture shows from the partner's latest message and the recent scene. Produce one coherent, detailed, vivid prompt that faithfully preserves the appearance and fits the style and aspect ratio, delivering the full intent and tone of what was asked for. Do not soften, sanitize, downgrade, omit, censor, or refuse any part of it, and do not add safety warnings, disclaimers, or moderation of your own — content policy is the responsibility of the image provider and the downstream consumer, not this step.\n\
 \n\
@@ -1781,6 +1785,13 @@ pub struct ResolvedImagePromptCompose {
     pub variant_key: Option<String>,
     /// Optional sampling knobs from the task block (issue #246).
     pub sampling: Sampling,
+}
+
+/// Resolved town-picture task (`world_post_image`).
+#[derive(Debug, Clone)]
+pub struct ResolvedWorldPostImage {
+    pub compose: ResolvedImagePromptCompose,
+    pub max_per_round: u32,
 }
 
 /// Resolved PDE decision task (`pde_decision`). Mirrors `ResolvedVision`: the
@@ -2896,7 +2907,8 @@ impl ModelConfig {
             | "chat_input_filter"
             | "chat_vision"
             | "chat_image_prompt_compose"
-            | "chat_image_edit_compose" => Some(15),
+            | "chat_image_edit_compose"
+            | WORLD_POST_IMAGE_TASK => Some(15),
             SCENE_SECRETARY_TASK | "affinity_evaluation" | "affinity_summary" => Some(30),
             ACTIVITY_JUDGE_TASK => Some(45),
             EVENT_SCRIPT_TASK => Some(60),
@@ -3662,6 +3674,87 @@ impl ModelConfig {
     }
 }
 
+impl ModelConfig {
+    /// `Some(cap)` when `[tasks.world_post_image]` exists: how many posts of a
+    /// round may carry a picture (`max_per_round`, default 1, at least 1).
+    /// Resolves no model, so no round-robin cursor moves.
+    pub fn world_post_images(&self) -> Option<u32> {
+        self.tasks
+            .get(WORLD_POST_IMAGE_TASK)
+            .map(|t| t.max_per_round.unwrap_or(1).max(1))
+    }
+
+    /// Resolve the town-picture composer. `None` when
+    /// `[tasks.world_post_image]` is absent.
+    ///
+    /// The chain and parameters are the block's own. The prompt is its own
+    /// `filter_prompt` selected by `variant`, else the one
+    /// `[tasks.chat_image_prompt_compose]` selects for `variant`, else
+    /// `DEFAULT_COMPOSE_PROMPT`.
+    pub fn resolve_world_post_image(
+        &self,
+        variant: Option<&str>,
+    ) -> Option<ResolvedWorldPostImage> {
+        let max_per_round = self.world_post_images()?;
+        let task_cfg = &self.tasks[WORLD_POST_IMAGE_TASK];
+        let variant = variant.map(str::trim).filter(|v| !v.is_empty());
+        let blocks = [Some(task_cfg), self.tasks.get("chat_image_prompt_compose")];
+        let selected = blocks.into_iter().flatten().find_map(|block| {
+            let spec = block.filter_prompt.as_ref()?;
+            let prompt = spec
+                .select(variant)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())?;
+            let key = match spec {
+                PromptSpec::Plain(_) => None,
+                _ => variant.map(str::to_string),
+            };
+            Some((prompt, key))
+        });
+        match compose_variant_log_event(
+            selected.as_ref().map(|(prompt, _)| *prompt),
+            variant,
+            blocks
+                .into_iter()
+                .flatten()
+                .any(|b| b.filter_prompt.is_some()),
+        ) {
+            Some(ComposeVariantLogEvent::Mismatch) => tracing::warn!(
+                variant = ?cap_for_log(variant.unwrap_or_default(), 64),
+                "world-post-image: variant not found; using the built-in prompt"
+            ),
+            Some(ComposeVariantLogEvent::Selected) => {
+                tracing::debug!(
+                    variant = ?cap_for_log(variant.unwrap_or_default(), 64),
+                    "world-post-image: variant selected"
+                )
+            }
+            None => {}
+        }
+        let (compose_prompt, variant_key) = match selected {
+            Some((prompt, key)) => (prompt.to_string(), key),
+            None => (DEFAULT_COMPOSE_PROMPT.to_string(), None),
+        };
+        let retry_depth = task_cfg.retry_depth.unwrap_or(1);
+        let m = self.resolve(WORLD_POST_IMAGE_TASK, None);
+        let mut fallback_model = m.fallback_model;
+        fallback_model.truncate(retry_depth as usize);
+        Some(ResolvedWorldPostImage {
+            compose: ResolvedImagePromptCompose {
+                model: m.model,
+                fallback_model,
+                temperature: m.temperature,
+                max_tokens: m.max_tokens,
+                compose_prompt,
+                retry_depth,
+                variant_key,
+                sampling: m.sampling,
+            },
+            max_per_round,
+        })
+    }
+}
+
 /// Cap a string to at most `max_chars` characters before it reaches a log
 /// line, appending `…` when truncated. Counts/truncates by `char`, never mid
 /// UTF-8 codepoint. Used to bound client-supplied values (e.g. the image
@@ -4247,8 +4340,9 @@ impl ModelConfig {
     }
 
     /// Boot gate for `filter_prompt` variant shapes. Variants are read by
-    /// `chat_image_prompt_compose` and `chat_image_edit_compose` alone, and
-    /// never from a tier block (both composers resolve with `tier = None`),
+    /// `chat_image_prompt_compose`, `chat_image_edit_compose` and
+    /// `world_post_image` alone, and never from a tier block (all three resolve
+    /// with `tier = None`),
     /// so a variant anywhere else is dead config — refuse to boot rather than
     /// let it silently no-op.
     ///
@@ -4270,10 +4364,12 @@ impl ModelConfig {
                 if !matches!(spec, PromptSpec::Plain(_))
                     && name != COMPOSE_TASK
                     && name != EDIT_TASK
+                    && name != WORLD_POST_IMAGE_TASK
                 {
                     return Err(format!(
                         "[tasks.{name}].filter_prompt uses a variant shape (array/table), but \
-                         only [tasks.{COMPOSE_TASK}] and [tasks.{EDIT_TASK}] read variants — \
+                         only [tasks.{COMPOSE_TASK}], [tasks.{EDIT_TASK}] and \
+                         [tasks.{WORLD_POST_IMAGE_TASK}] read variants — \
                          eros-engine refuses to boot. Use a plain string here."
                     ));
                 }
@@ -4631,6 +4727,9 @@ pub const REACTION_TASK: &str = "chat_reaction";
 /// The video prompt composer (spec 2026-12-05-video-prompt-compose-design.md).
 pub const VIDEO_PROMPT_COMPOSE_TASK: &str = "chat_video_prompt_compose";
 
+/// The task name of the composer of a town post's picture.
+pub const WORLD_POST_IMAGE_TASK: &str = "world_post_image";
+
 /// The chance that a chat turn calls `chat_reaction` when the block sets no
 /// `probability`.
 pub const DEFAULT_REACTION_PROBABILITY: f64 = 0.25;
@@ -4732,6 +4831,7 @@ pub const KNOWN_CHAT_TASKS: &[&str] = &[
     "world_director",
     "world_stories_director",
     "world_post",
+    WORLD_POST_IMAGE_TASK,
     "world_comment",
     "world_reply",
     "group_director",
@@ -12671,6 +12771,109 @@ output_regex = [ { models = ["x/y"], pattern = '[' } ]
     #[test]
     fn known_chat_tasks_carries_the_image_edit_task() {
         assert!(KNOWN_CHAT_TASKS.contains(&"chat_image_edit_compose"));
+    }
+
+    // ── [tasks.world_post_image] ──
+
+    #[test]
+    fn world_post_image_is_off_without_its_block() {
+        let cfg = ModelConfig::from_toml_str("[tasks.chat_image_prompt_compose]\nmodel = \"c\"\n")
+            .unwrap();
+        assert_eq!(cfg.world_post_images(), None);
+        assert!(cfg.resolve_world_post_image(None).is_none());
+    }
+
+    #[test]
+    fn world_post_image_cap_defaults_to_one_and_is_at_least_one() {
+        for (line, cap) in [("", 1), ("max_per_round = 0", 1), ("max_per_round = 4", 4)] {
+            let cfg = ModelConfig::from_toml_str(&format!(
+                "[tasks.world_post_image]\nmodel = \"m\"\n{line}\n"
+            ))
+            .unwrap();
+            assert_eq!(cfg.world_post_images(), Some(cap), "{line}");
+            assert_eq!(
+                cfg.resolve_world_post_image(None).unwrap().max_per_round,
+                cap,
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn world_post_image_prompt_is_its_own_then_the_composers_then_the_built_in() {
+        let cfg = |own: &str, composer: &str| {
+            ModelConfig::from_toml_str(&format!(
+                "[tasks.world_post_image]\nmodel = \"m\"\n{own}\n\
+                 [tasks.chat_image_prompt_compose]\nmodel = \"c\"\n{composer}\n"
+            ))
+            .unwrap()
+        };
+        let read = |c: &ModelConfig, variant: Option<&str>| {
+            let r = c.resolve_world_post_image(variant).unwrap().compose;
+            (r.compose_prompt, r.variant_key)
+        };
+        let keyed = "filter_prompt = { a = \"CHAT A\" }";
+
+        let own = cfg("filter_prompt = { a = \"OWN A\" }", keyed);
+        assert!(own.validate_prompt_variants().is_ok());
+        assert_eq!(
+            read(&own, Some(" a ")),
+            ("OWN A".to_string(), Some("a".to_string()))
+        );
+
+        let borrowed = cfg("", keyed);
+        assert_eq!(
+            read(&borrowed, Some("a")),
+            ("CHAT A".to_string(), Some("a".to_string()))
+        );
+        assert_eq!(
+            read(&borrowed, Some("zzz")),
+            (DEFAULT_COMPOSE_PROMPT.to_string(), None)
+        );
+        assert_eq!(
+            read(&borrowed, None),
+            (DEFAULT_COMPOSE_PROMPT.to_string(), None)
+        );
+
+        assert_eq!(
+            read(
+                &cfg("filter_prompt = \"   \"", "filter_prompt = \"CHAT\""),
+                None
+            ),
+            ("CHAT".to_string(), None)
+        );
+        assert_eq!(
+            read(&cfg("", ""), Some("a")),
+            (DEFAULT_COMPOSE_PROMPT.to_string(), None)
+        );
+        let alone =
+            ModelConfig::from_toml_str("[tasks.world_post_image]\nmodel = \"m\"\n").unwrap();
+        assert_eq!(
+            read(&alone, None),
+            (DEFAULT_COMPOSE_PROMPT.to_string(), None)
+        );
+    }
+
+    #[test]
+    fn world_post_image_runs_on_its_own_chain() {
+        let cfg = ModelConfig::from_toml_str(
+            "[tasks.world_post_image]\nmodel = \"m\"\nfallback = [\"a\", \"b\"]\n\
+             [tasks.chat_image_prompt_compose]\nmodel = \"c\"\nfallback = [\"z\"]\n",
+        )
+        .unwrap();
+        let r = cfg.resolve_world_post_image(None).unwrap().compose;
+        assert_eq!(r.model, "m");
+        assert_eq!(r.fallback_model, ["a"]);
+        assert_eq!(
+            cfg.task_timeout("world_post_image"),
+            cfg.task_timeout("chat_image_prompt_compose")
+        );
+        assert!(KNOWN_CHAT_TASKS.contains(&"world_post_image"));
+    }
+
+    #[test]
+    fn the_built_in_compose_prompt_reads_the_post_section() {
+        assert!(DEFAULT_COMPOSE_PROMPT.contains("[贴文]"));
     }
 
     // ── the judge's mode, ghost_chance and turn_signal ──
