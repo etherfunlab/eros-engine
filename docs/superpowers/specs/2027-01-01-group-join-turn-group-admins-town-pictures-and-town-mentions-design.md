@@ -194,17 +194,15 @@ A new optional block:
 ```toml
 [tasks.world_post_image]
 max_per_round = 1        # posts of one round that may carry a picture; min 1
-# model / fallback / filter_prompt / temperature / max_tokens / timeout_secs:
-# all optional. Without `model` the task runs on the chain of
-# [tasks.chat_image_prompt_compose]; without `filter_prompt` it uses that
-# task's prompt (its variants included), else the built-in composer prompt.
+model = "..."            # its own chain, as any task; `fallback` optional
+# filter_prompt: optional. Without it the task uses the prompt of
+# [tasks.chat_image_prompt_compose] (its variants included), else the
+# built-in composer prompt.
 ```
 
 The block absent: no post is ever flagged, the post rules do not mention
 pictures, and the route below answers `409` for a post flagged earlier that
-has no stored prompt. The block present with no model
-of its own and no `[tasks.chat_image_prompt_compose]`: the server refuses to
-start, unless `WORLD_DISABLED` or `WORLD_TOWN_DISABLED` is set.
+has no stored prompt.
 
 ### 6.2 Flagging
 
@@ -259,8 +257,10 @@ the chat `image-request` payload with `post_id` in place of `message_id`.
   the task is not configured now or the author's card cannot be loaded. An
   author who is no longer `active` is still composed for: the feed shows her
   post.
-- `502 compose_failed`: the composer chain produced nothing. Nothing is
-  stored, so a later call tries again. No portrait fallback.
+- `5XX`: the composer chain produced nothing. The status and body are those of
+  `POST /persona/{instance_id}/image/compose` on an exhausted chain (the
+  provider's own status passed through). Nothing is stored, so a later call
+  tries again. No portrait fallback.
 
 The composer's payload is the chat composer's, built for the post's author:
 her appearance; `[此刻穿着]` from the engine's world rules alone (an
@@ -272,7 +272,9 @@ present, is what the picture shows. The finished prompt is layered as a chat
 picture's (`compose_image_prompt`).
 
 The call is recorded in `engine.llm_generations` as `task = world_post_image`
-under the world sentinel user.
+under the world sentinel user, and each composition writes a row of
+`engine.chat_images_events` with `source = 'world_post'` (a new value of that
+column's CHECK), as the chat composer's do.
 
 ## 7. Town mentions
 
