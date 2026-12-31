@@ -1195,6 +1195,7 @@ mod tests {
             author_name: author.into(),
             content: content.into(),
             published_at: chrono::Utc::now(),
+            image: false,
         }
     }
 

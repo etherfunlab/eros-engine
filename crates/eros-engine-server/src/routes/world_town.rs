@@ -46,6 +46,8 @@ pub struct FeedPostDto {
     pub author_name: String,
     pub content: String,
     pub published_at: DateTime<Utc>,
+    /// The post wants a picture; says nothing about whether one was drawn.
+    pub image: bool,
     /// The 20 newest comments, oldest first.
     pub comments: Vec<FeedCommentDto>,
     /// How many comments the post has.
@@ -128,6 +130,7 @@ async fn get_feed(
                 author_name: p.author_name,
                 content: p.content,
                 published_at: p.published_at,
+                image: p.image,
                 comments: thread.comments.into_iter().map(comment_dto).collect(),
                 comment_count: thread.total,
             }
@@ -353,6 +356,33 @@ mod tests {
             .unwrap();
         let (status, _) = send_request(&mut app, req).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_feed_marks_the_posts_that_want_a_picture(pool: PgPool) {
+        let owner = Uuid::new_v4();
+        let inst = seed_town(&pool, owner).await;
+        let flagged = seed_published_post(&pool, owner, inst, 0).await;
+        seed_published_post(&pool, owner, inst, 1).await;
+        sqlx::query("UPDATE engine.world_posts SET with_image = true WHERE id = $1")
+            .bind(flagged)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let mut app = build_router(test_state(pool));
+        let req = Request::builder()
+            .uri(format!("/world/town/{owner}/feed"))
+            .header(
+                header::AUTHORIZATION,
+                format!("Bearer {}", mint_test_jwt(owner)),
+            )
+            .body(Body::empty())
+            .unwrap();
+        let (status, body) = send_request(&mut app, req).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["posts"][0]["image"], true);
+        assert_eq!(body["posts"][1]["image"], false);
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

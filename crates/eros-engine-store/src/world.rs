@@ -38,6 +38,8 @@ pub struct PostInsert {
     pub instance_id: Uuid,
     pub content: String,
     pub scheduled_at: DateTime<Utc>,
+    /// The writer asked for a picture to go with it.
+    pub with_image: bool,
 }
 
 /// What [`WorldRepo::worldview_state`] reads: the owner's custom worldview,
@@ -2273,6 +2275,7 @@ mod tests {
             instance_id: inst,
             content: "今天试了新的拉花".into(),
             scheduled_at: at,
+            with_image: false,
         }];
         repo.persist_round(
             owner,

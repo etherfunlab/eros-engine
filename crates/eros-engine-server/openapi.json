@@ -6545,6 +6545,7 @@
           "author_name",
           "content",
           "published_at",
+          "image",
           "comments",
           "comment_count"
         ],
@@ -6566,6 +6567,10 @@
           },
           "content": {
             "type": "string"
+          },
+          "image": {
+            "type": "boolean",
+            "description": "The post wants a picture; says nothing about whether one was drawn."
           },
           "instance_id": {
             "type": "string",

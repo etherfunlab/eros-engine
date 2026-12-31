@@ -21,6 +21,8 @@ pub struct FeedPost {
     pub author_name: String,
     pub content: String,
     pub published_at: DateTime<Utc>,
+    /// The post wants a picture.
+    pub image: bool,
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -97,7 +99,7 @@ impl<'a> WorldTownRepo<'a> {
         };
         sqlx::query_as(
             "SELECT p.id AS post_id, p.instance_id, pg.name AS author_name, \
-                    p.content, p.published_at \
+                    p.content, p.published_at, p.with_image AS image \
              FROM engine.world_posts p \
              JOIN engine.world_enrollments we \
                ON we.owner_uid = p.owner_uid AND we.town_enabled \
@@ -129,7 +131,7 @@ impl<'a> WorldTownRepo<'a> {
     ) -> Result<Vec<FeedPost>, sqlx::Error> {
         sqlx::query_as(
             "SELECT p.id AS post_id, p.instance_id, pg.name AS author_name, \
-                    p.content, p.published_at \
+                    p.content, p.published_at, p.with_image AS image \
              FROM engine.world_posts p \
              JOIN engine.world_enrollments we \
                ON we.owner_uid = p.owner_uid AND we.town_enabled \
@@ -543,7 +545,7 @@ impl<'a> WorldTownRepo<'a> {
     pub async fn get_post(&self, post_id: Uuid) -> Result<Option<FeedPost>, sqlx::Error> {
         sqlx::query_as(
             "SELECT p.id AS post_id, p.instance_id, pg.name AS author_name, \
-                    p.content, p.published_at \
+                    p.content, p.published_at, p.with_image AS image \
              FROM engine.world_posts p \
              JOIN engine.persona_instances pi ON pi.id = p.instance_id \
              JOIN engine.persona_genomes pg ON pg.id = pi.genome_id \
@@ -564,13 +566,14 @@ pub(crate) async fn write_posts(
     for post in posts {
         sqlx::query(
             "INSERT INTO engine.world_posts \
-                 (owner_uid, instance_id, content, scheduled_at) \
-             VALUES ($1, $2, $3, $4)",
+                 (owner_uid, instance_id, content, scheduled_at, with_image) \
+             VALUES ($1, $2, $3, $4, $5)",
         )
         .bind(owner_uid)
         .bind(post.instance_id)
         .bind(&post.content)
         .bind(post.scheduled_at)
+        .bind(post.with_image)
         .execute(&mut *conn)
         .await?;
     }
@@ -600,6 +603,7 @@ mod tests {
                 instance_id: aria,
                 content: format!("a{i}"),
                 scheduled_at: now + chrono::Duration::hours(i),
+                with_image: false,
             });
         }
         let mut tx = pool.begin().await.unwrap();
@@ -634,6 +638,7 @@ mod tests {
             instance_id: aria,
             content: "hi".into(),
             scheduled_at: Utc::now() + chrono::Duration::hours(1),
+            with_image: false,
         }];
         let repo = WorldTownRepo { pool: &pool };
         let count = || async {

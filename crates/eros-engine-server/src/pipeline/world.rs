@@ -535,6 +535,7 @@ async fn direct_world(
     // With a task of their own the posts are not the director's to write.
     let post_task = state.model_config.resolve_world_post().filter(|_| town);
     let director_posts = town && post_task.is_none();
+    let images = state.model_config.world_post_images();
     let roster_ids: std::collections::HashSet<Uuid> = roster_instances.iter().copied().collect();
 
     let payload = director_user_payload(
@@ -543,6 +544,7 @@ async fn direct_world(
         &memories,
         &clock,
         director_posts,
+        images,
         recent_life.as_ref(),
         &backgrounds,
         worldview.as_deref(),
@@ -566,9 +568,9 @@ async fn direct_world(
         max_tokens: resolved.max_tokens,
         sampling: resolved.sampling,
         user: Some(WORLD_AUDIT_USER.into()),
-        response_format: resolved
-            .structured_output
-            .then(|| world_director_response_format(director_posts, roster.len() >= 2)),
+        response_format: resolved.structured_output.then(|| {
+            world_director_response_format(director_posts, roster.len() >= 2, images.is_some())
+        }),
         task: Some(WORLD_TASK.into()),
         ..Default::default()
     };
@@ -661,7 +663,7 @@ async fn direct_world(
         .collect();
 
     let posts = if director_posts {
-        world_post::schedule(&output.posts, &roster_ids, &clock, owner)
+        world_post::schedule(&output.posts, &roster_ids, &clock, owner, images)
     } else {
         Vec::new()
     };
@@ -696,6 +698,7 @@ async fn direct_world(
             worldview: worldview.as_deref(),
             worldview_hash: &worldview_hash,
             clock: &clock,
+            images,
         };
         match world_post::run(state, &post_task, round).await {
             Ok(posts) => tracing::info!(%owner, posts, "world: posts scheduled"),
@@ -717,9 +720,10 @@ fn life_json(events: &[(String, String)]) -> serde_json::Value {
 /// previous seed / roster / memory feedback / worldview + the fixed rules.
 /// The data always has the time; `posts`, whether the director writes the
 /// town's posts, appends `WORLD_TOWN_POST_RULES` and adds what they need of
-/// `clock`, and a round without them has no mention of posts. `recent_life`
-/// is `Some` only for stories-active owners (World System v2, spec §4): each
-/// persona's JSON entry gains a `recent_life` array and
+/// `clock`, and a round without them has no mention of posts. `images`, the
+/// cap on pictures, ends those rules with [`world_post::picture_rule`].
+/// `recent_life` is `Some` only for stories-active owners (World System v2,
+/// spec §4): each persona's JSON entry gains a `recent_life` array and
 /// `WORLD_STORIES_WM_RULES` is appended. `None` adds no `recent_life` key
 /// anywhere and no stories rule — the stories dimension only.
 /// `worldview` is the owner's custom text: it rides the `data` JSON's
@@ -740,6 +744,7 @@ fn director_user_payload(
     memories: &[String],
     clock: &Clock,
     posts: bool,
+    images: Option<u32>,
     recent_life: Option<&std::collections::HashMap<Uuid, Vec<(String, String)>>>,
     backgrounds: &std::collections::HashMap<Uuid, String>,
     worldview: Option<&str>,
@@ -810,6 +815,9 @@ fn director_user_payload(
     if posts {
         rules.push_str(WORLD_TOWN_POST_RULES);
         rules.push_str(&clock.post_rule());
+        if let Some(max) = images {
+            rules.push_str(&world_post::picture_rule(max));
+        }
     }
     if recent_life.is_some() {
         rules.push_str(WORLD_STORIES_WM_RULES);
@@ -837,7 +845,8 @@ fn director_user_payload(
 /// attaches the `posts` array (schema + required) only where the director
 /// writes them — any other round gets no posts key in the schema at all.
 /// `pairs` attaches the optional `pairs` array for a roster of two or more.
-fn world_director_response_format(posts: bool, pairs: bool) -> serde_json::Value {
+/// `images` lets a post ask for a picture.
+fn world_director_response_format(posts: bool, pairs: bool, images: bool) -> serde_json::Value {
     let mut v = serde_json::json!({
         "type": "json_schema",
         "json_schema": {
@@ -868,7 +877,7 @@ fn world_director_response_format(posts: bool, pairs: bool) -> serde_json::Value
         }
     });
     if posts {
-        v["json_schema"]["schema"]["properties"]["posts"] = world_post::posts_schema();
+        v["json_schema"]["schema"]["properties"]["posts"] = world_post::posts_schema(images);
         v["json_schema"]["schema"]["required"] = serde_json::json!(["seed", "personas", "posts"]);
     }
     if pairs {
@@ -918,6 +927,7 @@ pub(super) mod tests {
                 &[],
                 clock,
                 posts,
+                None,
                 None,
                 &std::collections::HashMap::new(),
                 None,
@@ -991,6 +1001,7 @@ pub(super) mod tests {
             &clock(),
             false,
             None,
+            None,
             &std::collections::HashMap::new(),
             Some("现代都市"),
             None,
@@ -1007,6 +1018,7 @@ pub(super) mod tests {
             &["用户喜欢旅行".into()],
             &clock(),
             false,
+            None,
             None,
             &std::collections::HashMap::new(),
             Some("现代都市"),
@@ -1034,6 +1046,7 @@ pub(super) mod tests {
             &clock(),
             false,
             None,
+            None,
             &std::collections::HashMap::new(),
             Some("现代都市"),
             None,
@@ -1053,6 +1066,7 @@ pub(super) mod tests {
             &[],
             &clock(),
             false,
+            None,
             Some(&life),
             &std::collections::HashMap::new(),
             Some("现代都市"),
@@ -1070,7 +1084,7 @@ pub(super) mod tests {
 
     #[test]
     fn world_director_response_format_shape() {
-        let v = world_director_response_format(false, false);
+        let v = world_director_response_format(false, false, false);
         assert_eq!(v["type"], "json_schema");
         assert_eq!(v["json_schema"]["strict"], false);
         let required = v["json_schema"]["schema"]["required"].as_array().unwrap();
@@ -1080,13 +1094,13 @@ pub(super) mod tests {
 
     #[test]
     fn world_director_response_format_town_arm() {
-        let base = world_director_response_format(false, false);
+        let base = world_director_response_format(false, false, false);
         assert!(base["json_schema"]["schema"]["properties"]["posts"].is_null());
         assert!(base["json_schema"]["schema"]["properties"]["pairs"].is_null());
-        let pairs = &world_director_response_format(false, true)["json_schema"]["schema"];
+        let pairs = &world_director_response_format(false, true, false)["json_schema"]["schema"];
         assert_eq!(pairs["properties"]["pairs"]["type"], "array");
         assert_eq!(pairs["required"], serde_json::json!(["seed", "personas"]));
-        let town = world_director_response_format(true, false);
+        let town = world_director_response_format(true, false, false);
         assert_eq!(
             town["json_schema"]["schema"]["properties"]["posts"]["type"],
             "array"
@@ -1112,6 +1126,7 @@ pub(super) mod tests {
             &clock(),
             false,
             None,
+            None,
             &std::collections::HashMap::new(),
             Some("现代都市"),
             None,
@@ -1124,6 +1139,7 @@ pub(super) mod tests {
             &[],
             &clock(),
             true,
+            None,
             None,
             &std::collections::HashMap::new(),
             Some("现代都市"),
@@ -1162,6 +1178,7 @@ pub(super) mod tests {
             &clock(),
             false,
             None,
+            None,
             &std::collections::HashMap::new(),
             Some("赛博朋克近未来都市"),
             None,
@@ -1182,6 +1199,7 @@ pub(super) mod tests {
             &clock(),
             true,
             None,
+            None,
             &std::collections::HashMap::new(),
             Some("现代都市"),
             None,
@@ -1199,6 +1217,7 @@ pub(super) mod tests {
             &[],
             &clock(),
             false,
+            None,
             Some(&life),
             &std::collections::HashMap::new(),
             Some("现代都市"),
@@ -1231,6 +1250,7 @@ pub(super) mod tests {
             &["用户喜欢旅行".into()],
             &clock(),
             false,
+            None,
             None,
             &std::collections::HashMap::new(),
             worldview,
@@ -1367,6 +1387,7 @@ pub(super) mod tests {
             &clock(),
             true,
             None,
+            None,
             &std::collections::HashMap::new(),
             None,
             None,
@@ -1406,6 +1427,7 @@ pub(super) mod tests {
             &clock(),
             true,
             None,
+            None,
             &std::collections::HashMap::new(),
             Some("现代都市"),
             None,
@@ -1427,6 +1449,7 @@ pub(super) mod tests {
             &[],
             &clock(),
             false,
+            None,
             None,
             &bg,
             Some("现代都市"),
@@ -1456,6 +1479,7 @@ pub(super) mod tests {
             &[],
             &clock(),
             true,
+            None,
             Some(&life),
             &bg,
             Some("现代都市"),
@@ -2257,6 +2281,7 @@ pub(super) mod tests {
                 &clock(),
                 false,
                 None,
+                None,
                 &std::collections::HashMap::new(),
                 None,
                 None,
@@ -2284,6 +2309,7 @@ pub(super) mod tests {
                 &[],
                 &clock(),
                 false,
+                None,
                 None,
                 &std::collections::HashMap::new(),
                 None,

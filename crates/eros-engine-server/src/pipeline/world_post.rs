@@ -45,6 +45,17 @@ const WORLD_POST_WORLDVIEW_CLAUSE: &str =
 const WORLD_POST_CARD_WORLD_RULE: &str = "\
 5) 每个角色贴文的语气与内容必须符合她自己的 world，没有 world 的角色生活在现代，不得出现与其冲突的时代或科技元素。";
 
+/// The rule both writers' post rules end with under
+/// `[tasks.world_post_image]`, `max` being its cap (spec
+/// 2027-01-01-group-join-turn-group-admins-town-pictures-and-town-mentions-design.md
+/// §6.2).
+pub(super) fn picture_rule(max: u32) -> String {
+    format!(
+        "7) content 写的是她此刻看得见的样子或所在时，可以给这条贴文加 \"image\": true，\
+         表示配一张她的照片；一轮最多 {max} 条。"
+    )
+}
+
 /// What the stored round leaves the post writer.
 pub(super) struct Round<'a> {
     pub owner: Uuid,
@@ -55,6 +66,8 @@ pub(super) struct Round<'a> {
     /// The hash the round stamped.
     pub worldview_hash: &'a str,
     pub clock: &'a Clock,
+    /// How many posts may carry a picture; `None` flags none.
+    pub images: Option<u32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -68,6 +81,8 @@ struct Post {
     content: String,
     #[serde(default)]
     publish_at: serde_json::Value,
+    #[serde(default)]
+    image: serde_json::Value,
 }
 
 /// Write the round's posts. Comes back with how many were scheduled.
@@ -103,7 +118,9 @@ pub(super) async fn run(
         max_tokens: resolved.max_tokens,
         sampling: resolved.sampling,
         user: Some(WORLD_AUDIT_USER.into()),
-        response_format: resolved.structured_output.then(response_format),
+        response_format: resolved
+            .structured_output
+            .then(|| response_format(round.images.is_some())),
         task: Some(POST_TASK.into()),
         ..Default::default()
     };
@@ -120,6 +137,7 @@ pub(super) async fn run(
         &ids.into_iter().collect(),
         round.clock,
         round.owner,
+        round.images,
     );
     if posts.is_empty() {
         return Ok(0);
@@ -187,15 +205,17 @@ fn payload(
         WORLD_POST_CARD_WORLD_RULE,
     );
     format!(
-        "为这些角色写接下来一个周期的社交动态。\n\n{}\n\n{WORLD_POST_RULES}{world_rule}6) {}",
+        "为这些角色写接下来一个周期的社交动态。\n\n{}\n\n{WORLD_POST_RULES}{world_rule}6) {}{}",
         serde_json::to_string_pretty(&data).unwrap_or_default(),
         round.clock.post_rule(),
+        round.images.map(picture_rule).unwrap_or_default(),
     )
 }
 
-/// The schema of a `posts` array, the director's and this task's.
-pub(super) fn posts_schema() -> serde_json::Value {
-    serde_json::json!({
+/// The schema of a `posts` array, the director's and this task's; `images`
+/// is whether a post may ask for a picture.
+pub(super) fn posts_schema(images: bool) -> serde_json::Value {
+    let mut schema = serde_json::json!({
         "type": "array",
         "items": {
             "type": "object",
@@ -206,11 +226,15 @@ pub(super) fn posts_schema() -> serde_json::Value {
                 "publish_at": { "type": "string" }
             }
         }
-    })
+    });
+    if images {
+        schema["items"]["properties"]["image"] = serde_json::json!({ "type": "boolean" });
+    }
+    schema
 }
 
 /// Non-strict, as the director's.
-fn response_format() -> serde_json::Value {
+fn response_format(images: bool) -> serde_json::Value {
     serde_json::json!({
         "type": "json_schema",
         "json_schema": {
@@ -219,7 +243,7 @@ fn response_format() -> serde_json::Value {
             "schema": {
                 "type": "object",
                 "required": ["posts"],
-                "properties": { "posts": posts_schema() }
+                "properties": { "posts": posts_schema(images) }
             }
         }
     })
@@ -231,15 +255,18 @@ fn response_format() -> serde_json::Value {
 /// the user's clock. One outside the interval keeps its time of day on the
 /// first day that puts it inside; one that has no such day, cannot be read, or
 /// is another post's already is spread over the interval with the others like
-/// it.
+/// it. Of the posts that stay, the first `images` in the order of `raw` whose
+/// `image` is `true` keep their picture.
 pub(super) fn schedule(
     raw: &[serde_json::Value],
     roster: &HashSet<Uuid>,
     clock: &Clock,
     owner: Uuid,
+    images: Option<u32>,
 ) -> Vec<PostInsert> {
     let (now, interval) = (clock.start, clock.interval);
     let mut taken = HashSet::new();
+    let mut pictures_left = images.unwrap_or(0);
     let mut placed: Vec<(PostInsert, bool)> = Vec::new();
     for entry in raw {
         let Ok(post) = Post::deserialize(entry) else {
@@ -257,11 +284,14 @@ pub(super) fn schedule(
             .and_then(|text| moment(text, clock.zone))
             .and_then(|at| within(at, now, interval))
             .filter(|at| taken.insert(*at));
+        let with_image = pictures_left > 0 && post.image == serde_json::Value::Bool(true);
+        pictures_left -= u32::from(with_image);
         placed.push((
             PostInsert {
                 instance_id: post.instance_id,
                 content: content.to_string(),
                 scheduled_at: at.unwrap_or(now),
+                with_image,
             },
             at.is_some(),
         ));
@@ -329,7 +359,7 @@ mod tests {
             language: None,
         };
         let clock = Clock::new(voice, at("2026-12-31T04:00:00.700Z"), interval_hours);
-        schedule(&raw, &HashSet::from([her]), &clock, Uuid::new_v4())
+        schedule(&raw, &HashSet::from([her]), &clock, Uuid::new_v4(), None)
             .into_iter()
             .map(|p| p.scheduled_at.format("%m-%d %H:%M").to_string())
             .collect()
@@ -414,12 +444,111 @@ mod tests {
             json!({"content": "x"}),
             json!("x"),
         ];
-        let posts = schedule(&raw, &HashSet::from([her]), &clock, Uuid::new_v4());
+        let posts = schedule(&raw, &HashSet::from([her]), &clock, Uuid::new_v4(), None);
         let got: Vec<_> = posts
             .iter()
             .map(|p| (p.content.as_str(), (p.scheduled_at - now).num_hours()))
             .collect();
         assert_eq!(got, [("去了海边", 8), ("回来了", 16)]);
+    }
+
+    /// Which of one character's posts, each with its `image` as given, keep
+    /// their picture, under a cap of `images`.
+    fn pictures(flags: &[serde_json::Value], images: Option<u32>) -> Vec<bool> {
+        let her = Uuid::new_v4();
+        let raw: Vec<serde_json::Value> = flags
+            .iter()
+            .map(|f| json!({"instance_id": her, "content": "c", "image": f}))
+            .collect();
+        schedule(
+            &raw,
+            &HashSet::from([her]),
+            &clock(),
+            Uuid::new_v4(),
+            images,
+        )
+        .into_iter()
+        .map(|p| p.with_image)
+        .collect()
+    }
+
+    #[test]
+    fn the_first_flagged_posts_up_to_the_cap_keep_their_picture() {
+        assert_eq!(
+            pictures(&[json!(true), json!(true), json!(true)], Some(2)),
+            [true, true, false]
+        );
+        let her = Uuid::new_v4();
+        let raw = [
+            json!({"instance_id": her, "content": " ", "image": true}),
+            json!({"instance_id": Uuid::new_v4(), "content": "x", "image": true}),
+            json!({"instance_id": her, "content": "a"}),
+            json!({"instance_id": her, "content": "b", "image": true}),
+            json!({"instance_id": her, "content": "c", "image": true}),
+        ];
+        let got: Vec<_> = schedule(
+            &raw,
+            &HashSet::from([her]),
+            &clock(),
+            Uuid::new_v4(),
+            Some(1),
+        )
+        .into_iter()
+        .map(|p| (p.content, p.with_image))
+        .collect();
+        assert_eq!(
+            got,
+            [("a".into(), false), ("b".into(), true), ("c".into(), false)]
+        );
+    }
+
+    #[test]
+    fn a_flag_that_is_not_true_is_no_flag() {
+        assert_eq!(
+            pictures(
+                &[json!("true"), json!(1), json!(null), json!(true)],
+                Some(1)
+            ),
+            [false, false, false, true]
+        );
+    }
+
+    #[test]
+    fn without_the_task_nothing_is_flagged_and_the_rules_do_not_mention_pictures() {
+        assert_eq!(pictures(&[json!(true), json!(true)], None), [false, false]);
+        assert!(posts_schema(false)["items"]["properties"]["image"].is_null());
+        assert_eq!(
+            posts_schema(true)["items"]["properties"]["image"],
+            json!({"type": "boolean"})
+        );
+        assert_eq!(
+            posts_schema(true)["items"]["required"],
+            posts_schema(false)["items"]["required"]
+        );
+
+        let clock = clock();
+        let round = |images| Round {
+            owner: Uuid::new_v4(),
+            roster: &[],
+            material: HashMap::new(),
+            worldview: None,
+            worldview_hash: "",
+            clock: &clock,
+            images,
+        };
+        let plain = payload(&round(None), &HashMap::new(), &[]);
+        assert!(!plain.contains("image"), "{plain}");
+        assert!(plain.ends_with(&format!(
+            "\n\n{WORLD_POST_RULES}{WORLD_POST_CARD_WORLD_RULE}6) {}",
+            clock.post_rule()
+        )));
+        assert_eq!(
+            payload(&round(Some(2)), &HashMap::new(), &[]),
+            format!(
+                "{plain}7) content 写的是她此刻看得见的样子或所在时，可以给这条贴文加 \"image\": true，\
+                 表示配一张她的照片；一轮最多 2 条。"
+            )
+        );
     }
 
     #[test]
@@ -446,6 +575,7 @@ mod tests {
             worldview,
             worldview_hash: "",
             clock: &clock,
+            images: None,
         };
         let recent = HashMap::from([(mio, vec!["昨天的".to_string()])]);
         let p = payload(&round(None), &recent, &[]);
@@ -476,6 +606,7 @@ mod tests {
     async fn town(
         pool: &sqlx::PgPool,
         with_task: bool,
+        with_images: bool,
         director: impl Fn(Uuid) -> serde_json::Value,
         writer: impl Fn(Uuid) -> String,
     ) -> (AppState, wiremock::MockServer, Uuid) {
@@ -520,6 +651,9 @@ mod tests {
             String::from("[tasks.world_director]\nmodel=\"w/m\"\nfilter_prompt=\"direct\"\n");
         if with_task {
             config.push_str("[tasks.world_post]\nmodel=\"p/m\"\nfilter_prompt=\"share\"\n");
+        }
+        if with_images {
+            config.push_str("[tasks.world_post_image]\nmodel=\"c/m\"\nmax_per_round=1\n");
         }
         let mut state = crate::routes::companion::test_state(pool.clone());
         state.model_config = std::sync::Arc::new(
@@ -578,7 +712,7 @@ mod tests {
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn the_task_writes_the_posts_and_the_director_does_not(pool: sqlx::PgPool) {
-        let (state, mock, _) = town(&pool, true, director_says, writer_says).await;
+        let (state, mock, _) = town(&pool, true, false, director_says, writer_says).await;
         assert_eq!(
             tick(&state).await,
             (1, json!("一"), vec!["她自己写的".into()])
@@ -606,7 +740,7 @@ mod tests {
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn without_the_task_the_director_writes_them(pool: sqlx::PgPool) {
-        let (state, mock, _) = town(&pool, false, director_says, writer_says).await;
+        let (state, mock, _) = town(&pool, false, false, director_says, writer_says).await;
         assert_eq!(
             tick(&state).await,
             (1, json!("一"), vec!["导演写的".into()])
@@ -616,9 +750,59 @@ mod tests {
         assert!(sent[0].to_string().contains("user_language"));
     }
 
+    /// Two posts of `content`, both asking for a picture.
+    fn two_pictures(her: Uuid, content: &str) -> serde_json::Value {
+        json!([
+            {"instance_id": her, "content": format!("{content}一"), "image": true,
+             "publish_at": "2020-01-01T09:00:00Z"},
+            {"instance_id": her, "content": format!("{content}二"), "image": true,
+             "publish_at": "2020-01-01T10:00:00Z"},
+        ])
+    }
+
+    async fn flags(pool: &sqlx::PgPool) -> Vec<(String, bool)> {
+        sqlx::query_as("SELECT content, with_image FROM engine.world_posts ORDER BY content")
+            .fetch_all(pool)
+            .await
+            .unwrap()
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_tasks_flag_is_stored_up_to_the_cap(pool: sqlx::PgPool) {
+        let (state, mock, _) = town(&pool, true, true, director_says, |her| {
+            json!({ "posts": two_pictures(her, "她") }).to_string()
+        })
+        .await;
+        tick(&state).await;
+        assert_eq!(
+            flags(&pool).await,
+            [("她一".into(), true), ("她二".into(), false)]
+        );
+        let sent = bodies(&mock).await;
+        assert!(!sent[0].to_string().contains("image"));
+        assert!(sent[1].to_string().contains("一轮最多 1 条"));
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_directors_flag_is_stored_up_to_the_cap(pool: sqlx::PgPool) {
+        let director = |her| {
+            let mut answer = director_says(her);
+            answer["posts"] = two_pictures(her, "导");
+            answer
+        };
+        let (state, mock, _) = town(&pool, false, true, director, writer_says).await;
+        tick(&state).await;
+        assert_eq!(
+            flags(&pool).await,
+            [("导一".into(), true), ("导二".into(), false)]
+        );
+        assert!(bodies(&mock).await[0].to_string().contains("一轮最多 1 条"));
+    }
+
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_failed_post_call_leaves_the_round_stored(pool: sqlx::PgPool) {
-        let (state, _mock, owner) = town(&pool, true, director_says, |_| "not json".into()).await;
+        let (state, _mock, owner) =
+            town(&pool, true, false, director_says, |_| "not json".into()).await;
         assert_eq!(tick(&state).await, (1, json!("一"), vec![]));
         let (failed, claimed): (i32, bool) = sqlx::query_as(
             "SELECT failed_rounds, claimed_at IS NOT NULL FROM engine.world_states \
@@ -633,7 +817,7 @@ mod tests {
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn a_town_that_is_off_makes_no_call(pool: sqlx::PgPool) {
-        let (state, mock, _) = town(&pool, true, director_says, writer_says).await;
+        let (state, mock, _) = town(&pool, true, false, director_says, writer_says).await;
         sqlx::query("UPDATE engine.world_enrollments SET town_enabled = false")
             .execute(&pool)
             .await
