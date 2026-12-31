@@ -563,13 +563,8 @@ async fn send_group_message_stream(
             "点名的角色不在群里",
         ));
     }
-    let mut joined: Vec<Uuid> = Vec::with_capacity(req.joined.len());
-    for j in &req.joined {
-        if !joined.contains(j) {
-            joined.push(*j);
-        }
-    }
-    if joined
+    if req
+        .joined
         .iter()
         .any(|j| !members.iter().any(|x| x.member_session_id == *j))
     {
@@ -579,6 +574,14 @@ async fn send_group_message_stream(
             "a joined session is not a seated member",
             "新成员不在群里",
         ));
+    }
+    // Every id is a member by now, so the list this builds is no longer than
+    // the group.
+    let mut joined: Vec<Uuid> = Vec::new();
+    for j in &req.joined {
+        if !joined.contains(j) {
+            joined.push(*j);
+        }
     }
     let member_scopes = req.member_scopes.clone().unwrap_or_default();
     if member_scopes
