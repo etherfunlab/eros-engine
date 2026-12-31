@@ -45,13 +45,15 @@ const WORLD_POST_WORLDVIEW_CLAUSE: &str =
 const WORLD_POST_CARD_WORLD_RULE: &str = "\
 5) 每个角色贴文的语气与内容必须符合她自己的 world，没有 world 的角色生活在现代，不得出现与其冲突的时代或科技元素。";
 
-/// The rule both writers' post rules end with under
-/// `[tasks.world_post_image]`, `max` being its cap (spec
+/// The sentence both writers' post rules end with under
+/// `[tasks.world_post_image]`, `max` being its cap. It carries no number of
+/// its own: it continues the rule on posts, whatever that rule is numbered
+/// in the writer's list (spec
 /// 2027-01-01-group-join-turn-group-admins-town-pictures-and-town-mentions-design.md
 /// §6.2).
 pub(super) fn picture_rule(max: u32) -> String {
     format!(
-        "7) content 写的是她此刻看得见的样子或所在时，可以给这条贴文加 \"image\": true，\
+        "content 写的是她此刻看得见的样子或所在时，可以给这条贴文加 \"image\": true，\
          表示配一张她的照片；一轮最多 {max} 条。"
     )
 }
@@ -545,7 +547,7 @@ mod tests {
         assert_eq!(
             payload(&round(Some(2)), &HashMap::new(), &[]),
             format!(
-                "{plain}7) content 写的是她此刻看得见的样子或所在时，可以给这条贴文加 \"image\": true，\
+                "{plain}content 写的是她此刻看得见的样子或所在时，可以给这条贴文加 \"image\": true，\
                  表示配一张她的照片；一轮最多 2 条。"
             )
         );
