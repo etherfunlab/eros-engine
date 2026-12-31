@@ -14,6 +14,9 @@ pub const MAX_GROUP_MEMBERS: usize = 64;
 /// it only those the turn involved do. No more than this many roll for a
 /// reaction in one turn.
 pub const SMALL_GROUP: usize = 7;
+/// How many speak on a join turn the user said nothing on, and how far the
+/// rule fallback fills a join turn's cast.
+pub const JOIN_CAST: usize = 3;
 /// Longest group title, in chars, after trimming.
 pub const GROUP_TITLE_MAX_CHARS: usize = 64;
 /// Name for a line whose speaker session no longer exists.
@@ -142,6 +145,33 @@ pub fn fallback_cues(order: &[usize], mentioned: usize, roll: f64) -> Vec<Cue> {
     order
         .iter()
         .take(rolled.min(most).max(mentioned))
+        .map(|&seat| Cue {
+            seat,
+            action: ActionType::ReplyText,
+            inner_state: None,
+            reply_mode: None,
+            clothing: None,
+            with: None,
+        })
+        .collect()
+}
+
+/// The line of a turn the user added members on: who was pulled in, then what
+/// the user said. With no `names` it is `content` unchanged.
+pub fn join_line(names: &[&str], content: &str) -> String {
+    if names.is_empty() {
+        return content.to_string();
+    }
+    format!("（把{}拉进了群聊）{content}", names.join("、"))
+}
+
+/// The rule fallback of a join turn. `order` is the mentioned seats, then the
+/// newcomers' seats, no seat twice. The first [`JOIN_CAST`] of them answer with
+/// text, and every mentioned seat does even when that is more.
+pub fn join_fallback_cues(order: &[usize], mentioned: usize) -> Vec<Cue> {
+    order
+        .iter()
+        .take(mentioned.max(JOIN_CAST))
         .map(|&seat| Cue {
             seat,
             action: ActionType::ReplyText,
@@ -326,6 +356,36 @@ mod tests {
             cues.iter().map(|c| c.seat).collect::<Vec<_>>(),
             vec![4, 2, 0]
         );
+    }
+
+    #[test]
+    fn join_line_names_the_newcomers_before_the_content() {
+        assert_eq!(
+            join_line(&["小美", "阿哲"], ""),
+            "（把小美、阿哲拉进了群聊）"
+        );
+        assert_eq!(
+            join_line(&["小美"], "大家认识一下"),
+            "（把小美拉进了群聊）大家认识一下"
+        );
+        assert_eq!(join_line(&[], "嗨"), "嗨");
+    }
+
+    #[test]
+    fn join_fallback_cues_fill_the_cast_and_keep_every_mentioned_seat() {
+        let cases: [(&[usize], usize, &[usize]); 4] = [
+            (&[4, 5, 6, 7], 0, &[4, 5, 6]),
+            (&[1, 4, 5, 6], 1, &[1, 4, 5]),
+            (&[0, 1, 2, 3, 9], 4, &[0, 1, 2, 3]),
+            (&[2], 0, &[2]),
+        ];
+        for (order, mentioned, seats) in cases {
+            let cues = join_fallback_cues(order, mentioned);
+            assert_eq!(cues.iter().map(|c| c.seat).collect::<Vec<_>>(), seats);
+            assert!(cues
+                .iter()
+                .all(|c| c.action == ActionType::ReplyText && c.with.is_none()));
+        }
     }
 
     #[test]
