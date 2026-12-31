@@ -6972,6 +6972,14 @@
               }
             ]
           },
+          "joined": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Member sessions the user just added; each must be seated. With it,\n`content` may be blank."
+          },
           "member_scopes": {
             "type": [
               "object",

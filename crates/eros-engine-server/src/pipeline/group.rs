@@ -8,7 +8,8 @@ use std::sync::Arc;
 
 use eros_engine_core::affinity::Affinity;
 use eros_engine_core::group::{
-    fallback_cues, handle, normalize, render_line, Cue, LineSpeaker, SMALL_GROUP, UNKNOWN_SPEAKER,
+    fallback_cues, handle, join_fallback_cues, join_line, normalize, render_line, Cue, LineSpeaker,
+    JOIN_CAST, SMALL_GROUP, UNKNOWN_SPEAKER,
 };
 use eros_engine_core::persona::CompanionPersona;
 use eros_engine_core::types::{
@@ -25,7 +26,7 @@ use uuid::Uuid;
 use crate::holiday::UserLocale;
 use crate::pipeline::chat_queue::{classify_outcome, TurnOutcome};
 use crate::pipeline::group_director::{
-    director_context, record_director_event, run_director, DirectorSeat,
+    director_context, record_director_event, run_director, DirectorSeat, Newcomers,
 };
 use crate::pipeline::post_process::{
     GroupReactionMember, GroupReactionTurn, GroupSpoken, ProducedMessage,
@@ -260,6 +261,48 @@ pub(crate) fn transcript_text(rows: &[ChatMessage], names: &HashMap<Uuid, String
         .join("\n")
 }
 
+/// The member sessions a row says joined: its `metadata.joined`, else empty.
+pub(crate) fn joined_of(metadata: Option<&serde_json::Value>) -> Vec<Uuid> {
+    metadata
+        .and_then(|m| m.get("joined"))
+        .and_then(|j| serde_json::from_value(j.clone()).ok())
+        .unwrap_or_default()
+}
+
+/// What a user line reads as when `joined` were added with it: the join line
+/// (spec 2027-01-01-group-join-turn-group-admins-town-pictures-and-town-
+/// mentions-design.md §4.2), a blank `content` read as none. With nobody
+/// `joined` it is `content` unchanged.
+fn said_with_joined(joined: &[Uuid], names: &HashMap<Uuid, String>, content: &str) -> String {
+    if joined.is_empty() {
+        return content.to_string();
+    }
+    let who: Vec<&str> = joined
+        .iter()
+        .map(|j| names.get(j).map_or(UNKNOWN_SPEAKER, String::as_str))
+        .collect();
+    let content = if content.trim().is_empty() {
+        ""
+    } else {
+        content
+    };
+    join_line(&who, content)
+}
+
+/// `rows` with every join row's `content` replaced by its join line.
+pub(crate) fn with_join_lines(
+    mut rows: Vec<ChatMessage>,
+    names: &HashMap<Uuid, String>,
+) -> Vec<ChatMessage> {
+    for m in &mut rows {
+        let joined = joined_of(m.metadata.as_ref());
+        if !joined.is_empty() {
+            m.content = said_with_joined(&joined, names, &m.content);
+        }
+    }
+    rows
+}
+
 pub(crate) struct GroupTurn {
     pub group_session_id: Uuid,
     pub user_id: Uuid,
@@ -268,6 +311,9 @@ pub(crate) struct GroupTurn {
     pub title: Option<String>,
     pub members: Vec<GroupMember>,
     pub mentions: Vec<Uuid>,
+    /// The members the user just added, no session twice, in request order.
+    /// Empty on an ordinary turn; `content` may be blank only when it is not.
+    pub joined: Vec<Uuid>,
     /// Per-speaker scopes; a seat without an entry runs on the defaults.
     pub member_scopes: std::collections::HashMap<Uuid, crate::routes::group::MemberScopeDto>,
     pub prompt_traits: Vec<PromptTrait>,
@@ -306,10 +352,11 @@ impl GroupTurn {
         )
     }
 
-    fn event(&self, member_session_id: Uuid) -> Event {
+    /// `said`: the user's line as the turn reads it.
+    fn event(&self, member_session_id: Uuid, said: &str) -> Event {
         let (memory_scope, affinity_scope) = self.scopes(member_session_id);
         Event::UserMessage {
-            content: self.content.clone(),
+            content: said.to_string(),
             message_id: self.user_message_id,
             prompt_traits: self.prompt_traits.clone(),
             audit: self.audit.clone(),
@@ -381,18 +428,33 @@ async fn load_seat(state: &AppState, group_session_id: Uuid, m: &GroupMember) ->
     })
 }
 
-/// The rule fallback's cast: the mentioned members in the order they were
-/// mentioned, then the others shuffled, as many of them as the roll allows.
-fn fallback(seats: &[Seat], mentions: &[Uuid]) -> Vec<Cue> {
-    let mut order: Vec<usize> = Vec::with_capacity(seats.len());
-    for m in mentions {
-        if let Some(i) = seats.iter().position(|s| s.member_session_id == *m) {
+/// Add the seats of `sessions` to `order`, in their order; a seat already
+/// there and a session that is not seated are passed over.
+fn add_seats(order: &mut Vec<usize>, seats: &[Seat], sessions: &[Uuid]) {
+    for session in sessions {
+        if let Some(i) = seats.iter().position(|s| s.member_session_id == *session) {
             if !order.contains(&i) {
                 order.push(i);
             }
         }
     }
+}
+
+/// The rule fallback's cast: the mentioned members in the order they were
+/// mentioned, then the others shuffled, as many of them as the roll allows. On
+/// a join turn the newcomers follow the mentioned and nobody else is drawn,
+/// unless neither has a seat (spec 2027-01-01-group-join-turn-group-admins-
+/// town-pictures-and-town-mentions-design.md §4.4).
+fn fallback(seats: &[Seat], mentions: &[Uuid], joined: &[Uuid]) -> Vec<Cue> {
+    let mut order: Vec<usize> = Vec::with_capacity(seats.len());
+    add_seats(&mut order, seats, mentions);
     let mentioned = order.len();
+    if !joined.is_empty() {
+        add_seats(&mut order, seats, joined);
+        if !order.is_empty() {
+            return join_fallback_cues(&order, mentioned);
+        }
+    }
     let mut rest: Vec<usize> = (0..seats.len()).filter(|i| !order.contains(i)).collect();
     let mut rng = rand::thread_rng();
     rest.shuffle(&mut rng);
@@ -491,13 +553,14 @@ pub(crate) fn run_group_turn(
             .iter()
             .map(|s| (s.member_session_id, s.persona.genome.name.clone()))
             .collect();
-        // Speakers in the window, reactors, and the speakers of reacted lines
-        // whose names are not yet known: one lookup.
+        // Speakers in the window, reactors, the speakers of reacted lines and
+        // the turn's newcomers whose names are not yet known: one lookup.
         let unknown: Vec<Uuid> = window
             .iter()
             .filter_map(|m| m.speaker_session_id)
             .chain(reacted.iter().filter_map(|r| r.member_session_id))
             .chain(reacted.iter().filter_map(|r| r.speaker_session_id))
+            .chain(turn.joined.iter().copied())
             .filter(|s| !names.contains_key(s))
             .collect();
         if !unknown.is_empty() {
@@ -512,6 +575,18 @@ pub(crate) fn run_group_turn(
                 ),
             }
         }
+        // The user's line as the director, the speakers and the composer read
+        // it. Post-process reads what was sent.
+        let said = said_with_joined(&turn.joined, &names, &turn.content);
+        // Only a join turn comes without text.
+        let silent = turn.content.trim().is_empty();
+        // The newcomers seated this turn, with their seats.
+        let newcomers: Vec<(String, usize)> = turn
+            .joined
+            .iter()
+            .filter_map(|j| seats.iter().position(|s| s.member_session_id == *j))
+            .map(|i| (seats[i].persona.genome.name.clone(), i))
+            .collect();
         let before_now: Vec<ChatMessage> = window
             .iter()
             .filter(|m| m.id != turn.user_message_id)
@@ -531,7 +606,7 @@ pub(crate) fn run_group_turn(
         // ── director (or the rule fallback) ──
         let mut turn_failures: Vec<eros_engine_llm::failure::AttemptFailure> = Vec::new();
         let cues: Vec<Cue> = match state.model_config.resolve_group_director() {
-            None => fallback(&seats, &turn.mentions),
+            None => fallback(&seats, &turn.mentions, &turn.joined),
             Some(p) => {
                 let dseats: Vec<DirectorSeat<'_>> = seats
                     .iter()
@@ -556,7 +631,13 @@ pub(crate) fn run_group_turn(
                     &transcript,
                     &mention_names,
                     &crate::relations::director_lines(&relations, &instances),
-                    &turn.content,
+                    (!newcomers.is_empty())
+                        .then_some(Newcomers {
+                            who: &newcomers,
+                            silent,
+                        })
+                        .as_ref(),
+                    &said,
                 );
                 let inputs = serde_json::json!({
                     "members": seats.iter().enumerate().map(|(i, s)| serde_json::json!({
@@ -581,11 +662,14 @@ pub(crate) fn run_group_turn(
                     }
                 }
                 let run = run.expect("run_director always finishes");
-                let cues = run
+                let mut cues = run
                     .verdict
                     .as_ref()
                     .map(|v| normalize(v, seats.len(), image_available))
                     .unwrap_or_default();
+                if silent {
+                    cues.truncate(JOIN_CAST);
+                }
                 let status = if run.status == PdeStatus::Ok && cues.is_empty() {
                     "empty"
                 } else {
@@ -603,7 +687,7 @@ pub(crate) fn run_group_turn(
                 )
                 .await;
                 if cues.is_empty() {
-                    fallback(&seats, &turn.mentions)
+                    fallback(&seats, &turn.mentions, &turn.joined)
                 } else {
                     cues
                 }
@@ -637,7 +721,7 @@ pub(crate) fn run_group_turn(
         let picture_of_turn = crate::pipeline::turn::TurnFacts {
             now: now_ctx.clone(),
             driving_message: Some(turn.user_message_id),
-            user_text: turn.content.clone(),
+            user_text: said.clone(),
             ..Default::default()
         };
         let mut spoken: Vec<GroupSpoken> = Vec::new();
@@ -668,7 +752,7 @@ pub(crate) fn run_group_turn(
             )
             .await;
             let input = DecisionInput {
-                event: turn.event(seat.member_session_id),
+                event: turn.event(seat.member_session_id, &said),
                 affinity: seat.affinity.clone(),
                 persona: seat.persona.clone(),
                 signals: seat.signals.clone(),
@@ -950,11 +1034,22 @@ pub(crate) fn run_group_turn(
                     admin: s.admin,
                 })
                 .collect();
+            // Who just joined, as this speaker reads it (spec 2027-01-01-group-
+            // join-turn-group-admins-town-pictures-and-town-mentions-design.md
+            // §4.5).
+            let joined = if turn.joined.contains(&seat.member_session_id) {
+                Some("你刚被对方拉进这个群。".to_string())
+            } else if !newcomers.is_empty() {
+                let who: Vec<&str> = newcomers.iter().map(|(name, _)| name.as_str()).collect();
+                Some(format!("{}刚被对方拉进这个群。", who.join("、")))
+            } else {
+                None
+            };
             let view = GroupSpeakerView {
                 group_session_id: turn.group_session_id,
                 speaker_session_id: seat.member_session_id,
                 names: names.clone(),
-                block: group_block(turn.title.as_deref(), seat.admin, &others, None),
+                block: group_block(turn.title.as_deref(), seat.admin, &others, joined.as_deref()),
                 reactions: group_reactions_fragment(
                     &reacted,
                     seat.member_session_id,
@@ -1167,6 +1262,10 @@ pub(crate) fn run_group_turn(
             gateways,
         );
 
+        // The user said nothing: nothing to remember or react to.
+        if silent {
+            return;
+        }
         let members = who_remembers(
             seats
                 .iter()
@@ -1511,6 +1610,49 @@ mod tests {
         assert_eq!(
             text.split('\n').collect::<Vec<_>>(),
             vec!["用户：早", "A：（发了一张照片）", "A：嗨"]
+        );
+    }
+
+    #[test]
+    fn joined_of_reads_the_rows_metadata() {
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        let of = |v: serde_json::Value| joined_of(Some(&v));
+        assert_eq!(of(serde_json::json!({"joined": [b, a]})), vec![b, a]);
+        assert!(of(serde_json::json!({"joined": []})).is_empty());
+        assert!(of(serde_json::json!({"joined": "小美"})).is_empty());
+        assert!(of(serde_json::json!({"mentions": [a]})).is_empty());
+        assert!(joined_of(None).is_empty());
+    }
+
+    #[test]
+    fn with_join_lines_words_the_join_rows_and_no_other() {
+        let (a, gone) = (Uuid::new_v4(), Uuid::new_v4());
+        let joined = |ids: &[Uuid]| Some(serde_json::json!({ "joined": ids }));
+        let rows = vec![
+            row("user", "", None, joined(&[a])),
+            row("user", "  ", None, joined(&[a])),
+            row("user", "大家好", None, joined(&[a, gone])),
+            row(
+                "user",
+                "早",
+                None,
+                Some(serde_json::json!({"mentions": [a]})),
+            ),
+            row("user", "", None, None),
+            row("assistant", "嗨", Some(a), None),
+        ];
+        let names = HashMap::from([(a, "小美".to_string())]);
+        let out = with_join_lines(rows, &names);
+        assert_eq!(
+            out.iter().map(|m| m.content.as_str()).collect::<Vec<_>>(),
+            vec![
+                "（把小美拉进了群聊）",
+                "（把小美拉进了群聊）",
+                "（把小美、某位群友拉进了群聊）大家好",
+                "早",
+                "",
+                "嗨",
+            ]
         );
     }
 

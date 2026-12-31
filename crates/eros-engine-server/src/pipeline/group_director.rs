@@ -25,8 +25,19 @@ pub(crate) struct DirectorSeat<'a> {
     pub admin: bool,
 }
 
+/// Who the user just added, for the director of a join turn (spec 2027-01-01-
+/// group-join-turn-group-admins-town-pictures-and-town-mentions-design.md
+/// §4.3).
+pub(crate) struct Newcomers<'a> {
+    /// (name, seat index) of each seated newcomer, in `joined` order.
+    pub who: &'a [(String, usize)],
+    /// The user sent no text.
+    pub silent: bool,
+}
+
 /// The engine-owned user message (spec §5.3). Byte layout pinned by test.
 /// `relations` holds one line per pair of members who have a relation.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn director_context(
     title: Option<&str>,
     seats: &[DirectorSeat<'_>],
@@ -34,6 +45,7 @@ pub(crate) fn director_context(
     transcript: &str,
     mention_names: &[String],
     relations: &[String],
+    newcomers: Option<&Newcomers<'_>>,
     latest: &str,
 ) -> String {
     let mut s = String::new();
@@ -82,6 +94,18 @@ pub(crate) fn director_context(
     s.push('\n');
     if !mention_names.is_empty() {
         s.push_str(&format!("[用户点名] {}\n", mention_names.join("、")));
+    }
+    if let Some(n) = newcomers {
+        let who: Vec<String> = n
+            .who
+            .iter()
+            .map(|(name, seat)| format!("{name}（{}）", handle(*seat)))
+            .collect();
+        s.push_str(&format!("[新成员] {}刚被用户拉进群。", who.join("、")));
+        if n.silent {
+            s.push_str("安排 1 到 3 位发言：新成员打招呼，或在场的成员招呼新成员，都可以。");
+        }
+        s.push('\n');
     }
     s.push_str(&format!("\n[用户最新消息]\n{latest}"));
     s
@@ -254,6 +278,7 @@ mod tests {
             "用户：早\n小美：早呀",
             &["阿哲".into()],
             &[],
+            None,
             "去哪爬？",
         );
         let want = "[群聊] 周末爬山\n\
@@ -288,6 +313,7 @@ mod tests {
             "",
             &[],
             &["- m1 与 m2：姐妹。".into()],
+            None,
             "嗨",
         );
         assert!(
@@ -318,6 +344,7 @@ mod tests {
             "",
             &[],
             &[],
+            None,
             "嗨",
         );
         assert!(
@@ -326,6 +353,62 @@ mod tests {
                  - m2：阿哲 [管理员] bond=friend chemistry=spark 亲密度=第 1 档\n"
             ),
             "{got}"
+        );
+    }
+
+    #[test]
+    fn the_director_reads_who_just_joined() {
+        let seat = |name| DirectorSeat {
+            name,
+            personality: None,
+            bond: BondLabel::Friend,
+            chemistry: ChemistryLabel::Spark,
+            rung: 1,
+            admin: false,
+        };
+        let seats = [seat("阿哲"), seat("小兰"), seat("小美")];
+        let who = [("小美".to_string(), 2), ("阿哲".to_string(), 0)];
+        let read = |newcomers: Option<&Newcomers<'_>>| {
+            director_context(
+                None,
+                &seats,
+                false,
+                "",
+                &["小兰".into()],
+                &[],
+                newcomers,
+                "嗨",
+            )
+        };
+        let silent = read(Some(&Newcomers {
+            who: &who,
+            silent: true,
+        }));
+        assert!(
+            silent.ends_with(
+                "[用户点名] 小兰\n\
+                 [新成员] 小美（m3）、阿哲（m1）刚被用户拉进群。\
+                 安排 1 到 3 位发言：新成员打招呼，或在场的成员招呼新成员，都可以。\n\
+                 \n[用户最新消息]\n嗨"
+            ),
+            "{silent}"
+        );
+        let spoken = read(Some(&Newcomers {
+            who: &who,
+            silent: false,
+        }));
+        assert!(
+            spoken.ends_with(
+                "[用户点名] 小兰\n\
+                 [新成员] 小美（m3）、阿哲（m1）刚被用户拉进群。\n\
+                 \n[用户最新消息]\n嗨"
+            ),
+            "{spoken}"
+        );
+        let nobody = read(None);
+        assert!(
+            nobody.ends_with("[用户点名] 小兰\n\n[用户最新消息]\n嗨"),
+            "{nobody}"
         );
     }
 
@@ -341,7 +424,7 @@ mod tests {
                 admin: false,
             })
             .collect();
-        let got = director_context(None, &seats, true, "", &[], &[], "嗨");
+        let got = director_context(None, &seats, true, "", &[], &[], None, "嗨");
         assert!(
             got.contains("指定一位同框成员（m1/m2/m3/m4/m5/m6/m7），"),
             "{got}"
@@ -358,7 +441,7 @@ mod tests {
             rung: 1,
             admin: false,
         }];
-        let got = director_context(None, &seats, false, "", &[], &[], "嗨");
+        let got = director_context(None, &seats, false, "", &[], &[], None, "嗨");
         assert!(!got.contains("[成员关系]"));
         assert!(!got.contains("[群聊]"));
         assert!(!got.contains("[用户点名]"));

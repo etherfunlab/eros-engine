@@ -406,6 +406,10 @@ pub struct GroupSendRequest {
     /// Member sessions the user @-mentioned; each must be seated.
     #[serde(default)]
     pub mentions: Vec<Uuid>,
+    /// Member sessions the user just added; each must be seated. With it,
+    /// `content` may be blank.
+    #[serde(default)]
+    pub joined: Vec<Uuid>,
     /// Per-speaker scopes keyed by `member_session_id` (spec
     /// 2026-10-26-group-member-scopes-and-last-message-design.md §2): a
     /// speaker without an entry runs on the engine defaults; a key that is not
@@ -477,7 +481,7 @@ async fn send_group_message_stream(
     use eros_engine_store::chat::ChatRepo;
     use eros_engine_store::chat_queue::{ChatQueueRepo, ClaimedEnqueueOutcome};
 
-    if req.content.trim().is_empty() {
+    if req.content.trim().is_empty() && req.joined.is_empty() {
         return Err(pre(
             StatusCode::UNPROCESSABLE_ENTITY,
             "unprocessable",
@@ -559,6 +563,23 @@ async fn send_group_message_stream(
             "点名的角色不在群里",
         ));
     }
+    let mut joined: Vec<Uuid> = Vec::with_capacity(req.joined.len());
+    for j in &req.joined {
+        if !joined.contains(j) {
+            joined.push(*j);
+        }
+    }
+    if joined
+        .iter()
+        .any(|j| !members.iter().any(|x| x.member_session_id == *j))
+    {
+        return Err(pre(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "unprocessable",
+            "a joined session is not a seated member",
+            "新成员不在群里",
+        ));
+    }
     let member_scopes = req.member_scopes.clone().unwrap_or_default();
     if member_scopes
         .keys()
@@ -602,6 +623,9 @@ async fn send_group_message_stream(
     let mut metadata = serde_json::Map::new();
     if !req.mentions.is_empty() {
         metadata.insert("mentions".into(), serde_json::json!(req.mentions));
+    }
+    if !joined.is_empty() {
+        metadata.insert("joined".into(), serde_json::json!(joined));
     }
     crate::holiday::record_raw(
         &mut metadata,
@@ -648,6 +672,7 @@ async fn send_group_message_stream(
                     title: session.title.clone(),
                     members,
                     mentions: req.mentions.clone(),
+                    joined,
                     member_scopes,
                     prompt_traits,
                     audit,
@@ -1649,6 +1674,15 @@ mod tests {
             assert_eq!(s, StatusCode::CONFLICT, "{body}");
             assert!(body.contains("members_changed"), "{body}");
         }
+        // A join send is held to the same check.
+        let (s, body) = send(
+            &mut f,
+            json!({"content":"","client_msg_id":"01JEXPECTEDJSSSSSSSSSSSSSG",
+                   "joined":[b],"expected_members":[b]}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CONFLICT, "{body}");
+        assert!(body.contains("members_changed"), "{body}");
         assert_eq!(rows(f.pool.clone(), f.group).await, 0, "nothing enqueued");
     }
 
@@ -4049,5 +4083,389 @@ mod tests {
                 "{action} compatible={compatible}: {system}"
             );
         }
+    }
+
+    /// The bodies the mock server was sent for `model`, in order.
+    async fn sent_to(f: &Fixture, model: &str) -> Vec<Value> {
+        f._server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| r.body_json::<Value>().unwrap())
+            .filter(|b| b["model"] == model)
+            .collect()
+    }
+
+    /// Each message's text of one model request, in order.
+    fn texts(request: &Value) -> Vec<&str> {
+        request["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|m| m["content"].as_str())
+            .collect()
+    }
+
+    /// The member sessions of a turn's `cast` frame, in order.
+    fn cast_of(body: &str) -> Vec<Uuid> {
+        let cast: Value = body
+            .lines()
+            .filter_map(|l| l.strip_prefix("data: "))
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .find(|f| f["type"] == "cast")
+            .unwrap_or_else(|| panic!("{body}"));
+        cast["speakers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["member_session_id"].as_str().unwrap().parse().unwrap())
+            .collect()
+    }
+
+    /// A director's verdict in which each of `handles` answers with text.
+    fn text_verdict(handles: &[&str]) -> String {
+        let speakers: Vec<String> = handles
+            .iter()
+            .map(|h| {
+                format!(
+                    r#"{{"member":"{h}","action":"reply_text","inner_state":null,"reply_mode":null,"clothing":null}}"#
+                )
+            })
+            .collect();
+        format!(r#"{{"speakers":[{}],"reason":null}}"#, speakers.join(","))
+    }
+
+    /// Spec 2027-01-01-group-join-turn-group-admins-town-pictures-and-town-
+    /// mentions-design.md §4.2, §4.4, §4.5: the row keeps what was sent, and
+    /// the newcomer reads the join line.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_join_turn_with_no_text_lets_the_newcomer_speak(pool: PgPool) {
+        let mut f = fixture(pool, None, 200, None).await;
+        let b = f.b;
+        let (s, body) = send(
+            &mut f,
+            json!({"content":"","client_msg_id":"01JJOINAAAAAAAAAAAAAAAAAAG",
+                   "mentions":[],"joined":[b, b]}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(cast_of(&body), vec![b], "{body}");
+        assert!(body.contains(r#""type":"final""#), "{body}");
+        let (content, metadata): (String, Value) = sqlx::query_as(
+            "SELECT content, metadata FROM engine.chat_messages \
+             WHERE session_id = $1 AND role = 'user'",
+        )
+        .bind(f.group)
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+        assert_eq!(content, "");
+        assert_eq!(metadata, json!({ "joined": [b] }));
+        let speakers = sent_to(&f, "chat-model").await;
+        assert_eq!(speakers.len(), 1);
+        let read = texts(&speakers[0]);
+        assert!(
+            read[0].contains("\n你刚被对方拉进这个群。\n只说"),
+            "{}",
+            read[0]
+        );
+        assert_eq!(*read.last().unwrap(), "用户：（把阿哲拉进了群聊）");
+    }
+
+    /// Spec §4.3, §4.4: the director reads the newcomers by handle; with no
+    /// text the cast is cut to three, with text it is not.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_join_turn_tells_the_director_who_is_new_and_cuts_a_silent_cast_to_three(
+        pool: PgPool,
+    ) {
+        let verdict = text_verdict(&["m1", "m2", "m3", "m4", "m5"]);
+        let mut f = fixture(pool, Some(director_sse(&verdict)), 200, None).await;
+        let mut added = Vec::new();
+        for name in ["小兰", "丁丁", "小娥"] {
+            let session = member(&f.pool, f.user).await;
+            name_member(&f.pool, session, name).await;
+            eros_engine_store::group::GroupRepo { pool: &f.pool }
+                .add_member(f.group, f.user, session)
+                .await
+                .unwrap()
+                .unwrap();
+            added.push(session);
+        }
+        let joined = json!([added[1], added[2]]);
+        let (s, body) = send(
+            &mut f,
+            json!({"content":"","client_msg_id":"01JJOINBBBBBBBBBBBBBBBBBBG","joined":joined}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(cast_of(&body), vec![f.a, f.b, added[0]], "{body}");
+        settled_status(&f.pool, f.group).await;
+        let (s, body) = send(
+            &mut f,
+            json!({"content":"大家好","client_msg_id":"01JJOINCCCCCCCCCCCCCCCCCCG","joined":joined}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(cast_of(&body).len(), 5, "{body}");
+        let director = sent_to(&f, "dir-model").await;
+        assert_eq!(director.len(), 2);
+        for (request, want) in director.iter().zip([
+            "[新成员] 丁丁（m4）、小娥（m5）刚被用户拉进群。\
+             安排 1 到 3 位发言：新成员打招呼，或在场的成员招呼新成员，都可以。\n\
+             \n[用户最新消息]\n（把丁丁、小娥拉进了群聊）",
+            "[新成员] 丁丁（m4）、小娥（m5）刚被用户拉进群。\n\
+             \n[用户最新消息]\n（把丁丁、小娥拉进了群聊）大家好",
+        ]) {
+            let read = texts(request);
+            assert!(read[1].ends_with(want), "{}", read[1]);
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_old_member_reads_who_joined(pool: PgPool) {
+        let mut f = fixture(pool, Some(director_sse(&text_verdict(&["m1"]))), 200, None).await;
+        let b = f.b;
+        let (s, body) = send(
+            &mut f,
+            json!({"content":"大家好","client_msg_id":"01JJOINDDDDDDDDDDDDDDDDDDG","joined":[b]}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let speakers = sent_to(&f, "chat-model").await;
+        assert_eq!(speakers.len(), 1);
+        let read = texts(&speakers[0]);
+        assert!(
+            read[0].contains("\n阿哲刚被对方拉进这个群。\n只说"),
+            "{}",
+            read[0]
+        );
+        assert!(!read[0].contains("你刚被"), "{}", read[0]);
+        assert_eq!(*read.last().unwrap(), "用户：（把阿哲拉进了群聊）大家好");
+    }
+
+    /// Spec §4.4: the mentioned first, then the newcomers up to three.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_join_turns_rule_cast_is_the_mentioned_then_the_newcomers(pool: PgPool) {
+        let mut f = fixture(pool, None, 200, None).await;
+        let (a, b) = (f.a, f.b);
+        let (_, body) = send(
+            &mut f,
+            json!({"content":"大家好","client_msg_id":"01JJOINEEEEEEEEEEEEEEEEEEG",
+                   "mentions":[b],"joined":[a, b]}),
+        )
+        .await;
+        assert_eq!(cast_of(&body), vec![b, a], "{body}");
+    }
+
+    /// Spec §4.6: nothing was said, so nothing is remembered or reacted to.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_silent_join_turn_writes_no_memory_and_rolls_no_reaction(pool: PgPool) {
+        use wiremock::matchers::{body_partial_json, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let embedder = MockServer::start().await;
+        Mock::given(path("/v1/embeddings"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"data": [{"embedding": vec![0.1_f32; 512]}]})),
+            )
+            .mount(&embedder)
+            .await;
+        let embedding = eros_engine_llm::model_config::ModelConfig::from_toml_str(&format!(
+            "[providers.mockembed]\nembeddings = \"{}/v1/embeddings\"\n\
+             [tasks.embedding]\nmodel = \"mock-embed@mockembed\"\n",
+            embedder.uri()
+        ))
+        .unwrap();
+        let mut f = fixture_with(
+            pool,
+            None,
+            200,
+            None,
+            "[tasks.chat_reaction]\nmodel = \"reactor\"\nprobability = 1.0\n\
+             filter_prompt = \"pick one\"\n",
+            |state| {
+                state.embed = std::sync::Arc::new(
+                    eros_engine_llm::embedding::EmbeddingRouter::from_config_with(
+                        &embedding,
+                        |k| (k == "MOCKEMBED_API_KEY").then(|| "test-key".to_string()),
+                    )
+                    .unwrap(),
+                )
+            },
+        )
+        .await;
+        Mock::given(path("/api/v1/chat/completions"))
+            .and(body_partial_json(json!({"model": "reactor"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "gen-react",
+                "model": "served/model",
+                "choices": [{"message": {"content": "{\"emoji\":\"🎉\"}"}}],
+                "usage": {"total_tokens": 10}
+            })))
+            .mount(&f._server)
+            .await;
+        // What the group remembers, and which rows were reacted to.
+        let kept = |pool: PgPool, group: Uuid| async move {
+            let memories: Vec<String> = sqlx::query_scalar(
+                "SELECT content FROM engine.companion_memories WHERE session_id = $1",
+            )
+            .bind(group)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            let reacted: Vec<String> = sqlx::query_scalar(
+                "SELECT m.content FROM engine.chat_message_reactions r \
+                 JOIN engine.chat_messages m ON m.id = r.message_id",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            (memories, reacted)
+        };
+
+        let b = f.b;
+        let (s, body) = send(
+            &mut f,
+            json!({"content":"","client_msg_id":"01JJOINFFFFFFFFFFFFFFFFFFG",
+                   "mentions":[],"joined":[b]}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(settled_status(&f.pool, f.group).await, "done");
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        assert_eq!(kept(f.pool.clone(), f.group).await, (vec![], vec![]));
+        assert!(sent_to(&f, "reactor").await.is_empty());
+
+        let (s, body) = send(
+            &mut f,
+            json!({"content":"大家好","client_msg_id":"01JJOINGGGGGGGGGGGGGGGGGGG",
+                   "mentions":[],"joined":[b]}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let mut now = (vec![], vec![]);
+        for _ in 0..100 {
+            now = kept(f.pool.clone(), f.group).await;
+            if now.0.len() >= 2 && now.1.len() >= 2 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let twice = |s: &str| vec![s.to_string(); 2];
+        assert_eq!(now, (twice("（群聊）用户：大家好"), twice("大家好")));
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn joined_must_be_seated_and_blank_content_needs_joined(pool: PgPool) {
+        let mut f = fixture(pool, None, 200, None).await;
+        let (b, stranger) = (f.b, Uuid::new_v4());
+        for (id, joined, message) in [
+            (
+                "01JJOINHHHHHHHHHHHHHHHHHHG",
+                json!([b, stranger]),
+                "a joined session is not a seated member",
+            ),
+            (
+                "01JJOINJJJJJJJJJJJJJJJJJJG",
+                json!([]),
+                "content must not be empty",
+            ),
+        ] {
+            let (s, body) = send(
+                &mut f,
+                json!({"content":"  ","client_msg_id":id,"mentions":[],"joined":joined}),
+            )
+            .await;
+            assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+            let body: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(body["code"], "unprocessable", "{body}");
+            assert_eq!(body["message"], message, "{body}");
+        }
+        let stored = |pool: PgPool, group: Uuid| async move {
+            sqlx::query_scalar::<_, String>(
+                "SELECT content FROM engine.chat_messages WHERE session_id = $1 AND role = 'user'",
+            )
+            .bind(group)
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+        };
+        assert!(stored(f.pool.clone(), f.group).await.is_empty());
+        let (s, body) = send(
+            &mut f,
+            json!({"content":"  ","client_msg_id":"01JJOINKKKKKKKKKKKKKKKKKKG",
+                   "mentions":[],"joined":[b]}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(stored(f.pool.clone(), f.group).await, vec!["  "]);
+        let speakers = sent_to(&f, "chat-model").await;
+        assert_eq!(
+            *texts(&speakers[0]).last().unwrap(),
+            "用户：（把阿哲拉进了群聊）"
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_newcomer_who_cannot_be_seated_is_left_out(pool: PgPool) {
+        let mut f = fixture(pool, Some(director_sse(&text_verdict(&["m1"]))), 200, None).await;
+        sqlx::query(
+            "UPDATE engine.persona_instances SET status = 'archived' \
+                     WHERE id = (SELECT instance_id FROM engine.chat_sessions WHERE id = $1)",
+        )
+        .bind(f.b)
+        .execute(&f.pool)
+        .await
+        .unwrap();
+        let b = f.b;
+        let (s, body) = send(
+            &mut f,
+            json!({"content":"","client_msg_id":"01JJOINLLLLLLLLLLLLLLLLLLG","joined":[b]}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(cast_of(&body), vec![f.a], "{body}");
+        assert!(body.contains(r#""type":"final""#), "{body}");
+        let director = sent_to(&f, "dir-model").await;
+        let read = texts(&director[0]);
+        assert!(!read[1].contains("[新成员]"), "{}", read[1]);
+        assert!(
+            read[1].ends_with("[用户最新消息]\n（把阿哲拉进了群聊）"),
+            "she is still named: {}",
+            read[1]
+        );
+        let speakers = sent_to(&f, "chat-model").await;
+        let read = texts(&speakers[0]);
+        assert!(!read[0].contains("拉进这个群"), "{}", read[0]);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_settled_join_turn_replays(pool: PgPool) {
+        let mut f = fixture(pool, None, 200, None).await;
+        let b = f.b;
+        let msg = json!({"content":"","client_msg_id":"01JJOINMMMMMMMMMMMMMMMMMMG",
+                         "mentions":[],"joined":[b]});
+        let (s, first) = send(&mut f, msg.clone()).await;
+        assert_eq!(s, StatusCode::OK, "{first}");
+        assert_eq!(settled_status(&f.pool, f.group).await, "done");
+        let (s, replay) = send(&mut f, msg).await;
+        assert_eq!(s, StatusCode::OK, "{replay}");
+        for kind in ["meta", "delta", "done", "final"] {
+            assert_eq!(
+                replay.matches(&format!(r#""type":"{kind}""#)).count(),
+                1,
+                "{kind}: {replay}"
+            );
+        }
+        assert!(
+            replay.contains(&format!(r#""speaker_session_id":"{b}""#)),
+            "{replay}"
+        );
+        assert_eq!(
+            sent_to(&f, "chat-model").await.len(),
+            1,
+            "the resend called no model"
+        );
     }
 }
