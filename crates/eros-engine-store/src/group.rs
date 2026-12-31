@@ -24,6 +24,8 @@ pub struct GroupMember {
     pub member_session_id: Uuid,
     pub instance_id: Uuid,
     pub joined_at: DateTime<Utc>,
+    /// Flagged as an admin of the group.
+    pub is_admin: bool,
 }
 
 /// The group's newest visible row (spec 2026-10-26-group-member-scopes-and-
@@ -176,7 +178,7 @@ const GROUP_SQL: &str = concat!(
      ) lm ON true"
 );
 
-const MEMBERS_SQL: &str = "SELECT gm.member_session_id, s.instance_id, gm.joined_at \
+const MEMBERS_SQL: &str = "SELECT gm.member_session_id, s.instance_id, gm.joined_at, gm.is_admin \
      FROM engine.chat_session_members gm \
      JOIN engine.chat_sessions s ON s.id = gm.member_session_id \
      WHERE gm.group_session_id = $1 AND NOT s.archived AND s.instance_id IS NOT NULL \
@@ -299,6 +301,33 @@ impl<'a> GroupRepo<'a> {
         .bind(group_id)
         .bind(user_id)
         .bind(member)
+        .execute(self.pool)
+        .await?
+        .rows_affected()
+            == 1)
+    }
+
+    /// Set or clear a member's admin flag. `false` = nothing was written: the
+    /// group is unknown, archived or not this user's, or the session is not a
+    /// member of it.
+    pub async fn set_admin(
+        &self,
+        group_id: Uuid,
+        user_id: Uuid,
+        member: Uuid,
+        admin: bool,
+    ) -> Result<bool, sqlx::Error> {
+        Ok(sqlx::query(
+            "UPDATE engine.chat_session_members gm SET is_admin = $4 \
+               FROM engine.chat_sessions g \
+              WHERE gm.group_session_id = $1 AND gm.member_session_id = $3 \
+                AND g.id = gm.group_session_id AND g.user_id = $2 \
+                AND g.channel = 'group' AND NOT g.archived",
+        )
+        .bind(group_id)
+        .bind(user_id)
+        .bind(member)
+        .bind(admin)
         .execute(self.pool)
         .await?
         .rows_affected()
@@ -761,6 +790,68 @@ mod tests {
             "exactly one of two racing adds fills the last seat: {r1:?} {r2:?}"
         );
         assert!([r1, r2].contains(&Err(MemberRefusal::GroupFull)));
+    }
+
+    async fn admin_flags(repo: &GroupRepo<'_>, group: Uuid, user_id: Uuid) -> Vec<(Uuid, bool)> {
+        repo.get(group, user_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .members
+            .iter()
+            .map(|m| (m.member_session_id, m.is_admin))
+            .collect()
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_member_starts_as_no_admin_and_the_flag_is_set_and_cleared(pool: PgPool) {
+        let repo = GroupRepo { pool: &pool };
+        let user_id = Uuid::new_v4();
+        let a = text_session(&pool, user_id).await;
+        let b = text_session(&pool, user_id).await;
+        let g = repo.create(user_id, None, &[a, b]).await.unwrap().unwrap();
+        assert_eq!(
+            admin_flags(&repo, g.id, user_id).await,
+            vec![(a, false), (b, false)]
+        );
+
+        assert!(repo.set_admin(g.id, user_id, a, true).await.unwrap());
+        assert_eq!(
+            admin_flags(&repo, g.id, user_id).await,
+            vec![(a, true), (b, false)]
+        );
+
+        assert!(repo.set_admin(g.id, user_id, a, false).await.unwrap());
+        assert_eq!(
+            admin_flags(&repo, g.id, user_id).await,
+            vec![(a, false), (b, false)]
+        );
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn set_admin_on_a_stranger_or_another_users_group_changes_nothing(pool: PgPool) {
+        let repo = GroupRepo { pool: &pool };
+        let user_id = Uuid::new_v4();
+        let a = text_session(&pool, user_id).await;
+        let outsider = text_session(&pool, user_id).await;
+        let g = repo.create(user_id, None, &[a]).await.unwrap().unwrap();
+
+        assert!(!repo.set_admin(g.id, user_id, outsider, true).await.unwrap());
+        assert!(!repo.set_admin(g.id, Uuid::new_v4(), a, true).await.unwrap());
+        assert_eq!(admin_flags(&repo, g.id, user_id).await, vec![(a, false)]);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_removed_member_comes_back_as_no_admin(pool: PgPool) {
+        let repo = GroupRepo { pool: &pool };
+        let user_id = Uuid::new_v4();
+        let a = text_session(&pool, user_id).await;
+        let g = repo.create(user_id, None, &[a]).await.unwrap().unwrap();
+        assert!(repo.set_admin(g.id, user_id, a, true).await.unwrap());
+
+        assert!(repo.remove_member(g.id, user_id, a).await.unwrap());
+        repo.add_member(g.id, user_id, a).await.unwrap().unwrap();
+        assert_eq!(admin_flags(&repo, g.id, user_id).await, vec![(a, false)]);
     }
 
     #[sqlx::test(migrations = "./migrations")]

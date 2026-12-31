@@ -2213,6 +2213,68 @@
             "bearer": []
           }
         ]
+      },
+      "patch": {
+        "tags": [
+          "group"
+        ],
+        "operationId": "set_member_admin",
+        "parameters": [
+          {
+            "name": "group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "member_session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetMemberAdminRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`group_not_found`, or `member_not_found` when the session is not a member",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamPreErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
       }
     },
     "/v2/comp/group/{group_id}/message/stream": {
@@ -6811,9 +6873,14 @@
         "required": [
           "member_session_id",
           "instance_id",
-          "joined_at"
+          "joined_at",
+          "admin"
         ],
         "properties": {
+          "admin": {
+            "type": "boolean",
+            "description": "Flagged as an admin of the group."
+          },
           "instance_id": {
             "type": "string",
             "format": "uuid"
@@ -8750,6 +8817,17 @@
           "session_id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "SetMemberAdminRequest": {
+        "type": "object",
+        "required": [
+          "admin"
+        ],
+        "properties": {
+          "admin": {
+            "type": "boolean"
           }
         }
       },

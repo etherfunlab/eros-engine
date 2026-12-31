@@ -39,11 +39,18 @@ pub struct AddMemberRequest {
     pub member_session_id: Uuid,
 }
 
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct SetMemberAdminRequest {
+    pub admin: bool,
+}
+
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct GroupMemberDto {
     pub member_session_id: Uuid,
     pub instance_id: Uuid,
     pub joined_at: DateTime<Utc>,
+    /// Flagged as an admin of the group.
+    pub admin: bool,
 }
 
 /// The group's newest visible message: a user or assistant row that is not
@@ -92,6 +99,7 @@ pub(crate) fn group_dto(g: &Group) -> GroupDto {
                 member_session_id: m.member_session_id,
                 instance_id: m.instance_id,
                 joined_at: m.joined_at,
+                admin: m.is_admin,
             })
             .collect(),
         created_at: g.created_at,
@@ -164,6 +172,15 @@ fn refusal(r: MemberRefusal) -> AppError {
             &format!("群里最多 {MAX_GROUP_MEMBERS} 位角色"),
         ),
     }
+}
+
+fn member_not_found() -> AppError {
+    pre(
+        StatusCode::NOT_FOUND,
+        "member_not_found",
+        "the session is not a member of this group",
+        "这个角色不在群里",
+    )
 }
 
 fn title_arg(raw: Option<&str>) -> Result<Option<String>, AppError> {
@@ -293,6 +310,31 @@ async fn add_member(
     Ok(Json(group_dto(&owned(&state, group_id, user_id).await?)))
 }
 
+#[utoipa::path(patch, path = "/v2/comp/group/{group_id}/members/{member_session_id}", tag = "group",
+    params(("group_id" = Uuid, Path), ("member_session_id" = Uuid, Path)),
+    request_body = SetMemberAdminRequest,
+    responses(
+        (status = 200, body = GroupDto),
+        (status = 404, description = "`group_not_found`, or `member_not_found` when the session is not a member", body = crate::routes::companion_stream::StreamPreErrorBody),
+    ),
+    security(("bearer" = [])))]
+async fn set_member_admin(
+    State(state): State<AppState>,
+    Path((group_id, member_session_id)): Path<(Uuid, Uuid)>,
+    Extension(AuthUser(user_id)): Extension<AuthUser>,
+    Json(req): Json<SetMemberAdminRequest>,
+) -> Result<Json<GroupDto>, AppError> {
+    owned(&state, group_id, user_id).await?;
+    let repo = GroupRepo { pool: &state.pool };
+    if !repo
+        .set_admin(group_id, user_id, member_session_id, req.admin)
+        .await?
+    {
+        return Err(member_not_found());
+    }
+    Ok(Json(group_dto(&owned(&state, group_id, user_id).await?)))
+}
+
 #[utoipa::path(delete, path = "/v2/comp/group/{group_id}/members/{member_session_id}", tag = "group",
     params(("group_id" = Uuid, Path), ("member_session_id" = Uuid, Path)),
     responses(
@@ -311,12 +353,7 @@ async fn remove_member(
         .remove_member(group_id, user_id, member_session_id)
         .await?
     {
-        return Err(pre(
-            StatusCode::NOT_FOUND,
-            "member_not_found",
-            "the session is not a member of this group",
-            "这个角色不在群里",
-        ));
+        return Err(member_not_found());
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -751,7 +788,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(list_groups))
         .routes(routes!(get_group, rename_group, archive_group))
         .routes(routes!(add_member))
-        .routes(routes!(remove_member))
+        .routes(routes!(set_member_admin, remove_member))
         .routes(routes!(send_group_message_stream))
 }
 
@@ -1315,6 +1352,56 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_admin_flag_is_set_by_patch_and_rides_the_group_dto(pool: PgPool) {
+        let user = Uuid::new_v4();
+        let a = member(&pool, user).await;
+        let b = member(&pool, user).await;
+        let mut app = build_router(crate::routes::companion::test_state(pool.clone()));
+        let (_, body) = send_request(
+            &mut app,
+            req(
+                "POST",
+                "/v2/comp/group",
+                user,
+                Some(json!({"member_session_ids": [a, b]})),
+            ),
+        )
+        .await;
+        let gid = body["group_id"].as_str().unwrap().to_string();
+        let g = format!("/v2/comp/group/{gid}");
+        let patch = |who: Uuid, member: Uuid, admin: bool| {
+            req(
+                "PATCH",
+                &format!("{g}/members/{member}"),
+                who,
+                Some(json!({"admin": admin})),
+            )
+        };
+
+        let (s, body) = send_request(&mut app, patch(user, a, true)).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(body["members"][0]["admin"], true, "{body}");
+        assert_eq!(body["members"][1]["admin"], false, "{body}");
+
+        let (s, body) = send_request(&mut app, req("GET", &g, user, None)).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(body["members"][0]["admin"], true, "{body}");
+        assert_eq!(body["members"][1]["admin"], false, "{body}");
+
+        let (s, body) = send_request(&mut app, patch(user, a, false)).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        assert_eq!(body["members"][0]["admin"], false, "{body}");
+
+        let (s, body) = send_request(&mut app, patch(user, Uuid::new_v4(), true)).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+        assert_eq!(body["code"], "member_not_found", "{body}");
+
+        let (s, body) = send_request(&mut app, patch(Uuid::new_v4(), a, true)).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+        assert_eq!(body["code"], "group_not_found", "{body}");
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
