@@ -2213,6 +2213,68 @@
             "bearer": []
           }
         ]
+      },
+      "patch": {
+        "tags": [
+          "group"
+        ],
+        "operationId": "set_member_admin",
+        "parameters": [
+          {
+            "name": "group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "member_session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetMemberAdminRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`group_not_found`, or `member_not_found` when the session is not a member",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamPreErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
       }
     },
     "/v2/comp/group/{group_id}/message/stream": {
@@ -4911,6 +4973,17 @@
             "type": "boolean",
             "description": "Present (always `true`) only on assistant rows whose turn was ruled a\npicture while its request carried no `image` block: she answered with\ntext alone, and no prompt was written. Never beside `image`."
           },
+          "joined": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The member sessions the user added to the group with this `user` row's\nsend; its `content` may be blank. Omitted on every other row."
+          },
           "life_choice": {
             "oneOf": [
               {
@@ -5474,6 +5547,17 @@
           "image_withheld": {
             "type": "boolean",
             "description": "Present (always `true`) only on assistant rows whose turn was ruled a\npicture while its request carried no `image` block: she answered with\ntext alone, and no prompt was written. Never beside `image`."
+          },
+          "joined": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "The member sessions the user added to the group with this `user` row's\nsend; its `content` may be blank. Omitted on every other row. The BFF\nhistory entry carries the same field."
           },
           "life_choice": {
             "oneOf": [
@@ -6811,9 +6895,14 @@
         "required": [
           "member_session_id",
           "instance_id",
-          "joined_at"
+          "joined_at",
+          "admin"
         ],
         "properties": {
+          "admin": {
+            "type": "boolean",
+            "description": "Flagged as an admin of the group."
+          },
           "instance_id": {
             "type": "string",
             "format": "uuid"
@@ -6904,6 +6993,14 @@
                 "type": "null"
               }
             ]
+          },
+          "joined": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Member sessions the user just added; each must be seated. With it,\n`content` may be blank."
           },
           "member_scopes": {
             "type": [
@@ -8750,6 +8847,17 @@
           "session_id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "SetMemberAdminRequest": {
+        "type": "object",
+        "required": [
+          "admin"
+        ],
+        "properties": {
+          "admin": {
+            "type": "boolean"
           }
         }
       },

@@ -1371,11 +1371,16 @@ pub(crate) async fn build_reply_request_with(
     // date's parent for its sub-session (spec 2026-11-12-activity-sub-session-
     // design.md §5.1), else the session itself.
     let (history, relationship) = match group {
-        // The group transcript, bounded to this turn (spec §5.5).
+        // The group transcript, bounded to this turn (spec §5.5), a join row
+        // read as its join line (spec 2027-01-01-group-join-turn-group-admins-
+        // town-pictures-and-town-mentions-design.md §4.2).
         Some(g) => (
-            chat_repo
-                .group_history_for_turn(g.group_session_id, user_message_id, HISTORY_WINDOW)
-                .await?,
+            crate::pipeline::group::with_join_lines(
+                chat_repo
+                    .group_history_for_turn(g.group_session_id, user_message_id, HISTORY_WINDOW)
+                    .await?,
+                &g.names,
+            ),
             session_id,
         ),
         None => {

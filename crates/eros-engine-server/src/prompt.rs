@@ -4084,8 +4084,9 @@ fn render_prompt(
     // her outfit, what accepted gives are still doing to her, her needs.
     //
     // The header frames this as where the relationship currently stands —
-    // present-tense state — never as character definition: it must not
-    // compete with the genome, and says so once.
+    // present-tense state — never as character definition. It states its rank
+    // once: the genome wins over it, and it wins over the world blocks above it
+    // (spec 2027-01-01-group-join-turn-group-admins-town-pictures-and-town-mentions-design.md §8).
     let character_section = {
         let mut lines: Vec<String> = Vec::new();
         // The persona's items and wardrobe (spec 2026-10-12 §5.2), ahead of
@@ -4116,7 +4117,7 @@ fn render_prompt(
         } else {
             format!(
                 "\n\n[character_state]（这段关系里目前的状况，不是人设；\
-                 与上面冲突时以上面为准）\n{}",
+                 与人设冲突时以人设为准，与上面的近况冲突时以这里为准）\n{}",
                 lines.join("\n")
             )
         }
@@ -4218,9 +4219,8 @@ fn render_prompt(
     // before), the events she is in and what their scripts have told so far,
     // then what she has not yet said about an offline stretch or a false
     // alarm, then the date she is on. They are drawn facts of this moment, so
-    // they sit under `[now]`, outside `[character_state]`, whose header defers
-    // to the blocks above it: a story digest written before an event started
-    // must not override it.
+    // they sit under `[now]`; `[character_state]` holds where the relationship
+    // stands.
     let event_line = |label: &str, v: &Option<String>| {
         v.as_deref()
             .map(str::trim)
@@ -5440,14 +5440,18 @@ mod tests {
             "header must frame it as relationship-derived, not definitional: {header}"
         );
         assert!(
-            header.contains("不是人设") && header.contains("以上面为准"),
-            "header must still say the genome wins on conflict: {header}"
+            header.contains("不是人设")
+                && header.contains("以人设为准")
+                && header.contains("以这里为准"),
+            "header must say the genome wins over it and it wins over the world blocks: {header}"
         );
-        assert_eq!(
-            header.matches("以上面为准").count(),
-            1,
-            "the conflict rule is stated once, not twice: {header}"
-        );
+        for rule in ["以人设为准", "以这里为准"] {
+            assert_eq!(
+                header.matches(rule).count(),
+                1,
+                "each conflict rule is stated once, not twice: {header}"
+            );
+        }
     }
 
     #[test]
@@ -7717,7 +7721,7 @@ mod tests {
     fn the_body_state_alone_renders_the_block() {
         let p = prompt_with_body(&fixture_persona(), None, Some("2 杯酒，微醺，还在往上走"));
         assert!(
-            p.contains("[character_state]（这段关系里目前的状况，不是人设；与上面冲突时以上面为准）\n- 身上还带着：2 杯酒，微醺，还在往上走"),
+            p.contains("[character_state]（这段关系里目前的状况，不是人设；与人设冲突时以人设为准，与上面的近况冲突时以这里为准）\n- 身上还带着：2 杯酒，微醺，还在往上走"),
             "{p}"
         );
     }
@@ -8088,7 +8092,7 @@ mod tests {
     fn the_needs_alone_render_the_block() {
         let p = prompt_with_needs(None, Some("想找人说说话"));
         assert!(
-            p.contains("[character_state]（这段关系里目前的状况，不是人设；与上面冲突时以上面为准）\n- 此刻的需要：想找人说说话"),
+            p.contains("[character_state]（这段关系里目前的状况，不是人设；与人设冲突时以人设为准，与上面的近况冲突时以这里为准）\n- 此刻的需要：想找人说说话"),
             "{p}"
         );
     }

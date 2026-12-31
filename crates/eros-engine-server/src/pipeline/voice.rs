@@ -1531,6 +1531,7 @@ mod tests {
             proactive: None,
             user_message_id: None,
             speaker_session_id: None,
+            joined: None,
             reaction: None,
             reacted_at: None,
             sources: None,

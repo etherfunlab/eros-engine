@@ -107,6 +107,14 @@ pub(crate) fn is_false(b: &bool) -> bool {
     !*b
 }
 
+/// A history entry's `joined` from the row's `metadata.joined`: `None` unless
+/// it is a non-empty array of session ids.
+pub(crate) fn joined_view(joined: Option<&serde_json::Value>) -> Option<Vec<Uuid>> {
+    joined
+        .and_then(|j| serde_json::from_value::<Vec<Uuid>>(j.clone()).ok())
+        .filter(|j| !j.is_empty())
+}
+
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct ChatHistoryEntry {
     /// Stable message id — the `engine.chat_messages` row primary key (UUID).
@@ -212,6 +220,11 @@ pub struct ChatHistoryEntry {
     /// The member session that spoke this line (group sessions only).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speaker_session_id: Option<Uuid>,
+    /// The member sessions the user added to the group with this `user` row's
+    /// send; its `content` may be blank. Omitted on every other row. The BFF
+    /// history entry carries the same field.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub joined: Option<Vec<Uuid>>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -720,6 +733,7 @@ async fn get_history(
                 .and_then(|v| v.as_str())
                 .and_then(crate::routes::session_open::GreetingOccasion::from_name),
             speaker_session_id: m.speaker_session_id,
+            joined: joined_view(m.metadata.as_ref().and_then(|md| md.get("joined"))),
             role: m.role,
             content: m.content,
             sent_at: m.sent_at,
