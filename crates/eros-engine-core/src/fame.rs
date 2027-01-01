@@ -75,7 +75,9 @@ pub fn moved(old: Option<ActionResponse>, new: ActionResponse, accept_value: f64
 }
 
 /// Whether the roll before the judge reads fame on this action (§5): not on a
-/// lifted turn and not on a `sex_together`, whose roll is goodwill's alone.
+/// lifted turn and not on a `sex_together`, whose roll is goodwill's; the one
+/// case that adds fame to it is the ask without protection on her period
+/// ([`crate::goodwill::chance_to_accept`]).
 pub fn in_roll(action: &UserAction, lift: Lift) -> bool {
     lift == Lift::None && !matches!(action, UserAction::SexTogether { .. })
 }

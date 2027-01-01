@@ -26,9 +26,14 @@
 //! On an action turn that is neither lifted nor a `sex_together`, the roll
 //! before the judge reads the user's fame beside goodwill ([`action_roll`];
 //! spec 2026-12-19-fame-design.md §5).
+//!
+//! Her cycle changes the roll on a `sex_together` ([`CycleLift`],
+//! [`chance_to_accept`]; spec 2027-01-01-her-cycle-period-asks-and-ovulation-
+//! day-design.md Part A, Part C).
 
 use crate::affinity::{AffinityLine, EndpointLevelReads};
 use crate::fame;
+use crate::pde::CycleLift;
 use crate::types::{ActionResponse, UserAction};
 
 /// One step up, on a turn the judge read warmth level 3.
@@ -126,6 +131,20 @@ pub fn accept_chance(lift: Lift, goodwill: f64) -> f64 {
     scale * goodwill.max(0.0) + bond
 }
 
+/// The accept chance of the roll on goodwill once her cycle is read (spec
+/// 2027-01-01-her-cycle-period-asks-and-ovulation-day-design.md Part A,
+/// Part C): [`accept_chance`]; on the ask without protection on her period,
+/// plus fame's positive part (it can exceed 1); on her ovulation day, tripled
+/// and capped at 1.
+pub fn chance_to_accept(lift: Lift, goodwill: f64, fame: f64, cycle: CycleLift) -> f64 {
+    let base = accept_chance(lift, goodwill);
+    match cycle {
+        CycleLift::None => base,
+        CycleLift::PeriodUnprotected => base + fame::SCALE * fame.max(0.0),
+        CycleLift::Ovulation => (3.0 * base).min(1.0),
+    }
+}
+
 /// What comes off the taste roll's refusal of unprotected sex (§4): half of
 /// positive goodwill at `LIFTED_ACCEPT_SCALE` plus the bond soften. Zero on
 /// every other turn.
@@ -163,16 +182,18 @@ pub fn drop_relief(goodwill: f64, bond_tier: u8, line: AffinityLine) -> f64 {
 /// sum's magnitude (spec 2026-12-19-fame-design.md §5). At fame 0 that is
 /// the goodwill roll alone.
 ///
-/// Every other turn reads goodwill alone: accepted when `roll` is below
-/// [`accept_chance`], else refused when `goodwill < 0` and `roll` is within
-/// `REFUSE_SCALE * |goodwill|` above it, so each zone keeps its own share
-/// (spec 2026-12-19-goodwill-and-bond-lifts-on-fkk-and-unprotected-sex-
-/// design.md §3.2).
+/// Every other turn is accepted when `roll` is below [`chance_to_accept`],
+/// which reads goodwill alone unless `cycle` says otherwise, else refused
+/// when `goodwill < 0` and `roll` is within `REFUSE_SCALE * |goodwill|` above
+/// it, so each zone keeps its own share (spec 2026-12-19-goodwill-and-bond-
+/// lifts-on-fkk-and-unprotected-sex-design.md §3.2). Under [`CycleLift::PeriodUnprotected`] nothing is
+/// refused.
 pub fn action_roll(
     action: &UserAction,
     lift: Lift,
     goodwill: f64,
     fame: f64,
+    cycle: CycleLift,
     roll: f64,
 ) -> Option<ActionResponse> {
     if matches!(action, UserAction::BreakUp | UserAction::Propose) {
@@ -193,10 +214,13 @@ pub fn action_roll(
             None
         };
     }
-    let accept = accept_chance(lift, goodwill);
+    let accept = chance_to_accept(lift, goodwill, fame, cycle);
     if roll < accept {
         Some(ActionResponse::Accept)
-    } else if goodwill < 0.0 && roll < accept + REFUSE_SCALE * -goodwill {
+    } else if cycle != CycleLift::PeriodUnprotected
+        && goodwill < 0.0
+        && roll < accept + REFUSE_SCALE * -goodwill
+    {
         Some(ActionResponse::Refuse)
     } else {
         None
@@ -218,6 +242,7 @@ pub fn ghosts(goodwill: f64, roll: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pde::CycleLift;
 
     fn lv(w: Option<i16>, p: Option<i16>) -> EndpointLevelReads {
         EndpointLevelReads {
@@ -252,7 +277,10 @@ mod tests {
     #[test]
     fn zero_goodwill_never_acts() {
         for r in [0.0, 0.1, 0.5, 0.999] {
-            assert_eq!(action_roll(&UserAction::Hug, Lift::None, 0.0, 0.0, r), None);
+            assert_eq!(
+                action_roll(&UserAction::Hug, Lift::None, 0.0, 0.0, CycleLift::None, r),
+                None
+            );
             assert!(!replies_offline(0.0, r));
             assert!(!ghosts(0.0, r));
         }
@@ -262,27 +290,69 @@ mod tests {
     fn action_roll_scales_with_goodwill() {
         use ActionResponse::{Accept, Refuse};
         assert_eq!(
-            action_roll(&UserAction::Hug, Lift::None, 1.0, 0.0, 0.29),
+            action_roll(
+                &UserAction::Hug,
+                Lift::None,
+                1.0,
+                0.0,
+                CycleLift::None,
+                0.29
+            ),
             Some(Accept)
         );
         assert_eq!(
-            action_roll(&UserAction::Hug, Lift::None, 1.0, 0.0, 0.30),
+            action_roll(
+                &UserAction::Hug,
+                Lift::None,
+                1.0,
+                0.0,
+                CycleLift::None,
+                0.30
+            ),
             None
         );
         assert_eq!(
-            action_roll(&UserAction::Hug, Lift::None, 0.5, 0.0, 0.14),
+            action_roll(
+                &UserAction::Hug,
+                Lift::None,
+                0.5,
+                0.0,
+                CycleLift::None,
+                0.14
+            ),
             Some(Accept)
         );
         assert_eq!(
-            action_roll(&UserAction::Hug, Lift::None, 0.5, 0.0, 0.15),
+            action_roll(
+                &UserAction::Hug,
+                Lift::None,
+                0.5,
+                0.0,
+                CycleLift::None,
+                0.15
+            ),
             None
         );
         assert_eq!(
-            action_roll(&UserAction::Hug, Lift::None, -1.0, 0.0, 0.29),
+            action_roll(
+                &UserAction::Hug,
+                Lift::None,
+                -1.0,
+                0.0,
+                CycleLift::None,
+                0.29
+            ),
             Some(Refuse)
         );
         assert_eq!(
-            action_roll(&UserAction::Hug, Lift::None, -1.0, 0.0, 0.30),
+            action_roll(
+                &UserAction::Hug,
+                Lift::None,
+                -1.0,
+                0.0,
+                CycleLift::None,
+                0.30
+            ),
             None
         );
     }
@@ -291,11 +361,25 @@ mod tests {
     fn break_up_and_propose_are_left_to_the_judge() {
         for g in [-1.0, 1.0] {
             assert_eq!(
-                action_roll(&UserAction::BreakUp, Lift::None, g, 0.0, 0.0),
+                action_roll(
+                    &UserAction::BreakUp,
+                    Lift::None,
+                    g,
+                    0.0,
+                    CycleLift::None,
+                    0.0
+                ),
                 None
             );
             assert_eq!(
-                action_roll(&UserAction::Propose, Lift::None, g, 0.0, 0.0),
+                action_roll(
+                    &UserAction::Propose,
+                    Lift::None,
+                    g,
+                    0.0,
+                    CycleLift::None,
+                    0.0
+                ),
                 None
             );
         }
@@ -306,7 +390,8 @@ mod tests {
     #[test]
     fn fame_joins_the_roll_and_cancels_goodwill() {
         use ActionResponse::{Accept, Refuse};
-        let hug = |g, f, roll| action_roll(&UserAction::Hug, Lift::None, g, f, roll);
+        let hug =
+            |g, f, roll| action_roll(&UserAction::Hug, Lift::None, g, f, CycleLift::None, roll);
         assert_eq!(hug(1.0, 1.0, 0.59), Some(Accept));
         assert_eq!(hug(1.0, 1.0, 0.60), None);
         // The two cancel: the judge decides every turn.
@@ -330,24 +415,54 @@ mod tests {
         use ActionResponse::{Accept, Refuse};
         for f in [1.0, -1.0] {
             assert_eq!(
-                action_roll(&UserAction::JogTogether, Lift::Fkk, 0.0, f, 0.0),
+                action_roll(
+                    &UserAction::JogTogether,
+                    Lift::Fkk,
+                    0.0,
+                    f,
+                    CycleLift::None,
+                    0.0
+                ),
                 None
             );
             assert_eq!(
-                action_roll(&UserAction::sex_together(), Lift::None, 0.0, f, 0.0),
+                action_roll(
+                    &UserAction::sex_together(),
+                    Lift::None,
+                    0.0,
+                    f,
+                    CycleLift::None,
+                    0.0
+                ),
                 None
             );
         }
         assert_eq!(
-            action_roll(&UserAction::sex_together(), Lift::None, 1.0, -1.0, 0.29),
+            action_roll(
+                &UserAction::sex_together(),
+                Lift::None,
+                1.0,
+                -1.0,
+                CycleLift::None,
+                0.29
+            ),
             Some(Accept)
         );
         let sex = unprotected();
         let u5 = Lift::Unprotected { bond_tier: 5 };
-        assert_eq!(action_roll(&sex, u5, -1.0, 1.0, 0.29), Some(Accept));
-        assert_eq!(action_roll(&sex, u5, -1.0, 1.0, 0.30), Some(Refuse));
+        assert_eq!(
+            action_roll(&sex, u5, -1.0, 1.0, CycleLift::None, 0.29),
+            Some(Accept)
+        );
+        assert_eq!(
+            action_roll(&sex, u5, -1.0, 1.0, CycleLift::None, 0.30),
+            Some(Refuse)
+        );
         for action in [UserAction::BreakUp, UserAction::Propose] {
-            assert_eq!(action_roll(&action, Lift::None, 1.0, 1.0, 0.0), None);
+            assert_eq!(
+                action_roll(&action, Lift::None, 1.0, 1.0, CycleLift::None, 0.0),
+                None
+            );
         }
     }
 
@@ -486,18 +601,45 @@ mod tests {
     fn lifted_action_roll_and_its_two_zones() {
         use ActionResponse::{Accept, Refuse};
         let jog = UserAction::JogTogether;
-        assert_eq!(action_roll(&jog, Lift::Fkk, 1.0, 0.0, 0.59), Some(Accept));
-        assert_eq!(action_roll(&jog, Lift::Fkk, 1.0, 0.0, 0.60), None);
-        assert_eq!(action_roll(&jog, Lift::Fkk, -1.0, 0.0, 0.29), Some(Refuse));
+        assert_eq!(
+            action_roll(&jog, Lift::Fkk, 1.0, 0.0, CycleLift::None, 0.59),
+            Some(Accept)
+        );
+        assert_eq!(
+            action_roll(&jog, Lift::Fkk, 1.0, 0.0, CycleLift::None, 0.60),
+            None
+        );
+        assert_eq!(
+            action_roll(&jog, Lift::Fkk, -1.0, 0.0, CycleLift::None, 0.29),
+            Some(Refuse)
+        );
         let sex = unprotected();
         let u = |bond_tier| Lift::Unprotected { bond_tier };
-        assert_eq!(action_roll(&sex, u(3), 0.0, 0.0, 0.09), Some(Accept));
-        assert_eq!(action_roll(&sex, u(3), 0.0, 0.0, 0.10), None);
+        assert_eq!(
+            action_roll(&sex, u(3), 0.0, 0.0, CycleLift::None, 0.09),
+            Some(Accept)
+        );
+        assert_eq!(
+            action_roll(&sex, u(3), 0.0, 0.0, CycleLift::None, 0.10),
+            None
+        );
         // Bond 5 at goodwill -1: accepted below 0.3, refused from there to 0.6.
-        assert_eq!(action_roll(&sex, u(5), -1.0, 0.0, 0.29), Some(Accept));
-        assert_eq!(action_roll(&sex, u(5), -1.0, 0.0, 0.30), Some(Refuse));
-        assert_eq!(action_roll(&sex, u(5), -1.0, 0.0, 0.59), Some(Refuse));
-        assert_eq!(action_roll(&sex, u(5), -1.0, 0.0, 0.60), None);
+        assert_eq!(
+            action_roll(&sex, u(5), -1.0, 0.0, CycleLift::None, 0.29),
+            Some(Accept)
+        );
+        assert_eq!(
+            action_roll(&sex, u(5), -1.0, 0.0, CycleLift::None, 0.30),
+            Some(Refuse)
+        );
+        assert_eq!(
+            action_roll(&sex, u(5), -1.0, 0.0, CycleLift::None, 0.59),
+            Some(Refuse)
+        );
+        assert_eq!(
+            action_roll(&sex, u(5), -1.0, 0.0, CycleLift::None, 0.60),
+            None
+        );
     }
 
     /// Spec 2026-12-19-goodwill-and-bond-soften-a-refusals-drop-design.md §3.
@@ -523,6 +665,93 @@ mod tests {
                 near(drop_relief(g, tier, line), want),
                 "{g} {tier} {line:?}"
             );
+        }
+    }
+
+    /// Spec 2027-01-01-her-cycle-period-asks-and-ovulation-day-design.md
+    /// Part A: on her period the ask without protection is only accepted,
+    /// fame's part added.
+    #[test]
+    fn period_unprotected_only_accepts_and_reads_fame() {
+        use ActionResponse::Accept;
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-12;
+        let cycle = CycleLift::PeriodUnprotected;
+        let sex = unprotected();
+        let u = |bond_tier| Lift::Unprotected { bond_tier };
+        let roll = |lift, g, f, r| action_roll(&sex, lift, g, f, cycle, r);
+        assert!(near(chance_to_accept(u(5), 1.0, 1.0, cycle), 1.2));
+        assert_eq!(roll(u(5), 1.0, 1.0, 0.99), Some(Accept));
+        assert!(near(chance_to_accept(u(3), 0.5, 0.5, cycle), 0.55));
+        assert_eq!(roll(u(3), 0.5, 0.5, 0.54), Some(Accept));
+        assert_eq!(roll(u(3), 0.5, 0.5, 0.56), None);
+        assert!(near(chance_to_accept(u(2), -1.0, -1.0, cycle), 0.0));
+        for r in [0.0, 0.5, 0.99] {
+            assert_eq!(roll(u(2), -1.0, -1.0, r), None);
+        }
+        assert!(near(chance_to_accept(Lift::None, 0.5, 1.0, cycle), 0.45));
+    }
+
+    /// Part C: on her ovulation day the accept chance is tripled, capped at 1.
+    #[test]
+    fn ovulation_triples_the_accept_chance() {
+        use ActionResponse::{Accept, Refuse};
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-12;
+        let cycle = CycleLift::Ovulation;
+        let sex = UserAction::sex_together();
+        let roll = |lift, g, f, r| action_roll(&sex, lift, g, f, cycle, r);
+        assert!(near(chance_to_accept(Lift::None, 0.3, 0.0, cycle), 0.27));
+        assert_eq!(roll(Lift::None, 0.3, 0.0, 0.26), Some(Accept));
+        assert_eq!(roll(Lift::None, 0.3, 0.0, 0.28), None);
+        assert!(near(chance_to_accept(Lift::None, 1.0, 0.0, cycle), 0.9));
+        let u3 = Lift::Unprotected { bond_tier: 3 };
+        assert!(near(chance_to_accept(u3, 0.5, 0.0, cycle), 1.0));
+        assert_eq!(
+            action_roll(&unprotected(), u3, 0.5, 0.0, cycle, 0.99),
+            Some(Accept)
+        );
+        assert!(near(chance_to_accept(Lift::None, 0.0, 0.0, cycle), 0.0));
+        for r in [0.0, 0.5, 0.99] {
+            assert_eq!(roll(Lift::None, 0.0, 0.0, r), None);
+        }
+        assert_eq!(roll(Lift::None, -1.0, 0.0, 0.29), Some(Refuse));
+        assert_eq!(roll(Lift::None, -1.0, 0.0, 0.31), None);
+        // Fame is not read.
+        assert!(near(chance_to_accept(Lift::None, 0.3, 1.0, cycle), 0.27));
+        assert_eq!(roll(Lift::None, 0.3, 1.0, 0.28), None);
+        assert_eq!(roll(Lift::None, -1.0, 1.0, 0.29), Some(Refuse));
+    }
+
+    /// Off both, a `sex_together` rolls on [`accept_chance`] and goodwill's
+    /// refusal zone, whatever fame is.
+    #[test]
+    fn no_cycle_lift_leaves_the_sex_roll_as_it_was() {
+        use ActionResponse::{Accept, Refuse};
+        let none = CycleLift::None;
+        for (sex, lift) in [
+            (unprotected(), Lift::Unprotected { bond_tier: 5 }),
+            (UserAction::sex_together(), Lift::None),
+        ] {
+            for g in [-1.0, 0.0, 0.5, 1.0] {
+                let accept = accept_chance(lift, g);
+                for f in [-1.0, 1.0] {
+                    assert_eq!(chance_to_accept(lift, g, f, none), accept);
+                    for step in 0..20 {
+                        let r = f64::from(step) * 0.05;
+                        let want = if r < accept {
+                            Some(Accept)
+                        } else if g < 0.0 && r < accept + REFUSE_SCALE * -g {
+                            Some(Refuse)
+                        } else {
+                            None
+                        };
+                        assert_eq!(
+                            action_roll(&sex, lift, g, f, none, r),
+                            want,
+                            "{lift:?} {g} {f} {r}"
+                        );
+                    }
+                }
+            }
         }
     }
 }

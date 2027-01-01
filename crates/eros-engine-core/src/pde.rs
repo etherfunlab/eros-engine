@@ -493,14 +493,49 @@ fn naturism_taste(persona: &crate::events::PersonaTraits) -> Option<crate::event
 /// §8).
 pub const PERIOD_ACCEPT: f64 = 1.0 / 3.0;
 
+/// What her cycle does to the roll on goodwill for this turn's `sex_together`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CycleLift {
+    #[default]
+    None,
+    /// Her period is under way and the ask is without protection (spec
+    /// 2027-01-01-her-cycle-period-asks-and-ovulation-day-design.md Part A).
+    PeriodUnprotected,
+    /// She is ovulating (Part C of the same spec). Takes precedence; the two
+    /// never coincide on the grid.
+    Ovulation,
+}
+
+/// The [`CycleLift`] of this turn; `None` for any action but a
+/// `sex_together`.
+pub fn cycle_lift(event: &Event, on_period: bool, ovulating: bool) -> CycleLift {
+    match event {
+        Event::UserMessage {
+            action: Some(UserAction::SexTogether { protection, .. }),
+            ..
+        } => {
+            if ovulating {
+                CycleLift::Ovulation
+            } else if on_period && !protection {
+                CycleLift::PeriodUnprotected
+            } else {
+                CycleLift::None
+            }
+        }
+        _ => CycleLift::None,
+    }
+}
+
 /// Whether her period refuses this turn's action before the judge (spec
 /// 2026-11-24-period-cycle-design.md §8): a `sex_together`, or a together
 /// action whose kind is wet (spec 2026-11-27-together-action-groups-
 /// design.md §5.2), while `on_period`, with `roll` (uniform in [0, 1)) at or
-/// above `PERIOD_ACCEPT`. Such a refusal drops no line.
+/// above `PERIOD_ACCEPT`. Such a refusal drops no line. A `sex_together`
+/// without protection is not refused ([`CycleLift::PeriodUnprotected`]).
 pub fn period_refuses(event: &Event, on_period: bool, roll: f64) -> bool {
     on_period
         && roll >= PERIOD_ACCEPT
+        && cycle_lift(event, on_period, false) != CycleLift::PeriodUnprotected
         && match event {
             Event::UserMessage {
                 action: Some(a), ..
@@ -2207,6 +2242,44 @@ mod tests {
             assert!(!period_refuses(&action_msg(a.clone()), true, 0.99), "{a:?}");
         }
         assert!(!period_refuses(&user_msg("hi"), true, 0.99));
+    }
+
+    /// Spec 2027-01-01-her-cycle-period-asks-and-ovulation-day-design.md
+    /// Part A, Part C: what her cycle does to the roll on goodwill.
+    #[test]
+    fn cycle_lift_reads_sex_alone() {
+        let sex = |protection| {
+            action_msg(UserAction::SexTogether {
+                name: None,
+                active: None,
+                remain_clothing: Default::default(),
+                ignore_orientation: false,
+                protection,
+            })
+        };
+        assert_eq!(
+            cycle_lift(&sex(false), true, false),
+            CycleLift::PeriodUnprotected
+        );
+        assert_eq!(cycle_lift(&sex(true), true, false), CycleLift::None);
+        assert_eq!(cycle_lift(&sex(false), false, false), CycleLift::None);
+        for protection in [true, false] {
+            for on_period in [true, false] {
+                assert_eq!(
+                    cycle_lift(&sex(protection), on_period, true),
+                    CycleLift::Ovulation
+                );
+            }
+        }
+        for e in [action_msg(UserAction::Hug), user_msg("hi")] {
+            assert_eq!(cycle_lift(&e, true, true), CycleLift::None);
+        }
+        // Her period refuses nothing on the ask without protection.
+        for roll in [0.0, 0.5, 0.99] {
+            assert!(!period_refuses(&sex(false), true, roll), "{roll}");
+        }
+        assert!(period_refuses(&sex(true), true, 0.5));
+        assert!(!period_refuses(&sex(true), true, 0.2));
     }
 
     /// Spec 2026-11-23-affinity-50-design.md §6.5, §8: a proposal is put
