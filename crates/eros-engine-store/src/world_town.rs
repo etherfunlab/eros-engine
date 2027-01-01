@@ -586,19 +586,20 @@ impl<'a> WorldTownRepo<'a> {
         .await
     }
 
-    /// Stores `request` if none is stored; returns what is stored afterwards.
+    /// Stores `request` if none is stored; returns what is stored afterwards,
+    /// `None` when the post is gone.
     pub async fn keep_image_request(
         &self,
         post_id: Uuid,
         request: &serde_json::Value,
-    ) -> Result<serde_json::Value, sqlx::Error> {
+    ) -> Result<Option<serde_json::Value>, sqlx::Error> {
         sqlx::query_scalar(
             "UPDATE engine.world_posts SET image_request = COALESCE(image_request, $2) \
              WHERE id = $1 RETURNING image_request",
         )
         .bind(post_id)
         .bind(request)
-        .fetch_one(self.pool)
+        .fetch_optional(self.pool)
         .await
     }
 }
@@ -815,10 +816,25 @@ mod tests {
         let repo = WorldTownRepo { pool: &pool };
         let first = serde_json::json!({"composed_prompt": "a", "style": "anime"});
         let second = serde_json::json!({"composed_prompt": "b", "style": "realistic"});
-        assert_eq!(repo.keep_image_request(post, &first).await.unwrap(), first);
-        assert_eq!(repo.keep_image_request(post, &second).await.unwrap(), first);
+        assert_eq!(
+            repo.keep_image_request(post, &first).await.unwrap(),
+            Some(first.clone())
+        );
+        assert_eq!(
+            repo.keep_image_request(post, &second).await.unwrap(),
+            Some(first.clone())
+        );
         let stored = repo.post_picture(owner, post).await.unwrap().unwrap();
         assert_eq!(stored.image_request, Some(first));
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn keep_image_request_of_an_unknown_post_is_none(pool: PgPool) {
+        let kept = WorldTownRepo { pool: &pool }
+            .keep_image_request(Uuid::new_v4(), &serde_json::json!({"composed_prompt": "a"}))
+            .await
+            .unwrap();
+        assert_eq!(kept, None);
     }
 
     /// Spec 2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-

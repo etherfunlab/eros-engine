@@ -61,7 +61,7 @@ use crate::pipeline::stream::{
 use crate::pipeline::{record_generation, GenerationRecord};
 use crate::routes::companion::{require_session_for_user, validate_prompt_traits, PromptTraitDto};
 use crate::routes::companion_stream::{
-    aspect_ratio_supported, folded_style_text, validate_style_text,
+    aspect_ratio_supported, preset_and_style_slot, validate_style_text,
 };
 use crate::routes::persona::compose_chain_exhausted;
 use crate::state::AppState;
@@ -779,16 +779,7 @@ async fn edit_image(
             .and_then(|v| v.as_str())
             .map(str::to_owned)
     });
-    let style_key = req.style.unwrap_or_default();
-    let style_text = folded_style_text(req.style_text.as_deref());
-    // The user's own words leave the preset out of the finished prompt.
-    let preset = style_text.is_none().then_some(style_key);
-    let style_str = style_text.unwrap_or_else(|| {
-        serde_json::to_value(style_key)
-            .ok()
-            .and_then(|v| v.as_str().map(String::from))
-            .unwrap_or_else(|| "realistic".to_string())
-    });
+    let (preset, style_str) = preset_and_style_slot(req.style, req.style_text.as_deref());
     let instruction = req.instruction.trim().to_string();
 
     let resolved = state

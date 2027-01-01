@@ -21,7 +21,7 @@ use eros_engine_store::persona::PersonaRepo;
 use eros_engine_store::world_town::{FeedComment, WorldTownRepo};
 
 use super::companion_stream::{
-    folded_style_text, validate_image_params, ImageReplyParams, StreamPreErrorBody,
+    preset_and_style_slot, validate_image_params, ImageReplyParams, StreamPreErrorBody,
     CONCURRENT_STREAMS_PER_USER,
 };
 use super::paging;
@@ -320,6 +320,7 @@ async fn compose_post_image(
     if user_id != jwt_user {
         return Err(AppError::Forbidden("not your data".into()));
     }
+    let not_found = || AppError::NotFound("post not found".into());
     // Spec 2027-01-01-group-join-turn-group-admins-town-pictures-and-town-
     // mentions-design.md §6.5: a post that is not there comes before every
     // other answer, and a kept prompt before any check of the body.
@@ -328,7 +329,7 @@ async fn compose_post_image(
         .post_picture(user_id, post_id)
         .await?
         .filter(|p| p.with_image)
-        .ok_or_else(|| AppError::NotFound("post not found".into()))?;
+        .ok_or_else(not_found)?;
     if let Some(stored) = &post.image_request {
         return Ok(Json(picture_response(post_id, stored)));
     }
@@ -374,16 +375,7 @@ async fn compose_post_image(
         .resolve_world_post_image(image.prompt_variant.as_deref())
         .expect("has_task checked above")
         .compose;
-    let style_key = image.style.unwrap_or_default();
-    let style_text = folded_style_text(image.style_text.as_deref());
-    // The user's own words leave the preset out of the finished prompt.
-    let preset = style_text.is_none().then_some(style_key);
-    let style = style_text.unwrap_or_else(|| {
-        serde_json::to_value(style_key)
-            .ok()
-            .and_then(|v| v.as_str().map(String::from))
-            .unwrap_or_else(|| "realistic".to_string())
-    });
+    let (preset, style) = preset_and_style_slot(image.style, image.style_text.as_deref());
     let aspect_ratio = image.aspect_ratio.as_deref();
     let published = NowContext {
         now: post.published_at,
@@ -477,7 +469,11 @@ async fn compose_post_image(
     if let Some(id) = outcome.generation_id {
         request["generation_id"] = id.into();
     }
-    let stored = repo.keep_image_request(post_id, &request).await?;
+    // Deleted while the composer ran: the same 404.
+    let stored = repo
+        .keep_image_request(post_id, &request)
+        .await?
+        .ok_or_else(not_found)?;
     Ok(Json(picture_response(post_id, &stored)))
 }
 
@@ -502,7 +498,7 @@ mod tests {
         body::Body,
         http::{header, Request, StatusCode},
     };
-    use eros_engine_llm::model_config::ModelConfig;
+    use eros_engine_llm::model_config::{ModelConfig, StyleKey};
     use eros_engine_llm::openrouter::OpenRouterClient;
     use serde_json::{json, Value};
     use sqlx::PgPool;
@@ -912,7 +908,8 @@ mod tests {
         assert_eq!(body["image_ref"], "face");
         assert_eq!(body["aspect_ratio"], "3:4");
         let prompt = decoded(&body);
-        assert!(prompt.ends_with("\n银发红瞳\nSUBJECT 1"), "{prompt}");
+        let anime = eros_engine_llm::model_config::style_preset(StyleKey::Anime);
+        assert_eq!(prompt, format!("{anime}\n银发红瞳\nSUBJECT 1"));
 
         // A later call returns what is stored, whatever its body asks for.
         for later in [
