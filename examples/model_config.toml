@@ -248,7 +248,7 @@ model_name_display_override = true
 #   yoga_naked_together, hike_naked_together, hot_spring_naked_together,
 #   dance_naked_together, massage_naked_together,
 #   catch_fish_naked_together, sex_together, an ask_wear of
-#   underwear, towel, leaves, leaf, naked_apron, lingerie or sexy_pajamas,
+#   underwear, towel, leaves, leaf, foam, naked_apron, lingerie or sexy_pajamas,
 #   propose, break_up, threaten or tip, accepted or refused, and
 #   the start message of twenty-five life-event kinds, are ALWAYS emotional,
 #   whatever the value (see docs/model-config.md, "tones").
@@ -570,7 +570,7 @@ model_name_display_override = true
 # on such a kind is ignored. An accepted ask_wear turn of an fkk event is
 # dressed as asked: neither 什么都没穿 nor that line applies; an ask_wear that
 # carries fkk itself writes that line over the outfit it asks for, on its own
-# picture, except on topless and leaf, where fkk is ignored. While her own
+# picture, except on topless, leaf and foam, where fkk is ignored. While her own
 # doing_makeup or changing_clothes is the foreground, that line is written the
 # same way (什么都没穿, 半裸 and a line already half undone stay so), for any
 # pair and with no fkk sent, except on a picture an accepted ask_wear or a

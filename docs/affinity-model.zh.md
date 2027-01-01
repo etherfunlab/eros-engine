@@ -615,7 +615,7 @@ fame = clamp(fame + 值, −1, 1)
 接受算哪一档，看动作：
 
 - **第 3 档：** 带[激情属性](life-events-needs.zh.md#激情属性)的手势（`french_kiss`、`tease`、`lick`、`touch`、`ask_massage`），以及激情组：`body_wash_together`、`hot_tub_together` 和激情组款式的 `ask_wear`（`lingerie`、`sexy_pajamas`）。`sex_together` 不在其中（见下）。
-- **第 2 档：** `kiss`、`hug`、`hug_from_behind`、`strip`、`ask_strip`、`fall_asleep_together`，以及天然组的每个动作：天然组的一起做的动作（`shower_together` 和 `bath_together` 在内），和天然组款式的 `ask_wear`（`underwear`、`towel`、`leaves`、`leaf`、`naked_apron`）。
+- **第 2 档：** `kiss`、`hug`、`hug_from_behind`、`strip`、`ask_strip`、`fall_asleep_together`，以及天然组的每个动作：天然组的一起做的动作（`shower_together` 和 `bath_together` 在内），和天然组款式的 `ask_wear`（`underwear`、`towel`、`leaves`、`leaf`、`foam`、`naked_apron`）。
 - **第 1 档：** 其余所有：`give`、`gift`、`date`、`custom`、`photo`、`pat`、`wink`、`blink`、`ask_dancing`、`ask_wear_accessory`、`propose`、`bluff`、`threaten`、`trick`、`challenge`、`bet`、`play_mahjong`、`play_poker`、`challenge_cooking`，一般组、刺激组、户外组里除 `fall_asleep_together` 以外的每个一起做的动作，以及其余款式或不带款式的 `ask_wear`。
 - **不看动作：** 被接受的 `sex_together`，戴套与否都一样，以及被接受的[加成的回合](#goodwill-改变什么)，都只加第 1 档的值。
 

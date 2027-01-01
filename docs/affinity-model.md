@@ -1084,7 +1084,7 @@ The tier of an accept is the action's:
 - **Tier 2:** `kiss`, `hug`, `hug_from_behind`, `strip`, `ask_strip`,
   `fall_asleep_together`, and every action of the naturism group: its together
   actions, `shower_together` and `bath_together` among them, and an `ask_wear`
-  of a naturism style (`underwear`, `towel`, `leaves`, `leaf`, `naked_apron`).
+  of a naturism style (`underwear`, `towel`, `leaves`, `leaf`, `foam`, `naked_apron`).
 - **Tier 1:** everything else: `give`, `gift`, `date`, `custom`, `photo`, `pat`,
   `wink`, `blink`, `ask_dancing`, `ask_wear_accessory`, `propose`, `bluff`,
   `threaten`, `trick`, `challenge`, `bet`, `play_mahjong`, `play_poker`,

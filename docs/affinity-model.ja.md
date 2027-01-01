@@ -506,7 +506,7 @@ fame = clamp(fame + 値, −1, 1)
 受け入れの段階はアクションで決まる。
 
 - **段階 3：** [passion 属性](life-events-needs.md#the-passion-attribute)を持つジェスチャー(`french_kiss`、`tease`、`lick`、`touch`、`ask_massage`)と、passion グループの `body_wash_together`、`hot_tub_together`、および passion のスタイルの `ask_wear`(`lingerie`、`sexy_pajamas`)。`sex_together` は含まない(下記)。
-- **段階 2：** `kiss`、`hug`、`hug_from_behind`、`strip`、`ask_strip`、`fall_asleep_together`、および naturism グループのすべてのアクション。naturism の一緒にするアクション(`shower_together` と `bath_together` を含む)と、naturism のスタイルの `ask_wear`(`underwear`、`towel`、`leaves`、`leaf`、`naked_apron`)である。
+- **段階 2：** `kiss`、`hug`、`hug_from_behind`、`strip`、`ask_strip`、`fall_asleep_together`、および naturism グループのすべてのアクション。naturism の一緒にするアクション(`shower_together` と `bath_together` を含む)と、naturism のスタイルの `ask_wear`(`underwear`、`towel`、`leaves`、`leaf`、`foam`、`naked_apron`)である。
 - **段階 1：** それ以外のすべて。`give`、`gift`、`date`、`custom`、`photo`、`pat`、`wink`、`blink`、`ask_dancing`、`ask_wear_accessory`、`propose`、`bluff`、`threaten`、`trick`、`challenge`、`bet`、`play_mahjong`、`play_poker`、`challenge_cooking`、general・thrill・outdoor グループの一緒にするアクション(`fall_asleep_together` を除く)、およびそれ以外のスタイルの、またはスタイルなしの `ask_wear`。
 - **アクションによらない場合：** 受け入れられた `sex_together`(`protection` の有無を問わない)と、受け入れられた[上乗せのあるターン](#goodwill-が変えるもの)は、段階 1 の値を加える。
 

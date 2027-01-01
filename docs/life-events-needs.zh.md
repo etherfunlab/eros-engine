@@ -518,7 +518,7 @@ engine 用到这份状态的地方有三处：事件抽取的权重（见[下文
 | `period` | `true`、`false`、不写（默认） | 她有没有月经（见[她的周期](#她的周期)）。不写时，人类女性（`species` 不写、留空或为 `"human"`）有，其他物种的女性没有。`true` 或 `false` 对不是机器的女性说了算；机器，以及 `gender` 不是 `"female"` 的角色，一律没有 |
 | `smoking`、`alcoholic`、`drug`、`coffee`、`gluttony`、`sugar`、`salty`、`spicy`、`hotpot`、`ice`、`milk_tea`、`cooking` | 各为 `true`、`false`、不写（默认） | 她抽不抽烟、喝不喝酒、用不用大麻、喝不喝咖啡、贪不贪吃（`false` 表示她忌口）、爱不爱吃甜、口味重不重咸、爱不爱吃辣、爱不爱吃火锅、爱不爱吃冰的、爱不爱喝奶茶、爱不爱下厨：决定 `indulgence` 静息在哪、回来得多快（见[回合之间的时间](#回合之间的时间)）、`high` 的 `indulgence` 在回复里点名什么，以及她怎么对待递来的这样东西（`sugar` 对应 `dessert`；`ice` 对应 `ice_treat`；`milk_tea` 对应 `milk_tea`；`salty`、`spicy`、`cooking` 不对应任何物品）、怎么对待用户请她一起抽烟、抽大麻、喝酒、吃火锅、下厨、烧烤或吃海鲜，以及用户请她吃饭、喝奶茶或让她请客（见下）；`smoking`、`alcoholic`、`drug` 为 `true` 时，她才会抽到 `smoking`、`drinking`、`smoking_weed`；`gluttony` 或 `cooking` 为 `true` 时，`high` 的 `indulgence` 会让她想和对方一起吃饭（见[一起吃饭或吃正式大餐](#一起吃饭或吃正式大餐)）。在 `drinkers` 里不写的 `alcoholic` 读作 `true`（见[世界规则](#世界规则)） |
 | `diet` | `true`、`false`、不写（默认） | `true`：她在节食，递来的 `food`、`cuisine`、`dessert` 或 `ice_treat`，`hotpot_together`、`cook_together`、`bbq_together`、`seafood_together`，以及 `treat_meal` 或 `ask_treat_meal`，要过习惯那一掷（见下），不管其他键怎么写；`milk_tea` 不管是递来的还是请客的，都和所有饮品一样不受影响。它不是习惯：不影响 `indulgence`，也不会被点名 |
-| `dance`、`naturism`、`risky`、`bet` | 各为 `"love"`、`"neutral"`（默认）、`"dislike"`；其他值按 `neutral` | 她怎么对待一支舞、天然组的一起做的动作或 `underwear`（`underwear` 键为 `neutral` 时）、`towel`、`leaves`、`leaf`、`naked_apron` 的 `ask_wear`，以及刺激组的一起做的动作、冲浪、玩帆板或水肺潜水（`sea_activities` 和 `outdoorsy` 都为 `neutral` 时）、`topless` 的 `ask_wear` 或打赌：打赌在 `bet` 不是 `neutral` 时读 `bet`，并肩作战和切磋在 `fighting` 不是 `neutral` 时读 `fighting`，否则读 `risky`；打麻将和打扑克只读 `bet`，而且只在它不是 `neutral` 时读（见[她爱什么、不爱什么](#她爱什么不爱什么)）；不戴套的 `sex_together` 也读 `risky`，和 `is_virgin` 合起来算（见[激情组](#激情组)）。在 `crime_city` 里，`neutral` 或不写的 `risky` 读作 `love`（见[世界规则](#世界规则)）。生活事件不读它们。`dance`、`naturism`、`risky` 不进任何 prompt；`bet` 给她的回复 prompt 加一句（见[角色卡](eros-character/eros-character-v2.0.md#the-trait-sentences)） |
+| `dance`、`naturism`、`risky`、`bet` | 各为 `"love"`、`"neutral"`（默认）、`"dislike"`；其他值按 `neutral` | 她怎么对待一支舞、天然组的一起做的动作或 `underwear`（`underwear` 键为 `neutral` 时）、`towel`、`leaves`、`leaf`、`foam`、`naked_apron` 的 `ask_wear`，以及刺激组的一起做的动作、冲浪、玩帆板或水肺潜水（`sea_activities` 和 `outdoorsy` 都为 `neutral` 时）、`topless` 的 `ask_wear` 或打赌：打赌在 `bet` 不是 `neutral` 时读 `bet`，并肩作战和切磋在 `fighting` 不是 `neutral` 时读 `fighting`，否则读 `risky`；打麻将和打扑克只读 `bet`，而且只在它不是 `neutral` 时读（见[她爱什么、不爱什么](#她爱什么不爱什么)）；不戴套的 `sex_together` 也读 `risky`，和 `is_virgin` 合起来算（见[激情组](#激情组)）。在 `crime_city` 里，`neutral` 或不写的 `risky` 读作 `love`（见[世界规则](#世界规则)）。生活事件不读它们。`dance`、`naturism`、`risky` 不进任何 prompt；`bet` 给她的回复 prompt 加一句（见[角色卡](eros-character/eros-character-v2.0.md#the-trait-sentences)） |
 | `reading` | `"love"`、`"neutral"`（默认）、`"dislike"`；其他值按 `neutral` | `mid` 内部：`love` 时 `reading` 3 倍，`dislike` 时三分之一。`love` 和 `dislike` 各给她的回复 prompt 加一句 |
 | `narcissistic` | `true`、`false`、不写（默认） | `short` 内部：`true` 时 `taking_selfie` 3 倍，并给她的回复 prompt 加一句 |
 | `fear_heat` | `true`、`false`、不写（默认） | `short` 内部：`true` 时 `want_hot_spring` 与 `want_sauna` 三分之一，她就很少主动想要自己随后会推掉的东西：用户请她蒸桑拿、泡温泉、晒日光浴和吃火锅，她三次里拒绝两次（见[她爱什么、不爱什么](#她爱什么不爱什么)）。它给她的回复 prompt 加一句，[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)也读它 |
@@ -1156,7 +1156,7 @@ composer 照着她的话画（见 [api-reference](api-reference.zh.md#post-v2com
 | 键 | 它管的动作 |
 |---|---|
 | `dance` | `ask_dancing`、`dance_together`，带不带舞风都算 |
-| `naturism` | 天然组的每个一起做的动作（见[分组](#一起做的动作的分组)），包括 `dance_naked_together`，但不包括带 `fkk` 做的别组动作，以及 `underwear`（`underwear` 键为 `neutral` 时）、`towel`、`leaves`、`leaf` 或 `naked_apron` 的 `ask_wear`（见[请她换衣服](#请她换衣服)）。`battle_maidens` 和 `body_cult` 里为 `neutral` 或不写的键读作 `love`（见[美斗士的世界](#美斗士的世界)、[世界规则](#世界规则)）；`unclothed` 里这个键不管任何动作（见[没有衣服的世界](#没有衣服的世界)） |
+| `naturism` | 天然组的每个一起做的动作（见[分组](#一起做的动作的分组)），包括 `dance_naked_together`，但不包括带 `fkk` 做的别组动作，以及 `underwear`（`underwear` 键为 `neutral` 时）、`towel`、`leaves`、`leaf`、`foam` 或 `naked_apron` 的 `ask_wear`（见[请她换衣服](#请她换衣服)）。`battle_maidens` 和 `body_cult` 里为 `neutral` 或不写的键读作 `love`（见[美斗士的世界](#美斗士的世界)、[世界规则](#世界规则)）；`unclothed` 里这个键不管任何动作（见[没有衣服的世界](#没有衣服的世界)） |
 | `risky` | 刺激组的每个一起做的动作，包括 `streak_together`（`fight_together` 和 `spar_together` 只在 `fighting` 为 `neutral` 时，`fight_together` 还要 `loyal` 没读作 `true`，`commit_crime_together` 只在 `loves_stealing` 没读作 `true` 时），`sea_activities` 和 `outdoorsy` 都为 `neutral` 时的 `surf_together`、`windsurf_together` 和 `scuba_dive_together`，`topless` 的 `ask_wear`，以及 `bet` 为 `neutral` 时的 `bet`。在 `crime_city` 里，`neutral` 或不写时读作 `love`（见[世界规则](#世界规则)） |
 | `bet` | `bet`、`play_mahjong` 和 `play_poker`，在它为 `love` 或 `dislike` 时。它为 `neutral` 时，`bet` 归 `risky` 管，两种牌局什么都不掷：`risky` 不读它们 |
 | `underwear` | `underwear` 或 `lingerie` 的 `ask_wear`，在它为 `love` 或 `dislike` 时（见[请她换衣服](#请她换衣服)） |
@@ -1232,7 +1232,7 @@ bond 线和她的需求。性向不相容的一对只有在第 5 档才过得了
 
 ### 请她换衣服
 
-`ask_wear` 请她换一身衣服（见[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)）。可选的 `style` 是三十八种固定款式之一，
+`ask_wear` 请她换一身衣服（见[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)）。可选的 `style` 是三十九种固定款式之一，
 或 `custom` 加一个用户自己说的 `name`（1 到 32 个字符）；不带款式时，换什么由她挑。它不写事件，也没有哪个款式会因她的
 种族或性别被排除。有四个世界会排除款式，都在判官之前，不付任何代价：`unclothed` 带不带款式每个 `ask_wear` 都拒
 （见[没有衣服的世界](#没有衣服的世界)）；`no_underwear`、`no_outerwear` 和 `leaf_clothes` 拒掉各自规矩不留的款式，后两个连 `custom` 也拒，
@@ -1272,6 +1272,7 @@ bond 线和她的需求。性向不相容的一对只有在第 5 档才过得了
 | `yukata` | 日式浴衣 | 一般组 |
 | `leaves` | 树叶做的衣服 | 天然组 |
 | `leaf` | 几片树叶 | 天然组 |
+| `foam` | 泡沫 | 天然组 |
 | `ninja` | 忍者服 | 一般组 |
 | `samurai` | 日本武士服 | 一般组 |
 | `nurse` | 护士服 | 一般组 |
@@ -1307,11 +1308,12 @@ bond 线和她的需求。性向不相容的一对只有在第 5 档才过得了
 | `favorite` | 想让你换上你最喜欢的那身衣服 |
 | `topless` | 想让你把上身的衣服脱了 |
 | `leaf` | 想让你只用几片树叶遮住身体 |
+| `foam` | 想让你只用泡沫遮住身体 |
 | `custom` | 想让你换上「{name}」 |
 
-`leaf` 是身上只用几片树叶遮着、别的什么都没有；`leaves` 是树叶做的衣服。
+`leaf` 是身上只用几片树叶遮着、别的什么都没有，`foam` 是身上只用泡沫遮着、别的什么都没有；`leaves` 是树叶做的衣服。
 判官那一行写明两种回答各自的意思：`[用户动作] 对方想让你换上女仆装（accept：换上；refuse：不换）`，`topless` 是
-`（accept：上身脱光，下身不动；refuse：不脱）`，`leaf` 是 `（accept：只用几片树叶遮着；refuse：不换）`。判官之前就有规则或掷骰定了结果的请求不问判官。
+`（accept：上身脱光，下身不动；refuse：不脱）`，`leaf` 是 `（accept：只用几片树叶遮着；refuse：不换）`，`foam` 是 `（accept：只用泡沫遮着；refuse：不换）`。判官之前就有规则或掷骰定了结果的请求不问判官。
 
 **图。** 被接受时，如果请求带 `image`、部署配了合成器，这一回合是出图回合，和被接受的 `ask_dancing` 一样：先是她的话，再是一条
 `image_request`。不满足时只回文字，之后什么都不变。那张图里她的 `[此刻穿着]` 照这次请求写，盖过正在进行的事件（泡澡时的
@@ -1329,6 +1331,7 @@ composer 自己定。她穿什么：
 | `swimsuit`，角色的 `gender` 既不是 `female` 也不是 `male` | 服装管家的答案 | 泳衣 |
 | `towel` | 性向相容的一对是 身上只松松地裹着一条浴巾，否则是 身上只裹着一条浴巾。不问服装管家 | 相同 |
 | `leaf` | 不论哪一对，都是 身上只用几片树叶遮着。不问服装管家 | 相同 |
+| `foam` | 不论哪一对，都是 身上只用泡沫遮着。不问服装管家 | 相同 |
 | `topless` | 服装管家的答案；它从 `[上次穿着]` 读她原来穿的 | 上身什么都没穿，下半身还是原来的：{她上一张图的穿着}；上一张图本身就是 `topless` 时，照用那张图的那一句；没有上一张图，或那张图穿着一格为空时，上身什么都没穿 |
 | `favorite`，或不带款式 | 服装管家的答案 | `（无）` |
 | 其余款式 | 服装管家的答案 | 款式的措辞；自定义的名字带引号，「{name}」 |
@@ -1342,7 +1345,7 @@ composer 自己定。她穿什么：
 和不带款式时没有这一行：服装管家的答案只进图。
 
 **解开一半。** `ask_wear` 带 `fkk: true`，是请她把那一身穿成解开一半的样子（见[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)）。
-它要性向相容的一对，或 [chemistry 到第 5 档的一对](#chemistry-到第-5-档的一对)；其他的一对、以及 `topless` 和 `leaf`，这个键被忽略，请求照不带它的来。
+它要性向相容的一对，或 [chemistry 到第 5 档的一对](#chemistry-到第-5-档的一对)；其他的一对、以及 `topless`、`leaf` 和 `foam`，这个键被忽略，请求照不带它的来。
 请求的措辞带上 fkk 动作的那个后缀，按谁来读而不同：判官的那一行读到
 `想让你换上女仆装（天体，衣服还穿着，只解开一半）`，她回复里的动作语境和它的历史行读到 `想让你换上女仆装（天体）`，合成器的用户行和对话记录读到不带后缀的请求。被接受时，图里她的 `[此刻穿着]` 和她回复的穿着一行读作
 `{那一身}，解开了一半`，那一身照上面两张表来，表里没有时读 衣服。
@@ -2434,7 +2437,7 @@ chemistry 第 3 档的性向相容的一对来读：
 
 `battle_maidens` 里的斗士们不怕被人看。它的清单是 `fantasy` 大类的基础清单：`on_the_road`、`on_a_carriage`、`fighting_together`。
 
-**天然组。** 喜好那一掷读 `naturism` 的地方（天然组的每个一起做的动作，以及 `towel`、`leaves`、`leaf`、`naked_apron` 的 `ask_wear`，
+**天然组。** 喜好那一掷读 `naturism` 的地方（天然组的每个一起做的动作，以及 `towel`、`leaves`、`leaf`、`foam`、`naked_apron` 的 `ask_wear`，
 和 `underwear` 键为 `neutral` 时 `underwear` 的 `ask_wear`），`naturism` 为 `neutral` 或不写时读作 `love`：三次里两次她在判官之前就答应
 （见[她爱什么、不爱什么](#她爱什么不爱什么)）。`love` 和 `dislike` 不变。判官之前就拒绝的规则照样先算，她的怕也照样把取值降一级：
 `fear_heat` 时 `hot_spring_naked_together` 读作 `neutral`，由判官决定。

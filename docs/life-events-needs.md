@@ -679,7 +679,7 @@ authors the persona, sit beside `gender`, `birthday` and `timezone`:
 | `period` | `true`, `false`, absent (default) | whether she has a period ([her cycle](#her-cycle)). Absent: a female human (`species` absent, blank or `"human"`) has one, a female of any other species none. `true` or `false` decides for a female who is not a machine; a machine, and a persona whose `gender` is not `"female"`, never has one |
 | `smoking`, `alcoholic`, `drug`, `coffee`, `gluttony`, `sugar`, `salty`, `spicy`, `hotpot`, `ice`, `milk_tea`, `cooking` | each `true`, `false`, absent (default) | whether she smokes, drinks, uses weed, drinks coffee, loves good food (`false`: she keeps off rich food), has a sweet tooth, a taste for salt, a taste for spice, loves hot pot, loves something cold, loves milk tea, loves to cook: where `indulgence` rests and how fast it comes back ([time between turns](#time-between-turns)), what a high `indulgence` names in the reply, and how she takes a give of that thing (`sugar`: a `dessert`; `ice`: an `ice_treat`; `milk_tea`: a `milk_tea`; `salty`, `spicy` and `cooking` are the key of no item), or the user's ask to smoke, smoke weed, drink, eat hot pot, cook, barbecue or eat seafood with her, and a meal or a milk tea the user treats her to or asks her to treat (below); `smoking`, `alcoholic` and `drug` set to `true` also let her draw `smoking`, `drinking` and `smoking_weed`; `gluttony` or `cooking` set to `true` lets a high `indulgence` make her want to eat with the user ([a meal or a formal dinner](#a-meal-or-a-formal-dinner)). In `drinkers` an absent `alcoholic` reads as `true` ([world rules](#world-rules)) |
 | `diet` | `true`, `false`, absent (default) | `true`: she is on a diet, and a give of `food`, `cuisine`, `dessert` or `ice_treat`, a `hotpot_together`, a `cook_together`, a `bbq_together`, a `seafood_together`, and a `treat_meal` or `ask_treat_meal`, take the habit roll (below), whatever her other keys say; a `milk_tea`, given or treated, passes, as every drink does. It is not a habit: it does not move `indulgence` and is never named |
-| `dance`, `naturism`, `risky`, `bet` | each `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | how she takes a dance, a naturism together action or an `ask_wear` of `underwear` (while `underwear` is `neutral`), `towel`, `leaves`, `leaf` or `naked_apron`, and a thrill together action, a surf, a windsurf or a scuba dive (while `sea_activities` and `outdoorsy` are both `neutral`), an `ask_wear` of `topless` or a bet: a bet reads `bet` when it is not `neutral`, and a fight or a spar `fighting` when it is not `neutral`, `risky` otherwise; a game of mahjong or poker reads `bet` alone, and only when it is not `neutral` ([what she loves and dislikes](#what-she-loves-and-dislikes)); `risky` also on a `sex_together` asked without protection, together with `is_virgin` ([the passion group](#the-passion-group)). In `crime_city` a `neutral` or absent `risky` reads as `love` ([world rules](#world-rules)). No life event reads them. `dance`, `naturism` and `risky` reach no prompt; `bet` adds a sentence to her reply prompt ([the character card](eros-character/eros-character-v2.0.md#the-trait-sentences)) |
+| `dance`, `naturism`, `risky`, `bet` | each `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | how she takes a dance, a naturism together action or an `ask_wear` of `underwear` (while `underwear` is `neutral`), `towel`, `leaves`, `leaf`, `foam` or `naked_apron`, and a thrill together action, a surf, a windsurf or a scuba dive (while `sea_activities` and `outdoorsy` are both `neutral`), an `ask_wear` of `topless` or a bet: a bet reads `bet` when it is not `neutral`, and a fight or a spar `fighting` when it is not `neutral`, `risky` otherwise; a game of mahjong or poker reads `bet` alone, and only when it is not `neutral` ([what she loves and dislikes](#what-she-loves-and-dislikes)); `risky` also on a `sex_together` asked without protection, together with `is_virgin` ([the passion group](#the-passion-group)). In `crime_city` a `neutral` or absent `risky` reads as `love` ([world rules](#world-rules)). No life event reads them. `dance`, `naturism` and `risky` reach no prompt; `bet` adds a sentence to her reply prompt ([the character card](eros-character/eros-character-v2.0.md#the-trait-sentences)) |
 | `reading` | `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | within `mid`: `love` weighs `reading` 3 times, `dislike` a third. `love` and `dislike` each add a sentence to her reply prompt |
 | `narcissistic` | `true`, `false`, absent (default) | within `short`: `true` weighs `taking_selfie` 3 times, and adds a sentence to her reply prompt |
 | `fear_heat` | `true`, `false`, absent (default) | within `short`: `true` weighs `want_hot_spring` and `want_sauna` a third, so she seldom asks for what she then turns down: she refuses the user's sauna, hot spring, sunbathing and hot pot two times in three ([what she loves and dislikes](#what-she-loves-and-dislikes)). It adds a sentence to her reply prompt, and the [wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in) reads it |
@@ -1530,7 +1530,7 @@ tastes: `loves_money`, `loves_stealing`, `loyal`, `fear_cold` and `fear_heat`. S
 | key | the actions it reads |
 |---|---|
 | `dance` | `ask_dancing`, `dance_together`, with or without a style |
-| `naturism` | every naturism together action ([groups](#together-action-groups)), `dance_naked_together` included, but no action of another group done with `fkk`, and an `ask_wear` of `underwear` when `underwear` is `neutral`, `towel`, `leaves`, `leaf` or `naked_apron` ([asking her to change](#asking-her-to-change)). In `battle_maidens` and `body_cult` a `neutral` or absent key reads as `love` ([the battle maidens' world](#the-battle-maidens-world), [world rules](#world-rules)); in `unclothed` the key reads no action ([a world without clothes](#a-world-without-clothes)) |
+| `naturism` | every naturism together action ([groups](#together-action-groups)), `dance_naked_together` included, but no action of another group done with `fkk`, and an `ask_wear` of `underwear` when `underwear` is `neutral`, `towel`, `leaves`, `leaf`, `foam` or `naked_apron` ([asking her to change](#asking-her-to-change)). In `battle_maidens` and `body_cult` a `neutral` or absent key reads as `love` ([the battle maidens' world](#the-battle-maidens-world), [world rules](#world-rules)); in `unclothed` the key reads no action ([a world without clothes](#a-world-without-clothes)) |
 | `risky` | every thrill together action, `streak_together` included (`fight_together` and `spar_together` only when `fighting` is `neutral`, and `fight_together` then only when `loyal` does not read as `true`, `commit_crime_together` only when `loves_stealing` does not read as `true`), `surf_together`, `windsurf_together` and `scuba_dive_together` when `sea_activities` and `outdoorsy` are both `neutral`, an `ask_wear` of `topless`, and `bet` when `bet` is `neutral`. In `crime_city` a `neutral` or absent key reads as `love` ([world rules](#world-rules)) |
 | `bet` | `bet`, `play_mahjong` and `play_poker`, when it is `love` or `dislike`. When it is `neutral` a `bet` is `risky`'s, and the two games roll nothing: `risky` does not read them |
 | `underwear` | an `ask_wear` of `underwear` or `lingerie`, when it is `love` or `dislike` ([asking her to change](#asking-her-to-change)) |
@@ -1652,7 +1652,7 @@ the rest of the event ([the coat](#the-coat)).
 ### Asking her to change
 
 `ask_wear` asks her to change clothes ([the send route](api-reference.md#post-compchatsession_idmessagestream)).
-Its optional `style` is one of thirty-eight fixed styles, or `custom` with a `name` in the user's own
+Its optional `style` is one of thirty-nine fixed styles, or `custom` with a `name` in the user's own
 words (1 to 32 characters); without a style she changes into whatever she likes. It places no
 event, and no style is ruled out by her species or her gender. Four worlds rule styles out, each
 before the judge and at no cost: `unclothed` refuses every `ask_wear`, with a style or without
@@ -1694,6 +1694,7 @@ never an ask without a style ([world rules](#world-rules)).
 | `yukata` | 日式浴衣 | general |
 | `leaves` | 树叶做的衣服 | naturism |
 | `leaf` | 几片树叶 | naturism |
+| `foam` | 泡沫 | naturism |
 | `ninja` | 忍者服 | general |
 | `samurai` | 日本武士服 | general |
 | `nurse` | 护士服 | general |
@@ -1738,13 +1739,16 @@ composer's user line:
 | `favorite` | 想让你换上你最喜欢的那身衣服 |
 | `topless` | 想让你把上身的衣服脱了 |
 | `leaf` | 想让你只用几片树叶遮住身体 |
+| `foam` | 想让你只用泡沫遮住身体 |
 | `custom` | 想让你换上「{name}」 |
 
-`leaf` is a few leaves over her and nothing else; `leaves` is clothing made of leaves.
+`leaf` is a few leaves over her and nothing else, and `foam` is foam over her and nothing
+else; `leaves` is clothing made of leaves.
 The judge's line says what each answer means:
 `[用户动作] 对方想让你换上女仆装（accept：换上；refuse：不换）`, for `topless`
-`（accept：上身脱光，下身不动；refuse：不脱）`, and for `leaf`
-`（accept：只用几片树叶遮着；refuse：不换）`. The judge is not
+`（accept：上身脱光，下身不动；refuse：不脱）`, for `leaf`
+`（accept：只用几片树叶遮着；refuse：不换）`, and for `foam`
+`（accept：只用泡沫遮着；refuse：不换）`. The judge is not
 asked when a rule or a roll has decided.
 
 **The picture.** Accepted, on a turn whose request carries `image` in a deployment with the
@@ -1764,6 +1768,7 @@ with the director off the composer sets the background of this picture itself. W
 | `swimsuit`, a persona whose `gender` is neither `female` nor `male` | the steward's answer | 泳衣 |
 | `towel` | 身上只松松地裹着一条浴巾 for a romance-compatible pair, 身上只裹着一条浴巾 otherwise. The steward is not asked | the same |
 | `leaf` | 身上只用几片树叶遮着, for any pair. The steward is not asked | the same |
+| `foam` | 身上只用泡沫遮着, for any pair. The steward is not asked | the same |
 | `topless` | the steward's answer; it reads what she had on in `[上次穿着]` | 上身什么都没穿，下半身还是原来的：{her last picture's clothing}; over a last picture that was itself `topless`, that picture's line; with no last picture, or one whose slot was empty, 上身什么都没穿 |
 | `favorite`, or no style | the steward's answer | the request's `outfit` when it names one, else `（无）` |
 | any other style | the steward's answer | the style's words; a custom name quoted, 「{name}」 |
@@ -1785,7 +1790,7 @@ answer reaches only the picture.
 **Half undressed.** `fkk: true` on an `ask_wear` asks for the outfit half undressed
 ([the send route](api-reference.md#post-compchatsession_idmessagestream)). It takes a
 romance-compatible pair, or [a pair at chemistry tier 5](#a-pair-at-chemistry-tier-5); for any
-other pair, and on `topless` and `leaf`, the key is ignored and the ask is the plain one. The ask's words
+other pair, and on `topless`, `leaf` and `foam`, the key is ignored and the ask is the plain one. The ask's words
 take the suffix an fkk action takes, by who reads it: the judge's line reads
 `想让你换上女仆装（天体，衣服还穿着，只解开一半）`, her reply's action context and its history
 rows read `想让你换上女仆装（天体）`, and the composer's user line and a transcript read the plain
@@ -3367,7 +3372,7 @@ In `battle_maidens` the fighters do not mind being seen. Its list is the `fantas
 `on_the_road`, `on_a_carriage`, `fighting_together`.
 
 **Naturism.** Where the taste roll reads `naturism` (every naturism together action, and an
-`ask_wear` of `towel`, `leaves`, `leaf`, `naked_apron`, or `underwear` while the `underwear` key is
+`ask_wear` of `towel`, `leaves`, `leaf`, `foam`, `naked_apron`, or `underwear` while the `underwear` key is
 `neutral`), a `naturism` that is `neutral` or absent reads as `love`: she accepts two times in
 three before the judge ([what she loves and dislikes](#what-she-loves-and-dislikes)). `love` and
 `dislike` stay as they are. Every rule that refuses before the judge comes first, and her fears
