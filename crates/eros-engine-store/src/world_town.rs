@@ -285,7 +285,8 @@ impl<'a> WorldTownRepo<'a> {
              ), mentioned AS ( \
                  SELECT pg.name \
                  FROM post \
-                 JOIN engine.persona_instances pi ON pi.id = $4 AND pi.status = 'active' \
+                 JOIN engine.persona_instances pi \
+                   ON pi.id = $4 AND pi.status = 'active' AND pi.owner_uid = $2 \
                  JOIN engine.persona_genomes pg ON pg.id = pi.genome_id \
                  WHERE pi.id = post.instance_id OR EXISTS ( \
                      SELECT 1 FROM engine.world_post_comments c \

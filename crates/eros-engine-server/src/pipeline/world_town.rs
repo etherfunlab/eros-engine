@@ -2479,6 +2479,9 @@ mod tests {
         let d = data_of(&p);
         assert_eq!(d["post"]["world"], "现代");
         assert_eq!(d["you"], serde_json::json!({"name": "Aria"}));
+        // It is still a mention: the thread says who it was for.
+        let said = d["thread"].as_array().unwrap().last().unwrap();
+        assert_eq!(said["to"], "Aria", "{d}");
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
