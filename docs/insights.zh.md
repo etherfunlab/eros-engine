@@ -434,7 +434,7 @@ secret 会 trim，空白视为未设置，少于 32 字节拒绝启动。没有�
 | 表 | 内容 | 何时消失 |
 |----|------|----------|
 | `chat_sessions`（`voice_bootstrap` 键除外） | 会话及其 metadata | 调用方删除它，或删除它的角色实例 |
-| `chat_session_members` | 群聊里坐着哪些成员 session：两个 session id 和 `joined_at`，没有文字 | 两个 session 中任一个被删除 |
+| `chat_session_members` | 群聊里坐着哪些成员 session：两个 session id、`joined_at` 和管理员标记，没有文字 | 两个 session 中任一个被删除 |
 | `chat_messages` | 聊天历史，包括回合写在消息行上的内容，例如对用户所发图片的描述 | 调用方删除它，或删除所属会话 |
 | `activities` | 一次约会，含 `place` 与 `content` | 所属会话被删除 |
 | `life_choices` | 她提出过什么、结果如何 | 所属会话被删除 |

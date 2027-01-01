@@ -2459,6 +2459,8 @@ the turn's `final` frame too ([group-chat.md](group-chat.md#reactions)).
 
 `speaker_session_id` (assistant rows of a group session only, omitted otherwise) is the member session that spoke the line; resolve a departed speaker's name through session, then instance.
 
+`joined` (the user row of a [join turn](group-chat.md#a-join-turn) in a group session only, omitted on every other row) is the array of member session ids the user added with that send. The row's `content` may be blank.
+
 `occasion` (assistant rows the persona wrote on her own only, omitted otherwise) says why she spoke: the row's `metadata.proactive`, one of `birthday`, `holiday`, `first_meet`, `returning`, `just_opened`, `check_in`, `event_beat` (the next beat of an event's [script](life-events-needs.md#the-script-of-an-event)), `event`, `life_choice` (her ask of a life choice, of any kind, and what she says about the answer) or `cold_war` (she says a [cold war](life-events-needs.md#the-cold-war) just started; no choice goes with it). A client adapted to the [life choice](#post-v2compsessionsession_idlife-choiceschoice_id) re-fetches the affinity delta when it reads `life_choice`.
 
 `life_choice` (the assistant row of her ask only, omitted on every other row) is the choice that row put to the user and how it stands, so any client, on a reload or a second device, can draw the user's answer between her ask and her reply:
@@ -2559,12 +2561,13 @@ requires the JWT user to own the group; any other group id is
 | `GET` | `/v2/comp/group/{group_id}` | group DTO |
 | `PATCH` | `/v2/comp/group/{group_id}` | `{title}`; `null` clears. `200` group DTO |
 | `POST` | `/v2/comp/group/{group_id}/members` | `{member_session_id}` → `200` group DTO |
+| `PATCH` | `/v2/comp/group/{group_id}/members/{member_session_id}` | `{admin}`, a boolean: make the member an [admin](group-chat.md#admins), or not. `200` group DTO |
 | `DELETE` | `/v2/comp/group/{group_id}/members/{member_session_id}` | kick; `204` |
 | `DELETE` | `/v2/comp/group/{group_id}` | dissolve (`archived = true`); `204` |
 | `POST` | `/v2/comp/group/{group_id}/message/stream` | SSE turn, see [group-chat.md](group-chat.md#send) |
 
 Group DTO: `group_id`, `title` (nullable), `members[]` (`member_session_id`,
-`instance_id`, `joined_at`), `created_at`, `last_active_at`, `last_message`
+`instance_id`, `joined_at`, `admin`), `created_at`, `last_active_at`, `last_message`
 (`null` until the group has a visible message: `message_id`, `role`,
 `speaker_session_id`, `preview` cut to 120 characters, `is_image`, `sent_at`),
 and `unread_count` (the visible assistant rows with no `read_at`, the ones
@@ -2583,7 +2586,7 @@ Every refusal below carries the pre-stream body `{code, message, user_message}`
 | 400 | `byoc_unsupported` | create / add member: a member session belongs to a BYOC instance |
 | 404 | `group_not_found` | the group is unknown, dissolved or not the caller's |
 | 404 | `session_not_found` | create / add member: a member session is unknown or not the caller's |
-| 404 | `member_not_found` | kick: the session is not a member of the group |
+| 404 | `member_not_found` | kick / set `admin`: the session is not a member of the group |
 | 409 | `group_full` | the group already has 64 members |
 | 409 | `wrong_channel` | member session is not a text session; on send, the session is not a group |
 | 409 | `session_archived` | member session is archived |
@@ -2593,8 +2596,12 @@ Every refusal below carries the pre-stream body `{code, message, user_message}`
 | 409 | `duplicate_failed` | send: that `client_msg_id`'s turn failed terminally; send a fresh one |
 | 409 | `members_changed` | send: `expected_members` is not the group's set of active members |
 | 422 | `invalid_title` | blank, over-long or control-character title |
-| 422 | `unprocessable` | create with an empty member list; send with blank or over-long `content`, an unsupported `image.aspect_ratio`, an `image.style_text` that is too long, or a mention that is not a member |
+| 422 | `unprocessable` | create with an empty member list; send with blank `content` and no `joined`, over-long `content`, an unsupported `image.aspect_ratio`, an `image.style_text` that is too long, or a mention or a `joined` id that is not a member |
 | 429 | `rate_limited` | send: the per-user in-flight stream cap is reached |
+
+`joined` in the send body (`[member_session_id]`) names the members the user has
+just added and lets `content` be blank; the group then reacts to them
+([a join turn](group-chat.md#a-join-turn)).
 
 The send body takes the 1:1 `audit` block, which rides each speaker's reply
 call. A failed speaker emits `meta → done{truncated:true}` for each attempt and
@@ -3634,7 +3641,7 @@ echoes the quote a `user` row was sent with (see the stream route's
 session; omitted on ordinary turns and on turns whose anchor failed to resolve,
 so a cold mount can re-render the quote without keeping local state.
 `action` (user rows only, omitted otherwise) is the action the row was sent
-with, plus `response` (`"accept"` | `"refuse"`) once the turn took effect, a `sex_together`'s act and custom clothing as base64 as on the canonical route. `turn` (user rows only) is the canonical route's `{status, merged_into}`, with the same four statuses; the start bundle carries it too. `reaction` (omitted on a row without one) is `{emoji, reacted_at}`, the user's on an assistant row and hers on a user row, as on the canonical route; the start bundle carries it too. `reactions` (a user row of a group session only, omitted on a row without any) is the canonical route's array of the group members' reactions, `{member_session_id, emoji, reacted_at}` each; the start bundle resolves 1:1 sessions only and never carries it. `occasion` (assistant rows the persona wrote on her own only, omitted otherwise) is the canonical route's field of the same name, `life_choice` and `cold_war` included; the start bundle carries it too. `life_choice` (the assistant row of her ask only, omitted otherwise) is the canonical route's receipt of the same name, `{id, kind, status, resolved_at}`, with the same five statuses and the same `resolved_at` rule; the start bundle carries it too. `activity` (the user row of an accepted date invitation only, omitted otherwise) is the canonical route's receipt of the same name, and a date's sub-session id is served here too; the start bundle carries the receipt as well. `sources` (assistant rows only, omitted otherwise) is the canonical route's list of the pages a [web search](#web-search) found; the start bundle carries it too. Same auth, ownership check, and
+with, plus `response` (`"accept"` | `"refuse"`) once the turn took effect, a `sex_together`'s act and custom clothing as base64 as on the canonical route. `turn` (user rows only) is the canonical route's `{status, merged_into}`, with the same four statuses; the start bundle carries it too. `reaction` (omitted on a row without one) is `{emoji, reacted_at}`, the user's on an assistant row and hers on a user row, as on the canonical route; the start bundle carries it too. `reactions` (a user row of a group session only, omitted on a row without any) is the canonical route's array of the group members' reactions, `{member_session_id, emoji, reacted_at}` each; the start bundle resolves 1:1 sessions only and never carries it. `joined` (the user row of a group's [join turn](group-chat.md#a-join-turn) only, omitted otherwise) is the canonical route's array of member session ids; the start bundle never carries it, for the same reason. `occasion` (assistant rows the persona wrote on her own only, omitted otherwise) is the canonical route's field of the same name, `life_choice` and `cold_war` included; the start bundle carries it too. `life_choice` (the assistant row of her ask only, omitted otherwise) is the canonical route's receipt of the same name, `{id, kind, status, resolved_at}`, with the same five statuses and the same `resolved_at` rule; the start bundle carries it too. `activity` (the user row of an accepted date invitation only, omitted otherwise) is the canonical route's receipt of the same name, and a date's sub-session id is served here too; the start bundle carries the receipt as well. `sources` (assistant rows only, omitted otherwise) is the canonical route's list of the pages a [web search](#web-search) found; the start bundle carries it too. Same auth, ownership check, and
 `limit ∈ [1, 50]` clamp as the canonical history route. **Intentional
 divergence:** the default `limit` is 50 (the canonical route defaults to 20),
 because the BFF exists for a cold mount that wants a full backscroll in one

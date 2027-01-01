@@ -309,7 +309,7 @@ again shows the judge the same line. The constants are in
   above, joined by `；`:
 
   ```
-  [character_state]（这段关系里目前的状况，不是人设；与上面冲突时以上面为准）
+  [character_state]（这段关系里目前的状况，不是人设；与人设冲突时以人设为准，与上面的近况冲突时以这里为准）
   - 此刻的需要：想找人说说话；很想被在乎
   ```
 
@@ -971,9 +971,9 @@ that starts it.
   when nothing is under way, no offline stretch is unexplained, no stored separation awaits its
   return mark and no false alarm is unresolved (below).
 - **The reply** gets `- 正在经历：` under `[now]`, after the time, holiday, birthday and anniversary lines,
-  listing the same events with only the end. The `- 刚才：` line below follows it. Both sit
-  outside `[character_state]`, whose header defers to the blocks above it, so a story digest
-  written before an event started does not override the event:
+  listing the same events with only the end. The `- 刚才：` line below follows it. Both are
+  facts of this moment, so they sit under `[now]` and not in `[character_state]`, which holds
+  where the relationship stands:
 
   ```
   - 正在经历：长途旅游（约 3 天后结束）；在看书（约 2 小时后结束）

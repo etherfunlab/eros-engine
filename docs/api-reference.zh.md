@@ -1765,6 +1765,8 @@ SSE 帧是整轮最后一帧且只走线上——在它发出前断线，光看 
 
 `speaker_session_id`（只出现在群 session 的 assistant 行上，其余省略）是说这句话的成员 session；已离群的发言者，其名字通过 session 再到 instance 解析。
 
+`joined`（只出现在群 session 里[进群轮次](group-chat.zh.md#进群轮次)的用户行上，其余行都省略）是用户那次发送加进来的成员 session id 的数组。这一行的 `content` 可能为空白。
+
 `occasion`（只出现在角色主动写下的 assistant 行上，其余省略）说明她为什么开口：这一行的 `metadata.proactive`，取值为 `birthday`、`holiday`、`first_meet`、`returning`、`just_opened`、`check_in`、`event_beat`（事件[剧本](life-events-needs.zh.md#事件的剧本)的下一拍）、`event`、`life_choice`（她提出任何一种生活选择的请求，以及她对回答的回应）或 `cold_war`（她说[冷战](life-events-needs.zh.md#冷战)刚刚开始；不带选择）。适配了[生活选择](#post-v2compsessionsession_idlife-choiceschoice_id)的客户端读到 `life_choice` 时，应当重新拉一次好感度 delta。
 
 `life_choice`（只出现在她提出请求的那条 assistant 行上，其余行省略）是这一行向用户提出的选择，以及它现在的状态，这样重新加载的客户端或第二台设备也能在她的请求与她的回应之间画出用户的回答：
@@ -1846,12 +1848,13 @@ history 记录里读 `read_at`，自己决定怎么渲染。
 | `GET` | `/v2/comp/group/{group_id}` | 群 DTO |
 | `PATCH` | `/v2/comp/group/{group_id}` | `{title}`；`null` 清空。`200` 返回群 DTO |
 | `POST` | `/v2/comp/group/{group_id}/members` | `{member_session_id}` → `200` 群 DTO |
+| `PATCH` | `/v2/comp/group/{group_id}/members/{member_session_id}` | `{admin}`，布尔值：把成员设为或取消[管理员](group-chat.zh.md#管理员)。`200` 返回群 DTO |
 | `DELETE` | `/v2/comp/group/{group_id}/members/{member_session_id}` | 踢出成员；`204` |
 | `DELETE` | `/v2/comp/group/{group_id}` | 解散（`archived = true`）；`204` |
 | `POST` | `/v2/comp/group/{group_id}/message/stream` | SSE 轮次，见 [group-chat.zh.md](group-chat.zh.md#发送) |
 
 群 DTO：`group_id`、`title`（可空）、`members[]`（`member_session_id`、
-`instance_id`、`joined_at`）、`created_at`、`last_active_at`、`last_message`
+`instance_id`、`joined_at`、`admin`）、`created_at`、`last_active_at`、`last_message`
 （群里还没有可见消息时为 `null`：`message_id`、`role`、`speaker_session_id`、截到 120 字的 `preview`、`is_image`、`sent_at`），
 以及 `unread_count`（可见且没有 `read_at` 的 assistant 行，即 [`POST /comp/chat/{session_id}/read`](#post-compchatsession_idread)
 会盖章、且 `last_message` 算作可见的那些；没有时为 `0`）。
@@ -1867,7 +1870,7 @@ history 记录里读 `read_at`，自己决定怎么渲染。
 | 400 | `byoc_unsupported` | 创建 / 加人：成员 session 属于 BYOC 实例 |
 | 404 | `group_not_found` | 群不存在、已解散或不属于调用者 |
 | 404 | `session_not_found` | 创建 / 加人：成员 session 不存在或不属于调用者 |
-| 404 | `member_not_found` | 踢人：该 session 不是群成员 |
+| 404 | `member_not_found` | 踢人 / 设置 `admin`：该 session 不是群成员 |
 | 409 | `group_full` | 群里已有 64 位成员 |
 | 409 | `wrong_channel` | 成员 session 不是文本 session；发送时，该 session 不是群 |
 | 409 | `session_archived` | 成员 session 已归档 |
@@ -1877,8 +1880,11 @@ history 记录里读 `read_at`，自己决定怎么渲染。
 | 409 | `duplicate_failed` | 发送：该 `client_msg_id` 的轮次已终止性失败，需换一个新的 |
 | 409 | `members_changed` | 发送：`expected_members` 与群当前的活跃成员集合不一致 |
 | 422 | `invalid_title` | 标题为空白、过长或含控制字符 |
-| 422 | `unprocessable` | 创建时成员列表为空；发送时 `content` 为空白或过长、`image.aspect_ratio` 不支持、`image.style_text` 过长，或点名的不是群成员 |
+| 422 | `unprocessable` | 创建时成员列表为空；发送时 `content` 为空白且没有 `joined`、`content` 过长、`image.aspect_ratio` 不支持、`image.style_text` 过长，或点名的、`joined` 里的不是群成员 |
 | 429 | `rate_limited` | 发送：达到每用户并发流上限 |
+
+发送的请求体里，`joined`（`[member_session_id]`）列出用户刚加进来的成员，并允许 `content` 为空白；群里随后对他们作出反应
+（见[进群轮次](group-chat.zh.md#进群轮次)）。
 
 发送的请求体接受 1:1 的 `audit` 块，它随每位发言者的回复调用发出。失败的发言者有两种帧序列：
 聊天链用尽时，每次尝试发一对 `meta → done{truncated:true}`，最后发 `speaker_error`；回复请求
@@ -2783,7 +2789,7 @@ canonical `/comp/*` 路由永遠不會為了遷就前端而被改形狀——而
 一节）——它引用的那条消息的 id，一定在同一个 session 里；
 普通轮次、以及锚点没解析成功的轮次都省略该字段，这样冷启动不必自己存状态
 就能把引用重新渲染出来。
-`action`（只出现在用户行上）是这一行发送时带的动作，该回合生效之后附 `response`（`"accept"` | `"refuse"`），`sex_together` 的名称和自定义穿着和规范路由一样以 base64 返回。`turn`（只出现在用户行上）是规范路由的 `{status, merged_into}`，四种状态相同；`start` 打包的历史同样带它。`reaction`（没有 reaction 的行上省略）为 `{emoji, reacted_at}`，assistant 行上是用户按的，用户行上是她按的，与规范路由一致。`reactions`（只出现在群 session 的用户行上，没有 reaction 的行上省略）是规范路由那个群成员 reaction 的数组，每项为 `{member_session_id, emoji, reacted_at}`；`start` 打包的历史只解析 1:1 session，从不带它。
+`action`（只出现在用户行上）是这一行发送时带的动作，该回合生效之后附 `response`（`"accept"` | `"refuse"`），`sex_together` 的名称和自定义穿着和规范路由一样以 base64 返回。`turn`（只出现在用户行上）是规范路由的 `{status, merged_into}`，四种状态相同；`start` 打包的历史同样带它。`reaction`（没有 reaction 的行上省略）为 `{emoji, reacted_at}`，assistant 行上是用户按的，用户行上是她按的，与规范路由一致。`reactions`（只出现在群 session 的用户行上，没有 reaction 的行上省略）是规范路由那个群成员 reaction 的数组，每项为 `{member_session_id, emoji, reacted_at}`；`start` 打包的历史只解析 1:1 session，从不带它。`joined`（只出现在群里[进群轮次](group-chat.zh.md#进群轮次)的用户行上，其余省略）是规范路由那个成员 session id 的数组；`start` 打包的历史出于同样的原因从不带它。
 鑒權、ownership 檢查、`limit ∈ [1, 50]` 夾取
 都與 canonical history 路由相同。**刻意差異：** 默認 `limit` 是 50
 （canonical 默認 20），因為 BFF 是為「冷啟動一次拉一整屏 backscroll」設計的。
