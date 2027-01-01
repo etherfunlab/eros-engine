@@ -377,7 +377,7 @@ async fn reply_thread(
 /// Gate order: daily cap BEFORE the cooldown CAS so hitting the cap never
 /// burns a cooldown stamp. Failures after the CAS wait out the cooldown —
 /// accepted; one responder's failure leaves the next her turn, and the pass
-/// fails only when every responder's turn did.
+/// fails, with the errors of them all, only when every responder's turn did.
 async fn run_reply(
     state: &AppState,
     resolved: &ResolvedWorldReply,
@@ -442,14 +442,14 @@ async fn run_reply(
         .and_then(|card| super::scene::world_line(&card.art_metadata));
 
     let mut went_through = false;
-    let mut failure = None;
+    let mut failures = Vec::new();
     for (n, (responder, _)) in owed.into_iter().take(REPLY_PASS_RESPONDERS).enumerate() {
         // `Break` ends the pass.
         let turn = async {
-            if daily_cap_reached(&repo, resolved, cand.owner_uid).await? {
-                return Ok(ControlFlow::Break(()));
-            }
             if n > 0 {
+                if daily_cap_reached(&repo, resolved, cand.owner_uid).await? {
+                    return Ok(ControlFlow::Break(()));
+                }
                 thread = reply_thread(&repo, resolved, cand.post_id).await?;
             }
             // Her comment as the thread stands now; none when it has been
@@ -503,17 +503,21 @@ async fn run_reply(
         .await;
         match turn {
             Ok(ControlFlow::Continue(())) => went_through = true,
-            Ok(ControlFlow::Break(())) => return Ok(()),
-            Err(e) => {
-                tracing::warn!(post = %cand.post_id, %responder, "world_town: responder failed: {e}");
-                failure = Some(e);
+            Ok(ControlFlow::Break(())) => {
+                went_through = true;
+                break;
             }
+            Err(e) => failures.push((responder, e)),
         }
     }
-    match failure {
-        Some(e) if !went_through => Err(e),
-        _ => Ok(()),
+    if !went_through {
+        let errors: Vec<String> = failures.into_iter().map(|(_, e)| e).collect();
+        return Err(errors.join("; "));
     }
+    for (responder, e) in failures {
+        tracing::warn!(post = %cand.post_id, %responder, "world_town: responder failed: {e}");
+    }
+    Ok(())
 }
 
 /// One `world_reply` call; the comment it wrote.
@@ -858,7 +862,8 @@ fn comment_round_payload(
 /// the-card-and-four-keys-design.md §3.1, §3.2). `speaker` is the responder,
 /// `relations` her own `[acquaintances]` lines (spec 2026-12-29-world-system-
 /// reads-replies-and-round-limits-design.md §3). The header has the author
-/// answer under her own post, and a `mentioned` responder the comment that
+/// answer under her own post, told which comment is hers when the user's
+/// newest mentions somebody else, and a `mentioned` responder the comment that
 /// mentions her, by the world her `you` carries (spec 2027-01-01-group-join-
 /// turn-group-admins-town-pictures-and-town-mentions-design.md §7.5).
 fn reply_payload(
@@ -918,10 +923,21 @@ fn reply_payload(
             WORLD_REPLY_YOUR_CARD_WORLD_CLAUSE,
         )
     } else {
+        let newest_is_for_another = thread
+            .comments
+            .iter()
+            .rfind(|c| c.author_instance_id.is_none())
+            .and_then(|c| c.mention_instance_id)
+            .is_some_and(|to| to != post.instance_id);
+        let hers = if newest_is_for_another {
+            "最近一条不是对别人说的用户留言（带 to 的留言是对 to 里那个人说的）"
+        } else {
+            "最近的用户留言"
+        };
         (
             format!(
                 "你是贴文作者「{author}」。用户（author 为 user 的留言）在你的贴文下留了言，\
-                 请以作者身份自然回应最近的用户留言。"
+                 请以作者身份自然回应{hers}。"
             ),
             world.is_some(),
             WORLD_REPLY_WORLD_CLAUSE,
@@ -2494,7 +2510,10 @@ mod tests {
         reply_tick(&state).await;
         assert_eq!(repliers(&pool, post).await, [author, who[0]]);
         let p = user_payload(&mock, 0).await;
-        assert!(p.starts_with("你是贴文作者「Aria」"), "{p}");
+        assert!(
+            p.starts_with("你是贴文作者「Aria」。用户（author 为 user 的留言）在你的贴文下留了言，请以作者身份自然回应最近一条不是对别人说的用户留言（带 to 的留言是对 to 里那个人说的）。只输出评论正文，一两句话，口语化，语气与内容须符合 worldview 描述的世界观。用用户最近那条留言所用的语言回复。"),
+            "{p}"
+        );
         let p = user_payload(&mock, 1).await;
         assert!(p.starts_with("你是「Bea」"), "{p}");
         assert_eq!(
@@ -2505,6 +2524,99 @@ mod tests {
                 {"author": "user", "content": "你呢", "to": "Bea"},
                 {"author": "Aria", "content": "嗯"},
             ])
+        );
+    }
+
+    /// Only the user's newest comment decides which header the author reads.
+    #[test]
+    fn the_author_is_told_which_comment_is_hers_when_the_newest_is_for_another() {
+        let post = post_by("Aria", "开店了");
+        let rin = Uuid::new_v4();
+        let comment = |by: Option<Uuid>, to: Option<Uuid>| FeedComment {
+            comment_id: Uuid::new_v4(),
+            post_id: post.post_id,
+            author_instance_id: by,
+            author_name: by.map(|_| "Rin".into()),
+            content: "x".into(),
+            created_at: chrono::Utc::now(),
+            mention_instance_id: to,
+            mention_name: to.map(|_| "她".into()),
+            source: by.map(|_| "reply".into()),
+        };
+        let user = |to| comment(None, to);
+        for (case, comments, for_another) in [
+            ("plain", vec![user(None)], false),
+            (
+                "an older mention of another",
+                vec![user(Some(rin)), user(None)],
+                false,
+            ),
+            (
+                "a mention of the author",
+                vec![user(Some(rin)), user(Some(post.instance_id))],
+                false,
+            ),
+            (
+                "a newer mention of another",
+                vec![user(None), user(Some(rin))],
+                true,
+            ),
+            (
+                "a newer mention of another, answered",
+                vec![user(None), user(Some(rin)), comment(Some(rin), None)],
+                true,
+            ),
+        ] {
+            let thread = Thread {
+                total: comments.len() as i64,
+                comments,
+            };
+            let p = reply_payload(
+                &serde_json::json!({}),
+                &post,
+                &thread,
+                None,
+                None,
+                &[],
+                &Speaker::default(),
+            );
+            let asked = if for_another {
+                "请以作者身份自然回应最近一条不是对别人说的用户留言（带 to 的留言是对 to 里那个人说的）。只输出"
+            } else {
+                "请以作者身份自然回应最近的用户留言。只输出"
+            };
+            assert!(
+                p.starts_with(&format!(
+                    "你是贴文作者「Aria」。用户（author 为 user 的留言）在你的贴文下留了言，{asked}"
+                )),
+                "{case}: {p}"
+            );
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_pass_whose_every_responder_fails_returns_each_failure(pool: sqlx::PgPool) {
+        let (owner, author, _) = seed_town_world(&pool).await;
+        let (post, who) = seed_thread(&pool, owner, author, &["Bea"]).await;
+        user_says(&pool, post, &[("好看", None), ("你呢", Some(who[0]))]).await;
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(2)
+            .mount(&mock)
+            .await;
+        let state = town_test_state(pool.clone(), &mock.uri(), REPLY_TOML);
+        let cand = ReplyCandidate {
+            post_id: post,
+            owner_uid: owner,
+            author_instance_id: author,
+        };
+        let resolved = state.model_config.resolve_world_reply().unwrap();
+        let err = run_reply(&state, &resolved, &cand).await.unwrap_err();
+        assert_eq!(
+            err.matches("world_reply LLM call failed").count(),
+            2,
+            "{err}"
         );
     }
 
