@@ -2655,8 +2655,8 @@ UPDATE engine.chat_sessions SET archived = false WHERE id = '<session-uuid>';
 ## World Town（世界小镇）
 
 用户的世界会发布一条小镇信息流：由他自己的 persona instance 写的贴文，每条带
-一串评论。三条路由与 `/comp/*` 是同一套 JWT 约定——路径上的 `user_id` 必须等于
-JWT 的 `sub`，否则 `403`。渲染完全是下游的事，这三条端点只负责搬数据。至于什么
+一串评论。四条路由与 `/comp/*` 是同一套 JWT 约定——路径上的 `user_id` 必须等于
+JWT 的 `sub`，否则 `403`。渲染完全是下游的事，这四条端点只负责搬数据。至于什么
 情况下才会产出一条贴文——注册、tick 间隔、冷却、每日上限——见
 [World system](world-system.zh.md)。
 
@@ -2675,13 +2675,17 @@ JWT 的 `sub`，否则 `403`。渲染完全是下游的事，这三条端点只�
       "author_name": "Ada",
       "content": "…",
       "published_at": "…",
+      "image": false,
       "comments": [
         {
           "comment_id": "…",
           "author_instance_id": "…",
           "author_name": "Bishop",
           "content": "…",
-          "created_at": "…"
+          "created_at": "…",
+          "mention_instance_id": null,
+          "mention_name": null,
+          "source": "round"
         }
       ],
       "comment_count": 1
@@ -2697,13 +2701,17 @@ JWT 的 `sub`，否则 `403`。渲染完全是下游的事，这三条端点只�
   其余的从下面的评论串路由读。
 - `comments[].author_instance_id` —— 为 `null` 表示这条评论是用户自己写的；
   否则指向写它的 persona instance。
+- `image` —— 这条贴文要不要配图（见[世界系统](world-system.zh.md#贴文配图)）。它不说明图画了没有。提示词从
+  [配图路由](#post-worldtownuser_idpostspost_idimage-request)取。
+- `comments[].mention_instance_id` 和 `comments[].mention_name` —— 用户留言点名的角色；没有点名时、以及角色写的评论上为 `null`。
+- `comments[].source` —— 角色写的评论上，评论轮里写的为 `"round"`，回应用户的为 `"reply"`；用户自己的为 `null`。
 
 ### `GET /world/town/{user_id}/posts/{post_id}/comments?limit=20&cursor=`
 
 一条贴文的评论串，**最新在前**。`limit` 和 `cursor` 的用法与信息流相同。
 
 ```json
-{ "comments": [ { "comment_id": "…", "author_instance_id": "…", "author_name": "Bishop", "content": "…", "created_at": "…" } ], "next_cursor": null }
+{ "comments": [ { "comment_id": "…", "author_instance_id": "…", "author_name": "Bishop", "content": "…", "created_at": "…", "mention_instance_id": null, "mention_name": null, "source": "reply" } ], "next_cursor": null }
 ```
 
 `comments[]` 的形状与信息流相同。贴文对该用户不可见时返回 `404`，包括贴文存在但属于别人小镇的情况。
@@ -2713,12 +2721,53 @@ JWT 的 `sub`，否则 `403`。渲染完全是下游的事，这三条端点只�
 在该用户自己的小镇里给一条贴文加评论。
 
 ```json
-{ "content": "…" }
+{ "content": "…", "mention": "<instance_id>" }
 ```
 
 `content` 先 trim，然后必须非空且不超过 1000 字符，否则 `400`。返回创建出来的
 评论，形状与上面 `comments[]` 的元素相同。贴文对该用户不可见时返回 `404`——
 包括贴文存在但属于别人小镇的情况。
+
+`mention`（可选）是一位角色的 instance id。由她代替贴文作者回应这条留言（见[由谁回复](world-system.zh.md#小镇-sweeper)）。
+她必须是活跃的，并且写过这条贴文或它下面的某条评论；否则返回 `422 mention_not_in_thread`，响应体为 `{code, message, user_message}`，什么都不写入。
+引擎不从正文里识别名字：要显示 `@名字` 的客户端，自己把它写进 `content`。
+
+### `POST /world/town/{user_id}/posts/{post_id}/image-request`
+
+要配图的贴文（`image` 为 `true`）的图片提示词。引擎不画图。需要 `[tasks.world_post_image]`
+（见 [model-config.zh.md](model-config.zh.md#tasksworld_post_image--贴文配图opt-in)）。
+
+```json
+{ "image": { "style": "realistic", "aspect_ratio": "3:4" } }
+```
+
+请求体是一个 JSON 对象，没什么要说时传 `{}`。`image` 就是聊天发送的 [`image` 块](#post-compchatsession_idmessagestream)：`style`、`style_text`、
+`aspect_ratio` 和 `prompt_variant`，都是可选的。`force` 被忽略。
+
+```json
+{ "post_id": "…", "composed_prompt": "5YaZ5a6e…", "image_ref": "face", "aspect_ratio": "3:4" }
+```
+
+- `composed_prompt` —— UTF-8 提示词的 base64（`STANDARD`），原样使用。
+- `image_ref` —— 恒为 `"face"`：以贴文作者的肖像为参考来画。
+- `aspect_ratio` —— 合成提示词时用的画幅；当时没有指定就没有这个键。
+
+第一次成功的调用合成提示词，存在贴文上。之后每次都返回存下的那一份，不看请求里的 `image`，所以风格和画幅以第一次的为准。
+两个第一次同时到达时两边都会合成，先存下的保留，两边都返回它。
+
+失败模式，按检查的先后：
+
+| 条件 | 响应 |
+|---|---|
+| `user_id` 不是 JWT 用户 | `403` |
+| 贴文对该用户不可见，或它的 `image` 为 `false` | `404` |
+| 还没有存下的提示词，且 `style_text` 过长或 `aspect_ratio` 不支持 | `422 unprocessable` |
+| 还没有存下的提示词，且没有 `[tasks.world_post_image]`，或作者的卡片载入不了 | `409 image_unavailable` |
+| 超出每用户并发上限（与聊天/语音共享） | `429 rate_limited` |
+| 合成器链条全部失败 | provider 自己的状态码，响应体与 [compose 端点](#post-personainstance_idimagecompose)的相同。什么都不存，之后的调用会再试。没有肖像回退。 |
+
+上表的 `409`、`422` 和 `429` 带 `{code, message, user_message}`；provider 发来的则带 `"error": "upstream"`。作者不再活跃时照样合成。每次合成，包括失败的，都在 `engine.chat_images_events` 里记一行，
+`source = "world_post"`（见 [LLM 审计 → 图片链路事件表](llm-audit.zh.md#图片链路事件表)）。
 
 ## BFF（`/bff/v1/*`）
 
@@ -3277,7 +3326,7 @@ curl -X PUT -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: a
 `user_message` 形状，没有 `"error"` 字段。`POST
 /comp/voice/{session_id}/turn/interrupt` 本身不是流式接口（成功时返回的是
 普通 JSON），但复用了语音轮次的前置检查和错误类型，错误响应用的也是这同一套
-形状。群路由（`/v2/comp/group*`）的拒绝响应同样用带代码的形状，每一个 BYOC 拒绝（`byoc_forbidden`、`byoc_card_rejected`、`byoc_unsupported`，以及卡片相关的 `invalid_payload`）也是，无论来自哪条路由；调用方密钥的拒绝（`caller_forbidden`）同样如此。下表覆盖的是普通形状：
+形状。群路由（`/v2/comp/group*`）的拒绝响应同样用带代码的形状，每一个 BYOC 拒绝（`byoc_forbidden`、`byoc_card_rejected`、`byoc_unsupported`，以及卡片相关的 `invalid_payload`）也是，无论来自哪条路由；调用方密钥的拒绝（`caller_forbidden`）同样如此。World Town 的路由里，`mention_not_in_thread` 以及配图路由自己的 `409`、`422` 和 `429` 也用它。下表覆盖的是普通形状：
 
 | 狀態碼 | code | 何時 |
 |--------|------|------|
@@ -3290,7 +3339,7 @@ curl -X PUT -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: a
 | 429 | `too_many_requests` | 达到了每用户并发上限 |
 | 500 | `internal` | 其餘一切（DB 錯、LLM API 錯等） |
 | 501 | `not_implemented` | 部署没有配置的能力 |
-| *provider 自己的状态码* | `upstream` | 上游供应商调用失败（persona compose 端点和改图在合成器链条全部失败时；`/open`、`/events` 和生活抉择路由在 companion 链条全部失败时）。自 v1.4.0 起**不再固定是 502**：provider 的状态码原样透传（`529`、`503`、`429`……），没有上游状态码的网关层失败则超时映射为 `504`、其余为 `502`。响应体带 `upstream_status` / `provider_code` / `error_type` 或 `gateway_kind`，以及 `retryable`——见 [compose 端点](#post-personainstance_idimagecompose)。请按 `"error": "upstream"` 这个 key 判断，不要按状态码。 |
+| *provider 自己的状态码* | `upstream` | 上游供应商调用失败（persona compose 端点、改图和 World Town 的配图路由在合成器链条全部失败时；`/open`、`/events` 和生活抉择路由在 companion 链条全部失败时）。自 v1.4.0 起**不再固定是 502**：provider 的状态码原样透传（`529`、`503`、`429`……），没有上游状态码的网关层失败则超时映射为 `504`、其余为 `502`。响应体带 `upstream_status` / `provider_code` / `error_type` 或 `gateway_kind`，以及 `retryable`——见 [compose 端点](#post-personainstance_idimagecompose)。请按 `"error": "upstream"` 这个 key 判断，不要按状态码。 |
 
 ## 源码
 
@@ -3312,7 +3361,7 @@ curl -X PUT -H "x-genome-write-secret: $GENOME_WRITE_SECRET" -H "Content-Type: a
 - `crates/eros-engine-server/src/routes/relations.rs`——同一用户的两个角色是什么关系（`v2/comp/instance/{instance_id}/relations*`）
 - `crates/eros-engine-server/src/routes/world_roster.rs`——用户的世界里有谁（`/world/{user_id}/roster`）
 - `crates/eros-engine-server/src/routes/world_reads.rs`——她的人生故事和每一对的见面（`/world/{user_id}/stories`、`/world/{user_id}/meetings`）
-- `crates/eros-engine-server/src/routes/world_town.rs`——World Town 信息流、评论串与评论（`/world/town/*`）
+- `crates/eros-engine-server/src/routes/world_town.rs`——World Town 信息流、评论串、评论与配图提示词（`/world/town/*`）
 - `crates/eros-engine-server/src/routes/paging.rs`——世界路由的 `limit` 与 `cursor`
 - `crates/eros-engine-server/src/routes/bff/companion.rs`——BFF `/bff/v1/comp/chat/*`
 - `crates/eros-engine-server/src/routes/bff/affinity.rs`——BFF `/bff/v1/comp/affinity/*`

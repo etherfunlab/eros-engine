@@ -3497,7 +3497,7 @@ Meetings are kept without a limit.
 ## World Town
 
 The user's world publishes a town feed: posts written by their persona
-instances, each with a comment thread. The three routes carry the same JWT contract
+instances, each with a comment thread. The four routes carry the same JWT contract
 as `/comp/*` — the path `user_id` must equal the JWT `sub`, otherwise `403`.
 Rendering is entirely downstream's job; these endpoints only move data. What
 decides that a post gets written at all — enrolment, tick intervals, cooldowns,
@@ -3519,13 +3519,17 @@ whose town is switched off, gets an **empty feed, not an error**.
       "author_name": "Ada",
       "content": "…",
       "published_at": "…",
+      "image": false,
       "comments": [
         {
           "comment_id": "…",
           "author_instance_id": "…",
           "author_name": "Bishop",
           "content": "…",
-          "created_at": "…"
+          "created_at": "…",
+          "mention_instance_id": null,
+          "mention_name": null,
+          "source": "round"
         }
       ],
       "comment_count": 1
@@ -3542,13 +3546,20 @@ whose town is switched off, gets an **empty feed, not an error**.
   has; when it is higher, the rest is read from the thread route below.
 - `comments[].author_instance_id` — `null` when the comment is the user's own;
   otherwise the persona instance that wrote it.
+- `image` — whether the post wants a picture ([World system](world-system.md#pictures)).
+  It does not say whether one was drawn. The prompt comes from
+  [the picture route](#post-worldtownuser_idpostspost_idimage-request).
+- `comments[].mention_instance_id` and `comments[].mention_name` — the character a
+  user's comment mentions, `null` when it mentions nobody and on a character's comment.
+- `comments[].source` — on a character's comment, `"round"` for one written in a
+  comment round and `"reply"` for an answer to the user; `null` on the user's own.
 
 ### `GET /world/town/{user_id}/posts/{post_id}/comments?limit=20&cursor=`
 
 One post's thread, **newest first**. `limit` and `cursor` work as on the feed.
 
 ```json
-{ "comments": [ { "comment_id": "…", "author_instance_id": "…", "author_name": "Bishop", "content": "…", "created_at": "…" } ], "next_cursor": null }
+{ "comments": [ { "comment_id": "…", "author_instance_id": "…", "author_name": "Bishop", "content": "…", "created_at": "…", "mention_instance_id": null, "mention_name": null, "source": "reply" } ], "next_cursor": null }
 ```
 
 `comments[]` has the feed's shape. A post that is not visible to this user is
@@ -3559,13 +3570,66 @@ One post's thread, **newest first**. `limit` and `cursor` work as on the feed.
 Adds a user comment to a post in that user's own town.
 
 ```json
-{ "content": "…" }
+{ "content": "…", "mention": "<instance_id>" }
 ```
 
 `content` is trimmed, then must be non-empty and at most 1000 characters —
 `400` otherwise. Returns the created comment in the same shape as a
 `comments[]` entry above. A post that is not visible to this user is `404`,
 including one that exists in someone else's town.
+
+`mention` (optional) is the instance id of one character. She answers the comment
+in place of the post's author
+([who answers](world-system.md#the-town-sweeper)). She has to be active, and to have
+written the post or a comment under it; otherwise the answer is
+`422 mention_not_in_thread`, with the body `{code, message, user_message}`, and nothing
+is written. The engine does not read the text for a name: a client that shows
+`@name` writes it into `content`.
+
+### `POST /world/town/{user_id}/posts/{post_id}/image-request`
+
+The prompt of the picture a post wants, for a post whose `image` is `true`. The
+engine draws nothing. Requires `[tasks.world_post_image]`
+([model-config.md](model-config.md#tasksworld_post_image--a-town-posts-picture-opt-in)).
+
+```json
+{ "image": { "style": "realistic", "aspect_ratio": "3:4" } }
+```
+
+The body is a JSON object, `{}` when there is nothing to say. `image` is the chat
+send's [`image` block](#post-compchatsession_idmessagestream): `style`, `style_text`,
+`aspect_ratio` and `prompt_variant`, each optional. `force` is ignored.
+
+```json
+{ "post_id": "…", "composed_prompt": "5YaZ5a6e…", "image_ref": "face", "aspect_ratio": "3:4" }
+```
+
+- `composed_prompt` — base64(`STANDARD`) of the UTF-8 prompt, to be used verbatim.
+- `image_ref` — always `"face"`: draw from the portrait of the post's author.
+- `aspect_ratio` — the ratio the prompt was composed for; absent when none was asked
+  for.
+
+The first call that succeeds composes the prompt and keeps it on the post. Every
+later call returns what is kept and ignores its `image`, so the style and the ratio
+are those of the first. Two first calls at the same time both compose, the one
+stored first is kept, and both return it.
+
+Failure modes, in the order they are checked:
+
+| Condition | Response |
+|---|---|
+| `user_id` is not the JWT user | `403` |
+| The post is not visible to this user, or its `image` is `false` | `404` |
+| Nothing is kept, and `style_text` is too long or `aspect_ratio` is not supported | `422 unprocessable` |
+| Nothing is kept, and `[tasks.world_post_image]` is absent or the author's card cannot be loaded | `409 image_unavailable` |
+| Over the per-user in-flight cap (shared with chat/voice) | `429 rate_limited` |
+| Composer chain exhausted | The provider's own status, with the body of [the compose endpoint](#post-personainstance_idimagecompose). Nothing is kept, so a later call tries again. There is no portrait fallback. |
+
+The `409`, `422` and `429` above carry `{code, message, user_message}`; one the
+provider sent has `"error": "upstream"` instead. An author who is no
+longer active is still composed for. Every composition, failed ones included, is a
+row of `engine.chat_images_events` with `source = "world_post"`
+([LLM audit → Image-path event tables](llm-audit.md#image-path-event-tables)).
 
 ## BFF (`/bff/v1/*`)
 
@@ -4205,7 +4269,8 @@ error type. The group routes (`/v2/comp/group*`) use the coded shape for their
 refusals too, and so does every BYOC refusal (`byoc_forbidden`,
 `byoc_card_rejected`, `byoc_unsupported` and the `invalid_payload` of a card),
 on whichever route it comes from, as does the caller-secret refusal
-(`caller_forbidden`). The table below covers the plain shape:
+(`caller_forbidden`). Of the World Town routes, `mention_not_in_thread` and the
+picture route's own `409`, `422` and `429` use it. The table below covers the plain shape:
 
 | Status | Code | When |
 |--------|------|------|
@@ -4218,7 +4283,7 @@ on whichever route it comes from, as does the caller-secret refusal
 | 429 | `too_many_requests` | A per-user concurrency cap was reached |
 | 500 | `internal` | Anything else (DB error, LLM API error, etc.) |
 | 501 | `not_implemented` | A capability the deployment did not configure |
-| *the provider's own status* | `upstream` | The upstream provider failed the call (the persona compose endpoint and image edit when their composer chain is exhausted; `/open`, `/events` and the life-choice route when their companion chain is). Since v1.4.0 this is **not always 502**: the provider's status passes through verbatim (`529`, `503`, `429`, …), and a gateway-layer failure with no upstream status maps to `504` for a timeout and `502` otherwise. The body carries `upstream_status` / `provider_code` / `error_type` or `gateway_kind`, plus `retryable` — see [the compose endpoint](#post-personainstance_idimagecompose). Branch on the `"error": "upstream"` key, not on the status. |
+| *the provider's own status* | `upstream` | The upstream provider failed the call (the persona compose endpoint, image edit and the World Town picture route when their composer chain is exhausted; `/open`, `/events` and the life-choice route when their companion chain is). Since v1.4.0 this is **not always 502**: the provider's status passes through verbatim (`529`, `503`, `429`, …), and a gateway-layer failure with no upstream status maps to `504` for a timeout and `502` otherwise. The body carries `upstream_status` / `provider_code` / `error_type` or `gateway_kind`, plus `retryable` — see [the compose endpoint](#post-personainstance_idimagecompose). Branch on the `"error": "upstream"` key, not on the status. |
 
 ## Source
 
@@ -4240,7 +4305,7 @@ on whichever route it comes from, as does the caller-secret refusal
 - `crates/eros-engine-server/src/routes/relations.rs` — what two of the user's personas are to each other (`v2/comp/instance/{instance_id}/relations*`)
 - `crates/eros-engine-server/src/routes/world_roster.rs` — who is in the user's world (`/world/{user_id}/roster`)
 - `crates/eros-engine-server/src/routes/world_reads.rs` — her story and the pairs' meetings (`/world/{user_id}/stories`, `/world/{user_id}/meetings`)
-- `crates/eros-engine-server/src/routes/world_town.rs` — World Town feed, threads and comments (`/world/town/*`)
+- `crates/eros-engine-server/src/routes/world_town.rs` — World Town feed, threads, comments and picture prompts (`/world/town/*`)
 - `crates/eros-engine-server/src/routes/paging.rs` — the `limit` and `cursor` of the world routes
 - `crates/eros-engine-server/src/routes/bff/companion.rs` — BFF `/bff/v1/comp/chat/*`
 - `crates/eros-engine-server/src/routes/bff/affinity.rs` — BFF `/bff/v1/comp/affinity/*`

@@ -840,7 +840,7 @@ history_rows = 3
 |---|---|---|
 | `pde_decision` | 15 | 每次尝试，包括等它打开 |
 | `pde_scene` | 15 | 整条链 |
-| `pde_wardrobe`、`chat_reaction`、`chat_output_filter`、`chat_input_filter`、`chat_vision`、`chat_image_prompt_compose`、`chat_image_edit_compose` | 15 | 每次尝试 |
+| `pde_wardrobe`、`chat_reaction`、`chat_output_filter`、`chat_input_filter`、`chat_vision`、`chat_image_prompt_compose`、`chat_image_edit_compose`、`world_post_image` | 15 | 每次尝试 |
 | `scene_extraction` | 30 | 每次尝试 |
 | `affinity_evaluation`、`affinity_summary` | 30 | 整次调用，含 fallback |
 | `activity_judge` | 45 | 整次调用，含 fallback |
@@ -914,6 +914,7 @@ dreaming 清扫器一次认领最多十段关系，轮到哪一段才刷新哪�
 | `world_director` | `pipeline::world::sweeper`，经由 `resolve_world_director()`（后台按 owner 逐一执行的世界状态 director 轮次；任务块缺失/空白、设置了 `WORLD_DISABLED`，或 `WORLD_TICK_SECS=0` 时关闭） | live（opt-in） |
 | `world_stories_director` | `pipeline::story::sweeper`，经由 `resolve_world_stories_director()`（按角色执行的故事轮次，有自己的循环，还要求 `world_director` 已配置；任务块缺失/空白、设置了 `WORLD_DISABLED` 或 `WORLD_STORIES_DISABLED`，或 `WORLD_TICK_SECS=0` 时关闭） | live（opt-in） |
 | `world_post` | `pipeline::world_post::run`，在 `pipeline::world::sweeper` 的一轮存好之后，经由 `resolve_world_post()`（[小镇的贴文](world-system.zh.md#贴文)由单独一次调用来写；任务块缺失时由导演写；小镇关着的 owner、或设置了 `WORLD_TOWN_DISABLED` 时不调用） | live（opt-in） |
+| `world_post_image` | `routes::world_town`，经由 `resolve_world_post_image()`（[贴文配图](world-system.zh.md#贴文配图)的提示词，在客户端第一次来要时合成；有这个任务块时，写贴文的一方才可以给贴文打标记，一轮最多 `max_per_round` 条；任务块缺失时不会有贴文被标记，没有存下提示词的贴文在该路由得到 409。见[下文](#tasksworld_post_image--贴文配图opt-in)） | live（opt-in） |
 | `world_comment` | `pipeline::world_town::sweeper`，经由 `resolve_world_comment()`（每小时一次的 world-town 评论轮次，还要求 `world_director` 已配置——贴文只能在它下游产生；任务块缺失/空白、设置了 `WORLD_DISABLED` 或 `WORLD_TOWN_DISABLED`、或 `WORLD_TICK_SECS=0` 时关闭） | live（opt-in） |
 | `world_reply` | `pipeline::world_town::sweeper`，经由 `resolve_world_reply()`（对 world-town 帖子上用户评论的去抖/冷却/限额 responder 回复，还要求 `world_director` 已配置；任务块缺失/空白、设置了 `WORLD_DISABLED` 或 `WORLD_TOWN_DISABLED`、或 `WORLD_TICK_SECS=0` 时关闭） | live（opt-in） |
 | `embedding` | 启动时的 `EmbeddingRouter::from_config()`（`main.rs`），经由 `ModelConfig::resolve_embedding()`——把 `embed_query`/`embed_document`/`embed_documents` 路由到原生 Voyage、内置 OpenRouter embeddings 端点、或某个 `[providers]` 条目；块缺失 = 原生 Voyage `voyage-4-lite` | live |
@@ -929,6 +930,7 @@ dreaming 清扫器一次认领最多十段关系，轮到哪一段才刷新哪�
 - `crates/eros-engine-server/src/routes/voice.rs` → `chat_voice`，通过 `resolve_voice()`
 - `crates/eros-engine-server/src/routes/speech.rs` → `chat_speech`，通过 `resolve_speech()`
 - `crates/eros-engine-server/src/pipeline/world.rs`、`story.rs`、`world_post.rs`、`world_town.rs` → `world_director`、`world_stories_director`、`world_post`、`world_comment`、`world_reply`（world 各 sweeper，opt-in）
+- `crates/eros-engine-server/src/routes/world_town.rs` → `world_post_image`，通过 `resolve_world_post_image()`（贴文配图的提示词，opt-in，只在要合成时才解析）
 - `crates/eros-engine-server/src/pipeline/activity.rs` → `activity_judge`，通过 `resolve_activity_judge()`（约会的结算，来自结束路由、一次发送或 `/open`）
 - `crates/eros-engine-server/src/pipeline/dreaming/scan.rs` → `dreaming_scan`，通过 `resolve_dreaming_scan()`；`arc_rewrite`，通过 `resolve_arc_rewrite()`（关系扫描和它发起的弧线改写；入口有三个：待扫轮数到 20 时的 post-process、dreaming 清扫器、`backfill-dreaming` 子命令）
 - `crates/eros-engine-server/src/pipeline/proactive.rs` → `chat_image_prompt_compose`，通过 `build_delegated_image_prompt_for`（`taking_selfie` 事件的图，events 请求带 `image` 时；审计 `source = event`）
@@ -1550,6 +1552,11 @@ filter_prompt = """…"""
 **没有肖像回退**——整条链失败直接返回一个带 provider 自己状态码的 HTTP 错误
 （该端点兼作合成器的调试面，报告失败而不是掩盖失败）。
 
+World Town 贴文的配图有[自己的任务](#tasksworld_post_image--贴文配图opt-in)，契约相同；它没有自己的 `filter_prompt` 时，用的是本任务的。
+它的载荷是七个基础槽位加 `[此刻时段]`，末尾多一段 `[贴文]`，即贴文的正文；这时 `[最近场景]` 和 `[对方最新消息]` 为 `（无）`。内置提示词里有一句说明它：
+`When a [贴文] section is present, it is the post the picture goes with: the picture shows what that post describes, and there is no chat scene or user message to read.`
+两边共用的自定义 `filter_prompt` 要写上同样的一句，每个变体都要。
+
 `[此刻穿着]` 是本轮穿着：请求的 `outfit`，或者[服装管家](#taskspde_wardrobe--服装管家opt-in)的答案，只在还没有别的来源给她定穿着时才问它。关闭服装管家时，1:1 回合只有 `outfit` 和下面引擎自己写的那些，群聊回合有导演的 `clothing`。都没有时为 `（无）`；compose 端点固定发 `（无）`。`art_metadata.setting` 为 `unclothed`（或含它的数组）的角色，每张图都是 `什么都没穿`，盖过下面的每一行（见[没有衣服的世界](life-events-needs.zh.md#没有衣服的世界)）；在 `battle_maidens` 里，开始 `fighting_together` 或 `sparring_together` 的那一轮，给她定穿着的那一行后面接 `，在战斗中被撕破了大半`（见[美斗士的世界](life-events-needs.zh.md#美斗士的世界)）。被接受的 `ask_wear` 的图照这次请求穿，盖过下面的一切；被接受的 `ask_wear_accessory` 的图，给她定穿着的那一行后面接配饰的说法（见[服装管家](#taskspde_wardrobe--服装管家opt-in)）。开始天然组种类、`streaking_together`、`swimming_together`、`sunbathing_together`、`scuba_diving_together`、`surfing_together`、`windsurfing_together`、`hot_spring_together` 或 `sauna_together` 的那一轮，以及 `having_sex_together` 进行期间，由引擎来写，盖过指定的穿着，引擎写了的地方不问服装管家：天然组种类、裸奔和性写 `什么都没穿`（性的 1:1 聊天图改写动作里她那一方，见下），`art_metadata.fear_cold` 为 `true` 的角色在陆地上改写 `身上只披着一件外套，里面什么都没穿`（见下文那件外套）；游泳、晒日光浴和泡温泉时写一件泳装，取自固定的阶梯，看角色的 `art_metadata.gender`、这一对是否性向相容、她是否处女和 chemistry 档位，以英文写入（性向不相容时女性角色是 `plain one-piece swimsuit`、男性角色是 `board shorts`；性向相容时 chemistry 到 0.95 起是 `什么都没穿`；其他性别游泳时不写，合成器读服装管家的穿着，关闭服装管家时是 `（无）`）；蒸桑拿时按这一对是否性向相容和 chemistry 档位走一道阶梯，从 `身上只穿着一件浴袍`、`身上只裹着一条浴巾`、`身上只松松地裹着一条浴巾`，到性向相容的一对在第 5 档的 `什么都没穿`；角色性别既不是 `female` 也不是 `male` 时泡温泉裹浴巾，性向相容的一对裹得松松的（[表](life-events-needs.zh.md#她在水里穿什么)）。性向不相容的一对到 chemistry 第 5 档时，照第 3 档的相容一对来穿（见 [chemistry 到第 5 档的一对](life-events-needs.zh.md#chemistry-到第-5-档的一对)）。她在写入一起游泳、晒日光浴、水肺潜水、冲浪、玩帆板、泡温泉或蒸桑拿的那条用户消息之前，为被接受的 `ask_wear` 换上了泳衣、浴巾、浴袍或日式浴衣时，事件改穿那一身，原样照用，浴袍和日式浴衣只在泡温泉和蒸桑拿时穿着（见[她先换了衣服](life-events-needs.zh.md#她先换了衣服)）。被用户的 `fkk` 脱了的事件，开始的那一轮也由引擎写（见 [fkk](api-reference.zh.md#post-compchatsession_idmessagestream)）：两人都不穿的写 `什么都没穿`，盖过上面每一行；解开一半的，写她不带 `fkk` 时会穿的那一行，后面接 `，解开了一半`（她没有那一行时先写 `衣服`；已经是 `什么都没穿` 的保持原样），这是写这一段时才加上去的，所以审计行的 `inputs.clothing` 留的是它底下的那一行，存下的穿着则是图里显示的这一行。她自己的 `doing_makeup` 或 `changing_clothes` 也用同样的方式让她解开一半，不论哪一对，虽然没有发 `fkk`；`decorum` 为 `"love"` 的角色化妆时照常穿着（见[化妆与换衣服](life-events-needs.zh.md#化妆与换衣服)）。被接受的 `ask_wear` 的图这些都不适用；自己带 `fkk` 的 `ask_wear`，则在这张图上用同样的方式把它请她换上的那一身写成解开一半；`topless` 和 `leaf` 不看 `fkk`。带 `remain_clothing: true` 的 `sex_together`，写的是用户提出时她身上的那一身；同时带 `fkk: true` 时，把那一行解开一半（见[激情组](life-events-needs.zh.md#激情组)）。开始一件一起做的事的那一轮之后，引擎不再为它写穿着：图里读服装管家的答案，没有别的来源时读那一轮存下的那一行（见[服装管家](#taskspde_wardrobe--服装管家opt-in)）。`[身体状态]` 是角色因被接受的 give 而带着的余效（见[接口参考](api-reference.zh.md#post-compchatsession_idmessagestream)），没有时为 `（无）`；compose 端点固定发 `（无）`。
 
 **解开一半的那一行。** 上面那一行不点任何身体部位：它只说衣服解开了一半，所以对比基尼、泳裤、浴巾和瑜伽服都成立。payload 里只有这一处说到它：解开一半时，`[此刻状态]`、`[对方最新消息]` 和 `[最近场景]` 写的都是普通动作，也没有任何一处写对方穿什么，对方由合成器按这项活动来穿。这一行到的是合成器，一个文字模型，而画图模型自己的 prompt 扩写器还可能把合成器写的东西再改一遍；画图模型照着写明了的衣物状态画，否则会退回全穿或全裸。所以内置提示词为它备了一段：`When [此刻穿着] or [亲密] says a garment is half undone (解开了一半), that garment stays on, in place on the body, and stays recognisably the garment it is. Name it as given and, in place of the words "half undone", write one concrete way that kind of garment comes half undone: the ties of a bikini top left untied, a shirt unbuttoned halfway down, a zip pulled halfway, one strap off one shoulder. The line is about the person it is written for; it says nothing about what anyone else in the picture wears.` 自定义的 `filter_prompt`（它的每个变体）需要同样一段，和下面外观里的穿着那条规则一样；不加的话，这一行会被读到，但图里的她可能全穿或全裸。
@@ -1574,7 +1581,7 @@ filter_prompt = """…"""
 | 19–22 | `晚上` |
 | 23–4 | `深夜` |
 
-`[now]` 里时间那一行，以及服装管家和场景主管的 `[此刻时间]`，末尾用的是同一个词。聊天流水线画的每一张图都带这一段：聊天回合的图、群聊回合的图（用发言人的时钟）和事件消息的图。独立的 compose 端点没有时钟，改图保留原图的光线，所以两个端点都不带。内置提示词让它决定光线：在户外或从窗户看得到外面时，画出那个时段的天空和明暗；看不到外面的地方用那里自己的灯光，不画天空。对方要求了别的时段，或正在演的场景设在别的时段时，以那个时段为准；只是之前聊到过的时间不算。自定义的 `filter_prompt` 应该写上同样的话；不写的话，这一段送到了却没有任何说明。审计行的 `inputs` 以 `day_part` 记录它。
+`[now]` 里时间那一行，以及服装管家和场景主管的 `[此刻时间]`，末尾用的是同一个词。聊天流水线画的每一张图都带这一段：聊天回合的图、群聊回合的图（用发言人的时钟）和事件消息的图。贴文的配图也带，写的是贴文发布的那一刻。独立的 compose 端点没有时钟，改图保留原图的光线，所以两个端点都不带。内置提示词让它决定光线：在户外或从窗户看得到外面时，画出那个时段的天空和明暗；看不到外面的地方用那里自己的灯光，不画天空。对方要求了别的时段，或正在演的场景设在别的时段时，以那个时段为准；只是之前聊到过的时间不算。自定义的 `filter_prompt` 应该写上同样的话；不写的话，这一段送到了却没有任何说明。审计行的 `inputs` 以 `day_part` 记录它，贴文配图的行除外。
 
 `[对方最新消息]` 是这一轮用户的那一行：用户的文字带上动作标记，再加一句说明已作出的回应的话，即审计行 `inputs.latest_user_msg` 记下的内容（见 [LLM audit](llm-audit.zh.md#enginechat_images_events)）。1:1 回合里用户发了图时，前面先放回复读到的这张图的前导：`[用户发送了一张图片]` 和它的描述，没能识别时为 `[用户发送了一张图片，但内容无法识别]`。`reply_image` 回合不识别这张图，这一行没有前导。服装管家读的是同一行，场景秘书的 `[用户消息]` 前面也是同一个前导。
 
@@ -1608,7 +1615,7 @@ max_tokens   = 700
 
 **内置默认提示词。** 不同于其他每个任务（提示词必须来自配置），合成器自带一个通用、**不含产品身份**的内置默认。它**从上下文生成** prompt 和 caption——人格外观、此刻穿着、身体状态、此刻状态、对方的性别、激情组里谁主动和对方穿着什么、最近场景、对方最新消息、style、宽高比——**不**软化、不降级、不审查、不拒绝，也不自带内容审核层——审核交给画图模型供应商和下游部署，不在这一步。非空 `filter_prompt` 覆盖它（且必须遵守上面的 JSON 契约）；空白/缺失则回退到它。
 
-**变体（variants）。** 这个任务的 `filter_prompt` 接受纯字符串以外的形态（`[tasks.chat_image_edit_compose]` 的也接受，见下文）。前端在每个 chat 轮次通过发消息请求体上的 `image.prompt_variant` 挑一个。三种形态：
+**变体（variants）。** 这个任务的 `filter_prompt` 接受纯字符串以外的形态（`[tasks.chat_image_edit_compose]` 和 `[tasks.world_post_image]` 的也接受，见下文）。前端在每个 chat 轮次通过发消息请求体上的 `image.prompt_variant` 挑一个。三种形态：
 
 ```toml
 filter_prompt = "…"                       # 单一提示词；prompt_variant 被忽略
@@ -1633,7 +1640,7 @@ b = """
 
 `prompt_variant = "raw"` 不带任何特殊含义。它和其他任意变体名一样，只有当该部署把某个变体配置在这个字面量 key 下（不论大小写）时才会命中；下标/key 没命中——包括未配置的 `"raw"`——都会像其他任何 miss 一样回退到上面的内置提示词，绝不报错。`raw` 不再是保留字：表里出现字面量为 `raw` 的 key 可以正常启动。
 
-变体只在这一个任务和 `[tasks.chat_image_edit_compose]` 上生效。任何其他任务的数组/表形态 `filter_prompt` 都会拒绝启动，而不是留在那里永远选不到。本任务自己的 `[tasks.chat_image_prompt_compose.tiers.*]` 块则**不论写什么**都会拒绝启动——合成器解析时永远不走 tier，整个块都不可达（见上方"tier 块只对两个任务生效"）。
+变体只在这个任务、`[tasks.chat_image_edit_compose]` 和 `[tasks.world_post_image]` 上生效。任何其他任务的数组/表形态 `filter_prompt` 都会拒绝启动，而不是留在那里永远选不到。本任务自己的 `[tasks.chat_image_prompt_compose.tiers.*]` 块则**不论写什么**都会拒绝启动——合成器解析时永远不走 tier，整个块都不可达（见上方"tier 块只对两个任务生效"）。
 
 调用点：`crates/eros-engine-server/src/pipeline/stream.rs`，通过 `model_config.rs` 中的 `resolve_image_prompt_compose()`。
 
@@ -1676,6 +1683,39 @@ prompt，而不是聊天合成器自己的 `filter_prompt`（那个是为从对�
 
 调用点：`crates/eros-engine-server/src/routes/image_edit.rs`，通过
 `model_config.rs` 中的 `resolve_image_edit_compose()`。
+
+### `[tasks.world_post_image]` — 贴文配图（opt-in）
+
+让 [World Town](world-system.zh.md#贴文配图) 的贴文可以带配图。这个块管两件事：有它时，写贴文的一方可以给贴文打标记；
+`POST /world/town/{user_id}/posts/{post_id}/image-request`
+（见 [api-reference.zh.md](api-reference.zh.md#post-worldtownuser_idpostspost_idimage-request)）
+为打了标记的贴文合成图片提示词。引擎不画图。
+
+```toml
+[tasks.world_post_image]
+model         = "x-ai/grok-4.20"
+fallback      = ["google/gemini-3.1-flash-lite"]
+retry_depth   = 1
+temperature   = 0.7
+max_tokens    = 700
+max_per_round = 1           # 一轮里可以带配图的贴文条数
+#filter_prompt = """…"""    # 不写 = 用 chat_image_prompt_compose 的，没有时用内置的
+```
+
+- **开启条件**：块存在。块缺失时不会有贴文被标记，写贴文的一方读不到关于配图的话；之前标记过、但没有存下提示词的贴文，在该路由得到
+  `409 image_unavailable`。已经存下的提示词照常返回。
+- **`max_per_round`**（默认 `1`；`0` 按 `1` 算）：一轮里保留标记的贴文条数，按输出的先后取最前面的。
+- **模型链和参数都用这个块自己的**：`model`、`fallback`、`retry_depth`（默认 `1`；`fallback` 截到这么多个）、`temperature`、`max_tokens`、采样参数和
+  `timeout_secs`（默认 15，按每次尝试算）。不向 `[tasks.chat_image_prompt_compose]` 借用。不支持 tier。
+- **提示词**可选。请求的 `image.prompt_variant` 先在这个块的 `filter_prompt` 里选；它不写、空白或选不出时，在 `[tasks.chat_image_prompt_compose]` 的里面选；
+  还是没有时，用内置的合成器提示词。三种[形态](#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)都接受。两个块的 `filter_prompt` 都没有的变体会记一条 `warn`。
+- **不是 fail-open。** 没有肖像回退：整条链都没给出结果时，返回 provider 自己的状态码，什么都不存。
+
+载荷，以及自定义提示词要为 `[贴文]` 那一段写的话，见[合成器](#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)。每次合成在
+`engine.chat_images_events` 里写一行，`source = 'world_post'`（见 [LLM audit](llm-audit.zh.md#enginechat_images_events)），它的调用在 `engine.llm_generations` 里是
+`task = 'world_post_image'` 的行。
+
+调用点：`crates/eros-engine-server/src/routes/world_town.rs`，通过 `model_config.rs` 中的 `resolve_world_post_image()`。
 
 ### `[tasks.chat_video_prompt_compose]` — 视频提示词合成器（opt-in）
 
@@ -2293,6 +2333,7 @@ key，引用 preset 的任务于是跑在 `defaults.fallback_model` 或编译时
 - `vision_models`（可选，位于 `[tasks.chat_companion]`）、`output_filter` 的
   `"inline"` 取值，以及 `inline_prompt`（可选，位于 `[tasks.chat_output_filter]`
   和 per-tier 中）：v3.1.5 新增。三者都不用的配置照旧加载，行为不变。
+- `[tasks.world_post_image]`（新任务，带 `max_per_round` 键）：v3.5.2 新增。默认不存在，这时贴文不带配图。
 - `[tasks.world_post]`（新任务）：v3.5.1 新增。默认不存在，这时小镇的贴文照旧由导演写。
 - `[tasks.event_script]`（新任务，带 `groups` 表）：v3.5 新增。默认不存在，
   没有它的配置载入结果不变。

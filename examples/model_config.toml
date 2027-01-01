@@ -506,6 +506,10 @@ model_name_display_override = true
 # this model and uses the result as the image subject. On a group image turn
 # with a companion, one more labeled section ([同框人物]) names the second
 # person in the picture; a custom prompt should depict both when it is present.
+# The picture of a World Town post ([tasks.world_post_image]) reads this prompt
+# when that block has none of its own: its payload ends with [贴文], the post's
+# text, and [最近场景] and [对方最新消息] read （无）. A custom prompt should say
+# that the picture then shows what the post describes.
 # The final image prompt is the style preset, the persona appearance verbatim
 # and that subject. An outfit written in the appearance therefore reaches the
 # image model on every picture, whatever [此刻穿着] says: keep a card's
@@ -653,7 +657,8 @@ model_name_display_override = true
 # index or key falls back to the BUILT-IN prompt above, same as any other miss
 # — never an error.
 #
-# Variants are honored on this task and [tasks.chat_image_edit_compose] only.
+# Variants are honored on this task, [tasks.chat_image_edit_compose] and
+# [tasks.world_post_image] only.
 # An array/table `filter_prompt` on any other task refuses to boot rather than
 # sit there unreachable. A [tasks.chat_image_prompt_compose.tiers.*] block
 # refuses to boot in ANY shape: the composer resolves with no tier, so the
@@ -1301,7 +1306,21 @@ filter_prompt = """
 可以提到别的角色，不替别人说话。没什么想分享的角色这期就不发。
 只输出一个 JSON 对象：
 {"posts": [{"instance_id": "...", "content": "贴文正文", "publish_at": "..."}]}
+规则里说到配图时，要配图的那条再加 "image": true。
 """
+
+# 贴文配图，可选：有了这一节，写贴文的一方可以给贴文标上 image，引擎每轮保留最前面的
+# max_per_round 条；客户端来要时，引擎用这一节的模型写出那张图的提示词，不画图。
+# 模型和参数都用这一节自己的。filter_prompt 可以不写：不写时用
+# [tasks.chat_image_prompt_compose] 的，没有时用内置的。Spec:
+# docs/superpowers/specs/2027-01-01-group-join-turn-group-admins-town-pictures-and-town-mentions-design.md
+#[tasks.world_post_image]
+#model         = "x-ai/grok-4.20"
+#fallback      = ["google/gemini-3.1-flash-lite"]
+#retry_depth   = 1
+#temperature   = 0.7
+#max_tokens    = 700
+#max_per_round = 1          # 一轮里可以带配图的贴文条数，默认 1
 
 # World Town（实验特性，依赖 world_director）：贴文的评论轮 + 用户留言回复。
 # 缺任一 section 即关闭对应路径。Spec:
@@ -1321,7 +1340,7 @@ filter_prompt = """
 
 [tasks.world_reply]
 model = "deepseek/deepseek-v4-flash-0731"
-description = "world town: post author replies to user comments"
+description = "world town: the post's author or a mentioned character replies to user comments"
 temperature = 0.9
 max_tokens = 1024
 debounce_secs = 90
@@ -1330,7 +1349,7 @@ daily_cap = 20
 reply_window_secs = 604800
 thread_comments = 20        # 这条贴文串只读最新的几条评论（1 到 100，默认 20）
 filter_prompt = """
-你是贴文作者本人，在自己的贴文评论区回复用户的留言。
+你是一条社交贴文评论区里的角色，回复用户的留言。你是谁、回应哪一条，按给出的说明。
 保持角色口吻，简短口语化，只输出评论正文。
 """
 

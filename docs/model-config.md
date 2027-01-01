@@ -1068,7 +1068,7 @@ anything else refuses to boot. What one deadline covers differs by task:
 |---|---|---|
 | `pde_decision` | 15 | Each attempt, opening included |
 | `pde_scene` | 15 | The whole chain |
-| `pde_wardrobe`, `chat_reaction`, `chat_output_filter`, `chat_input_filter`, `chat_vision`, `chat_image_prompt_compose`, `chat_image_edit_compose` | 15 | Each attempt |
+| `pde_wardrobe`, `chat_reaction`, `chat_output_filter`, `chat_input_filter`, `chat_vision`, `chat_image_prompt_compose`, `chat_image_edit_compose`, `world_post_image` | 15 | Each attempt |
 | `scene_extraction` | 30 | Each attempt |
 | `affinity_evaluation`, `affinity_summary` | 30 | The call, fallbacks included |
 | `activity_judge` | 45 | The call, fallbacks included |
@@ -1154,6 +1154,7 @@ The example configuration keeps reasoning off for every task but
 | `world_director` | `pipeline::world::sweeper` via `resolve_world_director()` (background per-owner world-state director round; off when the task block is absent/blank, `WORLD_DISABLED` is set, or `WORLD_TICK_SECS=0`) | live (opt-in) |
 | `world_stories_director` | `pipeline::story::sweeper` via `resolve_world_stories_director()` (per-persona story round in a loop of its own, gated on `world_director` also being configured; off when the task block is absent/blank, `WORLD_DISABLED` or `WORLD_STORIES_DISABLED` is set, or `WORLD_TICK_SECS=0`) | live (opt-in) |
 | `world_post` | `pipeline::world_post::run`, after a stored round of `pipeline::world::sweeper`, via `resolve_world_post()` (the [town's posts](world-system.md#posts) in a call of their own; when the task block is absent the director writes them; never called for an owner with the town off or while `WORLD_TOWN_DISABLED` is set) | live (opt-in) |
+| `world_post_image` | `routes::world_town` via `resolve_world_post_image()` (the prompt of a [town post's picture](world-system.md#pictures), composed the first time a client asks for it; the block's presence also lets the post writer flag posts, up to `max_per_round` a round; absent ⇒ no post is flagged and the route answers 409 for a post with no kept prompt. See [below](#tasksworld_post_image--a-town-posts-picture-opt-in)) | live (opt-in) |
 | `world_comment` | `pipeline::world_town::sweeper` via `resolve_world_comment()` (hourly world-town comment round, gated on `world_director` also being configured — posts only exist downstream of it; off when the task block is absent/blank, `WORLD_DISABLED` or `WORLD_TOWN_DISABLED` is set, or `WORLD_TICK_SECS=0`) | live (opt-in) |
 | `world_reply` | `pipeline::world_town::sweeper` via `resolve_world_reply()` (debounced/cooldown/capped responder reply to user comments on world-town posts, gated on `world_director` also being configured; off when the task block is absent/blank, `WORLD_DISABLED` or `WORLD_TOWN_DISABLED` is set, or `WORLD_TICK_SECS=0`) | live (opt-in) |
 | `embedding` | `EmbeddingRouter::from_config()` at boot (`main.rs`), via `ModelConfig::resolve_embedding()` — routes `embed_query`/`embed_document`/`embed_documents` to native Voyage, the built-in OpenRouter embeddings endpoint, or a custom `[providers]` entry; absent block = native Voyage `voyage-4-lite` | live |
@@ -1169,6 +1170,7 @@ A `[tasks.<name>]` entry is only meaningful if the engine actually calls `model_
 - `crates/eros-engine-server/src/routes/voice.rs` → `chat_voice` via `resolve_voice()`
 - `crates/eros-engine-server/src/routes/speech.rs` → `chat_speech` via `resolve_speech()`
 - `crates/eros-engine-server/src/pipeline/world.rs`, `story.rs`, `world_post.rs`, `world_town.rs` → `world_director`, `world_stories_director`, `world_post`, `world_comment`, `world_reply` (the world sweepers, opt-in)
+- `crates/eros-engine-server/src/routes/world_town.rs` → `world_post_image` via `resolve_world_post_image()` (the prompt of a town post's picture, opt-in, resolved only when a prompt is composed)
 - `crates/eros-engine-server/src/pipeline/activity.rs` → `activity_judge` via `resolve_activity_judge()` (a date's settlement, from the end route, a send or `/open`)
 - `crates/eros-engine-server/src/pipeline/dreaming/scan.rs` → `dreaming_scan` via `resolve_dreaming_scan()` and `arc_rewrite` via `resolve_arc_rewrite()` (the relationship scan and the arc rewrite it starts; reached from post-process at 20 pending turns, from the dreaming sweeper, and from the `backfill-dreaming` subcommand)
 - `crates/eros-engine-server/src/pipeline/proactive.rs` → `chat_image_prompt_compose` via `build_delegated_image_prompt_for` (a `taking_selfie` event's picture, when the events request carries `image`; audit `source = event`)
@@ -1839,6 +1841,13 @@ conversation history, and there is **no portrait fallback** — a fully failed
 chain is an HTTP error carrying the provider's own status (the endpoint doubles
 as the composer's test surface, so it reports failure instead of masking it).
 
+The picture of a World Town post has [a task of its own](#tasksworld_post_image--a-town-posts-picture-opt-in)
+with the same contract, and runs this task's `filter_prompt` when it has none. Its
+payload is the seven base slots and `[此刻时段]`, and ends with one section more,
+`[贴文]`, the text of the post; `[最近场景]` and `[对方最新消息]` are then `（无）`. The
+built-in prompt has a sentence for it: `When a [贴文] section is present, it is the post the picture goes with: the picture shows what that post describes, and there is no chat scene or user message to read.` A custom `filter_prompt` that serves both, each
+variant of it included, needs the same sentence.
+
 `[此刻穿着]` is the turn's outfit: the request's `outfit`, or the answer of the [wardrobe steward](#taskspde_wardrobe--the-wardrobe-steward-opt-in), which is asked only when nothing else has dressed her. With the steward off, a 1:1 turn has only the `outfit` and the engine's own lines below, and a group turn has its director's `clothing`. It is `（无）` when none of them says anything. For a persona whose `art_metadata.setting` is `unclothed`, or an array with it, it is `什么都没穿` on every picture, over every line below ([a world without clothes](life-events-needs.md#a-world-without-clothes)); in `battle_maidens`, on the turn that starts a `fighting_together` or a `sparring_together`, the line that dresses her is followed by `，在战斗中被撕破了大半` ([the battle maidens' world](life-events-needs.md#the-battle-maidens-world)). The picture of an accepted `ask_wear` is dressed for the ask, over everything below, and on the picture of an accepted `ask_wear_accessory` the accessory's words follow the line that dresses her ([the wardrobe steward](#taskspde_wardrobe--the-wardrobe-steward-opt-in)). On the turn that starts a naturism kind, `streaking_together`, `swimming_together`, `sunbathing_together`, `scuba_diving_together`, `surfing_together`, `windsurfing_together`, `hot_spring_together` or `sauna_together`, and while `having_sex_together` is under way, the engine writes it instead, over the outfit and a group director's clothing, and where it writes one the steward is not asked: `什么都没穿` for a naturism kind, a streak and for sex (on a 1:1 chat picture of sex, her side of the act, below), and for a persona whose `art_metadata.fear_cold` is `true`, on dry land, `身上只披着一件外套，里面什么都没穿` instead (the coat, below); in a swim, sunbathing or a hot spring, a swimsuit from a fixed ladder by the persona's `art_metadata.gender`, the pair's romance compatibility, her virginity and the chemistry tier, written in English (for a pair that is not compatible, `plain one-piece swimsuit` for a female persona and `board shorts` for a male one; `什么都没穿` from chemistry 0.95 for a compatible one; for any other gender a swim writes nothing, and the composer reads the steward's clothing, when it is on); in a sauna, a ladder by the pair's romance compatibility and the chemistry tier, from `身上只穿着一件浴袍` through `身上只裹着一条浴巾` and `身上只松松地裹着一条浴巾` to `什么都没穿` for a compatible pair at tier 5; a hot spring wears the towel when her gender is neither `female` nor `male`, loose for a compatible pair ([the tables](life-events-needs.md#what-she-wears-in-the-water)). A pair that is not compatible, at chemistry tier 5, is dressed as a compatible pair at tier 3 ([a pair at chemistry tier 5](life-events-needs.md#a-pair-at-chemistry-tier-5)). When she changed into a swimsuit, a towel, a bathrobe or a yukata for an accepted `ask_wear` before the user's message that placed a swim, sunbathing, scuba dive, surf, windsurf, hot spring or sauna together, the event keeps that clothing instead, verbatim, a bathrobe or a yukata only in a hot spring or a sauna ([when she changed first](life-events-needs.md#when-she-changed-first)). The start of an event the user's `fkk` undresses is written too ([fkk](api-reference.md#post-compchatsession_idmessagestream)): `什么都没穿` where it leaves both of them naked, over every line above, and where it half undresses her, the line she would have without it followed by `，解开了一半` (`衣服` first when she has no line; a line that is already `什么都没穿` stays), added when the section is written, so the audit row's `inputs.clothing` keeps the line under it, while the stored outfit takes the line as shown. Her own `doing_makeup` or `changing_clothes` half undresses her the same way, for any pair, though no `fkk` was sent; a persona whose `decorum` is `"love"` stays dressed during makeup ([doing her makeup, changing clothes](life-events-needs.md#doing-her-makeup-changing-clothes)). On the picture of an accepted `ask_wear` none of these applies; an `ask_wear` that carries `fkk` itself half undresses the outfit it asks for, on that picture and in the same way, except on `topless` and `leaf`, where `fkk` is ignored. A `sex_together` with `remain_clothing: true` writes what she had on when the user asked for it, and with `fkk: true` as well that line half undone ([the passion group](life-events-needs.md#the-passion-group)). After the turn that starts a together action the engine writes nothing for it: the picture reads the steward's answer, or, when nothing else dresses her, the line that turn stored ([her stored outfit](#taskspde_wardrobe--the-wardrobe-steward-opt-in)). The compose endpoint always sends `（无）`. `[身体状态]` is the persona's lingering state from accepted gives (see [API reference](api-reference.md#post-compchatsession_idmessagestream)), `（无）` when none; the compose endpoint always sends `（无）`.
 
 **The half-undressed line.** The line above names no part of the body: it says only that the garment is half undone, so it holds for a bikini, trunks, a towel or yoga wear. It is the one place the payload says so: on a half undress `[此刻状态]`, `[对方最新消息]` and `[最近场景]` name the plain action, and nothing says what the partner wears, so the composer dresses the partner for the activity. The line reaches the composer, a text model, and the image model's own prompt expander may rewrite what the composer writes; an image model follows a named garment state and otherwise falls back to fully dressed or fully naked. The built-in prompt therefore has one paragraph for it: `When [此刻穿着] or [亲密] says a garment is half undone (解开了一半), that garment stays on, in place on the body, and stays recognisably the garment it is. Name it as given and, in place of the words "half undone", write one concrete way that kind of garment comes half undone: the ties of a bikini top left untied, a shirt unbuttoned halfway down, a zip pulled halfway, one strap off one shoulder. The line is about the person it is written for; it says nothing about what anyone else in the picture wears.` A custom `filter_prompt`, each variant of it included, needs the same paragraph, as it needs the rule below for the appearance's outfit; without it the line is read, but the picture may show her fully dressed or naked.
@@ -1863,7 +1872,7 @@ as the composer's test surface, so it reports failure instead of masking it).
 | 19–22 | `晚上` |
 | 23–4 | `深夜` |
 
-The time line of `[now]` and the `[此刻时间]` of the wardrobe steward and the scene director end with the same word. Every picture the chat pipeline draws carries the section: a chat turn's, a group turn's (its speaker's clock) and an event message's. The standalone compose endpoint has no clock, and an edit keeps the light of the picture it edits, so neither carries it. The built-in prompt lets it decide the light: the sky and the daylight or darkness outdoors or through a window, the place's own light and no sky where there is no view outside. Another time of day wins when the partner asks for it or the scene being played is set in it; a time only mentioned earlier in the chat does not. A custom `filter_prompt` should say the same; without a line for it the section arrives unexplained. The audit row's `inputs` carry it as `day_part`.
+The time line of `[now]` and the `[此刻时间]` of the wardrobe steward and the scene director end with the same word. Every picture the chat pipeline draws carries the section: a chat turn's, a group turn's (its speaker's clock) and an event message's. A town post's carries it too, for the moment the post was published. The standalone compose endpoint has no clock, and an edit keeps the light of the picture it edits, so neither carries it. The built-in prompt lets it decide the light: the sky and the daylight or darkness outdoors or through a window, the place's own light and no sky where there is no view outside. Another time of day wins when the partner asks for it or the scene being played is set in it; a time only mentioned earlier in the chat does not. A custom `filter_prompt` should say the same; without a line for it the section arrives unexplained. The audit row's `inputs` carry it as `day_part`, except on a town post's row.
 
 `[对方最新消息]` is the user's line of the turn: the user's text with the action marker and the sentence stating the decided response, as the audit row's `inputs.latest_user_msg` records it ([LLM audit](llm-audit.md#enginechat_images_events)). On a 1:1 turn whose user sent a picture, it leads with the preamble the reply reads for that picture: `[用户发送了一张图片]` and its description, or `[用户发送了一张图片，但内容无法识别]` when it was not described. A `reply_image` turn does not describe the picture, and its line has no preamble. The wardrobe steward reads the same line, and the scene secretary's `[用户消息]` leads with the same preamble.
 
@@ -1906,7 +1915,7 @@ non-blank `filter_prompt` overrides it (and must honor the JSON contract
 above); a blank/absent one falls back to it.
 
 **Variants.** This task's `filter_prompt` accepts more than a plain string (so
-does `[tasks.chat_image_edit_compose]`'s — see below). The consumer picks one
+do `[tasks.chat_image_edit_compose]`'s and `[tasks.world_post_image]`'s — see below). The consumer picks one
 per chat turn via `image.prompt_variant` on the send-message body. Three
 shapes:
 
@@ -1947,7 +1956,8 @@ index or key — `"raw"` included, if unconfigured — falls back to the built-i
 prompt above like any other miss, never an error. `raw` is not reserved: a
 table key literally named `raw` boots fine.
 
-Variants are honored on this task and `[tasks.chat_image_edit_compose]` only.
+Variants are honored on this task, `[tasks.chat_image_edit_compose]` and
+`[tasks.world_post_image]` only.
 An array/table `filter_prompt` on any other task refuses to boot rather than
 sit there unreachable. This task's own
 `[tasks.chat_image_prompt_compose.tiers.*]` blocks refuse to boot in **any**
@@ -2041,6 +2051,51 @@ model the *next chat image compose* lands on.
 
 Call site: `crates/eros-engine-server/src/routes/image_edit.rs` via
 `resolve_image_edit_compose()` in `model_config.rs`.
+
+### `[tasks.world_post_image]` — a town post's picture (opt-in)
+
+Lets a [World Town](world-system.md#pictures) post carry a picture. The block does
+two things: while it is present, the writer of the posts may flag them, and
+`POST /world/town/{user_id}/posts/{post_id}/image-request`
+([api-reference.md](api-reference.md#post-worldtownuser_idpostspost_idimage-request))
+composes the prompt of a flagged post's picture. The engine draws nothing.
+
+```toml
+[tasks.world_post_image]
+model         = "x-ai/grok-4.20"
+fallback      = ["google/gemini-3.1-flash-lite"]
+retry_depth   = 1
+temperature   = 0.7
+max_tokens    = 700
+max_per_round = 1           # posts of one round that may carry a picture
+#filter_prompt = """…"""    # unset = chat_image_prompt_compose's, else the built-in
+```
+
+- **On** when the block is present. With it absent no post is flagged, the writer is
+  told nothing of pictures, and the route answers `409 image_unavailable` for a post
+  flagged earlier that has no kept prompt. A kept prompt is returned either way.
+- **`max_per_round`** (default `1`; `0` reads as `1`): how many posts of one round
+  keep the flag, the first ones in the order of the output.
+- **Chain and parameters are the block's own**: `model`, `fallback`, `retry_depth`
+  (default `1`; `fallback` is cut to this many), `temperature`, `max_tokens`, the
+  sampling keys and `timeout_secs` (15 by default, for each attempt). None is borrowed
+  from `[tasks.chat_image_prompt_compose]`, and tiers are not available.
+- **The prompt** is optional. `image.prompt_variant` of the request selects one from
+  this block's `filter_prompt`; when that is absent, blank or gives none,
+  from `[tasks.chat_image_prompt_compose]`'s; when that gives none either, it is the
+  built-in composer prompt. All three [shapes](#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns)
+  are accepted. A variant that neither block's `filter_prompt` has logs a `warn`.
+- **Not fail-open.** There is no portrait fallback: a chain that gives nothing is the
+  provider's own status, and nothing is kept.
+
+The payload, and the sentence a custom prompt needs for its `[贴文]` section, are
+[with the composer](#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns).
+Every composition writes a row of `engine.chat_images_events` with
+`source = 'world_post'` ([LLM audit](llm-audit.md#enginechat_images_events)), and its
+generations are `engine.llm_generations` rows with `task = 'world_post_image'`.
+
+Call site: `crates/eros-engine-server/src/routes/world_town.rs` via
+`resolve_world_post_image()` in `model_config.rs`.
 
 ### `[tasks.chat_video_prompt_compose]` — video prompt composer (opt-in)
 
@@ -2853,6 +2908,8 @@ What may still change without notice:
   `output_filter`, and `inline_prompt` (optional, `[tasks.chat_output_filter]`
   and per-tier): added in v3.1.5. A config that uses none of them loads and
   behaves as before.
+- `[tasks.world_post_image]` (new task, with the key `max_per_round`): added in
+  v3.5.2. Absent by default, and no town post then carries a picture.
 - `[tasks.world_post]` (new task): added in v3.5.1. Absent by default, and the
   director then writes the town's posts as before.
 - `[tasks.event_script]` (new task, with `groups` tables): added in v3.5. Absent
