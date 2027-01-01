@@ -55,6 +55,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
 use eros_engine_core::affinity::{Affinity, AffinityLine};
+use eros_engine_core::cycle;
 use eros_engine_core::events::{self, EventKind, Setting};
 use eros_engine_core::persona::CompanionPersona;
 use eros_engine_core::relationship::settle;
@@ -713,6 +714,11 @@ async fn resolve_choice(
     let no_contraception = crate::prompt::persona_traits(&persona)
         .setting
         .contains(Setting::NoContraception);
+    // Read at the moment of the answer, on the one ask it changes (spec
+    // 2027-01-01-her-cycle-period-asks-and-ovulation-day-design.md Part C).
+    let rough = accepted
+        && kind == LifeChoiceKind::SleepTogether
+        && ovulating_at(state, instance_id, &persona, now).await;
     let cue = match (kind, &started) {
         (LifeChoiceKind::TravelTogether, Some((_, lasts))) => LifeChoiceCue::TravelAgreed {
             hours: lasts.num_hours(),
@@ -730,11 +736,19 @@ async fn resolve_choice(
         _ if variant == Some(SleepVariant::Angry) => LifeChoiceCue::AngryAnswered {
             accepted,
             no_contraception,
+            rough,
         },
         _ if variant == Some(SleepVariant::Unprotected) && accepted => {
-            LifeChoiceCue::UnprotectedAgreed { no_contraception }
+            LifeChoiceCue::UnprotectedAgreed {
+                no_contraception,
+                rough,
+            }
         }
-        (kind, _) => LifeChoiceCue::Answered { kind, accepted },
+        (kind, _) => LifeChoiceCue::Answered {
+            kind,
+            accepted,
+            rough,
+        },
     };
     // Her picture on an accepted bath or step up from it, for a caller that
     // handles images, when the deployment configures the composer (spec
@@ -780,6 +794,29 @@ async fn resolve_choice(
         event: started.map(|(e, _)| EventView::new(&e, &traits)),
         greeting,
     })
+}
+
+/// Whether the persona is ovulating at `now`; `false` without a cycle. A
+/// failed read is `false`: the answer is already committed.
+async fn ovulating_at(
+    state: &AppState,
+    instance_id: Uuid,
+    persona: &CompanionPersona,
+    now: DateTime<Utc>,
+) -> bool {
+    let Some(health) = crate::prompt::persona_traits(persona).cycle_health() else {
+        return false;
+    };
+    match (EventRepo { pool: &state.pool })
+        .current(instance_id, None, now, Some(health))
+        .await
+    {
+        Ok(current) => cycle::ovulating(&current.cycle_rows, now),
+        Err(e) => {
+            tracing::warn!(%instance_id, "reading her cycle for the reply failed: {e}");
+            false
+        }
+    }
 }
 
 /// Whether the persona is at `now` in the shower or the bath `kind` steps up
@@ -3826,6 +3863,122 @@ mod tests {
             let wire = serde_json::to_string(&out).unwrap();
             assert!(!wire.contains("variant"), "{wire}");
             assert!(!wire.contains(variant), "{wire}");
+        }
+    }
+
+    // ── Her asks on her ovulation day (spec 2027-01-01-her-cycle-period-asks-and-ovulation-day-design.md Part C) ──
+
+    impl Scene {
+        /// A female card in `setting`'s world whose first period started
+        /// `days` days and an hour ago, over after three days.
+        async fn give_cycle(&self, setting: Option<&str>, days: i64) {
+            let mut art = json!({"gender": "female"});
+            if let Some(world) = setting {
+                art["setting"] = json!(world);
+            }
+            self.set_art(art).await;
+            let started_at = recent(days * 24 * 60 + 60);
+            self.put("period", started_at, started_at + Duration::days(3))
+                .await;
+        }
+    }
+
+    /// Answer her `sleep_together` ask of `variant`, `days` days into her
+    /// cycle; the cue her reply is written from.
+    async fn cue_in_cycle(
+        pool: &PgPool,
+        variant: Option<&str>,
+        setting: Option<&str>,
+        days: i64,
+        response: LifeChoiceAnswer,
+    ) -> serde_json::Value {
+        let mock = companion_mock(Some("好呀。")).await;
+        let state = with_companion(test_state(pool.clone()), &mock.uri());
+        let s = scene(pool).await;
+        s.give_cycle(setting, days).await;
+        let choice = match variant {
+            Some(v) => s.ask_variant(v).await,
+            None => s.ask_kind("sleep_together", recent(30)).await,
+        };
+        s.respond(&state, choice, response, recent(0))
+            .await
+            .unwrap();
+        last_user_turn(calls(&mock).await.last().expect("a companion call"))
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_ask_on_her_ovulation_day_is_rough(pool: PgPool) {
+        for (variant, setting, cue) in [
+            (
+                None,
+                None,
+                "（对方答应了你的邀请，你们这次想来得粗暴、激烈一点。）",
+            ),
+            (
+                None,
+                Some("no_contraception"),
+                "（对方答应了你的邀请，你们这次想来得粗暴、激烈一点。）",
+            ),
+            (
+                Some("unprotected"),
+                None,
+                "（对方答应了你的邀请，你们这次不戴套，想来得粗暴、激烈一点。）",
+            ),
+            (
+                Some("unprotected"),
+                Some("no_contraception"),
+                "（对方答应了你的邀请，你们这次想来得粗暴、激烈一点。）",
+            ),
+            (
+                Some("angry"),
+                None,
+                "（对方答应了。你火气还没消，你们现在就上床，这次不戴套，想来得粗暴、激烈一点。）",
+            ),
+            (
+                Some("angry"),
+                Some("no_contraception"),
+                "（对方答应了。你火气还没消，你们现在就上床，想来得粗暴、激烈一点。）",
+            ),
+        ] {
+            let got = cue_in_cycle(&pool, variant, setting, 14, LifeChoiceAnswer::Accept).await;
+            assert_eq!(got, json!(cue), "{variant:?} in {setting:?}");
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_declined_one_is_not(pool: PgPool) {
+        for (variant, cue) in [
+            (None, SLEEP_DECLINE_CUE),
+            (Some("unprotected"), SLEEP_DECLINE_CUE),
+            (Some("angry"), "（对方没有答应，你的火气还没消。）"),
+        ] {
+            let got = cue_in_cycle(&pool, variant, None, 14, LifeChoiceAnswer::Decline).await;
+            assert_eq!(got, json!(cue), "{variant:?}");
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn off_the_day_the_cues_are_todays(pool: PgPool) {
+        for (variant, setting, cue) in [
+            (None, None, SLEEP_ACCEPT_CUE),
+            (
+                Some("unprotected"),
+                None,
+                "（对方答应了你的邀请，你们这次不戴套。）",
+            ),
+            (
+                Some("angry"),
+                None,
+                "（对方答应了。你火气还没消，你们现在就上床，这次不戴套。）",
+            ),
+            (
+                Some("angry"),
+                Some("no_contraception"),
+                "（对方答应了。你火气还没消，你们现在就上床。）",
+            ),
+        ] {
+            let got = cue_in_cycle(&pool, variant, setting, 13, LifeChoiceAnswer::Accept).await;
+            assert_eq!(got, json!(cue), "{variant:?} in {setting:?}");
         }
     }
 

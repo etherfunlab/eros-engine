@@ -159,17 +159,19 @@ pub(crate) enum LifeChoiceCue {
     /// Her `unprotected` ask accepted: the user learns here that it is
     /// without protection, or, where her worlds have none
     /// (`no_contraception`), that it is rough (§4).
-    UnprotectedAgreed { no_contraception: bool },
+    UnprotectedAgreed { no_contraception: bool, rough: bool },
     /// Her `angry` ask answered (§5.5).
     AngryAnswered {
         accepted: bool,
         no_contraception: bool,
+        rough: bool,
     },
     /// Any other answer: every kind but a retired `ask_for_space`, which is
     /// never answered.
     Answered {
         kind: LifeChoiceKind,
         accepted: bool,
+        rough: bool,
     },
 }
 
@@ -261,126 +263,177 @@ impl LifeChoiceCue {
                 "（对方答应了和你一起洗澡，你们现在一起站在花洒下。）".into()
             }
             Self::StepUpDeclinedLate => "（对方没有答应。）".into(),
+            // `rough`: she is ovulating when the answer lands (spec 2027-01-01-
+            // her-cycle-period-asks-and-ovulation-day-design.md Part C).
             Self::UnprotectedAgreed {
                 no_contraception: false,
+                rough: false,
             } => "（对方答应了你的邀请，你们这次不戴套。）".into(),
             Self::UnprotectedAgreed {
+                no_contraception: false,
+                rough: true,
+            } => "（对方答应了你的邀请，你们这次不戴套，想来得粗暴、激烈一点。）".into(),
+            Self::UnprotectedAgreed {
                 no_contraception: true,
+                ..
             } => "（对方答应了你的邀请，你们这次想来得粗暴、激烈一点。）".into(),
             Self::AngryAnswered {
                 accepted: true,
                 no_contraception: false,
+                rough: false,
             } => "（对方答应了。你火气还没消，你们现在就上床，这次不戴套。）".into(),
             Self::AngryAnswered {
                 accepted: true,
+                no_contraception: false,
+                rough: true,
+            } => "（对方答应了。你火气还没消，你们现在就上床，这次不戴套，想来得粗暴、激烈一点。）".into(),
+            Self::AngryAnswered {
+                accepted: true,
                 no_contraception: true,
+                rough: false,
             } => "（对方答应了。你火气还没消，你们现在就上床。）".into(),
+            Self::AngryAnswered {
+                accepted: true,
+                no_contraception: true,
+                rough: true,
+            } => "（对方答应了。你火气还没消，你们现在就上床，想来得粗暴、激烈一点。）".into(),
             Self::AngryAnswered {
                 accepted: false, ..
             } => "（对方没有答应，你的火气还没消。）".into(),
             Self::Answered {
                 kind: LifeChoiceKind::SleepTogether,
                 accepted: true,
+                rough: false,
             } => "（对方答应了你的邀请。）".into(),
             Self::Answered {
                 kind: LifeChoiceKind::SleepTogether,
+                accepted: true,
+                rough: true,
+            } => "（对方答应了你的邀请，你们这次想来得粗暴、激烈一点。）".into(),
+            Self::Answered {
+                kind: LifeChoiceKind::SleepTogether,
                 accepted: false,
+                ..
             } => "（对方拒绝了你的邀请，你有点失落。）".into(),
             Self::Answered {
                 kind: LifeChoiceKind::Propose,
                 accepted: true,
+                ..
             } => "（对方答应了你的求婚。）".into(),
             Self::Answered {
                 kind: LifeChoiceKind::Propose,
                 accepted: false,
+                ..
             } => "（对方拒绝了你的求婚，你心里很难受。）".into(),
             Self::Answered {
                 kind: LifeChoiceKind::BatheTogether,
                 accepted: true,
+                ..
             } => "（对方答应了和你一起洗澡，你们现在一起泡在浴缸里。）".into(),
             Self::Answered {
                 kind: LifeChoiceKind::BatheTogether,
                 accepted: false,
+                ..
             } => "（对方没有答应和你一起洗澡，你有点失落。）".into(),
             Self::Answered {
                 kind: LifeChoiceKind::BodyWashTogether,
                 accepted: true,
+                ..
             } => "（对方答应了，你现在用自己的身体帮对方打泡沫、搓洗。）".into(),
             Self::Answered {
                 kind: LifeChoiceKind::BodyWashTogether,
                 accepted: false,
+                ..
             } => "（对方没有答应，你们继续一起淋浴。）".into(),
             Self::Answered {
                 kind: LifeChoiceKind::HotTubTogether,
                 accepted: true,
+                ..
             } => "（对方答应了，你们现在一起泡在按摩浴缸的水流里。）".into(),
             Self::Answered {
                 kind: LifeChoiceKind::HotTubTogether,
                 accepted: false,
+                ..
             } => "（对方没有答应，你们继续一起泡澡。）".into(),
             Self::Answered {
                 kind: LifeChoiceKind::TravelTogether,
                 accepted: true,
+                ..
             } => unreachable!("an accepted trip is TravelAgreed"),
             Self::Answered {
                 kind: LifeChoiceKind::TravelTogether,
                 accepted: false,
+                ..
             } => "（对方没有答应和你一起去旅行，你有点失落。）".into(),
             Self::Answered {
                 kind: LifeChoiceKind::Confess,
                 accepted: true,
+                ..
             } => "（对方答应了你的告白。）".into(),
             Self::Answered {
                 kind: LifeChoiceKind::Confess,
                 accepted: false,
+                ..
             } => "（对方拒绝了你的告白，你心里很难受。）".into(),
             Self::Answered {
                 kind: LifeChoiceKind::PartnerUp,
                 accepted: true,
+                ..
             } => "（对方答应了和你结成伙伴。）".into(),
             Self::Answered {
                 kind: LifeChoiceKind::PartnerUp,
                 accepted: false,
+                ..
             } => "（对方没有答应和你结成伙伴，你有点失落。）".into(),
             Self::Answered {
                 kind: LifeChoiceKind::BreakUp,
                 accepted: true,
+                ..
             } => "（对方同意了分手。）".into(),
             Self::Answered {
                 kind: LifeChoiceKind::BreakUp,
                 accepted: false,
+                ..
             } => "（对方不同意分手，你们还在冷战。）".into(),
             Self::Answered {
                 kind: LifeChoiceKind::FallAsleepTogether,
                 accepted: true,
+                ..
             } => "（对方答应了，你们现在一起躺下睡觉。）".into(),
             Self::Answered {
                 kind: LifeChoiceKind::FallAsleepTogether,
                 accepted: false,
+                ..
             } => "（对方拒绝了你的邀请，你有点失落。）".into(),
             Self::Answered {
                 kind: LifeChoiceKind::EatTogether,
                 accepted: true,
+                ..
             } => "（对方答应了和你一起吃饭，你们现在坐下来一起吃。）".into(),
             Self::Answered {
                 kind: LifeChoiceKind::EatTogether,
                 accepted: false,
+                ..
             } => "（对方没有答应和你一起吃饭，你有点失落。）".into(),
             Self::Answered {
                 kind: LifeChoiceKind::FormalDinner,
                 accepted: true,
+                ..
             } => "（对方答应了和你一起吃正式大餐，你们现在已经入座。）".into(),
             Self::Answered {
                 kind: LifeChoiceKind::FormalDinner,
                 accepted: false,
+                ..
             } => "（对方没有答应和你一起吃正式大餐，你有点失落。）".into(),
             Self::Answered {
                 kind: LifeChoiceKind::BailOut,
                 accepted: true,
+                ..
             } => "（对方答应保释你，你被放出来了。）".into(),
             Self::Answered {
                 kind: LifeChoiceKind::BailOut,
                 accepted: false,
+                ..
             } => "（对方没有保释你。你被带走了，要关上十二个小时，这段时间你联系不上对方。）".into(),
             Self::Answered {
                 kind: LifeChoiceKind::AskForSpace,
@@ -404,6 +457,7 @@ impl Occasion {
                 LifeChoiceCue::Answered {
                     kind,
                     accepted: true,
+                    ..
                 } => *kind == LifeChoiceKind::SleepTogether || kind.is_bath(),
                 _ => false,
             },
@@ -2427,6 +2481,7 @@ mod tests {
             LifeChoiceCue::Answered {
                 kind: LifeChoiceKind::SleepTogether,
                 accepted: true,
+                rough: false,
             },
         ] {
             assert_eq!(Occasion::LifeChoice(c).name(), "life_choice");
@@ -2441,7 +2496,11 @@ mod tests {
             variant: None,
             anchor_seen: None,
         };
-        let answered = |kind, accepted| LifeChoiceCue::Answered { kind, accepted };
+        let answered = |kind, accepted| LifeChoiceCue::Answered {
+            kind,
+            accepted,
+            rough: false,
+        };
         assert_eq!(
             cue(ask(LifeChoiceKind::SleepTogether)),
             "（你们最近越来越亲密，你很想和对方更进一步。你决定主动开口，问对方愿不愿意和你上床，希望对方给你一个答复。）"
@@ -2514,36 +2573,74 @@ mod tests {
             cue(ask(Some(SleepVariant::Angry))),
             "（你心里憋着一股火，不想讲道理，只想和对方狠狠做一场，把火发泄出来。你直接开口，问对方来不来，希望对方给你一个答复。）"
         );
-        for (no_contraception, further, angry) in [
+        // Spec 2027-01-01-her-cycle-period-asks-and-ovulation-day-design.md
+        // Part C: `rough` changes the words and nothing else about the cue.
+        for (no_contraception, rough, further, angry) in [
             (
+                false,
                 false,
                 "（对方答应了你的邀请，你们这次不戴套。）",
                 "（对方答应了。你火气还没消，你们现在就上床，这次不戴套。）",
             ),
             (
                 true,
+                false,
                 "（对方答应了你的邀请，你们这次想来得粗暴、激烈一点。）",
                 "（对方答应了。你火气还没消，你们现在就上床。）",
             ),
+            (
+                false,
+                true,
+                "（对方答应了你的邀请，你们这次不戴套，想来得粗暴、激烈一点。）",
+                "（对方答应了。你火气还没消，你们现在就上床，这次不戴套，想来得粗暴、激烈一点。）",
+            ),
+            (
+                true,
+                true,
+                "（对方答应了你的邀请，你们这次想来得粗暴、激烈一点。）",
+                "（对方答应了。你火气还没消，你们现在就上床，想来得粗暴、激烈一点。）",
+            ),
         ] {
-            assert_eq!(
-                cue(LifeChoiceCue::UnprotectedAgreed { no_contraception }),
-                further
-            );
-            assert_eq!(
-                cue(LifeChoiceCue::AngryAnswered {
-                    accepted: true,
-                    no_contraception
-                }),
-                angry
-            );
+            let unprotected = LifeChoiceCue::UnprotectedAgreed {
+                no_contraception,
+                rough,
+            };
+            let agreed = LifeChoiceCue::AngryAnswered {
+                accepted: true,
+                no_contraception,
+                rough,
+            };
+            assert_eq!(cue(unprotected), further);
+            assert_eq!(cue(agreed), angry);
+            assert!(Occasion::LifeChoice(unprotected).erotic_moment());
+            assert!(!unprotected.is_angry());
+            assert!(!Occasion::LifeChoice(agreed).erotic_moment());
+            assert!(agreed.is_angry());
             assert_eq!(
                 cue(LifeChoiceCue::AngryAnswered {
                     accepted: false,
-                    no_contraception
+                    no_contraception,
+                    rough,
                 }),
                 "（对方没有答应，你的火气还没消。）"
             );
+        }
+        for (rough, accepted) in [
+            (false, "（对方答应了你的邀请。）"),
+            (
+                true,
+                "（对方答应了你的邀请，你们这次想来得粗暴、激烈一点。）",
+            ),
+        ] {
+            let answered = |yes| LifeChoiceCue::Answered {
+                kind: LifeChoiceKind::SleepTogether,
+                accepted: yes,
+                rough,
+            };
+            assert_eq!(cue(answered(true)), accepted);
+            assert_eq!(cue(answered(false)), "（对方拒绝了你的邀请，你有点失落。）");
+            assert!(Occasion::LifeChoice(answered(true)).erotic_moment());
+            assert!(!answered(true).is_angry());
         }
     }
 
@@ -2570,7 +2667,11 @@ mod tests {
                 variant: None,
                 anchor_seen: None,
             };
-            let answered = |accepted| LifeChoiceCue::Answered { kind, accepted };
+            let answered = |accepted| LifeChoiceCue::Answered {
+                kind,
+                accepted,
+                rough: false,
+            };
             assert_eq!(cue(ask), asked, "{kind:?}");
             assert_eq!(cue(answered(true)), yes, "{kind:?}");
             assert_eq!(cue(answered(false)), no, "{kind:?}");
@@ -2596,6 +2697,7 @@ mod tests {
             cue(LifeChoiceCue::Answered {
                 kind,
                 accepted: true,
+                rough: false,
             }),
             "（对方答应保释你，你被放出来了。）"
         );
@@ -2603,6 +2705,7 @@ mod tests {
             cue(LifeChoiceCue::Answered {
                 kind,
                 accepted: false,
+                rough: false,
             }),
             "（对方没有保释你。你被带走了，要关上十二个小时，这段时间你联系不上对方。）"
         );
@@ -2618,7 +2721,11 @@ mod tests {
             variant: None,
             anchor_seen: None,
         };
-        let answered = |kind, accepted| LifeChoiceCue::Answered { kind, accepted };
+        let answered = |kind, accepted| LifeChoiceCue::Answered {
+            kind,
+            accepted,
+            rough: false,
+        };
         for (kind, asked, yes, no) in [
             (
                 LifeChoiceKind::Confess,
