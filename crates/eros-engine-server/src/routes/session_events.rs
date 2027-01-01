@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use eros_engine_core::cycle::{self, CycleRows};
 use eros_engine_core::events::{self, DrawInput, EventKind};
-use eros_engine_core::scope::MemoryScope;
+use eros_engine_core::scope::{AffinityScope, MemoryScope};
 use eros_engine_store::activity::ActivityRepo;
 use eros_engine_store::affinity::AffinityRepo;
 use eros_engine_store::chat::ChatRepo;
@@ -940,7 +940,10 @@ async fn stored(
             frame first (`{type, event}`, the event or `null`), then the chat stream's frames \
             for her message: `meta` → `delta`… → `done` → `image_request`? → `final`, or \
             `final` alone when she tells nothing. An `event` that names a `message_id` is not \
-            stored until that message's `done` arrives, and then starts at `done.sent_at`.",
+            stored until that message's `done` arrives, and then starts at `done.sent_at`. \
+            A `sudden_desire` she tells as an ask of hers is the exception: it is stored \
+            before the `event` frame, starts at its own `started_at`, and stays if no `done` \
+            follows.",
             content(
                 (DrawEventResponse = "application/json"),
                 (String = "text/event-stream")
@@ -955,7 +958,8 @@ async fn stored(
             or another malformed body field"),
         (status = 429, description = "per-user in-flight cap reached"),
         (status = "5XX", description = "companion chain exhausted; the provider's own status \
-            passes through. Nothing is persisted.")
+            passes through. Nothing is persisted, except that a `sudden_desire` she was \
+            telling as an ask of hers stays, with no message.")
     ),
     security(("bearer" = []))
 )]
@@ -1247,10 +1251,9 @@ async fn plan_event(
     let rung = affinity.intimacy_rung();
     // The gate on `strip` (spec 2026-11-08 §3): the session's newest
     // recorded scopes; none recorded reads as not compatible.
-    let romance_compatible = matches!(
-        (ChatRepo { pool: &state.pool }).latest_scopes(session_id).await?,
-        Some((_, scope)) if eros_engine_core::scope::romance_compatible(scope)
-    );
+    let recorded = chat_repo.latest_scopes(session_id).await?;
+    let romance_compatible =
+        recorded.is_some_and(|(_, scope)| eros_engine_core::scope::romance_compatible(scope));
     // Any kind of sex ends her virginity (spec 2026-11-11-stocks-lost-
     // habit-events-and-just-have-sex-design.md §4, 2026-11-23-twelve-
     // together-actions-and-propose-design.md §6).
@@ -1363,25 +1366,39 @@ async fn plan_event(
         text: None,
         beats_left: 0,
     };
-    let occasion = match angry {
+    let requested = (
+        req.memory_scope.unwrap_or_default(),
+        req.affinity_scope
+            .as_ref()
+            .map(AffinityScopeDto::resolve)
+            .unwrap_or_default(),
+    );
+    let (occasion, (memory_scope, affinity_scope)) = match angry {
         // The event is written here with no message of its own, and the ask is
-        // what she says. An event or an ask that landed meanwhile keeps both
-        // from being written.
+        // what she says, under the scopes the pair's replies recorded, as
+        // every ask of hers. An event or an ask that landed meanwhile keeps
+        // both from being written.
         Some(cue) => {
             if event_repo.insert(&untold, None).await?.is_none() {
                 return Ok((EventPlan::Stored, traits));
             }
-            Occasion::LifeChoice(cue)
+            (
+                Occasion::LifeChoice(cue),
+                recorded.unwrap_or((MemoryScope::default(), AffinityScope::full())),
+            )
         }
-        None => Occasion::Event {
-            event_key: key.clone(),
-            kind: drawn.kind,
-            lasts: drawn.lasts,
-            background,
-            on_period,
-            image,
-            outfit,
-        },
+        None => (
+            Occasion::Event {
+                event_key: key.clone(),
+                kind: drawn.kind,
+                lasts: drawn.lasts,
+                background,
+                on_period,
+                image,
+                outfit,
+            },
+            requested,
+        ),
     };
     let plan = EventPlan::Tell {
         guard,
@@ -1397,12 +1414,8 @@ async fn plan_event(
             since: now,
             tier: req.tier,
             prompt_traits,
-            memory_scope: req.memory_scope.unwrap_or_default(),
-            affinity_scope: req
-                .affinity_scope
-                .as_ref()
-                .map(AffinityScopeDto::resolve)
-                .unwrap_or_default(),
+            memory_scope,
+            affinity_scope,
             audit,
             metadata,
             message_id: Some(message_id),
@@ -5424,6 +5437,99 @@ mod tests {
         assert!(s.proactive().await.is_empty());
         assert!(s.pending().await.is_empty());
         assert_eq!(calls(&mock).await.len(), 1, "nothing in its place");
+    }
+
+    /// The chain fails on the ask: the event stays, and the key gives it back
+    /// with no message.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_failed_ask_leaves_the_event_and_no_message(pool: PgPool) {
+        let mock = MockServer::start().await;
+        Mock::given(wm_path("/api/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&mock)
+            .await;
+        let state = with_companion(test_state(pool.clone()), &mock.uri());
+        let s = lover(&pool, on_her_period(), 51).await;
+        let failed = draw_event_at(
+            &state,
+            s.session_id,
+            s.user_id,
+            desire_req("k"),
+            Utc::now(),
+            rolls(0.5),
+        )
+        .await;
+        assert!(matches!(failed, Err(AppError::Upstream(_))));
+        let asked = calls(&mock).await.len();
+
+        let again = s.draw(&state, "k").await;
+        let event = again.event.expect("the event stays");
+        assert_eq!(event.kind, EventKindDto::SuddenDesire);
+        assert_eq!(event.message_id, None);
+        assert!(again.message.is_none());
+        assert_eq!(calls(&mock).await.len(), asked, "she is not asked again");
+        assert_eq!(s.desires().await, vec![None]);
+        let hers: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM engine.chat_messages \
+              WHERE session_id = $1 AND role = 'assistant'",
+        )
+        .bind(s.session_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(hers, 1, "only the reply `lover` recorded");
+        let choices: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM engine.life_choices WHERE session_id = $1")
+                .bind(s.session_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(choices, 0);
+    }
+
+    /// Her ask is written under the scopes the pair's replies recorded, as an
+    /// ask of hers after a turn is, and not under the request's: at (3, 4) the
+    /// pair reads its own composed name. The ordinary message reads the
+    /// request's.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn her_angry_ask_reads_the_recorded_scopes(pool: PgPool) {
+        for (ago, name, scope) in [
+            (on_her_period(), "两情相悦的人", AffinityScope::full()),
+            (chrono::Duration::days(10), "死党", AffinityScope::default()),
+        ] {
+            let mock = MockServer::start().await;
+            mount_companion(&mock, ANGRY_TEXT).await;
+            let state = with_companion(test_state(pool.clone()), &mock.uri());
+            let s = lover(&pool, ago, 51).await;
+            sqlx::query(
+                "UPDATE engine.companion_affinity \
+                    SET trust = 0.5, intrigue = 0.5, updated_at = now() \
+                  WHERE session_id = $1",
+            )
+            .bind(s.session_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+            let out = draw_event_at(
+                &state,
+                s.session_id,
+                s.user_id,
+                req("k", Some(vec![EventKindDto::SuddenDesire])),
+                Utc::now(),
+                rolls(0.5),
+            )
+            .await
+            .unwrap();
+            let message = out.message.expect("she speaks");
+            let wire = calls(&mock).await[0].to_string();
+            let line = format!("你是用户的{name}");
+            assert!(wire.contains(&line), "{line}: {wire}");
+            assert_eq!(
+                row_meta(&pool, message.message_id).await["affinity_scope"],
+                json!(scope),
+                "{name}"
+            );
+        }
     }
 
     /// A call over the cap writes nothing, the event included.

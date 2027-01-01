@@ -233,7 +233,9 @@ pub enum ProtocolFrame {
     },
     /// `/events`, first frame: the event drawn, or `null`. With a
     /// `message_id` it is not stored yet and stands once that message's
-    /// `done` arrives; without one it is stored.
+    /// `done` arrives; without one it is stored. A `sudden_desire` she tells
+    /// as an ask of hers is the exception: it is stored before this frame,
+    /// starts at its own `started_at`, and stays if no `done` follows.
     Event {
         event: Option<crate::routes::session_events::EventView>,
     },

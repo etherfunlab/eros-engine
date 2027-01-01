@@ -2906,7 +2906,7 @@
         },
         "responses": {
           "200": {
-            "description": "The event and her message. With `stream: true` in the body or `Accept: text/event-stream`, a server-sent event stream instead: an `event` frame first (`{type, event}`, the event or `null`), then the chat stream's frames for her message: `meta` → `delta`… → `done` → `image_request`? → `final`, or `final` alone when she tells nothing. An `event` that names a `message_id` is not stored until that message's `done` arrives, and then starts at `done.sent_at`.",
+            "description": "The event and her message. With `stream: true` in the body or `Accept: text/event-stream`, a server-sent event stream instead: an `event` frame first (`{type, event}`, the event or `null`), then the chat stream's frames for her message: `meta` → `delta`… → `done` → `image_request`? → `final`, or `final` alone when she tells nothing. An `event` that names a `message_id` is not stored until that message's `done` arrives, and then starts at `done.sent_at`. A `sudden_desire` she tells as an ask of hers is the exception: it is stored before the `event` frame, starts at its own `started_at`, and stays if no `done` follows.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2966,7 +2966,7 @@
             "description": "per-user in-flight cap reached"
           },
           "5XX": {
-            "description": "companion chain exhausted; the provider's own status passes through. Nothing is persisted."
+            "description": "companion chain exhausted; the provider's own status passes through. Nothing is persisted, except that a `sudden_desire` she was telling as an ask of hers stays, with no message."
           }
         },
         "security": [
