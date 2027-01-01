@@ -7,7 +7,8 @@
 //! idempotent, a lost comment round catches up next hour, and a lost reply
 //! retries after its cooldown.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::ops::ControlFlow;
 
 use serde::Deserialize;
 use uuid::Uuid;
@@ -19,7 +20,7 @@ use eros_engine_store::chat::ChatRepo;
 use eros_engine_store::relations::{RelationRepo, RelationRow};
 use eros_engine_store::story::{StoryPersona, StoryRepo};
 use eros_engine_store::world::WorldRepo;
-use eros_engine_store::world_town::{FeedPost, ReplyCandidate, Thread, WorldTownRepo};
+use eros_engine_store::world_town::{FeedComment, FeedPost, ReplyCandidate, Thread, WorldTownRepo};
 
 use super::world::WORLD_AUDIT_USER;
 use crate::memory_hygiene::{prune_recalled, RawLines};
@@ -33,6 +34,8 @@ const TOWN_TICK: std::time::Duration = std::time::Duration::from_secs(30);
 const TOWN_ROUND_POSTS_CAP: i64 = 10;
 /// Reply candidates processed per tick.
 const TOWN_REPLY_BATCH: i64 = 10;
+/// How many characters answer in one pass.
+const REPLY_PASS_RESPONDERS: usize = 3;
 /// Comments accepted from one comment round (defensive cap, mirrors
 /// WORLD_FRAGMENTS_PER_PERSONA_CAP's role).
 const TOWN_ROUND_COMMENTS_CAP: usize = 12;
@@ -73,6 +76,14 @@ const WORLD_REPLY_WORLD_CLAUSE: &str =
 /// The last clause for an owner with no custom worldview.
 const WORLD_REPLY_CARD_WORLD_CLAUSE: &str =
     "语气与内容须符合 post.world 描述的世界，没有 post.world 就按现代。";
+
+/// The last two again for a mentioned character who is not the author, whose
+/// world is `you.world` (spec 2027-01-01-group-join-turn-group-admins-town-
+/// pictures-and-town-mentions-design.md §7.5).
+const WORLD_REPLY_YOUR_WORLD_CLAUSE: &str =
+    "；you.world 是你出身的世界，与 worldview 冲突时以 worldview 为准。";
+const WORLD_REPLY_YOUR_CARD_WORLD_CLAUSE: &str =
+    "语气与内容须符合 you.world 描述的世界，没有 you.world 就按现代。";
 
 /// The reply's rule on what she knows of the user, with `shared_memories` and
 /// without.
@@ -163,7 +174,13 @@ async fn run_tick(
         let debounce = std::time::Duration::from_secs(resolved.debounce_secs);
         let cooldown = std::time::Duration::from_secs(resolved.thread_cooldown_secs);
         match repo
-            .list_reply_candidates(window, debounce, cooldown, TOWN_REPLY_BATCH)
+            .list_reply_candidates(
+                window,
+                debounce,
+                cooldown,
+                i64::from(resolved.thread_comments),
+                TOWN_REPLY_BATCH,
+            )
             .await
         {
             Ok(cands) => {
@@ -326,9 +343,41 @@ async fn run_comment_round(
     Ok(())
 }
 
-/// One reply-responder pass for a candidate post (spec §3.3). Gate order:
-/// daily cap BEFORE the cooldown CAS so hitting the cap never burns a
-/// cooldown stamp. Failures after the CAS wait out the cooldown — accepted.
+/// Whether the owner's replies of today have reached the cap.
+async fn daily_cap_reached(
+    repo: &WorldTownRepo<'_>,
+    resolved: &ResolvedWorldReply,
+    owner: Uuid,
+) -> Result<bool, String> {
+    let spent = repo
+        .count_replies_today(owner)
+        .await
+        .map_err(|e| format!("daily cap count failed: {e}"))?;
+    Ok(spent >= i64::from(resolved.daily_cap))
+}
+
+/// The thread of `post` as the reply reads it.
+async fn reply_thread(
+    repo: &WorldTownRepo<'_>,
+    resolved: &ResolvedWorldReply,
+    post: Uuid,
+) -> Result<Thread, String> {
+    Ok(repo
+        .threads(&[post], i64::from(resolved.thread_comments))
+        .await
+        .map_err(|e| format!("thread load failed: {e}"))?
+        .remove(&post)
+        .unwrap_or_default())
+}
+
+/// One reply-responder pass for a candidate post (spec §3.3): up to
+/// [`REPLY_PASS_RESPONDERS`] of the characters who owe an answer there speak
+/// in turn, each reading what those before her said (spec 2027-01-01-group-
+/// join-turn-group-admins-town-pictures-and-town-mentions-design.md §7.4).
+/// Gate order: daily cap BEFORE the cooldown CAS so hitting the cap never
+/// burns a cooldown stamp. Failures after the CAS wait out the cooldown —
+/// accepted; one responder's failure leaves the next her turn, and the pass
+/// fails only when every responder's turn did.
 async fn run_reply(
     state: &AppState,
     resolved: &ResolvedWorldReply,
@@ -339,11 +388,7 @@ async fn run_reply(
     // concurrent sweepers the cap can overshoot by ~1 per instance — an
     // accepted trade-off (spec §3.3 gate 3), further narrowed by the
     // one-candidate-per-owner scan batching.
-    let spent = repo
-        .count_replies_today(cand.owner_uid)
-        .await
-        .map_err(|e| format!("daily cap count failed: {e}"))?;
-    if spent >= i64::from(resolved.daily_cap) {
+    if daily_cap_reached(&repo, resolved, cand.owner_uid).await? {
         return Ok(()); // silent skip (spec: no failure state on the feed)
     }
     let world_repo = WorldRepo { pool: &state.pool };
@@ -372,38 +417,111 @@ async fn run_reply(
     else {
         return Ok(());
     };
-    let thread = repo
-        .threads(&[cand.post_id], i64::from(resolved.thread_comments))
+    let mut thread = reply_thread(&repo, resolved, cand.post_id).await?;
+    let author = cand.author_instance_id;
+    let mut ids = vec![author];
+    ids.extend(thread.comments.iter().filter_map(|c| c.mention_instance_id));
+    let active = repo
+        .active_instances(&ids)
         .await
-        .map_err(|e| format!("thread load failed: {e}"))?
-        .remove(&cand.post_id)
-        .unwrap_or_default();
-    let Some(card) = (StoryRepo { pool: &state.pool })
-        .instance_persona(cand.author_instance_id)
-        .await
-        .map_err(|e| format!("author load failed: {e}"))?
-    else {
+        .map_err(|e| format!("responder load failed: {e}"))?;
+    let owed = responders(&thread.comments, author, &active);
+    if owed.is_empty() {
         return Ok(());
-    };
+    }
+    let story_repo = StoryRepo { pool: &state.pool };
+    let author_card = story_repo
+        .instance_persona(author)
+        .await
+        .map_err(|e| format!("author load failed: {e}"))?;
     // The world the post's author's card names (spec 2026-12-10-card-v1-7-
     // composite-worlds-world-system-follows-the-card-and-four-keys-design.md
     // §3.1).
-    let world = super::scene::world_line(&card.art_metadata);
-    let comment = thread
-        .comments
-        .iter()
-        .rfind(|c| c.author_instance_id.is_none())
-        .map_or("", |c| c.content.as_str());
-    let speaker = load_speaker(
-        state,
-        cand.owner_uid,
-        cand.author_instance_id,
-        &card,
-        comment,
-    )
-    .await;
-    let relations = crate::relations::acquaintances(state, cand.author_instance_id, true).await;
+    let post_world = author_card
+        .as_ref()
+        .and_then(|card| super::scene::world_line(&card.art_metadata));
 
+    let mut went_through = false;
+    let mut failure = None;
+    for (n, (responder, _)) in owed.into_iter().take(REPLY_PASS_RESPONDERS).enumerate() {
+        // `Break` ends the pass.
+        let turn = async {
+            if daily_cap_reached(&repo, resolved, cand.owner_uid).await? {
+                return Ok(ControlFlow::Break(()));
+            }
+            if n > 0 {
+                thread = reply_thread(&repo, resolved, cand.post_id).await?;
+            }
+            // Her comment as the thread stands now; none when it has been
+            // answered meanwhile.
+            let Some((_, at)) = responders(&thread.comments, author, &active)
+                .into_iter()
+                .find(|(id, _)| *id == responder)
+            else {
+                return Ok(ControlFlow::Continue(()));
+            };
+            let card = if responder == author {
+                author_card.clone()
+            } else {
+                story_repo
+                    .instance_persona(responder)
+                    .await
+                    .map_err(|e| format!("responder card load failed: {e}"))?
+            };
+            let Some(card) = card else {
+                return Ok(ControlFlow::Continue(()));
+            };
+            let comment = &thread.comments[at].content;
+            let mut speaker = load_speaker(state, cand.owner_uid, responder, &card, comment).await;
+            if responder != author {
+                speaker.mentioned = true;
+                if let Some(world) = super::scene::world_line(&card.art_metadata) {
+                    speaker.you.insert("world".into(), world.into());
+                }
+            }
+            let relations = crate::relations::acquaintances(state, responder, true).await;
+            let payload = reply_payload(
+                &seed,
+                &post,
+                &thread,
+                worldview.as_deref(),
+                post_world.as_deref(),
+                &relations,
+                &speaker,
+            );
+            let content = write_reply(state, resolved, payload).await?;
+            let inserted = repo
+                .insert_reply_comment(cand.post_id, responder, &content)
+                .await
+                .map_err(|e| format!("reply insert failed: {e}"))?;
+            if !inserted {
+                tracing::warn!(post = %cand.post_id, "world_town: reply dropped — worldview era changed mid-flight");
+                return Ok(ControlFlow::Break(()));
+            }
+            Ok::<_, String>(ControlFlow::Continue(()))
+        }
+        .await;
+        match turn {
+            Ok(ControlFlow::Continue(())) => went_through = true,
+            Ok(ControlFlow::Break(())) => return Ok(()),
+            Err(e) => {
+                tracing::warn!(post = %cand.post_id, %responder, "world_town: responder failed: {e}");
+                failure = Some(e);
+            }
+        }
+    }
+    match failure {
+        Some(e) if !went_through => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// One `world_reply` call; the comment it wrote.
+async fn write_reply(
+    state: &AppState,
+    resolved: &ResolvedWorldReply,
+    payload: String,
+) -> Result<String, String> {
     let req = ChatRequest {
         model: resolved.model.clone(),
         fallback_model: resolved.fallback_model.clone(),
@@ -414,15 +532,7 @@ async fn run_reply(
             },
             ChatMessage {
                 role: "user".into(),
-                content: reply_payload(
-                    &seed,
-                    &post,
-                    &thread,
-                    worldview.as_deref(),
-                    world.as_deref(),
-                    &relations,
-                    &speaker,
-                ),
+                content: payload,
             },
         ],
         temperature: resolved.temperature as f32,
@@ -456,15 +566,43 @@ async fn run_reply(
     if content.is_empty() {
         return Err("world_reply returned empty content".into());
     }
-    let inserted = repo
-        .insert_reply_comment(cand.post_id, cand.author_instance_id, content)
-        .await
-        .map_err(|e| format!("reply insert failed: {e}"))?;
-    if !inserted {
-        tracing::warn!(post = %cand.post_id, "world_town: reply dropped — worldview era changed mid-flight");
-        return Ok(());
+    Ok(content.to_owned())
+}
+
+/// Who owes an answer under a post, from its loaded comments (oldest first):
+/// each responder with the index of the newest unanswered user comment that is
+/// hers, in the order of each responder's earliest unanswered comment. The
+/// responder of a comment is the character it mentions, else `author`; only an
+/// `active` one owes anything. Any later comment of hers answers it, and a
+/// comment that mentions nobody is answered by anybody's `round` comment too.
+/// The scan reads the same rule (`WorldTownRepo::list_reply_candidates`; spec
+/// 2027-01-01-group-join-turn-group-admins-town-pictures-and-town-mentions-
+/// design.md §7.4).
+fn responders(
+    comments: &[FeedComment],
+    author: Uuid,
+    active: &HashSet<Uuid>,
+) -> Vec<(Uuid, usize)> {
+    let mut owed: Vec<(Uuid, usize)> = Vec::new();
+    for (i, comment) in comments.iter().enumerate() {
+        if comment.author_instance_id.is_some() {
+            continue;
+        }
+        let plain = comment.mention_instance_id.is_none();
+        let responder = comment.mention_instance_id.unwrap_or(author);
+        let answered = comments[i + 1..].iter().any(|later| {
+            later.author_instance_id == Some(responder)
+                || (plain && later.source.as_deref() == Some("round"))
+        });
+        if answered || !active.contains(&responder) {
+            continue;
+        }
+        match owed.iter_mut().find(|(id, _)| *id == responder) {
+            Some((_, newest)) => *newest = i,
+            None => owed.push((responder, i)),
+        }
     }
-    Ok(())
+    owed
 }
 
 /// A thread as a town payload lists it, oldest first. `to` is on a comment
@@ -496,11 +634,14 @@ fn card_text<'a>(art_metadata: &'a serde_json::Value, key: &str) -> Option<&'a s
     (!text.is_empty()).then_some(text)
 }
 
-/// The author of a post as the reply speaks for her: who she is, what the user
-/// is to her, and what of the user she may draw on. Each part that has nothing
-/// to say is left out of the payload.
+/// The responder as the reply speaks for her: who she is, what the user is to
+/// her, and what of the user she may draw on. Each part that has nothing to
+/// say is left out of the payload.
 #[derive(Default)]
 struct Speaker {
+    /// She answers a mention under somebody else's post; `you` then carries
+    /// her own `world`.
+    mentioned: bool,
     you: serde_json::Map<String, serde_json::Value>,
     /// The status, the tiers of both lines and the cold war, in words.
     you_and_user: Option<serde_json::Value>,
@@ -509,12 +650,13 @@ struct Speaker {
     limits: Vec<String>,
 }
 
-/// Loads the [`Speaker`] for a reply to `comment`, the user's newest. What
-/// fails to load is left out, with a warn: the reply goes on without it.
+/// Loads the [`Speaker`] for `responder`'s reply to `comment`, the newest that
+/// is hers to answer. What fails to load is left out, with a warn: the reply
+/// goes on without it.
 async fn load_speaker(
     state: &AppState,
     owner: Uuid,
-    author: Uuid,
+    responder: Uuid,
     card: &StoryPersona,
     comment: &str,
 ) -> Speaker {
@@ -531,21 +673,22 @@ async fn load_speaker(
     }
     let ((you_and_user, shared_memories), background, limits) = tokio::join!(
         async {
-            load_relationship(state, owner, author, comment)
+            load_relationship(state, owner, responder, comment)
                 .await
                 .unwrap_or_else(|e| {
-                    tracing::warn!(%author, "world_town: relationship load failed: {e}");
+                    tracing::warn!(%responder, "world_town: relationship load failed: {e}");
                     (None, Vec::new())
                 })
         },
-        super::story::background(&state.pool, author),
+        super::story::background(&state.pool, responder),
         crate::relationship_context::limit_lines(&state.pool, owner),
     );
     Speaker {
+        mentioned: false,
         you,
         you_and_user,
         you_now: background.unwrap_or_else(|e| {
-            tracing::warn!(%author, "world_town: background load failed: {e}");
+            tracing::warn!(%responder, "world_town: background load failed: {e}");
             None
         }),
         shared_memories,
@@ -560,15 +703,15 @@ async fn load_speaker(
     }
 }
 
-/// What the user is to `author` in the session the two last talked in, and the
-/// lines the user said to her that fit `comment`, recalled as a 1:1 reply
+/// What the user is to `responder` in the session the two last talked in, and
+/// the lines the user said to her that fit `comment`, recalled as a 1:1 reply
 /// recalls them. That session's last recorded `memory_scope` says whether
 /// memories are read; with none recorded they are not. Both empty when the two
 /// have no affinity yet.
 async fn load_relationship(
     state: &AppState,
     owner: Uuid,
-    author: Uuid,
+    responder: Uuid,
     comment: &str,
 ) -> Result<(Option<serde_json::Value>, Vec<String>), sqlx::Error> {
     use eros_engine_core::affinity::{BondLabel, ChemistryLabel};
@@ -577,7 +720,7 @@ async fn load_relationship(
 
     let pool = &state.pool;
     let Some(session) = (StoryRepo { pool })
-        .relationship_session(owner, author)
+        .relationship_session(owner, responder)
         .await?
     else {
         return Ok((None, Vec::new()));
@@ -605,7 +748,7 @@ async fn load_relationship(
     let (recalled, _) = super::handlers::recall_memory(
         state,
         owner,
-        author,
+        responder,
         comment,
         false,
         reads_her_layer,
@@ -707,15 +850,17 @@ fn comment_round_payload(
     )
 }
 
-/// Reply payload: the responder speaks as the post's author. `world` is the
-/// world the author's card names, carried as `post.world`; the thread's other
-/// authors carry none, and `earlier_comments` says how many comments are older
-/// than the thread. `worldview` is the owner's custom text, absent from
-/// the data for an owner with none (spec 2026-12-10-card-v1-7-composite-
-/// worlds-world-system-follows-the-card-and-four-keys-design.md §3.1, §3.2).
-/// `relations` are the author's own `[acquaintances]` lines, `speaker` is the
-/// author herself (spec 2026-12-29-world-system-reads-replies-and-round-
-/// limits-design.md §3).
+/// Reply payload. `world` is the world the post's author's card names, carried
+/// as `post.world`; the thread's other authors carry none, and
+/// `earlier_comments` says how many comments are older than the thread.
+/// `worldview` is the owner's custom text, absent from the data for an owner
+/// with none (spec 2026-12-10-card-v1-7-composite-worlds-world-system-follows-
+/// the-card-and-four-keys-design.md §3.1, §3.2). `speaker` is the responder,
+/// `relations` her own `[acquaintances]` lines (spec 2026-12-29-world-system-
+/// reads-replies-and-round-limits-design.md §3). The header has the author
+/// answer under her own post, and a `mentioned` responder the comment that
+/// mentions her, by the world her `you` carries (spec 2027-01-01-group-join-
+/// turn-group-admins-town-pictures-and-town-mentions-design.md §7.5).
 fn reply_payload(
     seed: &serde_json::Value,
     post: &FeedPost,
@@ -760,18 +905,39 @@ fn reply_payload(
         data["limits"] = speaker.limits.as_slice().into();
         rules.push_str(WORLD_REPLY_LIMITS_RULE);
     }
+    let author = &post.author_name;
+    let (asked, carries_world, world_clause, card_world_clause) = if speaker.mentioned {
+        let name = data["you"]["name"].as_str().unwrap_or_default();
+        (
+            format!(
+                "你是「{name}」。用户在「{author}」的贴文下 @ 了你（to 为你的留言），\
+                 请自然回应最近一条 @ 你的留言。"
+            ),
+            speaker.you.contains_key("world"),
+            WORLD_REPLY_YOUR_WORLD_CLAUSE,
+            WORLD_REPLY_YOUR_CARD_WORLD_CLAUSE,
+        )
+    } else {
+        (
+            format!(
+                "你是贴文作者「{author}」。用户（author 为 user 的留言）在你的贴文下留了言，\
+                 请以作者身份自然回应最近的用户留言。"
+            ),
+            world.is_some(),
+            WORLD_REPLY_WORLD_CLAUSE,
+            WORLD_REPLY_CARD_WORLD_CLAUSE,
+        )
+    };
     let clause = super::world::worldview_sentence(
         worldview,
-        world.is_some(),
+        carries_world,
         WORLD_REPLY_WORLDVIEW_CLAUSE,
-        WORLD_REPLY_WORLD_CLAUSE,
-        WORLD_REPLY_CARD_WORLD_CLAUSE,
+        world_clause,
+        card_world_clause,
     );
     format!(
-        "你是贴文作者「{}」。用户（author 为 user 的留言）在你的贴文下留了言，\
-         请以作者身份自然回应最近的用户留言。只输出评论正文，一两句话，口语化，\
+        "{asked}只输出评论正文，一两句话，口语化，\
          {clause}{WORLD_REPLY_LANGUAGE_RULE}{rules}\n\n{}",
-        post.author_name,
         serde_json::to_string_pretty(&data).unwrap_or_default()
     )
 }
@@ -1427,6 +1593,7 @@ mod tests {
         let you = serde_json::json!({"name": "Aria", "speech_style": "话少"});
         let standing = serde_json::json!({"status": "伴侣", "cold_war": true});
         let p = payload(&Speaker {
+            mentioned: false,
             you: you.as_object().unwrap().clone(),
             you_and_user: Some(standing.clone()),
             you_now: Some("在外地出差"),
@@ -1895,7 +2062,7 @@ mod tests {
         let hour = std::time::Duration::from_secs(3600);
         let minute = std::time::Duration::from_secs(60);
         let cands = repo
-            .list_reply_candidates(hour, minute, hour, 10)
+            .list_reply_candidates(hour, minute, hour, 20, 10)
             .await
             .unwrap();
         assert_eq!(cands.len(), 1);
@@ -1942,6 +2109,16 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(rounds, 1);
+        // The user's comment is the later of the two, so the author owes an
+        // answer.
+        sqlx::query(
+            "UPDATE engine.world_post_comments SET created_at = now() - interval '1 hour' \
+             WHERE post_id = $1 AND source = 'round'",
+        )
+        .bind(post)
+        .execute(&pool)
+        .await
+        .unwrap();
 
         let resolved = state.model_config.resolve_world_reply().unwrap();
         run_reply(&state, &resolved, &cands[0])
@@ -2001,5 +2178,419 @@ mod tests {
                 {"author": "Rin", "content": "嗯"},
             ])
         );
+    }
+
+    #[test]
+    fn who_owes_an_answer() {
+        let [author, b, c, d, e] = [0; 5].map(|_| Uuid::new_v4());
+        let comment = |by: Option<(Uuid, &str)>, to: Option<Uuid>| FeedComment {
+            comment_id: Uuid::new_v4(),
+            post_id: Uuid::new_v4(),
+            author_instance_id: by.map(|(id, _)| id),
+            author_name: by.map(|_| "她".into()),
+            content: "x".into(),
+            created_at: chrono::Utc::now(),
+            mention_instance_id: to,
+            mention_name: to.map(|_| "她".into()),
+            source: by.map(|(_, source)| source.into()),
+        };
+        let user = |to| comment(None, to);
+        let round = |who| comment(Some((who, "round")), None);
+        let reply = |who| comment(Some((who, "reply")), None);
+        let everybody = HashSet::from([author, b, c, d, e]);
+        let without = |who| {
+            let mut active = everybody.clone();
+            active.remove(&who);
+            active
+        };
+        for (case, comments, active, owed) in [
+            ("nothing", vec![], &everybody, vec![]),
+            (
+                "a plain comment",
+                vec![round(c), user(None)],
+                &everybody,
+                vec![(author, 1)],
+            ),
+            (
+                "a plain comment, then a round comment",
+                vec![user(None), round(c)],
+                &everybody,
+                vec![],
+            ),
+            (
+                "a plain comment, then another's reply to a mention",
+                vec![user(None), reply(b)],
+                &everybody,
+                vec![(author, 0)],
+            ),
+            (
+                "a plain comment, then the author's reply",
+                vec![user(None), reply(author)],
+                &everybody,
+                vec![],
+            ),
+            (
+                "a mention, then another's round comment",
+                vec![user(Some(b)), round(c)],
+                &everybody,
+                vec![(b, 0)],
+            ),
+            (
+                "a mention, then the author's reply",
+                vec![user(Some(b)), reply(author)],
+                &everybody,
+                vec![(b, 0)],
+            ),
+            (
+                "a mention, then a round comment of hers",
+                vec![user(Some(b)), round(b)],
+                &everybody,
+                vec![],
+            ),
+            (
+                "a mention, then a reply of hers",
+                vec![user(Some(b)), reply(b)],
+                &everybody,
+                vec![],
+            ),
+            (
+                "a mention of somebody inactive",
+                vec![user(Some(b))],
+                &without(b),
+                vec![],
+            ),
+            (
+                "a mention of the author after a plain comment",
+                vec![user(None), user(Some(author))],
+                &everybody,
+                vec![(author, 1)],
+            ),
+            (
+                "two mentions of one",
+                vec![user(Some(b)), user(Some(b))],
+                &everybody,
+                vec![(b, 1)],
+            ),
+            (
+                "the order is that of each one's earliest",
+                vec![user(Some(b)), user(None), user(Some(b))],
+                &everybody,
+                vec![(b, 2), (author, 1)],
+            ),
+            (
+                "four mentions",
+                vec![user(Some(b)), user(Some(c)), user(Some(d)), user(Some(e))],
+                &everybody,
+                vec![(b, 0), (c, 1), (d, 2), (e, 3)],
+            ),
+            (
+                "a plain comment to an inactive author",
+                vec![user(None), user(Some(b))],
+                &without(author),
+                vec![(b, 1)],
+            ),
+        ] {
+            assert_eq!(responders(&comments, author, active), owed, "{case}");
+        }
+    }
+
+    /// A published post of `author`'s, and the characters `names` of the same
+    /// town, each with a round comment under it.
+    async fn seed_thread(
+        pool: &sqlx::PgPool,
+        owner: Uuid,
+        author: Uuid,
+        names: &[&str],
+    ) -> (Uuid, Vec<Uuid>) {
+        let post: Uuid = sqlx::query_scalar(
+            "INSERT INTO engine.world_posts \
+                 (owner_uid, instance_id, content, scheduled_at, published_at) \
+             VALUES ($1, $2, '新拉花', now(), now()) RETURNING id",
+        )
+        .bind(owner)
+        .bind(author)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        let mut ids = Vec::new();
+        for name in names {
+            let id: Uuid = sqlx::query_scalar(
+                "WITH g AS ( \
+                     INSERT INTO engine.persona_genomes \
+                         (name, system_prompt, tip_personality, art_metadata) \
+                     VALUES ($1, 'p', '话少', '{}'::jsonb) RETURNING id), \
+                 i AS ( \
+                     INSERT INTO engine.persona_instances (genome_id, owner_uid) \
+                     SELECT id, $2 FROM g RETURNING id) \
+                 INSERT INTO engine.world_post_comments \
+                     (post_id, author_instance_id, source, content, created_at) \
+                 SELECT $3, id, 'round', '来了', now() - interval '1 hour' FROM i \
+                 RETURNING author_instance_id",
+            )
+            .bind(name)
+            .bind(owner)
+            .bind(post)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+            ids.push(id);
+        }
+        (post, ids)
+    }
+
+    /// The user's comments under `post`, in order, each mentioning whom it
+    /// names, all past the debounce.
+    async fn user_says(pool: &sqlx::PgPool, post: Uuid, comments: &[(&str, Option<Uuid>)]) {
+        for (n, (content, to)) in comments.iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO engine.world_post_comments \
+                     (post_id, content, mention_instance_id, created_at) \
+                 VALUES ($1, $2, $3, now() - interval '30 minutes' + make_interval(secs => $4))",
+            )
+            .bind(post)
+            .bind(content)
+            .bind(to)
+            .bind(n as f64)
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+        sqlx::query(
+            "UPDATE engine.world_posts SET last_user_comment_at = now() - interval '29 minutes' \
+             WHERE id = $1",
+        )
+        .bind(post)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    /// Has the model answer every call with `嗯`.
+    async fn answers(mock: &MockServer) {
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "g", "model": "w/r", "choices": [{"message": {"content": "嗯"}}],
+            })))
+            .mount(mock)
+            .await;
+    }
+
+    /// One tick of the reply responder, with the post's cooldown over.
+    async fn reply_tick(state: &AppState) {
+        sqlx::query("UPDATE engine.world_posts SET last_reply_at = NULL")
+            .execute(&state.pool)
+            .await
+            .unwrap();
+        let reply = state.model_config.resolve_world_reply().unwrap();
+        run_tick(state, None, Some(&reply)).await;
+    }
+
+    /// Who wrote the `reply` comments under `post`, in order.
+    async fn repliers(pool: &sqlx::PgPool, post: Uuid) -> Vec<Uuid> {
+        sqlx::query_scalar(
+            "SELECT author_instance_id FROM engine.world_post_comments \
+             WHERE post_id = $1 AND source = 'reply' ORDER BY created_at, id",
+        )
+        .bind(post)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+
+    async fn set_card(pool: &sqlx::PgPool, instance: Uuid, art: serde_json::Value) {
+        sqlx::query(
+            "UPDATE engine.persona_genomes SET art_metadata = $2 \
+             WHERE id = (SELECT genome_id FROM engine.persona_instances WHERE id = $1)",
+        )
+        .bind(instance)
+        .bind(art)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_mentioned_character_answers_and_the_author_does_not(pool: sqlx::PgPool) {
+        let (owner, author, _) = seed_town_world(&pool).await;
+        let (post, who) = seed_thread(&pool, owner, author, &["Bea"]).await;
+        user_says(&pool, post, &[("你觉得呢", Some(who[0]))]).await;
+        let mock = MockServer::start().await;
+        answers(&mock).await;
+        let state = town_test_state(pool.clone(), &mock.uri(), REPLY_TOML);
+        reply_tick(&state).await;
+        assert_eq!(repliers(&pool, post).await, who);
+
+        let p = user_payload(&mock, 0).await;
+        assert!(
+            p.starts_with("你是「Bea」。用户在「Aria」的贴文下 @ 了你（to 为你的留言），请自然回应最近一条 @ 你的留言。只输出评论正文，一两句话，口语化，语气与内容须符合 worldview 描述的世界观。用用户最近那条留言所用的语言回复。除了留言本身，不要声称知道用户的事。\n\n"),
+            "{p}"
+        );
+        let d = data_of(&p);
+        assert_eq!(
+            d["post"],
+            serde_json::json!({"author": "Aria", "content": "新拉花"})
+        );
+        assert_eq!(
+            d["thread"][1],
+            serde_json::json!({"author": "user", "content": "你觉得呢", "to": "Bea"})
+        );
+        assert_eq!(
+            d["you"],
+            serde_json::json!({"name": "Bea", "personality": "话少"})
+        );
+
+        // She has answered: the next pass has nothing to do.
+        reply_tick(&state).await;
+        assert_eq!(repliers(&pool, post).await, who);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_mention_of_the_author_reads_as_today(pool: sqlx::PgPool) {
+        let (owner, author, _) = seed_town_world(&pool).await;
+        set_card(&pool, author, serde_json::json!({"setting": "modern"})).await;
+        let (post, _) = seed_thread(&pool, owner, author, &["Bea"]).await;
+        user_says(&pool, post, &[("好看", Some(author))]).await;
+        let mock = MockServer::start().await;
+        answers(&mock).await;
+        let state = town_test_state(pool.clone(), &mock.uri(), REPLY_TOML);
+        reply_tick(&state).await;
+        assert_eq!(repliers(&pool, post).await, [author]);
+        let p = user_payload(&mock, 0).await;
+        assert!(
+            p.starts_with("你是贴文作者「Aria」。用户（author 为 user 的留言）在你的贴文下留了言，请以作者身份自然回应最近的用户留言。只输出评论正文，一两句话，口语化，语气与内容须符合 worldview 描述的世界观；post.world 是你出身的世界，"),
+            "{p}"
+        );
+        let d = data_of(&p);
+        assert_eq!(d["post"]["world"], "现代");
+        assert_eq!(d["you"], serde_json::json!({"name": "Aria"}));
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn three_of_four_mentioned_answer_in_one_pass(pool: sqlx::PgPool) {
+        let (owner, author, _) = seed_town_world(&pool).await;
+        let names = ["Bea", "Cai", "Dor", "Eve"];
+        let (post, who) = seed_thread(&pool, owner, author, &names).await;
+        let said: Vec<_> = who.iter().map(|id| ("你呢", Some(*id))).collect();
+        user_says(&pool, post, &said).await;
+        let mock = MockServer::start().await;
+        answers(&mock).await;
+        let state = town_test_state(pool.clone(), &mock.uri(), REPLY_TOML);
+        reply_tick(&state).await;
+        assert_eq!(repliers(&pool, post).await, who[..3]);
+        reply_tick(&state).await;
+        assert_eq!(repliers(&pool, post).await, who);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn two_comments_in_the_debounce_get_one_answer_each_from_their_own_character(
+        pool: sqlx::PgPool,
+    ) {
+        let (owner, author, _) = seed_town_world(&pool).await;
+        let (post, who) = seed_thread(&pool, owner, author, &["Bea"]).await;
+        user_says(&pool, post, &[("好看", None), ("你呢", Some(who[0]))]).await;
+        let mock = MockServer::start().await;
+        answers(&mock).await;
+        let state = town_test_state(pool.clone(), &mock.uri(), REPLY_TOML);
+        reply_tick(&state).await;
+        assert_eq!(repliers(&pool, post).await, [author, who[0]]);
+        let p = user_payload(&mock, 0).await;
+        assert!(p.starts_with("你是贴文作者「Aria」"), "{p}");
+        let p = user_payload(&mock, 1).await;
+        assert!(p.starts_with("你是「Bea」"), "{p}");
+        assert_eq!(
+            data_of(&p)["thread"],
+            serde_json::json!([
+                {"author": "Bea", "content": "来了"},
+                {"author": "user", "content": "好看"},
+                {"author": "user", "content": "你呢", "to": "Bea"},
+                {"author": "Aria", "content": "嗯"},
+            ])
+        );
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_daily_cap_stops_a_pass_midway(pool: sqlx::PgPool) {
+        let (owner, author, _) = seed_town_world(&pool).await;
+        let (post, who) = seed_thread(&pool, owner, author, &["Bea", "Cai"]).await;
+        user_says(
+            &pool,
+            post,
+            &[("你呢", Some(who[0])), ("你呢", Some(who[1]))],
+        )
+        .await;
+        let mock = MockServer::start().await;
+        answers(&mock).await;
+        let toml = format!("{REPLY_TOML}daily_cap = 1\n");
+        let state = town_test_state(pool.clone(), &mock.uri(), &toml);
+        reply_tick(&state).await;
+        assert_eq!(repliers(&pool, post).await, who[..1]);
+        assert_eq!(mock.received_requests().await.unwrap().len(), 1);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn one_failing_responder_does_not_stop_the_next(pool: sqlx::PgPool) {
+        let (owner, author, _) = seed_town_world(&pool).await;
+        let (post, who) = seed_thread(&pool, owner, author, &["Bea", "Cai"]).await;
+        user_says(
+            &pool,
+            post,
+            &[("你呢", Some(who[0])), ("你呢", Some(who[1]))],
+        )
+        .await;
+        let mock = MockServer::start().await;
+        Mock::given(wiremock::matchers::body_string_contains("你是「Bea」"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&mock)
+            .await;
+        answers(&mock).await;
+        let state = town_test_state(pool.clone(), &mock.uri(), REPLY_TOML);
+        reply_tick(&state).await;
+        assert_eq!(repliers(&pool, post).await, who[1..]);
+
+        // Hers is still unanswered, and the next pass answers it.
+        mock.reset().await;
+        answers(&mock).await;
+        reply_tick(&state).await;
+        assert_eq!(repliers(&pool, post).await, [who[1], who[0]]);
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_mentioned_non_author_reads_her_own_world(pool: sqlx::PgPool) {
+        let (owner, author, _) = seed_town_world(&pool).await;
+        let (post, who) = seed_thread(&pool, owner, author, &["Bea"]).await;
+        set_card(&pool, author, serde_json::json!({"setting": "modern"})).await;
+        let hers = serde_json::json!({"setting": ["shang", "unclothed"]});
+        set_card(&pool, who[0], hers).await;
+        let mock = MockServer::start().await;
+        answers(&mock).await;
+        let state = town_test_state(pool.clone(), &mock.uri(), REPLY_TOML);
+        const HEAD: &str = "你是「Bea」。用户在「Aria」的贴文下 @ 了你（to 为你的留言），请自然回应最近一条 @ 你的留言。只输出评论正文，一两句话，口语化，";
+        for (n, clause) in [
+            "语气与内容须符合 worldview 描述的世界观；you.world 是你出身的世界，与 worldview 冲突时以 worldview 为准。",
+            "语气与内容须符合 you.world 描述的世界，没有 you.world 就按现代。",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            user_says(&pool, post, &[("你呢", Some(who[0]))]).await;
+            reply_tick(&state).await;
+            let p = user_payload(&mock, n).await;
+            assert!(
+                p.starts_with(&format!("{HEAD}{clause}用用户最近那条留言所用的语言回复。")),
+                "{p}"
+            );
+            let d = data_of(&p);
+            assert_eq!(d["you"]["world"], "酒池肉林的商朝 + 没有衣服存在的纪元");
+            assert_eq!(d["post"]["world"], "现代");
+
+            sqlx::query("DELETE FROM engine.world_worldviews")
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query("DELETE FROM engine.world_post_comments WHERE source = 'reply'")
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
     }
 }

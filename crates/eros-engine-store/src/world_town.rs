@@ -8,7 +8,7 @@
 
 use chrono::{DateTime, Utc};
 use sqlx::PgPool;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -434,24 +434,30 @@ impl<'a> WorldTownRepo<'a> {
     }
 
     /// Posts whose `last_user_comment_at` stamp has settled past the
-    /// debounce, within the activity window, with no persona comment after
-    /// it (spec §3.3, issue #176). The stamp IS the latest-user-comment time
-    /// (kept current by `insert_user_comment`), so no LATERAL probe is
-    /// needed here; `window` bounds the scan to recently active threads —
+    /// debounce, within the activity window, with at least one unanswered
+    /// user comment among their `thread_comments` newest (spec §3.3, issue
+    /// #176; spec 2027-01-01-group-join-turn-group-admins-town-pictures-and-
+    /// town-mentions-design.md §7.4). A comment that mentions a character is
+    /// unanswered while she is active and has not commented after it; one
+    /// that mentions nobody, while the post's author is active and has not
+    /// commented after it, nor anybody in a round. The pass reads the same
+    /// rule off the loaded thread. The stamp IS the latest-user-comment time
+    /// (kept current by `insert_user_comment`), so the time gates need no
+    /// LATERAL probe; `window` bounds the scan to recently active threads —
     /// index-driven via `idx_world_posts_reply` — instead of walking every
-    /// published post ever. Author must still be active (§6). Cooldown is
-    /// filtered here (excludes posts still inside `last_reply_at`'s cooldown
-    /// window) and the scan returns AT MOST ONE candidate per owner via
-    /// `DISTINCT ON`, oldest-first across owners — fairness under cap
-    /// pressure, so a capped owner with many pending threads occupies at
-    /// most one batch slot per tick instead of starving every other owner.
-    /// The daily cap itself stays in the pipeline (single source of truth in
-    /// `count_replies_today`).
+    /// published post ever. Cooldown is filtered here (excludes posts still
+    /// inside `last_reply_at`'s cooldown window) and the scan returns AT MOST
+    /// ONE candidate per owner via `DISTINCT ON`, oldest-first across owners
+    /// — fairness under cap pressure, so a capped owner with many pending
+    /// threads occupies at most one batch slot per tick instead of starving
+    /// every other owner. The daily cap itself stays in the pipeline (single
+    /// source of truth in `count_replies_today`).
     pub async fn list_reply_candidates(
         &self,
         window: Duration,
         debounce: Duration,
         cooldown: Duration,
+        thread_comments: i64,
         limit: i64,
     ) -> Result<Vec<ReplyCandidate>, sqlx::Error> {
         sqlx::query_as(
@@ -462,8 +468,7 @@ impl<'a> WorldTownRepo<'a> {
                  FROM engine.world_posts p \
                  JOIN engine.world_enrollments we \
                    ON we.owner_uid = p.owner_uid AND we.town_enabled \
-                 JOIN engine.persona_instances pi \
-                   ON pi.id = p.instance_id AND pi.status = 'active' \
+                 LEFT JOIN engine.persona_instances pi ON pi.id = p.instance_id \
                  JOIN engine.world_states ws ON ws.owner_uid = p.owner_uid \
                  WHERE p.last_user_comment_at > now() - make_interval(secs => $1) \
                    AND p.last_user_comment_at <= now() - make_interval(secs => $2) \
@@ -471,10 +476,27 @@ impl<'a> WorldTownRepo<'a> {
                         OR p.last_reply_at < now() - make_interval(secs => $3)) \
                    AND ws.worldview_set_at IS NOT NULL \
                    AND p.published_at >= ws.worldview_set_at \
-                   AND NOT EXISTS ( \
-                       SELECT 1 FROM engine.world_post_comments a \
-                       WHERE a.post_id = p.id AND a.author_instance_id IS NOT NULL \
-                         AND a.created_at > p.last_user_comment_at) \
+                   AND EXISTS ( \
+                       SELECT 1 FROM ( \
+                           SELECT c.id, c.created_at, c.author_instance_id, c.mention_instance_id \
+                           FROM engine.world_post_comments c \
+                           WHERE c.post_id = p.id \
+                           ORDER BY c.created_at DESC, c.id DESC LIMIT $5) u \
+                       LEFT JOIN engine.persona_instances mi ON mi.id = u.mention_instance_id \
+                       WHERE u.author_instance_id IS NULL \
+                         AND CASE WHEN u.mention_instance_id IS NOT NULL THEN \
+                               mi.status = 'active' AND NOT EXISTS ( \
+                                 SELECT 1 FROM engine.world_post_comments a \
+                                 WHERE a.post_id = p.id \
+                                   AND a.author_instance_id = u.mention_instance_id \
+                                   AND (a.created_at, a.id) > (u.created_at, u.id)) \
+                             ELSE \
+                               pi.status = 'active' AND NOT EXISTS ( \
+                                 SELECT 1 FROM engine.world_post_comments a \
+                                 WHERE a.post_id = p.id AND a.author_instance_id IS NOT NULL \
+                                   AND (a.source = 'round' OR a.author_instance_id = p.instance_id) \
+                                   AND (a.created_at, a.id) > (u.created_at, u.id)) \
+                             END) \
                  ORDER BY p.owner_uid, p.last_user_comment_at ASC \
              ) sub \
              ORDER BY last_user_comment_at ASC \
@@ -484,8 +506,20 @@ impl<'a> WorldTownRepo<'a> {
         .bind(debounce.as_secs_f64())
         .bind(cooldown.as_secs_f64())
         .bind(limit)
+        .bind(thread_comments)
         .fetch_all(self.pool)
         .await
+    }
+
+    /// The instances among `ids` whose status is 'active'.
+    pub async fn active_instances(&self, ids: &[Uuid]) -> Result<HashSet<Uuid>, sqlx::Error> {
+        let active: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM engine.persona_instances WHERE id = ANY($1) AND status = 'active'",
+        )
+        .bind(ids)
+        .fetch_all(self.pool)
+        .await?;
+        Ok(active.into_iter().collect())
     }
 
     /// Reply-responder comments spent today (UTC day) for this owner —
@@ -905,6 +939,7 @@ mod tests {
         let (owner, inst) = seed_town_owner(&pool).await;
         let post = seed_post(&pool, owner, inst, "p", true).await;
         // Settled user comment: inside the window, past the debounce.
+        seed_row(&pool, post, None, None, 2).await;
         sqlx::query(
             "UPDATE engine.world_posts SET last_user_comment_at = now() - interval '2 minutes' \
              WHERE id = $1",
@@ -921,7 +956,7 @@ mod tests {
             .unwrap()
             .contains(&owner));
         assert_eq!(
-            repo.list_reply_candidates(T_WINDOW, T_DEBOUNCE, T_COOLDOWN, 10)
+            repo.list_reply_candidates(T_WINDOW, T_DEBOUNCE, T_COOLDOWN, 20, 10)
                 .await
                 .unwrap()
                 .len(),
@@ -952,7 +987,7 @@ mod tests {
                 "{content:?}: comment rounds run without a worldview"
             );
             assert_eq!(
-                repo.list_reply_candidates(T_WINDOW, T_DEBOUNCE, T_COOLDOWN, 10)
+                repo.list_reply_candidates(T_WINDOW, T_DEBOUNCE, T_COOLDOWN, 20, 10)
                     .await
                     .unwrap()
                     .len(),
@@ -969,7 +1004,7 @@ mod tests {
             .await
             .unwrap();
         assert!(repo
-            .list_reply_candidates(T_WINDOW, T_DEBOUNCE, T_COOLDOWN, 10)
+            .list_reply_candidates(T_WINDOW, T_DEBOUNCE, T_COOLDOWN, 20, 10)
             .await
             .unwrap()
             .is_empty());
@@ -984,6 +1019,7 @@ mod tests {
                                                           // (oldest-first) would pick THIS one, so the assertion below proves
                                                           // the filter, not tie-breaking luck.
         let old = seed_post(&pool, owner, inst, "旧纪元贴文", true).await;
+        seed_row(&pool, old, None, None, 3).await;
         sqlx::query(
             "UPDATE engine.world_posts \
              SET published_at = now() - interval '3 days', \
@@ -995,6 +1031,7 @@ mod tests {
         .await
         .unwrap();
         let fresh = seed_post(&pool, owner, inst, "新纪元贴文", true).await;
+        seed_row(&pool, fresh, None, None, 2).await;
         sqlx::query(
             "UPDATE engine.world_posts SET last_user_comment_at = now() - interval '2 minutes' \
              WHERE id = $1",
@@ -1006,7 +1043,7 @@ mod tests {
 
         let repo = WorldTownRepo { pool: &pool };
         let cands = repo
-            .list_reply_candidates(T_WINDOW, T_DEBOUNCE, T_COOLDOWN, 10)
+            .list_reply_candidates(T_WINDOW, T_DEBOUNCE, T_COOLDOWN, 20, 10)
             .await
             .unwrap();
         assert_eq!(cands.len(), 1);
@@ -1035,7 +1072,7 @@ mod tests {
             .unwrap();
         assert!(repo.round_posts(owner, 10).await.unwrap().is_empty());
         assert!(repo
-            .list_reply_candidates(T_WINDOW, T_DEBOUNCE, T_COOLDOWN, 10)
+            .list_reply_candidates(T_WINDOW, T_DEBOUNCE, T_COOLDOWN, 20, 10)
             .await
             .unwrap()
             .is_empty());
@@ -1392,7 +1429,7 @@ mod tests {
 
         // No user comment yet ⇒ no candidate.
         assert!(repo
-            .list_reply_candidates(window, debounce, cooldown, 10)
+            .list_reply_candidates(window, debounce, cooldown, 20, 10)
             .await
             .unwrap()
             .is_empty());
@@ -1403,7 +1440,7 @@ mod tests {
             .unwrap()
             .created();
         assert!(repo
-            .list_reply_candidates(window, debounce, cooldown, 10)
+            .list_reply_candidates(window, debounce, cooldown, 20, 10)
             .await
             .unwrap()
             .is_empty());
@@ -1418,7 +1455,7 @@ mod tests {
         .await
         .unwrap();
         let cands = repo
-            .list_reply_candidates(window, debounce, cooldown, 10)
+            .list_reply_candidates(window, debounce, cooldown, 20, 10)
             .await
             .unwrap();
         assert_eq!(cands.len(), 1);
@@ -1428,7 +1465,7 @@ mod tests {
         // Persona reply after the user comment clears the candidate.
         assert!(repo.insert_reply_comment(post, inst, "在的").await.unwrap());
         assert!(repo
-            .list_reply_candidates(window, debounce, cooldown, 10)
+            .list_reply_candidates(window, debounce, cooldown, 20, 10)
             .await
             .unwrap()
             .is_empty());
@@ -1440,7 +1477,7 @@ mod tests {
             .unwrap()
             .created();
         assert!(repo
-            .list_reply_candidates(window, debounce, cooldown, 10)
+            .list_reply_candidates(window, debounce, cooldown, 20, 10)
             .await
             .unwrap()
             .is_empty());
@@ -1629,7 +1666,7 @@ mod tests {
 
         // Only ONE candidate surfaces for owner A: the older thread (post1).
         let cands = repo
-            .list_reply_candidates(window, debounce, cooldown, 10)
+            .list_reply_candidates(window, debounce, cooldown, 20, 10)
             .await
             .unwrap();
         assert_eq!(cands.len(), 1, "one candidate per owner");
@@ -1639,7 +1676,7 @@ mod tests {
         // other pending thread (post2) surfaces instead — never both.
         assert!(repo.claim_reply_cooldown(post1, cooldown).await.unwrap());
         let cands = repo
-            .list_reply_candidates(window, debounce, cooldown, 10)
+            .list_reply_candidates(window, debounce, cooldown, 20, 10)
             .await
             .unwrap();
         assert_eq!(cands.len(), 1);
@@ -1664,7 +1701,7 @@ mod tests {
 
         // Both owners get exactly one slot each, oldest thread first overall.
         let cands = repo
-            .list_reply_candidates(window, debounce, cooldown, 10)
+            .list_reply_candidates(window, debounce, cooldown, 20, 10)
             .await
             .unwrap();
         assert_eq!(cands.len(), 2, "one candidate per owner, both eligible");
@@ -1697,7 +1734,7 @@ mod tests {
         .await
         .unwrap();
         assert!(
-            repo.list_reply_candidates(window, debounce, cooldown, 10)
+            repo.list_reply_candidates(window, debounce, cooldown, 20, 10)
                 .await
                 .unwrap()
                 .is_empty(),
@@ -1720,7 +1757,7 @@ mod tests {
         .await
         .unwrap();
         let cands = repo
-            .list_reply_candidates(window, debounce, cooldown, 10)
+            .list_reply_candidates(window, debounce, cooldown, 20, 10)
             .await
             .unwrap();
         assert_eq!(cands.len(), 1);
@@ -1771,7 +1808,7 @@ mod tests {
         repo.insert_round_comment_unchecked_for_test(post, commenter, "round", "round after user")
             .await;
         assert!(
-            repo.list_reply_candidates(window, debounce, cooldown, 10)
+            repo.list_reply_candidates(window, debounce, cooldown, 20, 10)
                 .await
                 .unwrap()
                 .is_empty(),
@@ -2083,5 +2120,138 @@ mod tests {
         assert_eq!(left.content, "@");
         assert_eq!(left.mention_instance_id, None);
         assert_eq!(left.mention_name, None);
+    }
+
+    /// A comment written `mins_ago`: `by` a character with a source, else the
+    /// user's, mentioning `to`.
+    async fn seed_row(
+        pool: &PgPool,
+        post: Uuid,
+        by: Option<(Uuid, &str)>,
+        to: Option<Uuid>,
+        mins_ago: i32,
+    ) {
+        sqlx::query(
+            "INSERT INTO engine.world_post_comments \
+                 (post_id, author_instance_id, source, content, mention_instance_id, created_at) \
+             VALUES ($1, $2, $3, 'hi', $4, now() - make_interval(mins => $5))",
+        )
+        .bind(post)
+        .bind(by.map(|(id, _)| id))
+        .bind(by.map(|(_, source)| source))
+        .bind(to)
+        .bind(mins_ago)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    /// A post of Aria's that the three time gates let through, with Rin and Mo
+    /// of the same town: `(post, aria, rin, mo)`.
+    async fn seed_waiting_post(pool: &PgPool) -> (Uuid, Uuid, Uuid, Uuid) {
+        let (owner, aria) = seed_town_owner(pool).await;
+        let rin = seed_character(pool, owner, "Rin").await;
+        let mo = seed_character(pool, owner, "Mo").await;
+        let post = seed_post(pool, owner, aria, "hello", true).await;
+        sqlx::query(
+            "UPDATE engine.world_posts SET last_user_comment_at = now() - interval '5 minutes' \
+             WHERE id = $1",
+        )
+        .bind(post)
+        .execute(pool)
+        .await
+        .unwrap();
+        (post, aria, rin, mo)
+    }
+
+    async fn archive(pool: &PgPool, inst: Uuid) {
+        sqlx::query("UPDATE engine.persona_instances SET status = 'archived' WHERE id = $1")
+            .bind(inst)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+
+    /// Whether the scan finds a post, reading `thread_comments` of a thread.
+    async fn waits(pool: &PgPool, thread_comments: i64) -> bool {
+        !WorldTownRepo { pool }
+            .list_reply_candidates(T_WINDOW, T_DEBOUNCE, T_COOLDOWN, thread_comments, 10)
+            .await
+            .unwrap()
+            .is_empty()
+    }
+
+    #[sqlx::test]
+    async fn a_mention_makes_the_post_a_candidate_until_she_comments(pool: PgPool) {
+        let (post, aria, rin, mo) = seed_waiting_post(&pool).await;
+        seed_row(&pool, post, Some((rin, "round")), None, 10).await;
+        assert!(!waits(&pool, 20).await);
+        seed_row(&pool, post, None, Some(rin), 5).await;
+        let cands = WorldTownRepo { pool: &pool }
+            .list_reply_candidates(T_WINDOW, T_DEBOUNCE, T_COOLDOWN, 20, 10)
+            .await
+            .unwrap();
+        assert_eq!(cands.len(), 1);
+        assert_eq!(cands[0].post_id, post);
+        assert_eq!(cands[0].author_instance_id, aria);
+        // Nobody else answers for her, the author included.
+        seed_row(&pool, post, Some((mo, "round")), None, 4).await;
+        seed_row(&pool, post, Some((aria, "reply")), None, 3).await;
+        assert!(waits(&pool, 20).await);
+        seed_row(&pool, post, Some((rin, "round")), None, 2).await;
+        assert!(!waits(&pool, 20).await);
+    }
+
+    #[sqlx::test]
+    async fn a_mention_of_an_inactive_character_is_no_candidate(pool: PgPool) {
+        let (post, _, rin, _) = seed_waiting_post(&pool).await;
+        seed_row(&pool, post, None, Some(rin), 5).await;
+        assert!(waits(&pool, 20).await);
+        archive(&pool, rin).await;
+        assert!(!waits(&pool, 20).await);
+    }
+
+    #[sqlx::test]
+    async fn a_plain_comment_is_answered_by_a_round_comment_but_not_by_a_mention_reply(
+        pool: PgPool,
+    ) {
+        let (post, _, rin, _) = seed_waiting_post(&pool).await;
+        seed_row(&pool, post, None, None, 5).await;
+        seed_row(&pool, post, Some((rin, "reply")), None, 4).await;
+        assert!(waits(&pool, 20).await);
+        seed_row(&pool, post, Some((rin, "round")), None, 3).await;
+        assert!(!waits(&pool, 20).await);
+    }
+
+    #[sqlx::test]
+    async fn a_mention_keeps_a_post_with_an_inactive_author_a_candidate(pool: PgPool) {
+        let (post, aria, rin, _) = seed_waiting_post(&pool).await;
+        archive(&pool, aria).await;
+        seed_row(&pool, post, None, None, 6).await;
+        assert!(!waits(&pool, 20).await);
+        seed_row(&pool, post, None, Some(rin), 5).await;
+        assert!(waits(&pool, 20).await);
+    }
+
+    #[sqlx::test]
+    async fn a_mention_outside_the_slice_is_no_candidate(pool: PgPool) {
+        let (post, _, rin, mo) = seed_waiting_post(&pool).await;
+        seed_row(&pool, post, None, Some(rin), 5).await;
+        seed_row(&pool, post, Some((mo, "round")), None, 4).await;
+        assert!(waits(&pool, 2).await);
+        seed_row(&pool, post, Some((mo, "round")), None, 3).await;
+        assert!(!waits(&pool, 2).await);
+        assert!(waits(&pool, 3).await);
+    }
+
+    #[sqlx::test]
+    async fn active_instances_leaves_out_the_archived_and_the_unknown(pool: PgPool) {
+        let (_, aria, rin, _) = seed_waiting_post(&pool).await;
+        archive(&pool, rin).await;
+        let active = WorldTownRepo { pool: &pool }
+            .active_instances(&[aria, rin, Uuid::new_v4()])
+            .await
+            .unwrap();
+        assert_eq!(active, HashSet::from([aria]));
     }
 }
