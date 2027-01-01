@@ -914,7 +914,7 @@ dreaming 清扫器一次认领最多十段关系，轮到哪一段才刷新哪�
 | `world_director` | `pipeline::world::sweeper`，经由 `resolve_world_director()`（后台按 owner 逐一执行的世界状态 director 轮次；任务块缺失/空白、设置了 `WORLD_DISABLED`，或 `WORLD_TICK_SECS=0` 时关闭） | live（opt-in） |
 | `world_stories_director` | `pipeline::story::sweeper`，经由 `resolve_world_stories_director()`（按角色执行的故事轮次，有自己的循环，还要求 `world_director` 已配置；任务块缺失/空白、设置了 `WORLD_DISABLED` 或 `WORLD_STORIES_DISABLED`，或 `WORLD_TICK_SECS=0` 时关闭） | live（opt-in） |
 | `world_post` | `pipeline::world_post::run`，在 `pipeline::world::sweeper` 的一轮存好之后，经由 `resolve_world_post()`（[小镇的贴文](world-system.zh.md#贴文)由单独一次调用来写；任务块缺失时由导演写；小镇关着的 owner、或设置了 `WORLD_TOWN_DISABLED` 时不调用） | live（opt-in） |
-| `world_post_image` | `routes::world_town`，经由 `resolve_world_post_image()`（[贴文配图](world-system.zh.md#贴文配图)的提示词，在客户端第一次来要时合成；有这个任务块时，写贴文的一方才可以给贴文打标记，一轮最多 `max_per_round` 条；任务块缺失时不会有贴文被标记，没有存下提示词的贴文在该路由得到 409。见[下文](#tasksworld_post_image--贴文配图opt-in)） | live（opt-in） |
+| `world_post_image` | `routes::world_town`，经由 `resolve_world_post_image()`（[贴文配图](world-system.zh.md#贴文配图)的提示词，在客户端第一次请求时合成；有这个任务块时，写贴文的一方才可以给贴文打标记，一轮最多 `max_per_round` 条；任务块缺失时不会有贴文被标记，没有存下提示词的贴文在该路由得到 409。见[下文](#tasksworld_post_image--贴文配图opt-in)） | live（opt-in） |
 | `world_comment` | `pipeline::world_town::sweeper`，经由 `resolve_world_comment()`（每小时一次的 world-town 评论轮次，还要求 `world_director` 已配置——贴文只能在它下游产生；任务块缺失/空白、设置了 `WORLD_DISABLED` 或 `WORLD_TOWN_DISABLED`、或 `WORLD_TICK_SECS=0` 时关闭） | live（opt-in） |
 | `world_reply` | `pipeline::world_town::sweeper`，经由 `resolve_world_reply()`（对 world-town 帖子上用户评论的去抖/冷却/限额 responder 回复，还要求 `world_director` 已配置；任务块缺失/空白、设置了 `WORLD_DISABLED` 或 `WORLD_TOWN_DISABLED`、或 `WORLD_TICK_SECS=0` 时关闭） | live（opt-in） |
 | `embedding` | 启动时的 `EmbeddingRouter::from_config()`（`main.rs`），经由 `ModelConfig::resolve_embedding()`——把 `embed_query`/`embed_document`/`embed_documents` 路由到原生 Voyage、内置 OpenRouter embeddings 端点、或某个 `[providers]` 条目；块缺失 = 原生 Voyage `voyage-4-lite` | live |
@@ -1713,7 +1713,7 @@ max_per_round = 1           # 一轮里可以带配图的贴文条数
   `timeout_secs`（默认 15，按每次尝试算）。不向 `[tasks.chat_image_prompt_compose]` 借用。不支持 tier。
 - **提示词**可选。请求的 `image.prompt_variant` 先在这个块的 `filter_prompt` 里选；它不写、空白或选不出时，在 `[tasks.chat_image_prompt_compose]` 的里面选；
   还是没有时，用内置的合成器提示词。三种[形态](#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)都接受。两个块的 `filter_prompt` 都没有的变体会记一条 `warn`。
-- **不是 fail-open。** 没有肖像回退：整条链都没给出结果时，和 [compose 端点](api-reference.zh.md#post-personainstance_idimagecompose)同一情形下的响应一样，什么都不存。
+- **不是 fail-open。** 没有肖像回退：整条链都没给出结果时，响应和 [compose 端点](api-reference.zh.md#post-personainstance_idimagecompose)在同一情形下的一样，什么都不存。
 
 载荷，以及自定义提示词要为 `[贴文]` 那一段写的话，见[合成器](#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)。每次合成在
 `engine.chat_images_events` 里写一行，`source = 'world_post'`（见 [LLM audit](llm-audit.zh.md#enginechat_images_events)），它的调用在 `engine.llm_generations` 里是

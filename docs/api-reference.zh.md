@@ -1413,8 +1413,8 @@ composer 会被告知这个事件是她此刻的状态（`[此刻状态]`），�
 它按这一对的回复最近记下的 scope 生成，不看请求带的，也不用 `outfit`。
 
 事件在她开口之前就写下，时间是调用的那一刻，它的行不指向任何消息。第一次的响应里，`message_id` 是这个请求的 id；用同一个 `event_key` 再调，
-返回的事件 `message_id` 和 `message` 都是 `null`。生成失败、回复为空，或她的另一个请求、两人关系状态的变化先落库时，事件留下，她什么都不说：失败时返回上游错误，
-另外两种返回事件和 `message: null`。
+返回的事件 `message_id` 和 `message` 都是 `null`。生成失败、回复为空，或她的另一个请求、两人关系状态的变化先落库时，事件留下，她什么都不说。失败时返回上游错误，
+其余情形返回事件和 `message: null`。
 
 **离线类。** `away_from_phone`、`busy`、`in_battle`、`napping`、`bros_gathering`、`sis_gathering`、`having_sex`，以及女性角色的
 `out_shopping` 持续期间，角色联系不上；对其他角色，`out_shopping` 是一件普通的插曲（`"offline": false`，每一档都讲出来），
@@ -2753,7 +2753,7 @@ JWT 的 `sub`，否则 `403`。渲染完全是下游的事，这四条端点只�
 { "image": { "style": "realistic", "aspect_ratio": "3:4" } }
 ```
 
-请求体是一个 JSON 对象，没什么要说时传 `{}`。`image` 就是聊天发送的 [`image` 块](#post-compchatsession_idmessagestream)：`style`、`style_text`、
+请求体是一个 JSON 对象，不带任何字段时传 `{}`。`image` 就是聊天发送的 [`image` 块](#post-compchatsession_idmessagestream)：`style`、`style_text`、
 `aspect_ratio` 和 `prompt_variant`，都是可选的。`force` 被忽略。
 
 ```json
@@ -2765,7 +2765,7 @@ JWT 的 `sub`，否则 `403`。渲染完全是下游的事，这四条端点只�
 - `aspect_ratio` —— 合成提示词时用的画幅；当时没有指定就没有这个键。
 
 第一次成功的调用合成提示词，存在贴文上。之后每次都返回存下的那一份，不用请求里的 `image`，所以风格和画幅以第一次的为准。请求体仍然要能解析，见下表第一行。
-两个第一次同时到达时两边都会合成，先存下的保留，两边都返回它。
+两个第一次调用同时到达时，两边都会合成，保留先存下的那份，两边都返回它。
 
 失败模式，按检查的先后：
 

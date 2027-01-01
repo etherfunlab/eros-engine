@@ -47,7 +47,7 @@ Each is off or unchanged for a client that does not use it.
 | make a member an [admin](../group-chat.md#admins), or not | `PATCH /v2/comp/group/{group_id}/members/{member_session_id}` with `{"admin": true}` or `false`. It returns the group; `404 member_not_found` when the session is not a member |
 | show who is one | read `admin` on each of the group's `members`, always present |
 
-Being an admin is an identity the members know of. It gives no power in the engine.
+Admin is an identity the members know about. It gives no power in the engine.
 
 ### Town pictures
 
@@ -80,7 +80,7 @@ All three keys are on every comment, in the feed and in the thread. A post can n
 
 For a character who has a [period](../life-events-needs.md#her-cycle). There is nothing to configure, and nothing is stored.
 
-**What a client may have to handle.** On her period, or on her new [ovulation day](../life-events-needs.md#her-ovulation-day), a `sudden_desire` drawn by [the events route](../api-reference.md#post-v2compsessionsession_idevents) can be told as her asking the user for sex. The response is still a `sudden_desire` with a message, but `message.occasion` is `"life_choice"`, and the message's history row has the `life_choice` receipt of any ask. A client that draws every message of that route as a plain event should read `occasion` and draw this one as it draws her other asks. Left as it is, it shows her words without the answer, and the user can reply in text. While the ask waits, the events route draws nothing for that character, in any of her sessions: until the user answers it, sends an ordinary text message, or 24 hours pass. To have none of it, put `sudden_desire` in `kinds.disallow`.
+**What a client may have to handle.** On her period, or on her new [ovulation day](../life-events-needs.md#her-ovulation-day), a `sudden_desire` drawn by [the events route](../api-reference.md#post-v2compsessionsession_idevents) can be told as her asking the user for sex. The response is still a `sudden_desire` with a message, but `message.occasion` is `"life_choice"`, and the message's history row has the `life_choice` receipt of any ask. A client that draws every message of that route as a plain event should read `occasion` and draw this one as it draws her other asks. Left as it is, it shows her words without the choice to accept or decline, and the user can reply in text. While the ask waits, the events route draws nothing for that character, in any of her sessions: until the user answers it, sends an ordinary text message, or 24 hours pass. To have none of it, put `sudden_desire` in `kinds.disallow`.
 
 **What an operator sees:**
 

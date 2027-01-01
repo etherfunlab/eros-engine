@@ -1847,7 +1847,7 @@ as the composer's test surface, so it reports failure instead of masking it).
 
 The picture of a World Town post has [a task of its own](#tasksworld_post_image--a-town-posts-picture-opt-in)
 with the same contract, and runs this task's `filter_prompt` when it has none. Its
-payload is the seven base slots and `[此刻时段]`, and ends with one section more,
+payload is the seven base slots and `[此刻时段]`, and ends with one more section,
 `[贴文]`, the text of the post; `[最近场景]` and `[对方最新消息]` are then `（无）`. The
 built-in prompt has a sentence for it: `When a [贴文] section is present, it is the post the picture goes with: the picture shows what that post describes, and there is no chat scene or user message to read.` A custom `filter_prompt` that serves both, each
 variant of it included, needs the same sentence.
@@ -2076,7 +2076,7 @@ max_per_round = 1           # posts of one round that may carry a picture
 ```
 
 - **On** when the block is present. With it absent no post is flagged, the writer is
-  told nothing of pictures, and the route answers `409 image_unavailable` for a post
+  told nothing about pictures, and the route answers `409 image_unavailable` for a post
   flagged earlier that has no kept prompt. A kept prompt is returned either way.
 - **`max_per_round`** (default `1`; `0` reads as `1`): how many posts of one round
   keep the flag, the first ones in the order of the output.
@@ -2089,9 +2089,9 @@ max_per_round = 1           # posts of one round that may carry a picture
   from `[tasks.chat_image_prompt_compose]`'s; when that gives none either, it is the
   built-in composer prompt. All three [shapes](#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns)
   are accepted. A variant that neither block's `filter_prompt` has logs a `warn`.
-- **Not fail-open.** There is no portrait fallback: a chain that gives nothing answers
-  as [the compose endpoint](api-reference.md#post-personainstance_idimagecompose) does in
-  that case, and nothing is kept.
+- **Not fail-open.** There is no portrait fallback: when the whole chain fails, the route
+  answers as [the compose endpoint](api-reference.md#post-personainstance_idimagecompose)
+  does, and nothing is kept.
 
 The payload, and the sentence a custom prompt needs for its `[贴文]` section, are
 [with the composer](#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns).

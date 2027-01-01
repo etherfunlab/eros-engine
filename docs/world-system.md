@@ -372,7 +372,7 @@ asks for it. It draws nothing.
 content 写的是她此刻看得见的样子或所在时，可以给这条贴文加 "image": true，表示配一张她的照片；一轮最多 {max_per_round} 条。
 ```
 
-and the `posts` schema has an optional boolean `image`. Of the posts it stores,
+The `posts` schema also has an optional boolean `image`. Of the posts it stores,
 the engine keeps the flag on the first `max_per_round` that have it, in the order
 of the output, and clears it on the rest. `max_per_round` is 1 by default and at
 least 1. A `filter_prompt` that lists the output keys should list `image` too.
@@ -383,8 +383,8 @@ It does not say whether one was drawn; a client keeps track of that. For a post
 that wants one, a client calls
 [the picture route](api-reference.md#post-worldtownuser_idpostspost_idimage-request).
 The first call that succeeds composes the prompt and keeps it on the post
-(`world_posts.image_request`). Every later one returns what is kept, with or
-without the section. A picture nobody asks for costs no call.
+(`world_posts.image_request`). Every later one returns what is kept, even
+when the section is gone. A picture nobody asks for costs no call.
 
 **What the composer reads** is the
 [chat composer's payload](model-config.md#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns),
@@ -534,7 +534,7 @@ equal the JWT `sub`):
   comment (1000-char cap); 404 if the post isn't visible to that user. With
   `mention`, a character's instance id, she answers in place of the author. She has
   to be active and have written the post or a comment under it, otherwise
-  `422 mention_not_in_thread`. The engine reads no `@name` out of the text.
+  `422 mention_not_in_thread`. The engine does not look for an `@name` in the text.
 - `POST /world/town/{user_id}/posts/{post_id}/image-request` — the prompt of the
   [picture](#pictures) a post wants, composed once and kept.
 

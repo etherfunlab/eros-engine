@@ -1421,8 +1421,8 @@ one, and a `period` row is never the background they read ([beyond the chat](#be
 #### Her ovulation day
 
 Each cycle has one: the 24 hours that begin 14 days after the cycle's due moment, the anchor's own
-cycle included. It runs from the anchor's time of day to the same time the next day and is no
-calendar day on anybody's clock. Like her period it is derived when something reads it and never
+cycle included. It runs from the anchor's time of day to the same time the next day and
+matches no calendar day. Like her period it is derived when something reads it and never
 stored, and a late period does not move it. A persona with no cycle has none, and so has one who has
 not had her first period. No prompt names the day, no route returns it, and the world directors do
 not read it.
@@ -1433,15 +1433,15 @@ On it:
 - a drawn `sudden_desire` can be her ask for sex ([out of temper](#out-of-temper));
 - the roll on goodwill accepts the user's `sex_together`, with protection or without, three times as
   often ([the passion group](#the-passion-group));
-- sex she agrees to, or is given a yes to, is rough. Her reply to the user's accepted `sex_together`
+- sex she agrees to, or that the user agrees to when she asks, is rough. Her reply to the user's accepted `sex_together`
   reads one sentence more ([the passion group](#the-passion-group)), and her reply to a yes to her own
   `sleep_together` has a cue of its own: （对方答应了你的邀请，你们这次想来得粗暴、激烈一点。） for the ordinary
   ask, and those [without protection](#her-ask-without-protection) and
   [out of temper](#out-of-temper) below. The picture, the event and a refusal are as on any day.
 
 After it, when a `having_sex`, `just_have_sex` or `having_sex_together` started on the day,
-`period_scare` and `pregnancy_scare` each weigh 3 times in every draw until the next due moment. When
-each can be drawn at all does not change, and protection is not read.
+`period_scare` and `pregnancy_scare` each weigh 3 times in every draw until the next due moment. What
+allows either to be drawn does not change, and protection is not read.
 
 The constants and the derivation are in `crates/eros-engine-core/src/cycle.rs`.
 
@@ -1969,7 +1969,7 @@ happens in water (`swim_together`, `scuba_dive_together`, `surf_together`, `wind
 `bath_together`, `body_wash_together`, `hot_tub_together`, `free_dive_together`, `hot_spring_naked_together`), that the rules above have
 not refused is rolled before the judge. Two times in three she refuses, with or without the LLM judge,
 and the refusal places nothing and drops no line. The other third goes to the judge as on any
-day, and a refusal it decides costs as usual. A late period rolls nothing, and nor does her period on a
+day, and a refusal it decides costs as usual. A late period rolls nothing, and neither does her period on a
 `sex_together` without protection ([the passion group](#the-passion-group)).
 
 An accepted one writes an event, in the same transaction as the stored answer. Each lasts 30
@@ -2442,7 +2442,7 @@ carries it into the prompts and the picture and nowhere else. In an example such
   protection ([world rules](#world-rules)).
 - **Without protection, on her period.** The taste roll runs as on any day. The goodwill roll after it
   then reads the user's [fame](affinity-model.md#fame) as well and only accepts, with a chance of
-  `0.6 × max(goodwill, 0)` plus the bond's part above plus `0.3 × max(fame, 0)`. For an incompatible
+  `0.6 × max(goodwill, 0)`, plus the bond's part above, plus `0.3 × max(fame, 0)`. For an incompatible
   pair that asks with `ignore_orientation` it is `0.3 × max(goodwill, 0) + 0.3 × max(fame, 0)`.
   Goodwill or fame below 0 takes nothing off and refuses nothing. What the roll leaves goes to the judge.
 - **On her ovulation day.** With protection or without, the goodwill roll accepts with three times its
@@ -4227,7 +4227,7 @@ When she is upset she may ask for sex to let it out: the same `sleep_together` o
 from temper instead of warmth, always without protection. Only she can start it; no user action
 asks for it. It comes after a turn, or [in place of a sudden desire](#in-place-of-a-sudden-desire).
 
-After a turn, the check runs after every judged 1:1 text turn, after `break_up` and before `confess`,
+The first kind is checked for after every judged 1:1 text turn, after `break_up` and before `confess`,
 and needs all of:
 
 - a cause (below), and its draw under the chance (below);
@@ -4287,8 +4287,8 @@ while her period is under way or on her ovulation day, her one message is this a
 - no cooldown of a kind in water is running and no `having_sex_together` is under way;
 - she has the clear runway and the right session every ask needs.
 
-A cause, the draw and its chance, her period and the three days since her last ask are not read. When
-one of the four fails she tells `sudden_desire` as any event ([how she tells it](#how-she-tells-it)).
+No cause is needed and no chance is rolled; her period and the three days since her last ask are not
+read. When one of the four fails she tells `sudden_desire` as any event ([how she tells it](#how-she-tells-it)).
 
 The `sudden_desire` event is written first, with its usual length and cooldown, no message of its own
 and no [script](#the-script-of-an-event). The ask is then generated under the recorded scopes, on the

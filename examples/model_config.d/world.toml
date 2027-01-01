@@ -64,7 +64,7 @@ filter_prompt = """
 """
 
 # 贴文配图，可选：有了这一节，写贴文的一方可以给贴文标上 image，引擎每轮保留最前面的
-# max_per_round 条；客户端来要时，引擎用这一节的模型写出那张图的提示词，不画图。
+# max_per_round 条；客户端请求时，引擎用这一节的模型写出那张图的提示词，不画图。
 # 模型和参数都用这一节自己的。filter_prompt 可以不写：不写时用
 # [tasks.chat_image_prompt_compose] 的，没有时用内置的。Spec:
 # docs/superpowers/specs/2027-01-01-group-join-turn-group-admins-town-pictures-and-town-mentions-design.md

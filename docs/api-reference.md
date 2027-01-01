@@ -1914,9 +1914,10 @@ recorded, not the request's, and takes no `outfit`.
 The event is stored before she speaks, at the moment of the call, and names no
 message in its row. The first response gives the ask's id as `message_id`; a repeat
 call with the same `event_key` returns the event with `message_id` and `message`
-`null`. When the generation fails, comes back blank, or another ask of hers or a
-change of their status lands first, the event stays and nothing is said: a failure returns the upstream error,
-the other two the event with `message: null`.
+`null`. When the generation fails or comes back blank, or when another ask of hers
+or a change of their status lands first, the event stays and nothing is said. A
+failure returns the upstream error; the other cases return the event with
+`message: null`.
 
 **Offline kinds.** `away_from_phone`, `busy`, `in_battle`, `napping`,
 `bros_gathering`, `sis_gathering`, `having_sex` and, for a female persona, `out_shopping` make
@@ -3622,7 +3623,7 @@ engine draws nothing. Requires `[tasks.world_post_image]`
 { "image": { "style": "realistic", "aspect_ratio": "3:4" } }
 ```
 
-The body is a JSON object, `{}` when there is nothing to say. `image` is the chat
+The body is a JSON object, `{}` when it carries no field. `image` is the chat
 send's [`image` block](#post-compchatsession_idmessagestream): `style`, `style_text`,
 `aspect_ratio` and `prompt_variant`, each optional. `force` is ignored.
 
@@ -3637,8 +3638,8 @@ send's [`image` block](#post-compchatsession_idmessagestream): `style`, `style_t
 
 The first call that succeeds composes the prompt and keeps it on the post. Every
 later call returns what is kept and uses nothing of its `image`, so the style and the
-ratio are those of the first. The body still has to parse: see the first row below. Two first calls at the same time both compose, the one
-stored first is kept, and both return it.
+ratio are those of the first. The body still has to parse: see the first row below. Two first calls that arrive together both compose; the
+prompt stored first is kept, and both return it.
 
 Failure modes, in the order they are checked:
 

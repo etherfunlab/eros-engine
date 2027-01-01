@@ -68,9 +68,9 @@ Group DTO:
 `speaker_session_id` is the speaker on an assistant row and `null` on a user
 row; `preview` is the content trimmed and cut to its first 120 characters
 (empty for an image-only row, with `is_image` true). A client lists groups
-without fetching each one's history. Text made of nothing but spaces, tabs and line
-breaks is no text here, so the user row of a [join turn](#a-join-turn) sent with an
-empty `content` is not visible and never `last_message`.
+without fetching each one's history. Content that is only spaces, tabs and line
+breaks does not count as text here, so the user row of a [join turn](#a-join-turn)
+sent with an empty `content` is not visible and is never `last_message`.
 
 `unread_count` is how many rows
 [`POST /comp/chat/{session_id}/read`](api-reference.md#post-compchatsession_idread)
@@ -103,9 +103,9 @@ they belong to the members' relationships.
 ### Admins
 
 `admin` on a member says whether the user made that persona an admin of the
-group. A member starts as none, and a group can have any number of admins. The
-flag is on the membership, so a member who is kicked and added again starts as
-none.
+group. No member starts as one, and a group can have any number of admins. The
+flag is on the membership, so a member who is kicked and added again is no longer
+one.
 
 It is an identity and carries no power. The admin reads her own role in her
 `[群聊]` block, the other speakers read it in their roster
