@@ -6669,6 +6669,17 @@
               "null"
             ]
           },
+          "reply_to": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReplyToDto",
+                "description": "The comment a character's comment answers, null when it answers none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "source": {
             "type": [
               "string",
@@ -8928,6 +8939,33 @@
             ],
             "description": "`null` clears the title.",
             "maxLength": 64
+          }
+        }
+      },
+      "ReplyToDto": {
+        "type": "object",
+        "required": [
+          "comment_id"
+        ],
+        "properties": {
+          "comment_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "A comment under the same post; it can be older than the page read."
+          },
+          "instance_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Who wrote it. NULL = the user themselves."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

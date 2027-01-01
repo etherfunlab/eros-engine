@@ -60,6 +60,17 @@ pub struct FeedCommentDto {
     pub mention_name: Option<String>,
     /// `round` or `reply` on a character's comment, null on the user's.
     pub source: Option<String>,
+    /// The comment a character's comment answers, null when it answers none.
+    pub reply_to: Option<ReplyToDto>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ReplyToDto {
+    /// A comment under the same post; it can be older than the page read.
+    pub comment_id: Uuid,
+    /// Who wrote it. NULL = the user themselves.
+    pub instance_id: Option<Uuid>,
+    pub name: Option<String>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -144,6 +155,11 @@ fn comment_dto(c: FeedComment) -> FeedCommentDto {
         mention_instance_id: c.mention_instance_id,
         mention_name: c.mention_name,
         source: c.source,
+        reply_to: c.reply_to_comment_id.map(|comment_id| ReplyToDto {
+            comment_id,
+            instance_id: c.reply_to_instance_id,
+            name: c.reply_to_name,
+        }),
     }
 }
 
@@ -291,7 +307,7 @@ async fn create_comment(
         .insert_user_comment(user_id, post_id, content, body.mention)
         .await?
     {
-        CommentInsert::Created(created) => Ok(Json(comment_dto(created))),
+        CommentInsert::Created(created) => Ok(Json(comment_dto(*created))),
         CommentInsert::PostNotFound => Err(AppError::NotFound("post not found".into())),
         CommentInsert::MentionNotInThread => Err(pre(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -850,6 +866,7 @@ mod tests {
         assert_eq!(created["mention_instance_id"], rin.to_string());
         assert_eq!(created["mention_name"], "Rin");
         assert_eq!(created.get("source"), Some(&Value::Null));
+        assert_eq!(created.get("reply_to"), Some(&Value::Null));
 
         let get = |path: String| {
             Request::builder()
@@ -870,7 +887,53 @@ mod tests {
             assert_eq!(persona["source"], "round");
             assert_eq!(persona.get("mention_instance_id"), Some(&Value::Null));
             assert_eq!(persona.get("mention_name"), Some(&Value::Null));
+            assert_eq!(persona.get("reply_to"), Some(&Value::Null));
         }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_comment_names_what_it_answers(pool: PgPool) {
+        let owner = Uuid::new_v4();
+        let (post, aria, rin, _) = seed_thread(&pool, owner).await;
+        let rins: Uuid = sqlx::query_scalar("SELECT id FROM engine.world_post_comments")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let mut app = build_router(test_state(pool.clone()));
+        let req = comment_request(owner, post, json!({"content": "好看"}));
+        let (_, mine) = send_request(&mut app, req).await;
+        let mine = &mine["comment_id"];
+        sqlx::query(
+            "INSERT INTO engine.world_post_comments \
+                 (post_id, author_instance_id, source, content, reply_to_comment_id, created_at) \
+             VALUES ($1, $2, 'round', '谢谢Rin', $3, now() + interval '1 second'), \
+                    ($1, $2, 'reply', '谢谢你', $4, now() + interval '2 seconds')",
+        )
+        .bind(post)
+        .bind(aria)
+        .bind(rins)
+        .bind(mine.as_str().unwrap().parse::<Uuid>().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+        let req = Request::builder()
+            .uri(format!("/world/town/{owner}/feed"))
+            .header(
+                header::AUTHORIZATION,
+                format!("Bearer {}", mint_test_jwt(owner)),
+            )
+            .body(Body::empty())
+            .unwrap();
+        let (_, feed) = send_request(&mut app, req).await;
+        let comments = &feed["posts"][0]["comments"];
+        assert_eq!(
+            comments[2]["reply_to"],
+            json!({"comment_id": rins, "instance_id": rin, "name": "Rin"})
+        );
+        assert_eq!(
+            comments[3]["reply_to"],
+            json!({"comment_id": mine, "instance_id": null, "name": null})
+        );
     }
 
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]

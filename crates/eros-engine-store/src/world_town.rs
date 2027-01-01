@@ -38,12 +38,17 @@ pub struct FeedComment {
     pub mention_name: Option<String>,
     /// 'round' or 'reply' on a character's comment, `None` on the user's.
     pub source: Option<String>,
+    /// The comment a character's comment answers, and who wrote that one: a
+    /// character, or the user with the last two `None`.
+    pub reply_to_comment_id: Option<Uuid>,
+    pub reply_to_instance_id: Option<Uuid>,
+    pub reply_to_name: Option<String>,
 }
 
 /// What became of a user comment.
 #[derive(Debug, Clone)]
 pub enum CommentInsert {
-    Created(FeedComment),
+    Created(Box<FeedComment>),
     /// The post is not one the owner's feed shows.
     PostNotFound,
     /// The mentioned character is not active or has not appeared under the
@@ -189,7 +194,9 @@ impl<'a> WorldTownRepo<'a> {
         let rows: Vec<ThreadRow> = sqlx::query_as(
             "SELECT c.id AS comment_id, c.post_id, c.author_instance_id, \
                     pg.name AS author_name, c.content, c.created_at, \
-                    c.mention_instance_id, mg.name AS mention_name, c.source, n.total \
+                    c.mention_instance_id, mg.name AS mention_name, c.source, \
+                    c.reply_to_comment_id, rc.author_instance_id AS reply_to_instance_id, \
+                    rg.name AS reply_to_name, n.total \
              FROM unnest($1::uuid[]) AS p(id) \
              CROSS JOIN LATERAL ( \
                  SELECT count(*) AS total FROM engine.world_post_comments \
@@ -201,6 +208,9 @@ impl<'a> WorldTownRepo<'a> {
              LEFT JOIN engine.persona_genomes pg ON pg.id = pi.genome_id \
              LEFT JOIN engine.persona_instances mi ON mi.id = c.mention_instance_id \
              LEFT JOIN engine.persona_genomes mg ON mg.id = mi.genome_id \
+             LEFT JOIN engine.world_post_comments rc ON rc.id = c.reply_to_comment_id \
+             LEFT JOIN engine.persona_instances ri ON ri.id = rc.author_instance_id \
+             LEFT JOIN engine.persona_genomes rg ON rg.id = ri.genome_id \
              ORDER BY c.post_id, c.created_at, c.id",
         )
         .bind(post_ids)
@@ -242,12 +252,17 @@ impl<'a> WorldTownRepo<'a> {
         sqlx::query_as(
             "SELECT c.id AS comment_id, c.post_id, c.author_instance_id, \
                     pg.name AS author_name, c.content, c.created_at, \
-                    c.mention_instance_id, mg.name AS mention_name, c.source \
+                    c.mention_instance_id, mg.name AS mention_name, c.source, \
+                    c.reply_to_comment_id, rc.author_instance_id AS reply_to_instance_id, \
+                    rg.name AS reply_to_name \
              FROM engine.world_post_comments c \
              LEFT JOIN engine.persona_instances pi ON pi.id = c.author_instance_id \
              LEFT JOIN engine.persona_genomes pg ON pg.id = pi.genome_id \
              LEFT JOIN engine.persona_instances mi ON mi.id = c.mention_instance_id \
              LEFT JOIN engine.persona_genomes mg ON mg.id = mi.genome_id \
+             LEFT JOIN engine.world_post_comments rc ON rc.id = c.reply_to_comment_id \
+             LEFT JOIN engine.persona_instances ri ON ri.id = rc.author_instance_id \
+             LEFT JOIN engine.persona_genomes rg ON rg.id = ri.genome_id \
              WHERE c.post_id = $1 \
                AND ($2::timestamptz IS NULL OR (c.created_at, c.id) < ($2, $3)) \
              ORDER BY c.created_at DESC, c.id DESC \
@@ -314,7 +329,7 @@ impl<'a> WorldTownRepo<'a> {
         Ok(match row {
             None => CommentInsert::PostNotFound,
             Some((Some(comment_id), Some(created_at), mention_name)) => {
-                CommentInsert::Created(FeedComment {
+                CommentInsert::Created(Box::new(FeedComment {
                     comment_id,
                     post_id,
                     author_instance_id: None,
@@ -324,7 +339,10 @@ impl<'a> WorldTownRepo<'a> {
                     mention_instance_id: mention,
                     mention_name,
                     source: None,
-                })
+                    reply_to_comment_id: None,
+                    reply_to_instance_id: None,
+                    reply_to_name: None,
+                }))
             }
             Some(_) => CommentInsert::MentionNotInThread,
         })
@@ -397,31 +415,38 @@ impl<'a> WorldTownRepo<'a> {
 
     /// Insert one hourly-round persona comment with validation folded into
     /// the INSERT (spec §3.2): post belongs to the owner and is published,
-    /// author is one of the owner's ACTIVE instances, the round path never
-    /// self-replies, and (P2 fix) the post's era is revalidated at insert
+    /// author is one of the owner's ACTIVE instances, the post's own author
+    /// only answers another character, and (P2 fix) the post's era is
+    /// revalidated at insert
     /// time — `p.published_at >= ws.worldview_set_at` — so a worldview reset
     /// that commits while this round's LLM call was in flight can't land
     /// fresh AI content on a now-pre-era post; `round_posts` already fed the
     /// round from the era current at fetch time, but the era can move
-    /// between that fetch and this INSERT. `false` = rejected (caller warns
-    /// + drops).
+    /// between that fetch and this INSERT. `reply_to` is kept when it is a
+    /// comment under the same post that she did not write, else the comment
+    /// has no target (spec 2027-01-02-town-reply-target-design.md §6).
+    /// `false` = rejected (caller warns + drops).
     pub async fn insert_round_comment(
         &self,
         owner_uid: Uuid,
         post_id: Uuid,
         author_instance_id: Uuid,
         content: &str,
+        reply_to: Option<Uuid>,
     ) -> Result<bool, sqlx::Error> {
         let res = sqlx::query(
             "INSERT INTO engine.world_post_comments \
-                 (post_id, author_instance_id, source, content) \
-             SELECT p.id, pi.id, 'round', $4 \
+                 (post_id, author_instance_id, source, content, reply_to_comment_id) \
+             SELECT p.id, pi.id, 'round', $4, t.id \
              FROM engine.world_posts p \
              JOIN engine.persona_instances pi \
                ON pi.id = $3 AND pi.owner_uid = p.owner_uid AND pi.status = 'active' \
              JOIN engine.world_states ws ON ws.owner_uid = p.owner_uid \
+             LEFT JOIN engine.world_post_comments t \
+               ON t.id = $5 AND t.post_id = p.id AND t.author_instance_id IS DISTINCT FROM $3 \
              WHERE p.id = $1 AND p.owner_uid = $2 \
-               AND p.published_at IS NOT NULL AND p.instance_id <> $3 \
+               AND p.published_at IS NOT NULL \
+               AND (p.instance_id <> $3 OR t.author_instance_id IS NOT NULL) \
                AND ws.worldview_set_at IS NOT NULL \
                AND p.published_at >= ws.worldview_set_at",
         )
@@ -429,6 +454,7 @@ impl<'a> WorldTownRepo<'a> {
         .bind(owner_uid)
         .bind(author_instance_id)
         .bind(content)
+        .bind(reply_to)
         .execute(self.pool)
         .await?;
         Ok(res.rows_affected() > 0)
@@ -441,8 +467,9 @@ impl<'a> WorldTownRepo<'a> {
     /// town-mentions-design.md §7.4). A comment that mentions a character is
     /// unanswered while she is active and has not commented after it; one
     /// that mentions nobody, while the post's author is active and has not
-    /// commented after it, nor anybody in a round. The pass reads the same
-    /// rule off the loaded thread. The stamp IS the latest-user-comment time
+    /// commented after it, nor anybody in a round. A comment that answers a
+    /// character answers neither (spec 2027-01-02-town-reply-target-design.md
+    /// §7). The pass reads the same rule off the loaded thread. The stamp IS the latest-user-comment time
     /// (kept current by `insert_user_comment`), so the time gates need no
     /// LATERAL probe; `window` bounds the scan to recently active threads —
     /// index-driven via `idx_world_posts_reply` — instead of walking every
@@ -490,12 +517,20 @@ impl<'a> WorldTownRepo<'a> {
                                  SELECT 1 FROM engine.world_post_comments a \
                                  WHERE a.post_id = p.id \
                                    AND a.author_instance_id = u.mention_instance_id \
+                                   AND NOT EXISTS ( \
+                                     SELECT 1 FROM engine.world_post_comments t \
+                                     WHERE t.id = a.reply_to_comment_id \
+                                       AND t.author_instance_id IS NOT NULL) \
                                    AND (a.created_at, a.id) > (u.created_at, u.id)) \
                              ELSE \
                                pi.status = 'active' AND NOT EXISTS ( \
                                  SELECT 1 FROM engine.world_post_comments a \
                                  WHERE a.post_id = p.id AND a.author_instance_id IS NOT NULL \
                                    AND (a.source = 'round' OR a.author_instance_id = p.instance_id) \
+                                   AND NOT EXISTS ( \
+                                     SELECT 1 FROM engine.world_post_comments t \
+                                     WHERE t.id = a.reply_to_comment_id \
+                                       AND t.author_instance_id IS NOT NULL) \
                                    AND (a.created_at, a.id) > (u.created_at, u.id)) \
                              END) \
                  ORDER BY p.owner_uid, p.last_user_comment_at ASC \
@@ -555,7 +590,8 @@ impl<'a> WorldTownRepo<'a> {
         Ok(res.rows_affected() > 0)
     }
 
-    /// Insert the responder's comment (source = 'reply'). Most validation
+    /// Insert the responder's comment (source = 'reply'), the answer to the
+    /// user comment `reply_to`. Most validation
     /// already happened in `list_reply_candidates` + the cooldown CAS, but
     /// (P2 fix) the era is revalidated here too — `p.published_at >=
     /// ws.worldview_set_at` — because the candidate scan and this insert
@@ -567,13 +603,15 @@ impl<'a> WorldTownRepo<'a> {
         post_id: Uuid,
         author_instance_id: Uuid,
         content: &str,
+        reply_to: Uuid,
     ) -> Result<bool, sqlx::Error> {
         let res = sqlx::query(
             "INSERT INTO engine.world_post_comments \
-                 (post_id, author_instance_id, source, content) \
-             SELECT p.id, $2, 'reply', $3 \
+                 (post_id, author_instance_id, source, content, reply_to_comment_id) \
+             SELECT p.id, $2, 'reply', $3, t.id \
              FROM engine.world_posts p \
              JOIN engine.world_states ws ON ws.owner_uid = p.owner_uid \
+             LEFT JOIN engine.world_post_comments t ON t.id = $4 AND t.post_id = p.id \
              WHERE p.id = $1 AND p.published_at IS NOT NULL \
                AND ws.worldview_set_at IS NOT NULL \
                AND p.published_at >= ws.worldview_set_at",
@@ -581,6 +619,7 @@ impl<'a> WorldTownRepo<'a> {
         .bind(post_id)
         .bind(author_instance_id)
         .bind(content)
+        .bind(reply_to)
         .execute(self.pool)
         .await?;
         Ok(res.rows_affected() > 0)
@@ -1387,17 +1426,17 @@ mod tests {
         let repo = WorldTownRepo { pool: &pool };
 
         assert!(repo
-            .insert_round_comment(owner, post, rin, "不错")
+            .insert_round_comment(owner, post, rin, "不错", None)
             .await
             .unwrap());
         // Self-reply via round path rejected.
         assert!(!repo
-            .insert_round_comment(owner, post, author, "自评")
+            .insert_round_comment(owner, post, author, "自评", None)
             .await
             .unwrap());
         // Foreign author rejected.
         assert!(!repo
-            .insert_round_comment(owner, post, foreign_author, "串门")
+            .insert_round_comment(owner, post, foreign_author, "串门", None)
             .await
             .unwrap());
         // Inactive author rejected.
@@ -1407,13 +1446,13 @@ mod tests {
             .await
             .unwrap();
         assert!(!repo
-            .insert_round_comment(owner, post, rin, "再来")
+            .insert_round_comment(owner, post, rin, "再来", None)
             .await
             .unwrap());
         // Unpublished post rejected.
         let draft = seed_post(&pool, owner, author, "draft", false).await;
         assert!(!repo
-            .insert_round_comment(owner, draft, rin, "x")
+            .insert_round_comment(owner, draft, rin, "x", None)
             .await
             .unwrap());
         let _ = other_owner;
@@ -1464,7 +1503,10 @@ mod tests {
         assert_eq!(cands[0].author_instance_id, inst);
 
         // Persona reply after the user comment clears the candidate.
-        assert!(repo.insert_reply_comment(post, inst, "在的").await.unwrap());
+        assert!(repo
+            .insert_reply_comment(post, inst, "在的", Uuid::new_v4())
+            .await
+            .unwrap());
         assert!(repo
             .list_reply_candidates(window, debounce, cooldown, 20, 10)
             .await
@@ -1514,7 +1556,7 @@ mod tests {
         repo.insert_round_comment_unchecked_for_test(post, inst, "round", "r")
             .await;
         assert!(repo
-            .insert_reply_comment(post, inst, "reply")
+            .insert_reply_comment(post, inst, "reply", Uuid::new_v4())
             .await
             .unwrap());
         let stamp2: Option<DateTime<Utc>> =
@@ -1597,7 +1639,7 @@ mod tests {
         repo.insert_round_comment_unchecked_for_test(post, inst, "round", "round row")
             .await;
         assert!(repo
-            .insert_reply_comment(post, inst, "reply row")
+            .insert_reply_comment(post, inst, "reply row", Uuid::new_v4())
             .await
             .unwrap());
         // User rows never count either.
@@ -1848,13 +1890,15 @@ mod tests {
         // Published "now", era started 1 day ago ⇒ inside the era: both
         // insert paths succeed.
         assert!(
-            repo.insert_round_comment(owner, post, commenter, "不错")
+            repo.insert_round_comment(owner, post, commenter, "不错", None)
                 .await
                 .unwrap(),
             "post inside the era accepts a round comment"
         );
         assert!(
-            repo.insert_reply_comment(post, inst, "谢谢").await.unwrap(),
+            repo.insert_reply_comment(post, inst, "谢谢", Uuid::new_v4())
+                .await
+                .unwrap(),
             "post inside the era accepts a reply"
         );
         let before: i64 = sqlx::query_scalar(
@@ -1877,14 +1921,14 @@ mod tests {
 
         assert!(
             !repo
-                .insert_round_comment(owner, post, commenter, "迟到的评论")
+                .insert_round_comment(owner, post, commenter, "迟到的评论", None)
                 .await
                 .unwrap(),
             "pre-era post must reject a round comment"
         );
         assert!(
             !repo
-                .insert_reply_comment(post, inst, "迟到的回复")
+                .insert_reply_comment(post, inst, "迟到的回复", Uuid::new_v4())
                 .await
                 .unwrap(),
             "pre-era post must reject a reply"
@@ -1931,7 +1975,7 @@ mod tests {
         /// The comment that was written.
         fn created(self) -> FeedComment {
             match self {
-                Self::Created(c) => c,
+                Self::Created(c) => *c,
                 other => panic!("no comment written: {other:?}"),
             }
         }
@@ -2254,5 +2298,198 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(active, HashSet::from([aria]));
+    }
+
+    /// A comment under `post` by `by`, the user for `None`, answering `to`.
+    async fn seed_answer(
+        pool: &PgPool,
+        post: Uuid,
+        by: Option<(Uuid, &str)>,
+        to: Option<Uuid>,
+        mins_ago: i32,
+    ) -> Uuid {
+        sqlx::query_scalar(
+            "INSERT INTO engine.world_post_comments \
+                 (post_id, author_instance_id, source, content, reply_to_comment_id, created_at) \
+             VALUES ($1, $2, $3, 'hi', $4, now() - make_interval(mins => $5)) RETURNING id",
+        )
+        .bind(post)
+        .bind(by.map(|(id, _)| id))
+        .bind(by.map(|(_, source)| source))
+        .bind(to)
+        .bind(mins_ago)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    async fn owner_of(pool: &PgPool, post: Uuid) -> Uuid {
+        sqlx::query_scalar("SELECT owner_uid FROM engine.world_posts WHERE id = $1")
+            .bind(post)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    /// The target of the comment that reads `content`.
+    async fn target_of(pool: &PgPool, content: &str) -> Option<Uuid> {
+        sqlx::query_scalar(
+            "SELECT reply_to_comment_id FROM engine.world_post_comments WHERE content = $1",
+        )
+        .bind(content)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    }
+
+    #[sqlx::test]
+    async fn a_round_comment_keeps_only_a_target_under_its_post_by_somebody_else(pool: PgPool) {
+        let (post, aria, rin, mo) = seed_waiting_post(&pool).await;
+        let owner = owner_of(&pool, post).await;
+        let other = seed_post(&pool, owner, aria, "other", true).await;
+        let mos = seed_answer(&pool, post, Some((mo, "round")), None, 9).await;
+        let users = seed_answer(&pool, post, None, None, 8).await;
+        let own = seed_answer(&pool, post, Some((rin, "round")), None, 7).await;
+        let elsewhere = seed_answer(&pool, other, Some((mo, "round")), None, 6).await;
+        let repo = WorldTownRepo { pool: &pool };
+        for (content, to, kept) in [
+            ("to mo", Some(mos), Some(mos)),
+            ("to the user", Some(users), Some(users)),
+            ("to herself", Some(own), None),
+            ("to another post", Some(elsewhere), None),
+            ("to nothing", Some(Uuid::new_v4()), None),
+            ("plain", None, None),
+        ] {
+            assert!(
+                repo.insert_round_comment(owner, post, rin, content, to)
+                    .await
+                    .unwrap(),
+                "{content}"
+            );
+            assert_eq!(target_of(&pool, content).await, kept, "{content}");
+        }
+    }
+
+    #[sqlx::test]
+    async fn the_author_comments_in_a_round_only_to_another_character(pool: PgPool) {
+        let (post, aria, rin, _) = seed_waiting_post(&pool).await;
+        let owner = owner_of(&pool, post).await;
+        let rins = seed_answer(&pool, post, Some((rin, "round")), None, 9).await;
+        let users = seed_answer(&pool, post, None, None, 8).await;
+        let own = seed_answer(&pool, post, Some((aria, "reply")), None, 7).await;
+        let repo = WorldTownRepo { pool: &pool };
+        for (to, written) in [
+            (None, false),
+            (Some(users), false),
+            (Some(own), false),
+            (Some(Uuid::new_v4()), false),
+            (Some(rins), true),
+        ] {
+            assert_eq!(
+                repo.insert_round_comment(owner, post, aria, "hers", to)
+                    .await
+                    .unwrap(),
+                written
+            );
+        }
+        assert_eq!(target_of(&pool, "hers").await, Some(rins));
+    }
+
+    #[sqlx::test]
+    async fn threads_and_pages_carry_the_reply_target(pool: PgPool) {
+        let (post, aria, rin, _) = seed_waiting_post(&pool).await;
+        let owner = owner_of(&pool, post).await;
+        let rins = seed_answer(&pool, post, Some((rin, "round")), None, 9).await;
+        let users = seed_answer(&pool, post, None, None, 8).await;
+        seed_answer(&pool, post, Some((aria, "round")), Some(rins), 7).await;
+        seed_answer(&pool, post, Some((aria, "reply")), Some(users), 6).await;
+        let repo = WorldTownRepo { pool: &pool };
+        // The two answers alone: what they answer is outside both readings.
+        let thread = repo.threads(&[post], 2).await.unwrap().remove(&post);
+        let thread = thread.unwrap().comments;
+        let mut page = repo
+            .thread_page(owner, post, 2, None)
+            .await
+            .unwrap()
+            .unwrap();
+        page.reverse();
+        for comments in [thread, page] {
+            let seen: Vec<_> = comments
+                .iter()
+                .map(|c| {
+                    (
+                        c.reply_to_comment_id,
+                        c.reply_to_instance_id,
+                        c.reply_to_name.as_deref(),
+                    )
+                })
+                .collect();
+            assert_eq!(
+                seen,
+                [
+                    (Some(rins), Some(rin), Some("Rin")),
+                    (Some(users), None, None)
+                ]
+            );
+        }
+    }
+
+    #[sqlx::test]
+    async fn a_deleted_answered_character_leaves_a_plain_comment(pool: PgPool) {
+        let (post, aria, rin, _) = seed_waiting_post(&pool).await;
+        let rins = seed_answer(&pool, post, Some((rin, "round")), None, 9).await;
+        let hers = seed_answer(&pool, post, Some((aria, "round")), Some(rins), 8).await;
+        sqlx::query("DELETE FROM engine.persona_instances WHERE id = $1")
+            .bind(rin)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let repo = WorldTownRepo { pool: &pool };
+        let thread = repo.threads(&[post], 20).await.unwrap().remove(&post);
+        let left = thread.unwrap().comments;
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].comment_id, hers);
+        assert_eq!(left[0].reply_to_comment_id, None);
+        assert_eq!(left[0].reply_to_instance_id, None);
+        assert_eq!(left[0].reply_to_name, None);
+    }
+
+    #[sqlx::test]
+    async fn a_comment_to_a_character_leaves_the_user_waiting(pool: PgPool) {
+        let (post, aria, rin, mo) = seed_waiting_post(&pool).await;
+        let rins = seed_answer(&pool, post, Some((rin, "round")), None, 9).await;
+        let users = seed_answer(&pool, post, None, None, 8).await;
+        seed_answer(&pool, post, Some((aria, "round")), Some(rins), 7).await;
+        seed_answer(&pool, post, Some((mo, "round")), Some(rins), 6).await;
+        assert!(waits(&pool, 20).await);
+        seed_answer(&pool, post, Some((mo, "round")), Some(users), 5).await;
+        assert!(!waits(&pool, 20).await);
+        // The same for a mention and the character it mentions.
+        seed_row(&pool, post, None, Some(mo), 4).await;
+        seed_answer(&pool, post, Some((mo, "round")), Some(rins), 3).await;
+        assert!(waits(&pool, 20).await);
+        seed_answer(&pool, post, Some((mo, "reply")), Some(users), 2).await;
+        assert!(!waits(&pool, 20).await);
+    }
+
+    #[sqlx::test]
+    async fn a_user_comment_takes_no_reply_target(pool: PgPool) {
+        let (post, _, rin, _) = seed_waiting_post(&pool).await;
+        let rins = seed_answer(&pool, post, Some((rin, "round")), None, 9).await;
+        let refused = sqlx::query(
+            "INSERT INTO engine.world_post_comments (post_id, content, reply_to_comment_id) \
+             VALUES ($1, 'hi', $2)",
+        )
+        .bind(post)
+        .bind(rins)
+        .execute(&pool)
+        .await
+        .unwrap_err();
+        assert!(
+            refused
+                .to_string()
+                .contains("world_post_comments_reply_to_on_character_comment"),
+            "{refused}"
+        );
     }
 }
