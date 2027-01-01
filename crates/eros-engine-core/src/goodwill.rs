@@ -186,7 +186,9 @@ pub fn drop_relief(goodwill: f64, bond_tier: u8, line: AffinityLine) -> f64 {
 /// which reads goodwill alone unless `cycle` says otherwise, else refused
 /// when `goodwill < 0` and `roll` is within `REFUSE_SCALE * |goodwill|` above
 /// it, so each zone keeps its own share (spec 2026-12-19-goodwill-and-bond-
-/// lifts-on-fkk-and-unprotected-sex-design.md §3.2). Under [`CycleLift::PeriodUnprotected`] nothing is
+/// lifts-on-fkk-and-unprotected-sex-design.md §3.2), except that under
+/// [`CycleLift::Ovulation`] the tripled accept can leave the refusal less
+/// than its share below 1. Under [`CycleLift::PeriodUnprotected`] nothing is
 /// refused.
 pub fn action_roll(
     action: &UserAction,
@@ -715,6 +717,12 @@ mod tests {
         }
         assert_eq!(roll(Lift::None, -1.0, 0.0, 0.29), Some(Refuse));
         assert_eq!(roll(Lift::None, -1.0, 0.0, 0.31), None);
+        // Over a lifted accept the refusal starts where the tripled one ends.
+        let u5 = Lift::Unprotected { bond_tier: 5 };
+        assert!(near(chance_to_accept(u5, -1.0, 0.0, cycle), 0.9));
+        let lifted = |r| action_roll(&unprotected(), u5, -1.0, 0.0, cycle, r);
+        assert_eq!(lifted(0.89), Some(Accept));
+        assert_eq!(lifted(0.91), Some(Refuse));
         // Fame is not read.
         assert!(near(chance_to_accept(Lift::None, 0.3, 1.0, cycle), 0.27));
         assert_eq!(roll(Lift::None, 0.3, 1.0, 0.28), None);
