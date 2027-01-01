@@ -463,7 +463,7 @@ goodwill = clamp(goodwill + step, −1, 1)
 
 ### goodwill が変えるもの
 
-4つのロールと、下のリストでそれとは別に述べるものがある。4つのロールはいずれもエンジンがジャッジの前に引く `[0, 1)` の一様乱数で、互いに独立しており、ターン開始時の goodwill(`g`)を読む。`g = 0` ではどれも作用しない。ただし、ユーザーの [fame](#fame) がアクションのロールを動かすことはある。1:1 のチャットターンでだけ引かれ、グループ、音声、彼女が自分から送るメッセージ、彼女の生活選択では引かれない。生活選択で goodwill を読むのは、一緒の入浴をもう一歩進めようという申し出と、腹立ちまぎれにセックスへ誘う申し出の2つで、それぞれ別の1回の抽選である(下記)。
+4つのロールと、下のリストでそれとは別に述べるものがある。4つのロールはいずれもエンジンがジャッジの前に引く `[0, 1)` の一様乱数で、互いに独立しており、ターン開始時の goodwill(`g`)を読む。`g = 0` ではどれも作用しない。ただし、ユーザーの [fame](#fame) または bond がアクションのロールを動かすことはある。1:1 のチャットターンでだけ引かれ、グループ、音声、彼女が自分から送るメッセージ、彼女の生活選択では引かれない。生活選択で goodwill を読むのは、一緒の入浴をもう一歩進めようという申し出と、腹立ちまぎれにセックスへ誘う申し出の2つで、それぞれ別の1回の抽選である(下記)。
 
 | | いつ | 確率 | 結果 |
 |---|---|---|---|
@@ -792,7 +792,7 @@ DB が書き込みのたびに再計算するため、ライン軸の値との�
 - `crates/eros-engine-core/src/affinity.rs` — 型定義、書き込みパイプラインの各段階とターンごとの形 `grade_turn`(デモセッション、ペルソナ同士の関係が使う)、エンドポイント導出、時間減衰、bond/chemistry スコア、ティア、ラベル、`diff_labels`。デートの `grade_weighted`、`cap_line_shift`、`AffinityTuning::activity_weight`。`break_up_chemistry`
 - `crates/eros-engine-core/src/affinity_window.rs` — 数えるターン(`turn_kind`)、ターンがラインに対して行うこと(`LineTurn`)、ウィンドウごとのライン計算(`grade_windowed`)
 - `crates/eros-engine-core/src/pde.rs` — 2つのルールナッジ
-- `crates/eros-engine-core/src/goodwill.rs` — goodwill のステップ(`stepped`)とロール(`action_roll`、`replies_offline`、`ghosts`)、およびその定数。ターンの上乗せ(`Lift`、`lift_of`、`accept_chance`、`refusal_relief`)と、拒否の下げ幅から差し引く分(`drop_relief`)
+- `crates/eros-engine-core/src/goodwill.rs` — goodwill のステップ(`stepped`)とロール(`action_roll`、`replies_offline`、`ghosts`)、およびその定数。ターンの上乗せ(`Lift`、`lift_of`、`accept_chance`、`refusal_relief`)、彼女の周期を読んだ後の受け入れ確率(`chance_to_accept`)と、拒否の下げ幅から差し引く分(`drop_relief`)
 - `crates/eros-engine-core/src/fame.rs` — fame の定数、アクションの受け入れが加える値(`accept_value`)、保存された答えが別の答えに変わるときの移動(`moved`)、ロールが fame を読むターン(`in_roll`)。ロールそのものは `goodwill::action_roll`
 - `crates/eros-engine-core/src/relationship.rs` — ステータスとその表記、`settle`(遷移表)、`composed_relation`、`ex_relation`、`relation_name`、`leading_line`、冷戦のストリーク規則、`sleep_ask_is_sex`
 - `crates/eros-engine-core/src/scope.rs` — `AffinityScope` / `MemoryScope`、`length_score`、`romance_compatible`(§8参照)

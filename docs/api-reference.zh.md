@@ -1413,7 +1413,7 @@ composer 会被告知这个事件是她此刻的状态（`[此刻状态]`），�
 它按这一对的回复最近记下的 scope 生成，不看请求带的，也不用 `outfit`。
 
 事件在她开口之前就写下，时间是调用的那一刻，它的行不指向任何消息。第一次的响应里，`message_id` 是这个请求的 id；用同一个 `event_key` 再调，
-返回的事件 `message_id` 和 `message` 都是 `null`。生成失败、回复为空，或她的另一个请求先到时，事件留下，她什么都不说：失败时返回上游错误，
+返回的事件 `message_id` 和 `message` 都是 `null`。生成失败、回复为空，或她的另一个请求、两人关系状态的变化先落库时，事件留下，她什么都不说：失败时返回上游错误，
 另外两种返回事件和 `message: null`。
 
 **离线类。** `away_from_phone`、`busy`、`in_battle`、`napping`、`bros_gathering`、`sis_gathering`、`having_sex`，以及女性角色的
@@ -2764,21 +2764,22 @@ JWT 的 `sub`，否则 `403`。渲染完全是下游的事，这四条端点只�
 - `image_ref` —— 恒为 `"face"`：以贴文作者的肖像为参考来画。
 - `aspect_ratio` —— 合成提示词时用的画幅；当时没有指定就没有这个键。
 
-第一次成功的调用合成提示词，存在贴文上。之后每次都返回存下的那一份，不看请求里的 `image`，所以风格和画幅以第一次的为准。
+第一次成功的调用合成提示词，存在贴文上。之后每次都返回存下的那一份，不用请求里的 `image`，所以风格和画幅以第一次的为准。请求体仍然要能解析，见下表第一行。
 两个第一次同时到达时两边都会合成，先存下的保留，两边都返回它。
 
 失败模式，按检查的先后：
 
 | 条件 | 响应 |
 |---|---|
+| 请求体解析不了：不是 JSON、值的类型不对，或 `style` 不是预设之一 | `400`、`415` 或 `422`，响应体是框架的纯文本，不论有没有存下的提示词 |
 | `user_id` 不是 JWT 用户 | `403` |
 | 贴文对该用户不可见，或它的 `image` 为 `false` | `404` |
 | 还没有存下的提示词，且 `style_text` 过长或 `aspect_ratio` 不支持 | `422 unprocessable` |
 | 还没有存下的提示词，且没有 `[tasks.world_post_image]`，或作者的卡片载入不了 | `409 image_unavailable` |
 | 超出每用户并发上限（与聊天/语音共享） | `429 rate_limited` |
-| 合成器链条全部失败 | provider 自己的状态码，响应体与 [compose 端点](#post-personainstance_idimagecompose)的相同。什么都不存，之后的调用会再试。没有肖像回退。 |
+| 合成器链条全部失败 | 状态码和响应体与 [compose 端点](#post-personainstance_idimagecompose)同一情形下的相同：provider 自己的状态码，最后一次失败没有状态码时合成 `504` 或 `502`。什么都不存，之后的调用会再试。没有肖像回退。 |
 
-上表的 `409`、`422` 和 `429` 带 `{code, message, user_message}`；provider 发来的则带 `"error": "upstream"`。作者不再活跃时照样合成。每次合成，包括失败的，都在 `engine.chat_images_events` 里记一行，
+这个路由自己的 `409`、`422` 和 `429` 带 `{code, message, user_message}`。链条全部失败时的响应则带 `"error": "upstream"`。作者不再活跃时照样合成。每次合成，包括失败的，都在 `engine.chat_images_events` 里记一行，
 `source = "world_post"`（见 [LLM 审计 → 图片链路事件表](llm-audit.zh.md#图片链路事件表)）。
 
 ## BFF（`/bff/v1/*`）

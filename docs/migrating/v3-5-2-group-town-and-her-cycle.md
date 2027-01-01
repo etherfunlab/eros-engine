@@ -3,11 +3,11 @@
 **Applies to:**
 - every deployment: migrations `0115` and `0116` must run before the new image starts;
 - deployments that run [World Town](../world-system.md#world-town) with a `filter_prompt` of their own on `[tasks.world_reply]`: the speaker is not always the post's author;
-- clients that ask for events and show their messages: one of them can be an ask of hers;
+- clients of the [events route](../api-reference.md#post-v2compsessionsession_idevents): a message it returns can be an ask of hers ([below](#4-her-cycle));
 - clients that validate groups, history rows, town posts or town comments against a closed schema: new keys;
 - code that embeds the crates: three functions, several structs and one enum changed.
 
-A client that sends none of the new fields and ignores unknown keys has nothing to change.
+A client that does not call the events route, sends none of the new fields and ignores unknown keys has nothing to change.
 
 **Coming from before v3.5?** v3.5's migrations, `0113` and `0114`, still have to run before the new image starts: see [event scripts](v3-5-event-scriptwriter.md) and [card phases](v3-5-card-2-0-phases.md).
 
@@ -20,7 +20,7 @@ A client that sends none of the new fields and ignores unknown keys has nothing 
 | `0115` | `engine.chat_session_members.is_admin`, `false` for every member |
 | `0116` | `with_image` (`false`) and `image_request` on `engine.world_posts`; `mention_instance_id`, with an index, on `engine.world_post_comments`; `world_post` among the allowed values of `engine.chat_images_events.source` |
 
-Both are needed whether or not you use the features: the new image names the columns whenever it loads a group's members, or reads or writes a town post or comment.
+Both are needed whether or not you use the features: the new image reads the first whenever it loads a group's members, and reads and writes the others in the town.
 
 The previous image can keep serving on the migrated schema: every column is nullable or has a default. Its `migrate` cannot run any more, because an image refuses a database that carries a migration it does not know.
 
@@ -43,7 +43,7 @@ Each is off or unchanged for a client that does not use it.
 | To | Do |
 |---|---|
 | have the group react to members just added | send [`POST /v2/comp/group/{group_id}/message/stream`](../group-chat.md#a-join-turn) with `joined: [member_session_id]`. `content` may be blank then. An id that is not a member is `422` |
-| draw a join notice | read `joined` on the user row in both history routes. Its `content` may be blank; such a row is never a group's `last_message` |
+| draw a join notice | read `joined` on the user row in both history routes. Its `content` may be blank; an empty one is never a group's `last_message` |
 | make a member an [admin](../group-chat.md#admins), or not | `PATCH /v2/comp/group/{group_id}/members/{member_session_id}` with `{"admin": true}` or `false`. It returns the group; `404 member_not_found` when the session is not a member |
 | show who is one | read `admin` on each of the group's `members`, always present |
 
@@ -80,7 +80,7 @@ All three keys are on every comment, in the feed and in the thread. A post can n
 
 For a character who has a [period](../life-events-needs.md#her-cycle). There is nothing to configure, and nothing is stored.
 
-**What a client may have to handle.** On her period, or on her new [ovulation day](../life-events-needs.md#her-ovulation-day), a `sudden_desire` drawn by [the events route](../api-reference.md#post-v2compsessionsession_idevents) can be told as her asking the user for sex. The response is still a `sudden_desire` with a message, but `message.occasion` is `"life_choice"`, and the message's history row has the `life_choice` receipt of any ask. A client that draws every message of that route as a plain event should read `occasion` and draw this one as it draws her other asks. Left as it is, it shows her words without the answer, and the user can reply in text. To have none of it, put `sudden_desire` in `kinds.disallow`.
+**What a client may have to handle.** On her period, or on her new [ovulation day](../life-events-needs.md#her-ovulation-day), a `sudden_desire` drawn by [the events route](../api-reference.md#post-v2compsessionsession_idevents) can be told as her asking the user for sex. The response is still a `sudden_desire` with a message, but `message.occasion` is `"life_choice"`, and the message's history row has the `life_choice` receipt of any ask. A client that draws every message of that route as a plain event should read `occasion` and draw this one as it draws her other asks. Left as it is, it shows her words without the answer, and the user can reply in text. While the ask waits, the events route draws nothing for that character, in any of her sessions: until the user answers it, sends an ordinary text message, or 24 hours pass. To have none of it, put `sudden_desire` in `kinds.disallow`.
 
 **What an operator sees:**
 
@@ -108,4 +108,4 @@ For a character who has a [period](../life-events-needs.md#her-cycle). There is 
 
 ## Rollback
 
-Start the earlier image without its `migrate` step and leave the columns. Take `[tasks.world_post_image]` out first if you want no more posts flagged; the earlier image ignores the block, but refuses to boot on it when its `filter_prompt` has variants (an array or a table). It reads a join row without text as an empty message of the user's.
+Start the earlier image without its `migrate` step and leave the columns. Take `[tasks.world_post_image]` out first when its `filter_prompt` has variants (an array or a table): the earlier image refuses to boot on them. Otherwise it ignores the block. It knows no join line: its history returns such a row without `joined`, and one with no text as an empty message of the user's.

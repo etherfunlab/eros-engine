@@ -1622,12 +1622,17 @@ the relationship's [goodwill](affinity-model.md#goodwill), what she makes of the
 user's [fame](affinity-model.md#fame), how their actions are received across every persona:
 with `net = 0.3 × goodwill + 0.3 × fame`, above 0 she takes it with a chance of `net`, below 0
 she turns it down with a chance of `|net|`, and otherwise the judge decides. A turn whose `fkk`
-undresses the pair and every `sex_together` read goodwill alone, never fame. On the first she
+undresses the pair and every `sex_together` read goodwill alone, never fame, except one asked without
+protection on her period (below). On the first she
 takes it with a chance of `0.6 × goodwill` above 0 and turns it down with a chance of
 `0.3 × |goodwill|` below 0. On a `sex_together` asked without protection by a compatible pair she
 takes it with a chance of `0.6 × max(goodwill, 0)` plus what the bond adds from tier 3, whatever
 the goodwill ([goodwill](affinity-model.md#goodwill)). Any other `sex_together`, the protected
-one among them, takes `0.3 × goodwill` above 0 and `0.3 × |goodwill|` below. The judge is not asked about a
+one among them, takes `0.3 × goodwill` above 0 and `0.3 × |goodwill|` below. [Her cycle](#her-cycle)
+changes the roll on a `sex_together`: asked without protection on her period, it adds
+`0.3 × max(fame, 0)` to the chance of a yes and turns nothing down; on
+[her ovulation day](#her-ovulation-day) the chance of a yes is three times as high, at most 1, with
+protection or without ([the passion group](#the-passion-group)). The judge is not asked about a
 decided outcome, and a refusal costs what a refusal
 of that action costs. `break_up` and `propose` are the judge's alone.
 
@@ -4105,8 +4110,9 @@ status moved; a cold war starting or ending is not one. An answer of any kind is
 decline or an ignore; a lapse is not. The turn that starts a cold war moves the streak anchor, so
 `break_up` needs three more turns at the lowest level after it. When `propose` and her sleep ask
 both qualify on one turn, `propose` fires. While her period is under way
-([her cycle](#her-cycle)) she does not ask `sleep_together`, nor `fall_asleep_together` in its
-place; the ask waits for a turn after her period. `propose`, and `fall_asleep_together` where
+([her cycle](#her-cycle)) she does not ask `sleep_together` after a turn, nor `fall_asleep_together` in
+its place; the ask waits for a turn after her period. Her ask out of temper can still come during it,
+[in place of a sudden desire](#in-place-of-a-sudden-desire). `propose`, and `fall_asleep_together` where
 the status calls for it, are asked as on any day. The same holds while the pair is in the water
 or in bed, the cooldown of a kind in water ([together-action groups](#together-action-groups):
 `swimming_together`, `scuba_diving_together`, `surfing_together`, `windsurfing_together`, `hot_spring_together`, `showering_together`,
@@ -4287,8 +4293,8 @@ one of the four fails she tells `sudden_desire` as any event ([how she tells it]
 The `sudden_desire` event is written first, with its usual length and cooldown, no message of its own
 and no [script](#the-script-of-an-event). The ask is then generated under the recorded scopes, on the
 cue above, and is an ask like any other: its choice row, its answer and the three days it holds back
-the next ask after a turn. When no ask comes of it (a blank reply, a failed call, another ask that got
-in first), the event stays and she says nothing.
+the next ask after a turn. When no ask comes of it (a blank reply, a failed call, another ask of hers
+or a change of their status that landed first), the event stays and she says nothing.
 
 #### What a break-up costs
 

@@ -68,8 +68,9 @@ Group DTO:
 `speaker_session_id` is the speaker on an assistant row and `null` on a user
 row; `preview` is the content trimmed and cut to its first 120 characters
 (empty for an image-only row, with `is_image` true). A client lists groups
-without fetching each one's history. The user row of a [join turn](#a-join-turn)
-with blank `content` is not visible, so it is never `last_message`.
+without fetching each one's history. Text made of nothing but spaces, tabs and line
+breaks is no text here, so the user row of a [join turn](#a-join-turn) sent with an
+empty `content` is not visible and never `last_message`.
 
 `unread_count` is how many rows
 [`POST /comp/chat/{session_id}/read`](api-reference.md#post-compchatsession_idread)
@@ -374,7 +375,9 @@ stands for one whose name cannot be resolved. On its own turn the join line take
 the place of the user's message: in the director's `[用户最新消息]`, in the user
 message each speaker answers (after `用户：`) and in what the picture composer reads
 as the user's text. On later turns it is that row's line in the transcript and in
-every speaker's history. Post-process reads `content` as sent, not the join line.
+every speaker's history. Two readers get `content` as sent and not the join line:
+post-process, and a later speaker's [`[reactions]`](#reactions) section, which quotes
+what the user said when a member reacted to the row.
 
 **The director** reads who is new in a `[新成员]` line ([The director](#the-director)).
 With blank `content` the normalized cast is cut to its first three speakers; with

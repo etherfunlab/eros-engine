@@ -56,7 +56,7 @@
 `last_message` 是群里最新一条可见的行，没有则为 `null`：`user` 或 `assistant` 行，
 且有文字或有图。`speaker_session_id` 在 assistant 行上是发言人、在用户行上为 `null`；`preview` 是
 去掉首尾空白后的前 120 个字符（只有图的行为空串，`is_image` 为 true）。客户端列群时不用再逐个拉 history。
-[进群轮次](#进群轮次)里 `content` 为空白的用户行不可见，所以不会成为 `last_message`。
+只有空格、制表符和换行的文字在这里不算有文字，所以以空的 `content` 发出的[进群轮次](#进群轮次)，用户行不可见，也不会成为 `last_message`。
 
 `unread_count` 是此刻用群的 id 调用 [`POST /comp/chat/{session_id}/read`](api-reference.zh.md#post-compchatsession_idread)
 会盖章的行里、`last_message` 算作可见的那些：群里可见且没有 `read_at` 的 assistant 行。它总会出现，没有未读时为 `0`，
@@ -285,7 +285,7 @@ final
 
 名字按 `joined` 的顺序排列；`content` 为空白时，这一行到括号为止。之后被移出群的成员仍用她的名字，名字解析不到的写作 `某位群友`。
 在它自己的这一轮，进群行占据用户消息的位置：导演的 `[用户最新消息]`、每位发言者要回答的那条用户消息（前面有 `用户：`），
-以及图片合成器读到的用户文字。之后的轮次里，它是这一行在群转录和每位发言者历史里的样子。post-process 读的是原样的 `content`，不是进群行。
+以及图片合成器读到的用户文字。之后的轮次里，它是这一行在群转录和每位发言者历史里的样子。有两处读的是原样的 `content`，不是进群行：post-process，以及之后发言者的 [`[reactions]`](#成员按表情) 段，成员给这一行按过表情时，那里引用的是用户说的话。
 
 **导演**在 `[新成员]` 一行里读到谁是新来的（见[导演](#导演)）。`content` 为空白时，规整后的发言者列表只留前三位；有文字时不截。
 

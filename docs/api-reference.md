@@ -1914,8 +1914,8 @@ recorded, not the request's, and takes no `outfit`.
 The event is stored before she speaks, at the moment of the call, and names no
 message in its row. The first response gives the ask's id as `message_id`; a repeat
 call with the same `event_key` returns the event with `message_id` and `message`
-`null`. When the generation fails, comes back blank or loses to another ask of
-hers, the event stays and nothing is said: a failure returns the upstream error,
+`null`. When the generation fails, comes back blank, or another ask of hers or a
+change of their status lands first, the event stays and nothing is said: a failure returns the upstream error,
 the other two the event with `message: null`.
 
 **Offline kinds.** `away_from_phone`, `busy`, `in_battle`, `napping`,
@@ -3636,23 +3636,24 @@ send's [`image` block](#post-compchatsession_idmessagestream): `style`, `style_t
   for.
 
 The first call that succeeds composes the prompt and keeps it on the post. Every
-later call returns what is kept and ignores its `image`, so the style and the ratio
-are those of the first. Two first calls at the same time both compose, the one
+later call returns what is kept and uses nothing of its `image`, so the style and the
+ratio are those of the first. The body still has to parse: see the first row below. Two first calls at the same time both compose, the one
 stored first is kept, and both return it.
 
 Failure modes, in the order they are checked:
 
 | Condition | Response |
 |---|---|
+| The body does not parse: no JSON, a value of the wrong type, or a `style` that is not one of the presets | `400`, `415` or `422`, with the framework's plain-text body, whether or not a prompt is kept |
 | `user_id` is not the JWT user | `403` |
 | The post is not visible to this user, or its `image` is `false` | `404` |
 | Nothing is kept, and `style_text` is too long or `aspect_ratio` is not supported | `422 unprocessable` |
 | Nothing is kept, and `[tasks.world_post_image]` is absent or the author's card cannot be loaded | `409 image_unavailable` |
 | Over the per-user in-flight cap (shared with chat/voice) | `429 rate_limited` |
-| Composer chain exhausted | The provider's own status, with the body of [the compose endpoint](#post-personainstance_idimagecompose). Nothing is kept, so a later call tries again. There is no portrait fallback. |
+| Composer chain exhausted | The status and the body of [the compose endpoint](#post-personainstance_idimagecompose) in the same case: the provider's own status, or a synthesised `504` or `502` when the last failure had none. Nothing is kept, so a later call tries again. There is no portrait fallback. |
 
-The `409`, `422` and `429` above carry `{code, message, user_message}`; one the
-provider sent has `"error": "upstream"` instead. An author who is no
+The route's own `409`, `422` and `429` carry `{code, message, user_message}`. Every
+answer of an exhausted chain has `"error": "upstream"` instead. An author who is no
 longer active is still composed for. Every composition, failed ones included, is a
 row of `engine.chat_images_events` with `source = "world_post"`
 ([LLM audit → Image-path event tables](llm-audit.md#image-path-event-tables)).

@@ -404,7 +404,7 @@ A separate 30-second-tick sweeper runs three independently-degrading paths:
 |------|---------|----------|
 | **Publish** | every tick | none — pure SQL flip of due posts |
 | **Comment round** | per owner, every `round_secs` (default 3600) | one batched `[tasks.world_comment]` call — only for owners with *new activity* (posts published or user comments since the previous round). Quiet world ⇒ no call. |
-| **Reply responder** | every tick, one post per owner | one `[tasks.world_reply]` call per character who answers, at most three a post |
+| **Reply responder** | every tick, one post per owner | one `[tasks.world_reply]` call per character who answers, at most three a pass |
 
 Comment-round authors are validated in the insert itself: must be an active
 instance of the same world, and the post's author never comments on their own
@@ -768,8 +768,10 @@ also writes one row to `engine.chat_images_events` with `source = 'world_post'`.
 per day, with or without a custom worldview, is bounded by: 1 director call + 1 post call where the task is configured + at most
 `24h/round_secs` comment rounds (only those with activity) + at most
 `daily_cap` replies + up to `24h/interval_hours` story calls per
-**actively-chatted** instance. A [picture](#pictures) adds one composer call, the
-first time a client asks for it. A world nobody touches still costs exactly one
+**actively-chatted** instance. A [picture](#pictures) is composed once, the
+first time a client asks for it. That is one composer call, or more when the chain
+moves to its `fallback`, when a failed composition is asked for again, or when two
+first requests arrive together. A world nobody touches still costs exactly one
 director call a day, or none past `active_window_hours` where
 `[tasks.world_director]` sets it. An enrolled owner with no active character in its
 roster costs no call: its round is stamped and nothing is sent. To keep an

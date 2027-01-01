@@ -1218,7 +1218,7 @@ composer 照着她的话画（见 [api-reference](api-reference.zh.md#post-v2com
 
 不戴套的 `sex_together` 掷的是同一掷，用的是 `risky` 和卡上的 `is_virgin` 合成的一个取值（见[激情组](#激情组)）。
 
-没有被规则拒掉、喜好掷骰也没有定下来的动作，在判官之前还要再掷一次，掷的是这段关系的 [goodwill](affinity-model.zh.md#goodwill)（她怎么看用户这个人）与用户的 [fame](affinity-model.zh.md#fame)（他的动作在所有角色那里被接受得怎样）之和：令 `net = 0.3 × goodwill + 0.3 × fame`，高于 0 时，她以 `net` 的概率答应；低于 0 时，她以 `|net|` 的概率拒绝；其余由判官决定。`fkk` 确实让这一对脱了衣服的回合和每个 `sex_together` 只读 goodwill，不读 fame。前者高于 0 时答应的概率是 `0.6 × goodwill`，低于 0 时拒绝的概率是 `0.3 × (−goodwill)`。性向相容的一对发来的不戴套的 `sex_together`，答应的概率是 `0.6 × max(goodwill, 0)` 加上 bond 从第 3 档起的加成，不看 goodwill 的正负（见 [goodwill](affinity-model.zh.md#goodwill)）。其余的 `sex_together`，戴套的在内，高于 0 时以 `0.3 × goodwill` 答应，低于 0 时以 `0.3 × (−goodwill)` 拒绝。定下来的动作和喜好掷骰定下的一样不再问判官，拒绝的代价就是这个动作被拒的代价。`break_up` 和 `propose` 只由判官决定。
+没有被规则拒掉、喜好掷骰也没有定下来的动作，在判官之前还要再掷一次，掷的是这段关系的 [goodwill](affinity-model.zh.md#goodwill)（她怎么看用户这个人）与用户的 [fame](affinity-model.zh.md#fame)（他的动作在所有角色那里被接受得怎样）之和：令 `net = 0.3 × goodwill + 0.3 × fame`，高于 0 时，她以 `net` 的概率答应；低于 0 时，她以 `|net|` 的概率拒绝；其余由判官决定。`fkk` 确实让这一对脱了衣服的回合和每个 `sex_together` 只读 goodwill，不读 fame，只有她经期里不戴套的那种例外（见下）。前者高于 0 时答应的概率是 `0.6 × goodwill`，低于 0 时拒绝的概率是 `0.3 × (−goodwill)`。性向相容的一对发来的不戴套的 `sex_together`，答应的概率是 `0.6 × max(goodwill, 0)` 加上 bond 从第 3 档起的加成，不看 goodwill 的正负（见 [goodwill](affinity-model.zh.md#goodwill)）。其余的 `sex_together`，戴套的在内，高于 0 时以 `0.3 × goodwill` 答应，低于 0 时以 `0.3 × (−goodwill)` 拒绝。[她的周期](#她的周期)会改变 `sex_together` 的这一掷：经期里不戴套的，答应的概率再加 `0.3 × max(fame, 0)`，并且什么都不拒绝；[她的排卵日](#她的排卵日)里，戴不戴套都一样，答应的概率是三倍，最多为 1（见[激情组](#激情组)）。定下来的动作和喜好掷骰定下的一样不再问判官，拒绝的代价就是这个动作被拒的代价。`break_up` 和 `propose` 只由判官决定。
 
 **怕冷和怕热。** 怕不是一种单独的取值：它挪动读这个动作的那个取值，一个动作只掷一次，不会掷两次。
 
@@ -2940,7 +2940,7 @@ engine 不接收性别或性取向，也不判断谁会被谁吸引。
 `confess` 只读 warmth，`partner_up` 只读 patience：warmth 受 chemistry 加成，patience 受 bond 加成，另一条线低于约 0.415 时温暖的回合根本出不来，
 明显一头热的一对就永远不会被问到。*状态变化*指状态真的挪动了的 `relationship` 事件；冷战开始或结束不算。任何形式的回答指接受、拒绝或不理会；过期不算。
 让冷战开始的那一轮会挪动连续起算点，所以 `break_up` 要在它之后再有三个最低档的回合。`propose` 与她的同睡请求同一轮都满足时，触发 `propose`。
-她的经期里（见[她的周期](#她的周期)）她不提 `sleep_together`，也不拿 `fall_asleep_together` 顶替；这个请求等到经期过后的回合再提。
+她的经期里（见[她的周期](#她的周期)），回合之后她不提 `sleep_together`，也不拿 `fall_asleep_together` 顶替；这个请求等到经期过后的回合再提。为了出气的请求在经期里仍然可能提出，用来[代替突然很想要](#代替突然很想要)。
 `propose`，以及状态对应的 `fall_asleep_together`，照常提出。这一对在水里或在床上时也一样，即正在进行的是在水里的种类的冷却期（见[一起做的动作的分组](#一起做的动作的分组)：
 `swimming_together`、`scuba_diving_together`、`surfing_together`、`windsurfing_together`、`hot_spring_together`、`showering_together`、`bathing_together`、`body_washing_together`、`hot_tub_together`、`free_diving_together`、`naked_hot_spring_together`）
 或 `having_sex_together`：她不提 `sleep_together`，这个请求等到它结束之后被判官评过的回合再提。
@@ -3066,7 +3066,7 @@ engine 不接收性别或性取向，也不判断谁会被谁吸引。
 起因、掷骰和它的概率、她的经期，以及距离她上一次这种请求的三天，都不读。四条里有一条不成立时，她照讲任何事件那样讲出 `sudden_desire`（见[她怎么讲出来](#她怎么讲出来)）。
 
 `sudden_desire` 事件先写下，时长和冷却照常，没有自己的消息，也没有[剧本](#事件的剧本)。然后按记下的 scope、用上面的提示生成这个请求；
-它和别的这种请求没有区别：选择那一行、用户的回答，以及让下一次回合之后的请求等三天，都一样。没有写成请求时（回复为空、调用失败、她的另一个请求先到），事件留下，她什么都不说。
+它和别的这种请求没有区别：选择那一行、用户的回答，以及让下一次回合之后的请求等三天，都一样。没有写成请求时（回复为空、调用失败、她的另一个请求或两人关系状态的变化先落库），事件留下，她什么都不说。
 
 #### 分手的代价
 
