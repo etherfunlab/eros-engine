@@ -1101,8 +1101,8 @@ Of the keys below, the judge's prompt carries `needs` alone.
 | `needs` | Always | The ten levels of her needs and feelings at the start of the turn, which the `[需求]` line is written from. `null` when no state is stored yet, and on a deployment without a judge prompt. |
 | `goodwill` | Always | The relationship's [goodwill](affinity-model.md#goodwill) at the start of the turn. |
 | `goodwill_roll` | When a goodwill roll acted on the turn | `accept` or `refuse` when it settled the action, `offline_reply` when it let a text turn through while she is offline. |
-| `fame` | On a turn that carries an action | The user's [fame](affinity-model.md#fame) at the start of the turn. On an action that is neither lifted nor a `sex_together`, `goodwill_roll` reports the one roll goodwill and fame share. |
-| `accept_chance` | On an action whose goodwill roll ran lifted (an `fkk` that undresses the pair, or unprotected sex from a compatible pair) | The chance that roll accepted with. |
+| `fame` | On a turn that carries an action | The user's [fame](affinity-model.md#fame) at the start of the turn. On an action that is neither lifted nor a `sex_together`, `goodwill_roll` reports the one roll goodwill and fame share. A `sex_together` asked without protection on her period adds fame above 0 to its `accept_chance`. |
+| `accept_chance` | On an action whose goodwill roll ran lifted (an `fkk` that undresses the pair, or unprotected sex from a compatible pair), on a `sex_together` without protection during her period, and on every `sex_together` on [her ovulation day](life-events-needs.md#her-ovulation-day), when the roll ran. Absent when a rule or the taste roll settled the action | The chance that roll accepted with, her cycle's part included. During her period it can be above 1, which always accepts. |
 | `refuse_chance` | On an action whose taste roll ran softened | The chance that roll refused with. |
 | `ghost_chance`, `ghost_roll` | On a turn rolled for silence | The configured chance, and the outcome: `ghost` or `reply`. |
 
@@ -1116,7 +1116,7 @@ that holds, in this order:
 | `decided_by` | The answer came from |
 |---|---|
 | `rule` | A rule of the engine that refuses the action |
-| `period_roll` | The roll on an action during her period |
+| `period_roll` | The roll on an action during her period; never on a `sex_together` without protection |
 | `habit_roll` | The roll on a give, or on an action that counts as one, of something she does not use |
 | `taste_roll` | The roll on what her card says she likes or dislikes |
 | `goodwill_roll` | The roll on goodwill, or on goodwill and fame |

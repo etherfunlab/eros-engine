@@ -437,12 +437,13 @@ roll can refuse whatever the judge says
   `drink_together`, `hotpot_together`, `treat_meal`, `treat_milk_tea`, `ask_treat_meal`, `ask_treat_milk_tea`,
   `cook_together`, `bbq_together` or `seafood_together` the roll refuses drops Chemistry too, not Bond; a `smoke_weed_together` is a
   thrill action and drops Bond.
-- **Her period:** during her period a `sex_together`, or a together action that happens in water
+- **Her period:** during her period a `sex_together` with protection, or a together action that happens in water
   (`swim_together`, `scuba_dive_together`, `surf_together`, `windsurf_together`, `hot_spring_together`, `shower_together`,
   `bath_together`, `body_wash_together`, `hot_tub_together`, `free_dive_together`, `hot_spring_naked_together`), that the rules above did
   not refuse is refused before the judge two times in three by a roll
   ([her cycle](life-events-needs.md#her-cycle)), and drops no line; the other third is judged as
-  usual.
+  usual. A `sex_together` without protection is not refused this way
+  ([what goodwill changes](#what-goodwill-changes)).
 - **An intimate event under way:** a fall of the Chemistry tier from something the user did after
   it started ends a naturism event other than
   a shower or a bath, or a passion event, at once
@@ -964,8 +965,8 @@ the date's settlement).
 Four rolls, and what the list below adds to them. Each of the four is a uniform
 draw in `[0, 1)` made by the engine before the judge,
 independent of every other roll, on the goodwill read at the start of the turn
-(`g`). At `g = 0` none of them acts, unless the user's [fame](#fame) moves the
-action roll. They run on 1:1 chat turns only: not in a
+(`g`). At `g = 0` none of them acts, unless the user's [fame](#fame) or the bond
+moves the action roll. They run on 1:1 chat turns only: not in a
 group, not on voice, not on a message she sends on her own, and not on her life
 choices, two of which read goodwill in draws of their own: her offer to step a
 bath up and her ask out of temper (below).
@@ -1001,7 +1002,16 @@ bath up and her ask out of temper (below).
   incompatible pair, any `sex_together`), and an incompatible pair's
   `sex_together` sent with `ignore_orientation` is not lifted either. A turn is
   lifted once. A lifted turn's roll reads goodwill alone, never fame, and so
-  does that of every other `sex_together`.
+  does that of every other `sex_together`, with one exception (next).
+- **Her cycle and a `sex_together`.** On two kinds of turn her
+  [cycle](life-events-needs.md#her-cycle) changes this roll, lifted or not. Asked
+  without protection on her period, it only accepts, with the accept chance above
+  plus `0.3 × max(fame, 0)`; `g` or fame below `0` refuses nothing, and the rest
+  goes to the judge. On [her ovulation
+  day](life-events-needs.md#her-ovulation-day), with protection or without, the
+  accept chance is three times what it is above, at most `1`; the refusal below
+  `g = 0` keeps its share above it, as far as there is room under `1`, and fame is
+  not read.
 - **Her card's refusal of unprotected sex.** On that same ask, positive
   goodwill and a bond at tier 4 or 5 lower the chance that the taste roll
   refuses for a virgin or a persona who dislikes risk
@@ -1040,8 +1050,8 @@ bath up and her ask out of temper (below).
 The judge never sees goodwill: it learns only an outcome a roll decided. The
 decision audit records it (`companion_decision_events.inputs.goodwill`, and
 `goodwill_roll` when a roll acted on the turn: `accept`, `refuse` or
-`offline_reply`; `accept_chance` on a turn the action roll ran lifted, the
-chance it accepted with, and `refuse_chance` on a turn the taste roll ran
+`offline_reply`; `accept_chance` on a turn the action roll ran lifted or her
+cycle changed it, the chance it accepted with, and `refuse_chance` on a turn the taste roll ran
 softened, the chance it refused with). The eight constants live in
 `eros-engine-core/src/goodwill.rs` and are not knobs.
 
@@ -1150,7 +1160,9 @@ goodwill's roll exactly.
 - **Lifted turns and `sex_together`.** A lifted turn and any `sex_together`
   do not read fame: their roll is goodwill's alone, as
   [what goodwill changes](#what-goodwill-changes) gives it, the lifted accept
-  included. They still move fame by their answer.
+  included. The one exception is a `sex_together` asked without protection on her
+  period: `0.3 × max(f, 0)` is added to its accept chance, and an `f` below `0`
+  does nothing. They all move fame by their answer.
 - **`break_up` and `propose`** are never rolled: the judge alone decides them.
   A `propose` still moves fame by its answer.
 - **The outcome.** The judge is not asked about a decided outcome, and
@@ -1591,7 +1603,8 @@ env override could break. So are goodwill's eight constants
 - `crates/eros-engine-core/src/pde.rs` — the two rule nudges
 - `crates/eros-engine-core/src/goodwill.rs` — goodwill's step (`stepped`) and
   its rolls (`action_roll`, `replies_offline`, `ghosts`) with their constants;
-  what lifts a turn (`Lift`, `lift_of`, `accept_chance`, `refusal_relief`) and
+  what lifts a turn (`Lift`, `lift_of`, `accept_chance`, `refusal_relief`), the
+  accept chance once her cycle is read (`chance_to_accept`) and
   what comes off a refusal's drop (`drop_relief`)
 - `crates/eros-engine-core/src/fame.rs` — fame's constants, what an accept of
   an action adds (`accept_value`), the move from one stored answer to another

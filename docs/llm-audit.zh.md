@@ -915,8 +915,8 @@ post-process 里。后一种轮次的用户行带 `metadata.image_seen: true`。
 | `needs` | 总有 | 回合开始时她的需求和情绪，共十个档位，`[需求]` 行就是据此写的。还没有存下状态时为 `null`，没有判官 prompt 的部署上也是。 |
 | `goodwill` | 总有 | 回合开始时这段关系的 [goodwill](affinity-model.zh.md#goodwill)。 |
 | `goodwill_roll` | goodwill 掷骰作用于这一轮时 | 由它定下动作时是 `accept` 或 `refuse`；她离线而由它放行文字轮次时是 `offline_reply`。 |
-| `fame` | 带动作的回合 | 回合开始时用户的 [fame](affinity-model.zh.md#fame)。动作既不带加成、也不是 `sex_together` 时，`goodwill_roll` 报告的是 goodwill 与 fame 合掷的那一掷。 |
-| `accept_chance` | goodwill 掷骰带加成的动作回合（`fkk` 确实让这一对脱了衣服，或性向相容的一对不戴套） | 那一掷接受的概率。 |
+| `fame` | 带动作的回合 | 回合开始时用户的 [fame](affinity-model.zh.md#fame)。动作既不带加成、也不是 `sex_together` 时，`goodwill_roll` 报告的是 goodwill 与 fame 合掷的那一掷。她经期里不戴套的 `sex_together`，`accept_chance` 里加上了高于 0 的 fame。 |
+| `accept_chance` | goodwill 掷骰带加成的动作回合（`fkk` 确实让这一对脱了衣服，或性向相容的一对不戴套）、她经期里不戴套的 `sex_together`，以及[她的排卵日](life-events-needs.zh.md#她的排卵日)里的每个 `sex_together`，前提是这一掷掷了。规则或喜好掷骰已经定下的动作没有它 | 那一掷接受的概率，她的周期那部分在内。经期里它可以超过 1，那就必定接受。 |
 | `refuse_chance` | 喜好掷骰被软化的动作回合 | 那一掷拒绝的概率。 |
 | `ghost_chance`、`ghost_roll` | 为沉默掷过骰的回合 | 配置的概率，以及结果：`ghost` 或 `reply`。 |
 
@@ -927,7 +927,7 @@ post-process 里。后一种轮次的用户行带 `metadata.image_seen: true`。
 | `decided_by` | 答案来自 |
 |---|---|
 | `rule` | 引擎里拒绝这个动作的规则 |
-| `period_roll` | 她经期时对动作掷的骰子 |
+| `period_roll` | 她经期时对动作掷的骰子；不戴套的 `sex_together` 从不掷 |
 | `habit_roll` | 递给她用不着的东西时，或做等同于此的动作时掷的骰子 |
 | `taste_roll` | 按角色卡上写的喜恶掷的骰子 |
 | `goodwill_roll` | 按 goodwill，或按 goodwill 与 fame 掷的骰子 |

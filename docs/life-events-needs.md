@@ -821,6 +821,10 @@ touches the first stage, and does not shorten a cooldown.
 `having_sex_together` started in the three days before her period is due
 ([her cycle](#her-cycle)).
 
+On [her ovulation day](#her-ovulation-day) `sudden_desire` weighs 3 times. When one of those three
+started on that day, `period_scare` and `pregnancy_scare` each weigh 3 times until that cycle
+ends. Both multiply with every other factor.
+
 For a persona of `weak` [health](#persona-settings), `unwell` weighs 3 times, once however many,
 when one of these is under way or ended within the same 48 hours: `smoking`, `drinking`,
 `smoking_weed`, `smoking_together`, `drinking_together`, `smoking_weed_together`, or a together event
@@ -927,6 +931,11 @@ affinity conclusions; `[relationship_memories]` holds the relationship's three l
 keeps the events under way. The message's row carries `metadata.tone = "emotional"`. Every
 other kind, and every kind while the tone is off, is told as above. `sudden_desire`'s message
 is `erotic` instead when [that tone](#when-she-wants-you) wins its roll.
+
+**An ask in place of a sudden desire.** On her period or her ovulation day, a drawn
+`sudden_desire` can have her ask the user for sex instead of telling it
+([out of temper](#out-of-temper)). Nothing else in this section then applies: the cue, the tone
+and what is written are the ask's.
 
 Then:
 
@@ -1111,7 +1120,7 @@ chemistry tier.
 | her reply to a [passion-group](#the-passion-group) action she accepts: `sex_together`, `body_wash_together`, `hot_tub_together` | the value of `tones.erotic` |
 | her reply to a gesture with the [passion attribute](#the-passion-attribute) she accepts | the value of `tones.erotic` |
 | her reply when the user accepts her [`sleep_together`](#the-romantic-choices) or [`bathe_together`](#a-bath-together) ask, an ask [out of temper](#out-of-temper) excepted, or her [offer to step the bath up](#her-offer-to-step-the-bath-up) (`body_wash_together`, `hot_tub_together`) | the value of `tones.erotic` |
-| the message `sudden_desire` sends when it starts | the value of `tones.erotic` |
+| the message `sudden_desire` sends when it starts, [an ask in its place](#out-of-temper) excepted | the value of `tones.erotic` |
 | a 1:1 text turn without a user action, `sex_addict` is `true` ([persona settings](#persona-settings)), chemistry tier 3 or above, and no incident under way or one of `sudden_desire`, `strip`, `streaking`, `just_have_sex`, `masturbating` or a naturism- or passion-group kind | 1 in 8, whatever the key's value |
 | any other | none |
 
@@ -1292,7 +1301,8 @@ has two wordings of its own
 `period_scare` and `pregnancy_scare` are two `short` kinds that turn out to be nothing.
 `pregnancy_scare` is an hour-long incident, drawn for a female persona who is not a machine, at
 intimacy rung 3; it weighs 3 times with `no_contraception` among her worlds
-([world rules](#world-rules)). `period_scare` is a late period and part of [her cycle](#her-cycle): drawn from
+([world rules](#world-rules)). Both weigh 3 times after sex on
+[her ovulation day](#her-ovulation-day), until that cycle ends. `period_scare` is a late period and part of [her cycle](#her-cycle): drawn from
 rung 2, only in the three days before her period is due, it lasts until one to three days after
 that moment. While it lasts it is no incident: other incidents and backgrounds are drawn
 during it. Neither is drawn during her period. She tells each as the scare itself, in one
@@ -1358,7 +1368,8 @@ nothing calls the engine when it starts, and she is simply in it.
 rung 2 or more, in the three days before her next period is due, and while neither her period
 nor a scare is under way: at most once a cycle. Its weight in `short` is 0.5, tripled once
 (however many) when a `having_sex`, `just_have_sex` or `having_sex_together` started in those
-three days. It lasts until one, two or three whole days after the due moment, at even odds. That
+three days, and tripled again when one started on [her ovulation day](#her-ovulation-day) of the
+same cycle. It lasts until one, two or three whole days after the due moment, at even odds. That
 period starts when the scare ends and lasts as any other; the due moments after it do not move.
 How the scare is told and resolved is in [false alarms](#false-alarms).
 
@@ -1381,12 +1392,15 @@ Her period reads `月经中`; a late period under way is its label alone, `月�
 - `irritable` and `unwell` weigh 3 times while it lasts and for 48 hours after
   ([follow-on factors](#follow-on-factors));
 - an incident drawn during it is told from inside it ([how she tells it](#how-she-tells-it));
-- the user's `sex_together`, and every together action that happens in water (`swim_together`, `scuba_dive_together`, `surf_together`, `windsurf_together`,
+- the user's `sex_together` with protection, and every together action that happens in water (`swim_together`, `scuba_dive_together`, `surf_together`, `windsurf_together`,
   `hot_spring_together`, `shower_together`, `bath_together`,
   `body_wash_together`, `hot_tub_together`, `free_dive_together`, `hot_spring_naked_together`), are refused two times in three before the
   judge, at no cost ([together actions](#showering-bathing-and-the-sauna-together));
-- she does not ask `sleep_together` or `bathe_together`
-  ([the romantic choices](#the-romantic-choices), [a bath together](#a-bath-together)).
+- the user's `sex_together` without protection is not refused by it, and the roll on goodwill reads
+  fame and only accepts on that turn ([the passion group](#the-passion-group));
+- she does not ask `sleep_together` or `bathe_together` after a turn
+  ([the romantic choices](#the-romantic-choices), [a bath together](#a-bath-together));
+- a drawn `sudden_desire` can be her ask for sex ([out of temper](#out-of-temper)).
 
 Her period touches nothing else: her needs, her tone, the affinity and her other asks
 (`fall_asleep_together`, `propose`, `travel_together`, `formal_dinner`, `eat_together`) are as on any day. A late period under
@@ -1403,6 +1417,31 @@ period.
 ([the effects route](api-reference.md#get-v2compsessionsession_ideffects)). The story and world
 directors read event rows only: they hear of her first period like any event and of no later
 one, and a `period` row is never the background they read ([beyond the chat](#beyond-the-chat)).
+
+#### Her ovulation day
+
+Each cycle has one: the 24 hours that begin 14 days after the cycle's due moment, the anchor's own
+cycle included. It runs from the anchor's time of day to the same time the next day and is no
+calendar day on anybody's clock. Like her period it is derived when something reads it and never
+stored, and a late period does not move it. A persona with no cycle has none, and so has one who has
+not had her first period. No prompt names the day, no route returns it, and the world directors do
+not read it.
+
+On it:
+
+- `sudden_desire` weighs 3 times in the draw, multiplied with what `sex_addict` does to it;
+- a drawn `sudden_desire` can be her ask for sex ([out of temper](#out-of-temper));
+- the roll on goodwill accepts the user's `sex_together`, with protection or without, three times as
+  often ([the passion group](#the-passion-group));
+- sex she agrees to, or is given a yes to, is rough. Her reply to the user's accepted `sex_together`
+  reads one sentence more ([the passion group](#the-passion-group)), and her reply to a yes to her own
+  `sleep_together` has a cue of its own: （对方答应了你的邀请，你们这次想来得粗暴、激烈一点。） for the ordinary
+  ask, and those [without protection](#her-ask-without-protection) and
+  [out of temper](#out-of-temper) below. The picture, the event and a refusal are as on any day.
+
+After it, when a `having_sex`, `just_have_sex` or `having_sex_together` started on the day,
+`period_scare` and `pregnancy_scare` each weigh 3 times in every draw until the next due moment. When
+each can be drawn at all does not change, and protection is not read.
 
 The constants and the derivation are in `crates/eros-engine-core/src/cycle.rs`.
 
@@ -1920,12 +1959,13 @@ cooldown one of them placed is running, and `eat_together` also for 4 hours afte
 whoever's ask placed it and in any of her sessions
 ([a meal or a formal dinner](#a-meal-or-a-formal-dinner)).
 
-During her period ([her cycle](#her-cycle)), a `sex_together`, or a together action whose kind
+During her period ([her cycle](#her-cycle)), a `sex_together` with protection, or a together action whose kind
 happens in water (`swim_together`, `scuba_dive_together`, `surf_together`, `windsurf_together`, `hot_spring_together`, `shower_together`,
 `bath_together`, `body_wash_together`, `hot_tub_together`, `free_dive_together`, `hot_spring_naked_together`), that the rules above have
 not refused is rolled before the judge. Two times in three she refuses, with or without the LLM judge,
 and the refusal places nothing and drops no line. The other third goes to the judge as on any
-day, and a refusal it decides costs as usual. A late period rolls nothing.
+day, and a refusal it decides costs as usual. A late period rolls nothing, and nor does her period on a
+`sex_together` without protection ([the passion group](#the-passion-group)).
 
 An accepted one writes an event, in the same transaction as the stored answer. Each lasts 30
 minutes but `asleep_together`, 1 to 4 hours:
@@ -2302,7 +2342,7 @@ refusal costs does not follow from the group: bond for a jog, a hike, fishing, c
 ride, a camp, farming, catching fish and the three sea actions, chemistry for a swim, a walk,
 stargazing, sunbathing, a barbecue, a workout and yoga (below).
 
-Water decides the rest. Her period rolls `sex_together` and every together action in water
+Water decides the rest. Her period rolls a `sex_together` with protection and every together action in water
 ([above](#showering-bathing-and-the-sauna-together)). While a kind in water or
 `having_sex_together` is running, she does not ask `sleep_together`
 ([the romantic choices](#the-romantic-choices)). Her `bathe_together` follows sex together: she
@@ -2377,8 +2417,8 @@ carries it into the prompts and the picture and nowhere else. In an example such
 
   A persona who loves risk and is a virgin is read as one who is neither, and `dislike` with
   `is_virgin` goes no further down than either alone. The roll comes after the rules that refuse
-  before the judge (the gate above, the roll of [her period](#her-cycle)), so a persona who loves risk is
-  still refused by those. A refusal by the roll costs what any refusal of the action costs; an
+  before the judge, the gate above among them, so a persona who loves risk is still refused by those.
+  [Her period](#her-cycle) is not one of them: it refuses no ask without protection. A refusal by the roll costs what any refusal of the action costs; an
   accept by the roll is an accepted `sex_together` in every respect. The rest of each roll, and
   the neutral rows, go to the judge, which reads that the ask is without and decides on it: a
   persona with neither key may be answered differently without protection than with.
@@ -2395,6 +2435,18 @@ carries it into the prompts and the picture and nowhere else. In an example such
   her first time does not end it. With protection no key is read, and the keys reach no prompt.
   With `no_contraception` among her worlds none of this applies: the ask is taken in as one with
   protection ([world rules](#world-rules)).
+- **Without protection, on her period.** The taste roll runs as on any day. The goodwill roll after it
+  then reads the user's [fame](affinity-model.md#fame) as well and only accepts, with a chance of
+  `0.6 × max(goodwill, 0)` plus the bond's part above plus `0.3 × max(fame, 0)`. For an incompatible
+  pair that asks with `ignore_orientation` it is `0.3 × max(goodwill, 0) + 0.3 × max(fame, 0)`.
+  Goodwill or fame below 0 takes nothing off and refuses nothing. What the roll leaves goes to the judge.
+- **On her ovulation day.** With protection or without, the goodwill roll accepts with three times its
+  chance, at most 1: a pair at goodwill `0.2` that asks with protection is accepted 18 times in a
+  hundred instead of 6. Where the chance is 0 it stays 0. A goodwill below 0 refuses as on any day, and
+  fame is not read. An accepted `sex_together`, whoever accepted it, is rough: the `[user_action]` of
+  her reply has one sentence after the decision,
+  `对方想和你上床，你接受了。你们这次想来得粗暴、激烈一点。用你自己的话回应。`
+  ([her ovulation day](#her-ovulation-day)).
 - **Who leads.** `active` when given. Otherwise the turn's `user_gender` and the persona's
   `art_metadata.gender` decide: a male user with a female persona, the user leads; a female user
   with a male persona, the persona leads; in any other case, the user leads. It is resolved when
@@ -4152,10 +4204,11 @@ other. The user finds out from her reply to a yes, whose cue says so:
 | her worlds | the cue of her reply to a yes |
 |---|---|
 | any | `（对方答应了你的邀请，你们这次不戴套。）` |
-| [`no_contraception`](#world-rules) among them | `（对方答应了你的邀请，你们这次想来得粗暴、激烈一点。）` |
+| any, on [her ovulation day](#her-ovulation-day) | `（对方答应了你的邀请，你们这次不戴套，想来得粗暴、激烈一点。）` |
+| [`no_contraception`](#world-rules) among them, on any day | `（对方答应了你的邀请，你们这次想来得粗暴、激烈一点。）` |
 
 Where there is no contraception, protection means nothing, and the same ask under the same
-conditions is for rough sex. The world is read when the user answers.
+conditions is for rough sex. The world and the day are read when the user answers.
 
 **The answer** costs and places what the ordinary ask's does: a no drops chemistry one tier, on the
 ordinary cue, and a yes starts the `having_sex_together`, which adds `play` +0.20 to what it does to
@@ -4166,7 +4219,9 @@ moments of [the `erotic` tone](#when-she-wants-you).
 
 When she is upset she may ask for sex to let it out: the same `sleep_together` on the wire, asked
 from temper instead of warmth, always without protection. Only she can start it; no user action
-asks for it. The check runs after every judged 1:1 text turn, after `break_up` and before `confess`,
+asks for it. It comes after a turn, or [in place of a sudden desire](#in-place-of-a-sudden-desire).
+
+After a turn, the check runs after every judged 1:1 text turn, after `break_up` and before `confess`,
 and needs all of:
 
 - a cause (below), and its draw under the chance (below);
@@ -4210,10 +4265,30 @@ ordinary messages. The ask says what it is:
 |---|---|
 | her ask | `（你心里憋着一股火，不想讲道理，只想和对方狠狠做一场，把火发泄出来。你直接开口，问对方来不来，希望对方给你一个答复。）` |
 | her reply to a yes | `（对方答应了。你火气还没消，你们现在就上床，这次不戴套。）`; with `no_contraception` among her worlds, `（对方答应了。你火气还没消，你们现在就上床。）` |
+| her reply to a yes, on [her ovulation day](#her-ovulation-day) | `（对方答应了。你火气还没消，你们现在就上床，这次不戴套，想来得粗暴、激烈一点。）`; with `no_contraception` among her worlds, `（对方答应了。你火气还没消，你们现在就上床，想来得粗暴、激烈一点。）` |
 | her reply to a no | `（对方没有答应，你的火气还没消。）` |
 
 **The answer.** A yes starts the 30-minute `having_sex_together`, as the ordinary ask's does, with the
 `play` of an ask without protection, and ends no cold war. A no, an ignore and a lapse cost nothing.
+
+##### In place of a sudden desire
+
+When the [events route](api-reference.md#post-v2compsessionsession_idevents) draws `sudden_desire`
+while her period is under way or on her ovulation day, her one message is this ask, if all four hold:
+
+- the pair is romantically compatible by the scopes its replies last recorded, not the request's;
+- there are more than 50 messages between her and the user, counted as above;
+- no cooldown of a kind in water is running and no `having_sex_together` is under way;
+- she has the clear runway and the right session every ask needs.
+
+A cause, the draw and its chance, her period and the three days since her last ask are not read. When
+one of the four fails she tells `sudden_desire` as any event ([how she tells it](#how-she-tells-it)).
+
+The `sudden_desire` event is written first, with its usual length and cooldown, no message of its own
+and no [script](#the-script-of-an-event). The ask is then generated under the recorded scopes, on the
+cue above, and is an ask like any other: its choice row, its answer and the three days it holds back
+the next ask after a turn. When no ask comes of it (a blank reply, a failed call, another ask that got
+in first), the event stays and she says nothing.
 
 #### What a break-up costs
 
@@ -4649,12 +4724,14 @@ choice's session with the two wordings in
   `asleep_spans`, `run_start` and `arrival` (what a message finds in her window), `status`;
   `near_bedtime`, the hours of her `fall_asleep_together` ask.
 - `crates/eros-engine-core/src/pde.rs`: `refuses_give` and `UNUSED_SUBSTANCE_ACCEPT`, the give
-  roll; `period_refuses` and `PERIOD_ACCEPT`, the roll during her period; `together_ruled_out`,
+  roll; `period_refuses` and `PERIOD_ACCEPT`, the roll during her period; `cycle_lift`, what her cycle
+  does to the goodwill roll on a `sex_together`; `together_ruled_out`,
   the passion gate, the gate of a body wash and a hot tub, and a machine's toilet; `world_ruled_out`, what her world refuses, and
   `naturism_taste`, `naturism` as her world reads it; `romance_ruled_out`, the gate of `strip`, of the
   passion attribute and of an `ask_wear` of `lingerie` or `sexy_pajamas`.
 - `crates/eros-engine-core/src/goodwill.rs`: `action_roll`, the roll on an action, on goodwill and fame,
-  `lift_of` and `accept_chance`, what `fkk` and unprotected sex lift in it, `refusal_relief`, what
+  `lift_of` and `accept_chance`, what `fkk` and unprotected sex lift in it, `chance_to_accept`, that
+  chance once her cycle is read, `refusal_relief`, what
   comes off the card's refusal of unprotected sex, and `replies_offline`, the roll that answers a
   text turn while she is offline.
 - `crates/eros-engine-core/src/fame.rs`: `accept_value`, what an accepted action adds to fame,
@@ -4685,8 +4762,8 @@ choice's session with the two wordings in
   together event.
 - `crates/eros-engine-server/src/pipeline/turn.rs`: `TurnFacts::carried_outfit` and `reply_outfit`,
   the outfit a reply carries; `shown_clothing`, the half undress an fkk event adds to it.
-- `crates/eros-engine-core/src/cycle.rs`: her cycle, `state`, `next_period_start` and the
-  constants.
+- `crates/eros-engine-core/src/cycle.rs`: her cycle, `state`, `next_period_start`, `ovulation_day`,
+  `ovulating` and the constants.
 - `crates/eros-engine-server/src/routes/session_events.rs`: the events route, the draw's
   inputs, the offline gates, the pause inside her sleep window.
 - `crates/eros-engine-server/src/routes/life_choices.rs`: the resolution endpoint.
