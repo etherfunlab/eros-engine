@@ -467,16 +467,21 @@ async fn run_reply(
     Ok(())
 }
 
-/// A thread as a town payload lists it, oldest first.
+/// A thread as a town payload lists it, oldest first. `to` is on a comment
+/// that mentions somebody.
 fn thread_json(thread: &Thread) -> serde_json::Value {
     thread
         .comments
         .iter()
         .map(|c| {
-            serde_json::json!({
+            let mut entry = serde_json::json!({
                 "author": c.author_name.clone().unwrap_or_else(|| "user".into()),
                 "content": c.content,
-            })
+            });
+            if let Some(to) = &c.mention_name {
+                entry["to"] = to.clone().into();
+            }
+            entry
         })
         .collect()
 }
@@ -1027,10 +1032,14 @@ mod tests {
         .fetch_one(&pool)
         .await
         .unwrap();
-        repo.insert_user_comment(owner, post, "好看！")
+        let inserted = repo
+            .insert_user_comment(owner, post, "好看！", None)
             .await
-            .unwrap()
             .unwrap();
+        assert!(matches!(
+            inserted,
+            eros_engine_store::world_town::CommentInsert::Created(_)
+        ));
         let mock = MockServer::start().await;
         Mock::given(method("POST"))
             .and(wm_path("/api/v1/chat/completions"))
@@ -1074,10 +1083,14 @@ mod tests {
         .fetch_one(&pool)
         .await
         .unwrap();
-        repo.insert_user_comment(owner, post, "好看！")
+        let inserted = repo
+            .insert_user_comment(owner, post, "好看！", None)
             .await
-            .unwrap()
             .unwrap();
+        assert!(matches!(
+            inserted,
+            eros_engine_store::world_town::CommentInsert::Created(_)
+        ));
         sqlx::query(
             "UPDATE engine.world_post_comments SET created_at = now() - interval '3 minutes' \
              WHERE post_id = $1",
@@ -1256,6 +1269,9 @@ mod tests {
             author_name: None,
             content: "恭喜".into(),
             created_at: chrono::Utc::now(),
+            mention_instance_id: None,
+            mention_name: None,
+            source: None,
         };
         let thread = Thread {
             comments: vec![comment],
@@ -1852,10 +1868,14 @@ mod tests {
         .fetch_one(&pool)
         .await
         .unwrap();
-        repo.insert_user_comment(owner, post, "好看！")
+        let inserted = repo
+            .insert_user_comment(owner, post, "好看！", None)
             .await
-            .unwrap()
             .unwrap();
+        assert!(matches!(
+            inserted,
+            eros_engine_store::world_town::CommentInsert::Created(_)
+        ));
         sqlx::query(
             "UPDATE engine.world_posts SET last_user_comment_at = now() - interval '3 minutes' \
              WHERE id = $1",
@@ -1948,5 +1968,38 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(replies, 1);
+    }
+
+    #[test]
+    fn a_thread_names_who_a_user_comment_mentions() {
+        let comment = |author: Option<&str>, content: &str, to: Option<&str>| {
+            eros_engine_store::world_town::FeedComment {
+                comment_id: Uuid::new_v4(),
+                post_id: Uuid::new_v4(),
+                author_instance_id: author.map(|_| Uuid::new_v4()),
+                author_name: author.map(Into::into),
+                content: content.into(),
+                created_at: chrono::Utc::now(),
+                mention_instance_id: to.map(|_| Uuid::new_v4()),
+                mention_name: to.map(Into::into),
+                source: author.map(|_| "round".into()),
+            }
+        };
+        let thread = Thread {
+            comments: vec![
+                comment(None, "你看呢", Some("Rin")),
+                comment(None, "好看", None),
+                comment(Some("Rin"), "嗯", None),
+            ],
+            total: 3,
+        };
+        assert_eq!(
+            thread_json(&thread),
+            serde_json::json!([
+                {"author": "user", "content": "你看呢", "to": "Rin"},
+                {"author": "user", "content": "好看"},
+                {"author": "Rin", "content": "嗯"},
+            ])
+        );
     }
 }

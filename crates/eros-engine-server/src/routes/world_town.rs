@@ -18,7 +18,7 @@ use eros_engine_core::types::ImageRef;
 use eros_engine_llm::model_config::WORLD_POST_IMAGE_TASK;
 use eros_engine_store::image_events::ImageComposeEventInsert;
 use eros_engine_store::persona::PersonaRepo;
-use eros_engine_store::world_town::{FeedComment, WorldTownRepo};
+use eros_engine_store::world_town::{CommentInsert, FeedComment, WorldTownRepo};
 
 use super::companion_stream::{
     preset_and_style_slot, validate_image_params, ImageReplyParams, StreamPreErrorBody,
@@ -55,6 +55,11 @@ pub struct FeedCommentDto {
     pub author_name: Option<String>,
     pub content: String,
     pub created_at: DateTime<Utc>,
+    /// The character a user's comment mentions.
+    pub mention_instance_id: Option<Uuid>,
+    pub mention_name: Option<String>,
+    /// `round` or `reply` on a character's comment, null on the user's.
+    pub source: Option<String>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -91,6 +96,10 @@ pub struct ThreadResponse {
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct CreateCommentRequest {
     pub content: String,
+    /// A character to mention: the post's author or somebody who has commented
+    /// under the post, and still active.
+    #[serde(default)]
+    pub mention: Option<Uuid>,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -132,6 +141,9 @@ fn comment_dto(c: FeedComment) -> FeedCommentDto {
         author_name: c.author_name,
         content: c.content,
         created_at: c.created_at,
+        mention_instance_id: c.mention_instance_id,
+        mention_name: c.mention_name,
+        source: c.source,
     }
 }
 
@@ -249,7 +261,10 @@ async fn get_thread(
         (status = 400, description = "empty content or over 1000 chars"),
         (status = 401, description = "missing or invalid bearer"),
         (status = 403, description = "user_id does not match JWT"),
-        (status = 404, description = "post not visible to this user")
+        (status = 404, description = "post not visible to this user"),
+        (status = 422, body = StreamPreErrorBody,
+            description = "mention_not_in_thread: the mentioned character has not appeared \
+                           under this post")
     ),
     security(("bearer" = []))
 )]
@@ -272,11 +287,19 @@ async fn create_comment(
         )));
     }
     let repo = WorldTownRepo { pool: &state.pool };
-    let created = repo
-        .insert_user_comment(user_id, post_id, content)
+    match repo
+        .insert_user_comment(user_id, post_id, content, body.mention)
         .await?
-        .ok_or_else(|| AppError::NotFound("post not found".into()))?;
-    Ok(Json(comment_dto(created)))
+    {
+        CommentInsert::Created(created) => Ok(Json(comment_dto(created))),
+        CommentInsert::PostNotFound => Err(AppError::NotFound("post not found".into())),
+        CommentInsert::MentionNotInThread => Err(pre(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "mention_not_in_thread",
+            "the mentioned character has not appeared under this post",
+            "只能 @ 这条贴文下出现过的角色",
+        )),
+    }
 }
 
 /// The prompt of a post's picture, composed once and kept.
@@ -780,6 +803,97 @@ mod tests {
         );
         let (status, _) = send_request(&mut app, req).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    /// Aria's published post with a round comment by Rin, and Mo who never
+    /// appeared under it: (post, Aria, Rin, Mo).
+    async fn seed_thread(pool: &PgPool, owner: Uuid) -> (Uuid, Uuid, Uuid, Uuid) {
+        let aria = seed_town(pool, owner).await;
+        let rin = seed_instance(pool, seed_genome(pool, "Rin").await, owner).await;
+        let mo = seed_instance(pool, seed_genome(pool, "Mo").await, owner).await;
+        let post = seed_published_post(pool, owner, aria, 0).await;
+        sqlx::query(
+            "INSERT INTO engine.world_post_comments \
+                 (post_id, author_instance_id, source, content, created_at) \
+             VALUES ($1, $2, 'round', '路过', now() - interval '1 minute')",
+        )
+        .bind(post)
+        .bind(rin)
+        .execute(pool)
+        .await
+        .unwrap();
+        (post, aria, rin, mo)
+    }
+
+    fn comment_request(owner: Uuid, post: Uuid, body: Value) -> Request<Body> {
+        Request::builder()
+            .method("POST")
+            .uri(format!("/world/town/{owner}/posts/{post}/comments"))
+            .header(
+                header::AUTHORIZATION,
+                format!("Bearer {}", mint_test_jwt(owner)),
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_comment_can_mention_one_character(pool: PgPool) {
+        let owner = Uuid::new_v4();
+        let (post, _, rin, _) = seed_thread(&pool, owner).await;
+        let mut app = build_router(test_state(pool));
+
+        let req = comment_request(owner, post, json!({"content": "你看呢", "mention": rin}));
+        let (status, created) = send_request(&mut app, req).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(created["mention_instance_id"], rin.to_string());
+        assert_eq!(created["mention_name"], "Rin");
+        assert_eq!(created.get("source"), Some(&Value::Null));
+
+        let get = |path: String| {
+            Request::builder()
+                .uri(format!("/world/town/{owner}/{path}"))
+                .header(
+                    header::AUTHORIZATION,
+                    format!("Bearer {}", mint_test_jwt(owner)),
+                )
+                .body(Body::empty())
+                .unwrap()
+        };
+        let (_, feed) = send_request(&mut app, get("feed".into())).await;
+        let (_, thread) = send_request(&mut app, get(format!("posts/{post}/comments"))).await;
+        // Oldest first in the feed, newest first on the thread route.
+        let (feed, thread) = (&feed["posts"][0]["comments"], &thread["comments"]);
+        for (persona, user) in [(&feed[0], &feed[1]), (&thread[1], &thread[0])] {
+            assert_eq!(user, &created);
+            assert_eq!(persona["source"], "round");
+            assert_eq!(persona.get("mention_instance_id"), Some(&Value::Null));
+            assert_eq!(persona.get("mention_name"), Some(&Value::Null));
+        }
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_stranger_mention_is_422_mention_not_in_thread(pool: PgPool) {
+        let owner = Uuid::new_v4();
+        let (post, _, _, mo) = seed_thread(&pool, owner).await;
+        let mut app = build_router(test_state(pool.clone()));
+        let req = comment_request(owner, post, json!({"content": "在吗", "mention": mo}));
+        let (status, body) = send_request(&mut app, req).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            body,
+            json!({
+                "code": "mention_not_in_thread",
+                "message": "the mentioned character has not appeared under this post",
+                "user_message": "只能 @ 这条贴文下出现过的角色",
+            })
+        );
+        let n: i64 = sqlx::query_scalar("SELECT count(*) FROM engine.world_post_comments")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(n, 1, "nothing written");
     }
 
     const PICTURE_TASK: &str = "[tasks.world_post_image]\nmodel = \"composer\"\n";

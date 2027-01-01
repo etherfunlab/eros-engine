@@ -861,11 +861,14 @@ mod tests {
             .await
             .unwrap();
             if owner == commenting {
-                crate::world_town::WorldTownRepo { pool: &pool }
-                    .insert_user_comment(owner, post, "hi")
+                let inserted = crate::world_town::WorldTownRepo { pool: &pool }
+                    .insert_user_comment(owner, post, "hi", None)
                     .await
-                    .unwrap()
-                    .expect("a published post takes the comment");
+                    .unwrap();
+                assert!(
+                    matches!(inserted, crate::world_town::CommentInsert::Created(_)),
+                    "a published post takes the comment"
+                );
             } else {
                 sqlx::query(
                     "INSERT INTO engine.world_post_comments \

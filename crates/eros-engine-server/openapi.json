@@ -4156,6 +4156,16 @@
           },
           "404": {
             "description": "post not visible to this user"
+          },
+          "422": {
+            "description": "mention_not_in_thread: the mentioned character has not appeared under this post",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamPreErrorBody"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5889,6 +5899,14 @@
         "properties": {
           "content": {
             "type": "string"
+          },
+          "mention": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "A character to mention: the post's author or somebody who has commented\nunder the post, and still active."
           }
         }
       },
@@ -6636,6 +6654,27 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "mention_instance_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The character a user's comment mentions."
+          },
+          "mention_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`round` or `reply` on a character's comment, null on the user's."
           }
         }
       },
