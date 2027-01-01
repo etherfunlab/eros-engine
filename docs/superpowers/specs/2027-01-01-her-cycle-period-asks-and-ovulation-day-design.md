@@ -89,8 +89,9 @@ draw of its own.
 In the events route, when the draw gives `sudden_desire` while her period is
 under way, and all four hold:
 
-1. the pair is romance-compatible, as this request's scope reads it (the value
-   the draw itself reads for `strip` and `streaking`);
+1. the pair is romance-compatible, as the draw itself reads it for `strip` and
+   `streaking`: by the scopes the pair's replies last recorded, which is also
+   what the ordinary `angry` ask reads;
 2. the two have exchanged more than `ANGRY_AFTER_MESSAGES` (50) messages;
 3. no ask of hers awaits an answer (`runway_clear`);
 4. she is not in the water or the bed (`intimate_now`);
@@ -99,8 +100,9 @@ then:
 
 - the `sudden_desire` event row is written as always (its duration, its
   cooldown), with no message of its own;
-- the one message she sends is the `angry` ask: the cue, the tone, the choice
-  row and everything that follows an answer are the ordinary `angry` ask's.
+- the one message she sends is the `angry` ask: the cue, the tone, the scopes
+  it is written under (the recorded ones, not the request's), the choice row
+  and everything that follows an answer are the ordinary `angry` ask's.
 
 When any of the four does not hold, she tells `sudden_desire` as today.
 
@@ -122,8 +124,10 @@ since her last `angry` ask.
 
 ## Calls made
 
-- An ask that comes back blank writes nothing: the event row stays and she
-  says nothing this time. No ordinary event message is sent in its place.
+- An ask that is not written (a blank reply, a failed call, another ask of
+  hers that got there first) leaves the event row and sends nothing: she says
+  nothing this time, and no ordinary event message takes its place. A call
+  with the same `event_key` then returns the event without a message.
 - The path follows `try_angry` on which instances can be asked at all (an
   instance the ordinary ask never reaches is told `sudden_desire` as today).
 
@@ -211,9 +215,9 @@ is **ovulating** at a moment inside one of those spans.
   or not, and is capped at 1.
 - The scare factor reads the current cycle only: once a due moment passes,
   the next cycle's ovulation day has not come and the factor is gone.
-- `inputs.accept_chance` is recorded on every `sex_together` turn taken on the
-  day (today it is recorded on lifted turns only), and carries the tripled
-  chance.
+- `inputs.accept_chance` is recorded on every `sex_together` turn of the day
+  that reaches the roll on goodwill, lifted or not, and carries the tripled
+  chance. A turn a rule or the taste roll settled records none, on any day.
 
 ## Approaches
 
