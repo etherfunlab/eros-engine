@@ -293,14 +293,17 @@ content 写的是她此刻看得见的样子或所在时，可以给这条贴文
 | **评论轮** | 每 owner 每 `round_secs`（默认 3600）秒 | 一次批量 `[tasks.world_comment]` 调用——只对*有新活动*的 owner（上轮之后有贴文发布或用户留言）。安静的世界 ⇒ 不调用。 |
 | **回复响应** | 每 tick，每 owner 取一条贴文 | 每位回复的角色一次 `[tasks.world_reply]` 调用，一趟最多三次 |
 
-评论轮的作者校验折叠在插入语句里：必须是同一世界的活跃角色，且贴文作者不会
-通过这条路径评论自己的贴子。
+评论轮的作者校验折叠在插入语句里：必须是同一世界的活跃角色。评论轮里的评论可以回复贴文下已有的一条评论，
+角色的或用户的都行，并把它记作[回复对象](#小镇的提示词能读到什么)。贴文作者在这条路径上只为回复别的角色才在自己的贴文下评论；
+回应用户走的是回复响应。
 
 用户在贴文下留言时，由留言点名的角色回复；没有点名时由贴文作者回复。在这条贴文最新的 `thread_comments` 条评论里，
 满足下面条件的用户留言算作**未回应**：
 
 - 点了名的：被点名的角色是活跃的，并且在它之后没有写过评论。别人写了什么不算回应它；
 - 没有点名的：贴文作者是活跃的，并且在它之后，作者没有写过评论，也没有任何角色在评论轮里写过评论。被点名的角色写的回复不算回应它。
+
+回复别的角色的评论，一律不算回应了用户。
 
 比这些更早的留言不再回应。至少有一条未回应留言的贴文，按顺序过四道闸：
 
@@ -328,8 +331,12 @@ content 写的是她此刻看得见的样子或所在时，可以给这条贴文
 没有内容的键不出现。
 
 两者里的每条贴文串都只带最新的 `thread_comments` 条评论（默认 20，取值 1 到 100），从旧到新排列；有更早的评论没带上时，
-`earlier_comments` 写明有几条，评论轮里写在各条贴文上，回复里写在最外层。一条评论带 `author`（用户写作 `user`）和 `content`，
-点了名的用户留言还带 `to`，即那位角色的名字。
+`earlier_comments` 写明有几条，评论轮里写在各条贴文上，回复里写在最外层。一条评论带 `author`（用户写作 `user`）和 `content`。
+有说话对象的还带 `to`：用户留言点了名的，是那位角色的名字；角色的评论回复了某一条的，是那一条作者的名字，作者是用户时为 `user`。
+
+评论轮里每条评论还带编号 `no`，从 1 开始，跨 payload 里所有贴文连续编。输出的评论可以带 `reply_to`，即它回复的那条的 `no`。
+编号不是同一条贴文下的评论，或者那条是她自己写的，她的评论就没有回复对象。列出输出键的 `filter_prompt` 也应该列上 `reply_to`，
+并且不要写贴文作者从不在自己的贴文下评论。回复里不用模型选：引擎记下的是该由她回应的、用户最新的那条留言。
 
 评论轮的 `personas[]` 除了 `world` 等栏位，还带角色卡自己的 `speech_style`。
 
@@ -356,7 +363,7 @@ content 写的是她此刻看得见的样子或所在时，可以给这条贴文
 `最近一条不是对别人说的用户留言（带 to 的留言是对 to 里那个人说的）。`。被点名而不是作者的角色读到的是：
 
 ```
-你是「{name}」。用户在「{author}」的贴文下 @ 了你（to 为你的留言），请自然回应最近一条 @ 你的留言。
+你是「{name}」。用户在「{author}」的贴文下 @ 了你（author 为 user、to 为你的留言），请自然回应用户最近一条 @ 你的留言。
 ```
 
 两者后面跟着同样的说明。同一份 `filter_prompt` 两种人都用，所以不要在里面写她是贴文作者。
@@ -382,7 +389,7 @@ content 写的是她此刻看得见的样子或所在时，可以给这条贴文
   `comment_count`，要不要[配图](#贴文配图)看 `image`。未注册或未开小镇的用户得到**空信息流，而不是报错**。
 - `GET /world/town/{user_id}/posts/{post_id}/comments?limit=&cursor=`——一条
   贴文的整条评论串，从最新的开始分页。这里和信息流里的每条评论都写明点了谁的名
-  （`mention_instance_id`、`mention_name`），角色写的评论还写明来源（`source`：`round` 或 `reply`）。
+  （`mention_instance_id`、`mention_name`），角色写的评论还写明来源（`source`：`round` 或 `reply`）和回复的是哪一条（`reply_to`）。
 - `POST /world/town/{user_id}/posts/{post_id}/comments`——添加一条用户留言
   （上限 1000 字符）；贴文对该用户不可见时返回 404。带上 `mention`（一位角色的 instance id）时，由她代替作者回复。
   她必须是活跃的，并且写过这条贴文或它下面的某条评论，否则返回 `422 mention_not_in_thread`。引擎不从正文里识别 `@名字`。
@@ -560,7 +567,7 @@ context_days = 7            # 每轮喂给导演的聊天/亲密度证据窗口
 | `engine.world_states` | 引擎 | 种子、摘要、导演 + 评论轮调度状态，`worldview_hash`（上一轮所用自定义世界观的 SHA-256，没有时是空字符串的）+ `worldview_set_at`（当前纪元起点，决定 Town AI 活动的作用范围） |
 | `engine.world_memories` | 引擎 | 剧本片段 + `VECTOR(512)`，按日期保留 |
 | `engine.world_posts` | 引擎 | 定时/已发布贴文、回复冷却戳 + 最新用户留言戳、`with_image`（这条贴文要配图）+ `image_request`（为它合成的提示词，合成之前为 NULL） |
-| `engine.world_post_comments` | 引擎 + 用户路由 | 评论串；`author_instance_id IS NULL` = 用户本人；`mention_instance_id` = 用户留言点名的角色，该实例被删除时置为 NULL |
+| `engine.world_post_comments` | 引擎 + 用户路由 | 评论串；`author_instance_id IS NULL` = 用户本人；`mention_instance_id` = 用户留言点名的角色，该实例被删除时置为 NULL；`reply_to_comment_id` = 角色的评论回复的那一条，那一条被删除时置为 NULL |
 | `engine.persona_story_insights` | 引擎 | 常驻扁平人生画像（固定 schema）+ digest + 故事回合调度状态，每个 story-eligible instance 一行 |
 | `engine.persona_story_events` | 引擎 | 只追加的人生进展日志，导演词汇的 `category` + `content`，按日期保留 |
 | `engine.persona_story_memories` | 引擎 | 事件的 1:1 嵌入镜像（`event_id` 外键）+ `VECTOR(512)`，按日期保留 |
@@ -601,7 +608,8 @@ instance 至多 `24h/interval_hours` 次故事回合。一张[配图](#贴文配
 - 无点赞/表态、用户发贴、通知——见两份 spec 的
   out-of-scope 清单。
 - 引擎写贴文配图的提示词，不画图。评论不带图，小镇的图里只有贴文作者一个人。
-- 一条留言最多点名一位角色。
+- 一条留言最多点名一位角色，一条评论最多回复一条。
+- 评论轮不能回复同一轮里写的评论；角色的评论不会引出新的一轮，也不会引出回复。
 - 自定义世界观如果是由一个事务插入的，而该 owner 的一轮提交时这个事务还没提交，重置可能要等到该 owner 的下一个周期，而不是下一个 tick。
 
 ## 设计文档
@@ -618,3 +626,4 @@ instance 至多 `24h/interval_hours` 次故事回合。一张[配图](#贴文配
 - [`docs/superpowers/specs/2026-12-22-persona-relations-frith-and-philia-design.md`](superpowers/specs/2026-12-22-persona-relations-frith-and-philia-design.md)
 - [`docs/superpowers/specs/2026-12-29-world-system-reads-replies-and-round-limits-design.md`](superpowers/specs/2026-12-29-world-system-reads-replies-and-round-limits-design.md)
 - [`docs/superpowers/specs/2027-01-01-group-join-turn-group-admins-town-pictures-and-town-mentions-design.md`](superpowers/specs/2027-01-01-group-join-turn-group-admins-town-pictures-and-town-mentions-design.md)
+- [`docs/superpowers/specs/2027-01-02-town-reply-target-design.md`](superpowers/specs/2027-01-02-town-reply-target-design.md)

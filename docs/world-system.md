@@ -407,8 +407,11 @@ A separate 30-second-tick sweeper runs three independently-degrading paths:
 | **Reply responder** | every tick, one post per owner | one `[tasks.world_reply]` call per character who answers, at most three a pass |
 
 Comment-round authors are validated in the insert itself: must be an active
-instance of the same world, and the post's author never comments on their own
-post through this path.
+instance of the same world. A comment of the round can answer one that was
+already under the post, a character's or the user's, and then carries it as its
+[reply target](#what-the-town-prompts-receive). The post's author comments under
+her own post on this path only to answer another character; the user she answers
+through the reply responder.
 
 When the user comments on a post, the character the comment mentions replies, or
 the post's author when it mentions nobody. Among the post's newest
@@ -419,6 +422,8 @@ the post's author when it mentions nobody. Among the post's newest
 - it mentions nobody, the post's author is active, and neither the author nor
   anybody in a comment round has written one after it. A reply by a mentioned
   character does not answer it.
+
+A comment that answers another character never counts as an answer to the user.
 
 A comment older than those is not answered. A post with at least one unanswered
 comment passes these gates, in order:
@@ -458,8 +463,17 @@ keys. One with nothing to say is absent.
 Both carry each thread as its newest `thread_comments` comments (default 20,
 1 to 100), oldest first, and `earlier_comments`, how many older ones were left
 out, when there are any: on the post in the comment round, at the top level in
-the reply. A comment has `author` (`user` for the user) and `content`, and a user
-comment that mentions a character has `to`, her name.
+the reply. A comment has `author` (`user` for the user) and `content`. It has `to`,
+whom it is for, when it is a user comment that mentions a character (her name) or a
+character's comment that answers one (the name of who wrote that one, or `user`).
+
+In the comment round each comment also has `no`, a number that runs from 1 across
+all the posts of the payload. An output comment may carry `reply_to`, the `no` of the
+comment it answers. One that is not a comment under the same post, or that she wrote
+herself, leaves her comment without a target. A `filter_prompt` that lists the output
+keys should list `reply_to` too, and should not say that an author never comments
+under her own post. In a reply the model picks nothing: the engine records the user's
+newest comment that was hers to answer.
 
 The comment round's `personas[]` carry `speech_style`, the card's own, next to
 `world` and the rest.
@@ -492,7 +506,7 @@ When the user's newest comment mentions somebody else, it ends with
 `最近的用户留言。`. For a mentioned character who is not the author:
 
 ```
-你是「{name}」。用户在「{author}」的贴文下 @ 了你（to 为你的留言），请自然回应最近一条 @ 你的留言。
+你是「{name}」。用户在「{author}」的贴文下 @ 了你（author 为 user、to 为你的留言），请自然回应用户最近一条 @ 你的留言。
 ```
 
 The same instructions follow both. One `filter_prompt` serves both speakers, so it
@@ -529,7 +543,8 @@ equal the JWT `sub`):
 - `GET /world/town/{user_id}/posts/{post_id}/comments?limit=&cursor=` — one
   post's whole thread, paged from the newest. A comment, here and in the feed,
   names the character it mentions (`mention_instance_id`, `mention_name`) and, for
-  a character's own, where it came from (`source`: `round` or `reply`).
+  a character's own, where it came from (`source`: `round` or `reply`) and the
+  comment it answers (`reply_to`).
 - `POST /world/town/{user_id}/posts/{post_id}/comments` — adds a user
   comment (1000-char cap); 404 if the post isn't visible to that user. With
   `mention`, a character's instance id, she answers in place of the author. She has
@@ -737,7 +752,7 @@ while its feature is switched off.
 | `engine.world_states` | engine | seed, digests, director + comment-round scheduling state, `worldview_hash` (SHA-256 of the custom worldview used last round, of the empty string when there was none) + `worldview_set_at` (current era start, gates Town AI activity) |
 | `engine.world_memories` | engine | script fragments + `VECTOR(512)`, date-keyed retention |
 | `engine.world_posts` | engine | scheduled/published posts, reply-cooldown + last-user-comment stamps, `with_image` (the post wants a picture) + `image_request` (the prompt composed for it, NULL until then) |
-| `engine.world_post_comments` | engine + user route | threads; `author_instance_id IS NULL` = the user; `mention_instance_id` = the character a user comment mentions, set to NULL when the instance is deleted |
+| `engine.world_post_comments` | engine + user route | threads; `author_instance_id IS NULL` = the user; `mention_instance_id` = the character a user comment mentions, set to NULL when the instance is deleted; `reply_to_comment_id` = the comment a character's comment answers, set to NULL when that one is deleted |
 | `engine.persona_story_insights` | engine | resident flat life profile (fixed schema) + digest + story-round scheduling state, one row per story-eligible instance |
 | `engine.persona_story_events` | engine | append-only life-progression log, director-vocabulary `category` + `content`, date-keyed retention |
 | `engine.persona_story_memories` | engine | 1:1 embedded mirror of events (`event_id` FK) + `VECTOR(512)`, date-keyed retention |
@@ -790,7 +805,9 @@ owner idle, delete its `engine.world_enrollments` row.
   out-of-scope lists.
 - The engine writes the prompt of a post's picture and draws nothing. Comments
   carry no pictures, and a town picture shows its author alone.
-- A comment mentions one character at most.
+- A comment mentions one character at most, and answers one comment at most.
+- A comment round cannot answer a comment written in the same round, and a
+  character's comment starts no round and no reply.
 - A custom worldview inserted by a transaction that is still open while a
   round of that owner commits can wait until the owner's next interval to
   reset, instead of the next tick.
@@ -809,3 +826,4 @@ Design documents (decision history and full edge-case tables):
 - [`docs/superpowers/specs/2026-12-22-persona-relations-frith-and-philia-design.md`](superpowers/specs/2026-12-22-persona-relations-frith-and-philia-design.md)
 - [`docs/superpowers/specs/2026-12-29-world-system-reads-replies-and-round-limits-design.md`](superpowers/specs/2026-12-29-world-system-reads-replies-and-round-limits-design.md)
 - [`docs/superpowers/specs/2027-01-01-group-join-turn-group-admins-town-pictures-and-town-mentions-design.md`](superpowers/specs/2027-01-01-group-join-turn-group-admins-town-pictures-and-town-mentions-design.md)
+- [`docs/superpowers/specs/2027-01-02-town-reply-target-design.md`](superpowers/specs/2027-01-02-town-reply-target-design.md)
