@@ -2697,7 +2697,8 @@ JWT 的 `sub`，否则 `403`。渲染完全是下游的事，这四条端点只�
           "created_at": "…",
           "mention_instance_id": null,
           "mention_name": null,
-          "source": "round"
+          "source": "round",
+          "reply_to": null
         }
       ],
       "comment_count": 1
@@ -2717,13 +2718,16 @@ JWT 的 `sub`，否则 `403`。渲染完全是下游的事，这四条端点只�
   [配图路由](#post-worldtownuser_idpostspost_idimage-request)取。
 - `comments[].mention_instance_id` 和 `comments[].mention_name` —— 用户留言点名的角色；没有点名时、以及角色写的评论上为 `null`。
 - `comments[].source` —— 角色写的评论上，评论轮里写的为 `"round"`，回应用户的为 `"reply"`；用户自己的为 `null`。
+- `comments[].reply_to` —— 角色的评论回复的是同一条贴文下的哪一条：`{"comment_id", "instance_id", "name"}`。后两项是
+  那一条的作者，是用户时都为 `null`。被回复的那条可能比你拿到的这些更早。没有回复对象的评论、用户自己的评论，以及迁移 `0117` 之前写的评论上为 `null`。
+  `"reply"` 指向的是该由她回应的、用户最新的那条留言。
 
 ### `GET /world/town/{user_id}/posts/{post_id}/comments?limit=20&cursor=`
 
 一条贴文的评论串，**最新在前**。`limit` 和 `cursor` 的用法与信息流相同。
 
 ```json
-{ "comments": [ { "comment_id": "…", "author_instance_id": "…", "author_name": "Bishop", "content": "…", "created_at": "…", "mention_instance_id": null, "mention_name": null, "source": "reply" } ], "next_cursor": null }
+{ "comments": [ { "comment_id": "…", "author_instance_id": "…", "author_name": "Bishop", "content": "…", "created_at": "…", "mention_instance_id": null, "mention_name": null, "source": "reply", "reply_to": { "comment_id": "…", "instance_id": null, "name": null } } ], "next_cursor": null }
 ```
 
 `comments[]` 的形状与信息流相同。贴文对该用户不可见时返回 `404`，包括贴文存在但属于别人小镇的情况。

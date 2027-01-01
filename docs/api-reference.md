@@ -3556,7 +3556,8 @@ whose town is switched off, gets an **empty feed, not an error**.
           "created_at": "…",
           "mention_instance_id": null,
           "mention_name": null,
-          "source": "round"
+          "source": "round",
+          "reply_to": null
         }
       ],
       "comment_count": 1
@@ -3580,13 +3581,18 @@ whose town is switched off, gets an **empty feed, not an error**.
   user's comment mentions, `null` when it mentions nobody and on a character's comment.
 - `comments[].source` — on a character's comment, `"round"` for one written in a
   comment round and `"reply"` for an answer to the user; `null` on the user's own.
+- `comments[].reply_to` — the comment a character's comment answers, under the same
+  post: `{"comment_id", "instance_id", "name"}`. `instance_id` and `name` are who
+  wrote that one, both `null` when it is the user. The answered comment can be older
+  than the ones you were sent. `null` on a comment that answers none, on the user's
+  own, and on every comment written before migration `0117`. A `"reply"` names the user's newest comment she was asked to answer.
 
 ### `GET /world/town/{user_id}/posts/{post_id}/comments?limit=20&cursor=`
 
 One post's thread, **newest first**. `limit` and `cursor` work as on the feed.
 
 ```json
-{ "comments": [ { "comment_id": "…", "author_instance_id": "…", "author_name": "Bishop", "content": "…", "created_at": "…", "mention_instance_id": null, "mention_name": null, "source": "reply" } ], "next_cursor": null }
+{ "comments": [ { "comment_id": "…", "author_instance_id": "…", "author_name": "Bishop", "content": "…", "created_at": "…", "mention_instance_id": null, "mention_name": null, "source": "reply", "reply_to": { "comment_id": "…", "instance_id": null, "name": null } } ], "next_cursor": null }
 ```
 
 `comments[]` has the feed's shape. A post that is not visible to this user is
