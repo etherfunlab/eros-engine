@@ -12,6 +12,8 @@ pub const CYCLE_DAYS: i64 = 28;
 pub const SCARE_WINDOW_DAYS: i64 = 3;
 /// The most whole days a `period_scare` ends after the due moment.
 pub const SCARE_MAX_LATE_DAYS: i64 = 3;
+/// Days from a due moment to the start of that cycle's ovulation day.
+pub const OVULATION_DAY: i64 = 14;
 
 const CYCLE_MICROS: i64 = CYCLE_DAYS * 24 * 3600 * 1_000_000;
 
@@ -114,6 +116,27 @@ pub fn next_period_start(rows: &CycleRows, at: DateTime<Utc>) -> Option<DateTime
     } else {
         start_of(rows, anchor, n + 1)
     })
+}
+
+/// The ovulation day of the cycle `at` is in: the 24 hours from
+/// `due(n) + OVULATION_DAY` days, as (start, end); `None` without an anchor or
+/// before it. It follows the grid, so a scare's delay does not move it (spec
+/// 2027-01-01-her-cycle-period-asks-and-ovulation-day-design.md Part C).
+pub fn ovulation_day(
+    rows: &CycleRows,
+    at: DateTime<Utc>,
+) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
+    let anchor = rows.period?.started_at;
+    let n = cycles_since(anchor, at);
+    (n >= 0).then(|| {
+        let start = due(anchor, n) + Duration::days(OVULATION_DAY);
+        (start, start + Duration::days(1))
+    })
+}
+
+/// Whether `at` is inside `ovulation_day(rows, at)`.
+pub fn ovulating(rows: &CycleRows, at: DateTime<Utc>) -> bool {
+    ovulation_day(rows, at).is_some_and(|(start, end)| start <= at && at < end)
 }
 
 /// `due` plus 1 to 3 whole days, uniform over `roll` in [0, 1); 1.0 lands on 3.
@@ -323,6 +346,54 @@ mod tests {
         assert_eq!(
             latest_period(&late, Health::Normal, t(1, 31, 8)),
             Some(period(t(1, 31, 8), t(2, 3, 8)))
+        );
+    }
+
+    /// Spec 2027-01-01-her-cycle-period-asks-and-ovulation-day-design.md
+    /// Part C: the 24 hours from day 14 of each cycle.
+    #[test]
+    fn she_ovulates_on_day_fourteen_of_the_grid() {
+        let r = rows(None);
+        let anchor = t(1, 1, 8);
+        let after = |d, h| anchor + Duration::days(d) + Duration::hours(h);
+        assert!(!ovulating(&r, after(13, 23)));
+        assert!(ovulating(&r, after(14, 0)));
+        assert!(ovulating(&r, after(14, 23) + Duration::minutes(59)));
+        assert!(!ovulating(&r, after(15, 0)));
+        assert!(!ovulating(&r, after(41, 23)));
+        assert!(ovulating(&r, after(42, 0)));
+        assert_eq!(
+            ovulation_day(&r, after(20, 0)),
+            Some((after(14, 0), after(15, 0)))
+        );
+        assert_eq!(
+            ovulation_day(&r, after(29, 0)),
+            Some((after(42, 0), after(43, 0)))
+        );
+    }
+
+    #[test]
+    fn no_ovulation_without_an_anchor_or_before_it() {
+        let only_scare = CycleRows {
+            period: None,
+            scare: Some(scare(t(1, 27, 10), t(1, 31, 8))),
+        };
+        assert_eq!(ovulation_day(&only_scare, t(1, 15, 8)), None);
+        assert!(!ovulating(&only_scare, t(1, 15, 8)));
+        // A whole cycle less 14 days before the anchor: on the grid's day.
+        let before = t(1, 1, 8) - Duration::days(14);
+        assert_eq!(ovulation_day(&rows(None), before), None);
+        assert!(!ovulating(&rows(None), before));
+    }
+
+    #[test]
+    fn a_scare_does_not_move_the_ovulation_day() {
+        // Period 1 is delayed two days.
+        let late = rows(Some(scare(t(1, 27, 10), t(1, 31, 8))));
+        let day = t(1, 1, 8) + Duration::days(42);
+        assert_eq!(
+            ovulation_day(&late, t(2, 1, 0)),
+            Some((day, day + Duration::days(1)))
         );
     }
 

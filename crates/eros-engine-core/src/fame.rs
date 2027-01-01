@@ -7,9 +7,12 @@
 //! and storing a new answer over an old one moves it by the difference
 //! ([`moved`], §4). Before the judge it joins goodwill in the roll on an
 //! action turn, scaled by [`SCALE`], except on a lifted turn and a
-//! `sex_together` ([`in_roll`], [`crate::goodwill::action_roll`], §5). Its
-//! value is written into no prompt, no composer input and no reply; a card's
-//! phase can place its author's text because of it ([`crate::phase`]).
+//! `sex_together` ([`in_roll`], [`crate::goodwill::action_roll`], §5). One
+//! `sex_together` does read it: on an ask without protection on her period,
+//! positive fame adds to the accept ([`crate::goodwill::chance_to_accept`];
+//! spec 2027-01-01-her-cycle-period-asks-and-ovulation-day-design.md Part A).
+//! Its value is written into no prompt, no composer input and no reply; a
+//! card's phase can place its author's text because of it ([`crate::phase`]).
 
 use crate::events::ActionGroup;
 use crate::goodwill::Lift;
@@ -75,7 +78,9 @@ pub fn moved(old: Option<ActionResponse>, new: ActionResponse, accept_value: f64
 }
 
 /// Whether the roll before the judge reads fame on this action (§5): not on a
-/// lifted turn and not on a `sex_together`, whose roll is goodwill's alone.
+/// lifted turn and not on a `sex_together`, whose roll is goodwill's; the one
+/// case that adds fame to it is the ask without protection on her period
+/// ([`crate::goodwill::chance_to_accept`]).
 pub fn in_roll(action: &UserAction, lift: Lift) -> bool {
     lift == Lift::None && !matches!(action, UserAction::SexTogether { .. })
 }

@@ -15,8 +15,9 @@ use serde::{Deserialize, Serialize};
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
+use eros_engine_core::cycle::{self, CycleRows};
 use eros_engine_core::events::{self, DrawInput, EventKind};
-use eros_engine_core::scope::MemoryScope;
+use eros_engine_core::scope::{AffinityScope, MemoryScope};
 use eros_engine_store::activity::ActivityRepo;
 use eros_engine_store::affinity::AffinityRepo;
 use eros_engine_store::chat::ChatRepo;
@@ -27,6 +28,7 @@ use crate::auth::middleware::AuthUser;
 use crate::error::{AppError, StreamPreError};
 use crate::holiday::{self, UserLocale};
 use crate::pipeline::handlers::recall_query_text;
+use crate::pipeline::life_choice::desire_turned_angry;
 use crate::pipeline::proactive::{
     bare_final, frame_message_id, greet, greet_stream, replay_frames, Greeting, Occasion,
 };
@@ -938,7 +940,10 @@ async fn stored(
             frame first (`{type, event}`, the event or `null`), then the chat stream's frames \
             for her message: `meta` → `delta`… → `done` → `image_request`? → `final`, or \
             `final` alone when she tells nothing. An `event` that names a `message_id` is not \
-            stored until that message's `done` arrives, and then starts at `done.sent_at`.",
+            stored until that message's `done` arrives, and then starts at `done.sent_at`. \
+            A `sudden_desire` she tells as an ask of hers is the exception: it is stored \
+            before the `event` frame, starts at its own `started_at`, and stays if no `done` \
+            follows.",
             content(
                 (DrawEventResponse = "application/json"),
                 (String = "text/event-stream")
@@ -953,7 +958,8 @@ async fn stored(
             or another malformed body field"),
         (status = 429, description = "per-user in-flight cap reached"),
         (status = "5XX", description = "companion chain exhausted; the provider's own status \
-            passes through. Nothing is persisted.")
+            passes through. Nothing is persisted, except that a `sudden_desire` she was \
+            telling as an ask of hers stays, with no message.")
     ),
     security(("bearer" = []))
 )]
@@ -1000,7 +1006,8 @@ enum EventPlan {
     /// Nothing happens.
     Nothing,
     /// Generate her message. The guard is the user's in-flight slot; `view`
-    /// is the event as drawn, not yet stored.
+    /// is the event as drawn, not yet stored, but for a sudden desire that
+    /// became her `angry` ask, which is.
     Tell {
         guard: crate::state::StreamSlotGuard,
         greeting: Box<Greeting>,
@@ -1019,6 +1026,7 @@ pub(crate) async fn draw_event_at(
 ) -> Result<DrawEventResponse, AppError> {
     let key = req.event_key.clone();
     let (plan, traits) = plan_event(state, session_id, user_id, req, now, rolls).await?;
+    let mut ask = None;
     match plan {
         EventPlan::Nothing => return Ok(DrawEventResponse::none()),
         EventPlan::Stored => {}
@@ -1026,10 +1034,18 @@ pub(crate) async fn draw_event_at(
             guard, greeting, ..
         } => {
             let _guard = guard;
-            greet(state, *greeting).await?;
+            let asks = matches!(greeting.occasion, Occasion::LifeChoice(_));
+            ask = greet(state, *greeting).await?.filter(|_| asks);
         }
     }
-    respond(state, session_id, &key, &traits).await
+    let mut out = respond(state, session_id, &key, &traits).await?;
+    // The event's row names no message when what she said is an ask: both are
+    // put together here, as the stream's `event` frame has them.
+    if let (Some(event), Some(ask)) = (&mut out.event, ask) {
+        event.message_id = Some(ask.id);
+        out.message = Some(ask.into());
+    }
+    Ok(out)
 }
 
 /// The SSE handler (spec 2026-11-10-proactive-reply-streaming-design.md
@@ -1100,6 +1116,24 @@ fn local_month(now: DateTime<Utc>, persona_tz: Option<&str>, user_tz: Option<&st
         .and_then(|s| s.parse::<chrono_tz::Tz>().ok());
     let tz = crate::prompt::persona_clock_tz(persona_tz, user_tz);
     now.with_timezone(&tz).month()
+}
+
+/// Whether sex started inside the ovulation day of the cycle `now` is in
+/// (spec 2027-01-01-her-cycle-period-asks-and-ovulation-day-design.md Part C),
+/// read from the draw's own history: `events::lookback()` covers a whole cycle.
+fn sex_on_ovulation_day(
+    rows: &CycleRows,
+    history: &[events::PastEvent],
+    now: DateTime<Utc>,
+) -> bool {
+    cycle::ovulation_day(rows, now).is_some_and(|(start, end)| {
+        history.iter().any(|e| {
+            EventKind::SEX.contains(&e.kind)
+                && start <= e.started_at
+                && e.started_at < end
+                && e.started_at <= now
+        })
+    })
 }
 
 /// Validate the request, draw, and decide what the route does next. Also
@@ -1217,10 +1251,9 @@ async fn plan_event(
     let rung = affinity.intimacy_rung();
     // The gate on `strip` (spec 2026-11-08 §3): the session's newest
     // recorded scopes; none recorded reads as not compatible.
-    let romance_compatible = matches!(
-        (ChatRepo { pool: &state.pool }).latest_scopes(session_id).await?,
-        Some((_, scope)) if eros_engine_core::scope::romance_compatible(scope)
-    );
+    let recorded = chat_repo.latest_scopes(session_id).await?;
+    let romance_compatible =
+        recorded.is_some_and(|(_, scope)| eros_engine_core::scope::romance_compatible(scope));
     // Any kind of sex ends her virginity (spec 2026-11-11-stocks-lost-
     // habit-events-and-just-have-sex-design.md §4, 2026-11-23-twelve-
     // together-actions-and-propose-design.md §6).
@@ -1250,6 +1283,7 @@ async fn plan_event(
             ever_had_sex,
             romance_compatible,
             cycle: current.cycle_rows,
+            sex_on_ovulation_day: sex_on_ovulation_day(&current.cycle_rows, &history, now),
         },
         rolls,
     ) else {
@@ -1258,20 +1292,16 @@ async fn plan_event(
 
     // A kind she does not tell is written without a message (spec
     // 2026-10-16-life-events-offline-and-scares-design.md §4.1).
+    let untold = eros_engine_store::events::NewEvent {
+        instance_id,
+        session_id,
+        event_key: &key,
+        kind: drawn.kind,
+        started_at: now,
+        ends_at: now + drawn.lasts,
+    };
     if !events::is_told(drawn.kind, rung, &traits) {
-        event_repo
-            .insert(
-                &eros_engine_store::events::NewEvent {
-                    instance_id,
-                    session_id,
-                    event_key: &key,
-                    kind: drawn.kind,
-                    started_at: now,
-                    ends_at: now + drawn.lasts,
-                },
-                None,
-            )
-            .await?;
+        event_repo.insert(&untold, None).await?;
         return Ok((EventPlan::Stored, traits));
     }
 
@@ -1280,6 +1310,17 @@ async fn plan_event(
         .cycle
         .as_ref()
         .is_some_and(|c| c.kind == EventKind::Period);
+    // On her period or her ovulation day a sudden desire is her `angry` ask
+    // (spec 2027-01-01-her-cycle-period-asks-and-ovulation-day-design.md Parts
+    // B and C).
+    let angry = if drawn.kind == EventKind::SuddenDesire
+        && (on_period || cycle::ovulating(&current.cycle_rows, now))
+        && romance_compatible
+    {
+        desire_turned_angry(state, session_id, user_id, instance_id, now).await?
+    } else {
+        None
+    };
     // Her picture: a kind about a photo, a caller that handles images, and a
     // configured composer (spec 2026-10-26-event-message-image-design.md §3).
     let image = req
@@ -1325,6 +1366,40 @@ async fn plan_event(
         text: None,
         beats_left: 0,
     };
+    let requested = (
+        req.memory_scope.unwrap_or_default(),
+        req.affinity_scope
+            .as_ref()
+            .map(AffinityScopeDto::resolve)
+            .unwrap_or_default(),
+    );
+    let (occasion, (memory_scope, affinity_scope)) = match angry {
+        // The event is written here with no message of its own, and the ask is
+        // what she says, under the scopes the pair's replies recorded, as
+        // every ask of hers. An event or an ask that landed meanwhile keeps
+        // both from being written.
+        Some(cue) => {
+            if event_repo.insert(&untold, None).await?.is_none() {
+                return Ok((EventPlan::Stored, traits));
+            }
+            (
+                Occasion::LifeChoice(cue),
+                recorded.unwrap_or((MemoryScope::default(), AffinityScope::full())),
+            )
+        }
+        None => (
+            Occasion::Event {
+                event_key: key.clone(),
+                kind: drawn.kind,
+                lasts: drawn.lasts,
+                background,
+                on_period,
+                image,
+                outfit,
+            },
+            requested,
+        ),
+    };
     let plan = EventPlan::Tell {
         guard,
         view,
@@ -1334,25 +1409,13 @@ async fn plan_event(
             instance_id,
             persona: persona.clone(),
             now: now_ctx,
-            occasion: Occasion::Event {
-                event_key: key.clone(),
-                kind: drawn.kind,
-                lasts: drawn.lasts,
-                background,
-                on_period,
-                image,
-                outfit,
-            },
+            occasion,
             recall_query,
             since: now,
             tier: req.tier,
             prompt_traits,
-            memory_scope: req.memory_scope.unwrap_or_default(),
-            affinity_scope: req
-                .affinity_scope
-                .as_ref()
-                .map(AffinityScopeDto::resolve)
-                .unwrap_or_default(),
+            memory_scope,
+            affinity_scope,
             audit,
             metadata,
             message_id: Some(message_id),
@@ -4990,6 +5053,653 @@ mod tests {
             event_tone(&pool, session_id).await.as_deref(),
             Some("default")
         );
+    }
+
+    // ── Her cycle and her sudden desire (spec 2027-01-01-her-cycle-period-
+    // asks-and-ovulation-day-design.md Parts B and C) ──
+
+    const ANGRY_TEXT: &str = "我现在一肚子火，你来不来？";
+
+    /// A lover of a compatible pair whose anchor `period` row began `ago` ago,
+    /// with `messages` exchanged.
+    struct Lover {
+        pool: PgPool,
+        user_id: Uuid,
+        instance_id: Uuid,
+        session_id: Uuid,
+    }
+
+    /// Her period began an hour ago, by the row 28 days older.
+    fn on_her_period() -> chrono::Duration {
+        chrono::Duration::days(28) + chrono::Duration::hours(1)
+    }
+
+    /// Her ovulation day began an hour ago.
+    fn on_her_day() -> chrono::Duration {
+        chrono::Duration::days(14) + chrono::Duration::hours(1)
+    }
+
+    async fn lover(pool: &PgPool, ago: chrono::Duration, messages: usize) -> Lover {
+        let user_id = Uuid::new_v4();
+        let (instance_id, session_id) = setup(pool, user_id).await;
+        set_art(pool, instance_id, json!({"gender": "female"})).await;
+        make_lovers(pool, user_id, instance_id, session_id).await;
+        let s = Lover {
+            pool: pool.clone(),
+            user_id,
+            instance_id,
+            session_id,
+        };
+        s.event_row(EventKind::Period, ago, chrono::Duration::days(3))
+            .await;
+        // Her reply that records the scopes is one of them.
+        seed_user_messages(pool, session_id, messages - 1).await;
+        s.record_scope(eros_engine_core::scope::AffinityScope::full())
+            .await;
+        s
+    }
+
+    impl Lover {
+        /// A `kind` row that started `ago` ago.
+        async fn event_row(&self, kind: EventKind, ago: chrono::Duration, lasts: chrono::Duration) {
+            let started_at = Utc::now() - ago;
+            EventRepo { pool: &self.pool }
+                .insert_preempting(&eros_engine_store::events::NewEvent {
+                    instance_id: self.instance_id,
+                    session_id: self.session_id,
+                    event_key: &Uuid::new_v4().to_string(),
+                    kind,
+                    started_at,
+                    ends_at: started_at + lasts,
+                })
+                .await
+                .unwrap();
+        }
+
+        /// Her reply that recorded `scope`.
+        async fn record_scope(&self, scope: eros_engine_core::scope::AffinityScope) {
+            sqlx::query(
+                "INSERT INTO engine.chat_messages (session_id, role, content, metadata) \
+                 VALUES ($1, 'assistant', '嗯', $2)",
+            )
+            .bind(self.session_id)
+            .bind(json!({"memory_scope": "full", "affinity_scope": scope}))
+            .execute(&self.pool)
+            .await
+            .unwrap();
+        }
+
+        async fn draw(&self, state: &AppState, key: &str) -> DrawEventResponse {
+            draw_event_at(
+                state,
+                self.session_id,
+                self.user_id,
+                desire_req(key),
+                Utc::now(),
+                rolls(0.5),
+            )
+            .await
+            .unwrap()
+        }
+
+        /// The `message_id` of every `sudden_desire` row.
+        async fn desires(&self) -> Vec<Option<Uuid>> {
+            sqlx::query_scalar(
+                "SELECT message_id FROM engine.persona_events \
+                  WHERE session_id = $1 AND kind = 'sudden_desire'",
+            )
+            .bind(self.session_id)
+            .fetch_all(&self.pool)
+            .await
+            .unwrap()
+        }
+
+        /// (kind, variant, message_id) of the pending choices.
+        async fn pending(&self) -> Vec<(String, Option<String>, Option<Uuid>)> {
+            sqlx::query_as(
+                "SELECT kind, variant, message_id FROM engine.life_choices \
+                  WHERE session_id = $1 AND status = 'pending'",
+            )
+            .bind(self.session_id)
+            .fetch_all(&self.pool)
+            .await
+            .unwrap()
+        }
+
+        /// (id, `metadata.proactive`) of the messages she opened with.
+        async fn proactive(&self) -> Vec<(Uuid, String)> {
+            sqlx::query_as(
+                "SELECT id, metadata->>'proactive' FROM engine.chat_messages \
+                  WHERE session_id = $1 AND metadata ? 'proactive' ORDER BY sent_at",
+            )
+            .bind(self.session_id)
+            .fetch_all(&self.pool)
+            .await
+            .unwrap()
+        }
+
+        /// The one message is the ordinary `sudden_desire` one.
+        async fn told_as_an_event(&self, label: &str) {
+            let proactive = self.proactive().await;
+            assert_eq!(proactive.len(), 1, "{label}");
+            assert_eq!(proactive[0].1, "event", "{label}");
+            assert_eq!(self.desires().await, vec![Some(proactive[0].0)], "{label}");
+            assert!(self.pending().await.is_empty(), "{label}");
+        }
+
+        /// One event row with no message, and one `angry` ask that is `message`.
+        async fn asked_out_of_temper(&self, message: Uuid) {
+            assert_eq!(self.desires().await, vec![None]);
+            assert_eq!(
+                self.proactive().await,
+                vec![(message, "life_choice".to_string())]
+            );
+            assert_eq!(
+                self.pending().await,
+                vec![(
+                    "sleep_together".to_string(),
+                    Some("angry".to_string()),
+                    Some(message)
+                )]
+            );
+        }
+    }
+
+    /// The JSON draw on a day of hers: the event, and the ask as its message.
+    async fn the_draw_is_her_angry_ask(pool: &PgPool, ago: chrono::Duration) {
+        let mock = MockServer::start().await;
+        mount_companion(&mock, ANGRY_TEXT).await;
+        let state = with_companion(test_state(pool.clone()), &mock.uri());
+        let s = lover(pool, ago, 51).await;
+        let out = s.draw(&state, "k").await;
+        let event = out.event.expect("drawn");
+        let message = out.message.expect("she asks");
+        assert_eq!(event.kind, EventKindDto::SuddenDesire);
+        assert_eq!(event.message_id, Some(message.message_id));
+        assert_eq!(message.content, ANGRY_TEXT);
+        assert_eq!(
+            serde_json::to_value(message.occasion).unwrap(),
+            "life_choice"
+        );
+        s.asked_out_of_temper(message.message_id).await;
+        let c = calls(&mock).await;
+        assert_eq!(c.len(), 1, "one message");
+        let wire = c[0].to_string();
+        assert!(wire.contains("你心里憋着一股火"), "{wire}");
+        assert!(!wire.contains("你突然很想要"), "{wire}");
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn on_her_period_sudden_desire_is_an_angry_ask(pool: PgPool) {
+        the_draw_is_her_angry_ask(&pool, on_her_period()).await;
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn on_her_ovulation_day_too(pool: PgPool) {
+        the_draw_is_her_angry_ask(&pool, on_her_day()).await;
+    }
+
+    /// Streamed: the same rows, and the ask is already there to be read when
+    /// `done` arrives.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_same_over_a_stream(pool: PgPool) {
+        use futures_util::StreamExt as _;
+        let mock = MockServer::start().await;
+        mount_streamed(&mock, &["我现在一肚子火，", "你来不来？"]).await;
+        let state = with_companion(test_state(pool.clone()), &mock.uri());
+        let s = lover(&pool, on_her_period(), 51).await;
+        // The turn whose event the affinity route answers with.
+        sqlx::query(
+            "INSERT INTO engine.companion_affinity_events \
+                 (affinity_id, event_type, deltas, effective_deltas) \
+             SELECT id, 'message', '{}'::jsonb, '{}'::jsonb \
+               FROM engine.companion_affinity WHERE session_id = $1",
+        )
+        .bind(s.session_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let resp = draw_event_stream_at(
+            &state,
+            s.session_id,
+            s.user_id,
+            desire_req("k"),
+            Utc::now(),
+            rolls(0.5),
+        )
+        .await
+        .unwrap();
+        let mut app = crate::routes::companion::testutil::build_router(state.clone());
+        let token = crate::routes::companion::testutil::mint_test_jwt(s.user_id);
+        let mut body = resp.into_body().into_data_stream();
+        let mut frames: Vec<serde_json::Value> = Vec::new();
+        let mut at_done = None;
+        while let Some(chunk) = body.next().await {
+            let chunk = chunk.unwrap();
+            for data in String::from_utf8_lossy(&chunk)
+                .lines()
+                .filter_map(|l| l.strip_prefix("data: "))
+            {
+                frames.push(serde_json::from_str(data).unwrap());
+            }
+            if at_done.is_none() && frames.last().is_some_and(|f| f["type"] == "done") {
+                let req = axum::http::Request::builder()
+                    .uri(format!("/bff/v1/comp/affinity/{}/event", s.session_id))
+                    .header("authorization", format!("Bearer {token}"))
+                    .body(axum::body::Body::empty())
+                    .unwrap();
+                let (status, answer) =
+                    crate::routes::companion::testutil::send_request(&mut app, req).await;
+                assert_eq!(status, StatusCode::OK, "{answer}");
+                at_done = Some((s.pending().await, answer));
+            }
+        }
+        assert_eq!(
+            frame_types(&frames),
+            ["event", "meta", "delta", "delta", "done", "final"]
+        );
+        let event = &frames[0]["event"];
+        assert_eq!(event["kind"], "sudden_desire");
+        let message: Uuid = event["message_id"].as_str().unwrap().parse().unwrap();
+        assert_eq!(frames[1]["message_id"], frame_message_id(message));
+        assert_eq!(frames[4]["occasion"], "life_choice");
+        s.asked_out_of_temper(message).await;
+
+        let (pending, answer) = at_done.expect("done was read off the stream");
+        assert_eq!(pending.len(), 1, "committed before `done`");
+        let choice = &answer["event"]["life_choice"];
+        assert_eq!(choice["kind"], "sleep_together", "{answer}");
+        assert_eq!(choice["message_id"], json!(message), "{answer}");
+    }
+
+    /// Too few messages, or a pair that is not compatible: the ordinary
+    /// message, on either day.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn what_keeps_sudden_desire_an_ordinary_message(pool: PgPool) {
+        let mock = MockServer::start().await;
+        mount_companion(&mock, "想你了").await;
+        let state = with_companion(test_state(pool.clone()), &mock.uri());
+        for (day, ago) in [("period", on_her_period()), ("ovulation", on_her_day())] {
+            let s = lover(&pool, ago, 50).await;
+            assert!(s.draw(&state, "k").await.message.is_some());
+            s.told_as_an_event(&format!("{day}: 50 messages")).await;
+
+            let s = lover(&pool, ago, 51).await;
+            s.record_scope(eros_engine_core::scope::AffinityScope::bond())
+                .await;
+            assert!(s.draw(&state, "k").await.message.is_some());
+            s.told_as_an_event(&format!("{day}: not compatible")).await;
+        }
+        let wire = calls(&mock).await;
+        assert!(wire.iter().all(|c| c.to_string().contains("你突然很想要")));
+    }
+
+    /// An ask that waits, and a bath or sex together under way, keep the draw
+    /// itself from happening: no event, and no second ask.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn nothing_is_drawn_over_an_ask_or_in_the_water(pool: PgPool) {
+        let mock = MockServer::start().await;
+        mount_companion(&mock, ANGRY_TEXT).await;
+        let state = with_companion(test_state(pool.clone()), &mock.uri());
+        for ago in [on_her_period(), on_her_day()] {
+            let s = lover(&pool, ago, 51).await;
+            sqlx::query(
+                "INSERT INTO engine.life_choices (session_id, kind, asked_at) \
+                 VALUES ($1, 'eat_together', now() - interval '1 minute')",
+            )
+            .bind(s.session_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+            assert!(s.draw(&state, "k").await.event.is_none(), "an ask waits");
+            assert_eq!(s.pending().await.len(), 1);
+
+            for kind in [EventKind::BathingTogether, EventKind::HavingSexTogether] {
+                let s = lover(&pool, ago, 51).await;
+                s.event_row(
+                    kind,
+                    chrono::Duration::minutes(1),
+                    chrono::Duration::minutes(30),
+                )
+                .await;
+                assert!(s.draw(&state, "k").await.event.is_none(), "{kind:?}");
+                assert!(s.pending().await.is_empty(), "{kind:?}");
+            }
+        }
+        assert!(calls(&mock).await.is_empty());
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn on_an_ordinary_day_sudden_desire_is_told_as_today(pool: PgPool) {
+        let mock = MockServer::start().await;
+        mount_companion(&mock, "想你了").await;
+        let state = with_companion(test_state(pool.clone()), &mock.uri());
+        // Neither her period nor her day; her period rows on a card with none.
+        for (ago, art) in [
+            (chrono::Duration::days(10), json!({"gender": "female"})),
+            (on_her_period(), json!({"gender": "male"})),
+            (on_her_day(), json!({"gender": "male"})),
+        ] {
+            let s = lover(&pool, ago, 51).await;
+            set_art(&pool, s.instance_id, art.clone()).await;
+            assert!(s.draw(&state, "k").await.message.is_some());
+            s.told_as_an_event(&format!("{ago} {art}")).await;
+        }
+        // On her period another kind is told as ever.
+        let s = lover(&pool, on_her_period(), 51).await;
+        let out = draw_event_at(
+            &state,
+            s.session_id,
+            s.user_id,
+            req("k", Some(vec![EventKindDto::AnimalEncounter])),
+            Utc::now(),
+            rolls(0.5),
+        )
+        .await
+        .unwrap();
+        assert!(out.message.is_some());
+        assert!(s.pending().await.is_empty());
+    }
+
+    /// The three days between `angry` asks are the ordinary path's.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_angry_ask_an_hour_ago_does_not_hold_it_back(pool: PgPool) {
+        let mock = MockServer::start().await;
+        mount_companion(&mock, ANGRY_TEXT).await;
+        let state = with_companion(test_state(pool.clone()), &mock.uri());
+        let s = lover(&pool, on_her_period(), 51).await;
+        sqlx::query(
+            "INSERT INTO engine.life_choices \
+                 (session_id, kind, variant, status, asked_at, resolved_at) \
+             VALUES ($1, 'sleep_together', 'angry', 'declined', \
+                     now() - interval '1 hour', now() - interval '59 minutes')",
+        )
+        .bind(s.session_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let message = s.draw(&state, "k").await.message.expect("she asks again");
+        s.asked_out_of_temper(message.message_id).await;
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_blank_ask_leaves_the_event_and_no_message(pool: PgPool) {
+        let mock = MockServer::start().await;
+        mount_companion(&mock, "  ").await;
+        let state = with_companion(test_state(pool.clone()), &mock.uri());
+        let s = lover(&pool, on_her_period(), 51).await;
+        let out = s.draw(&state, "k").await;
+        let event = out.event.expect("the event stays");
+        assert_eq!(event.kind, EventKindDto::SuddenDesire);
+        assert_eq!(event.message_id, None);
+        assert!(out.message.is_none());
+        assert_eq!(s.desires().await, vec![None]);
+        assert!(s.proactive().await.is_empty());
+        assert!(s.pending().await.is_empty());
+        assert_eq!(calls(&mock).await.len(), 1, "nothing in its place");
+    }
+
+    /// The chain fails on the ask: the event stays, and the key gives it back
+    /// with no message.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_failed_ask_leaves_the_event_and_no_message(pool: PgPool) {
+        let mock = MockServer::start().await;
+        Mock::given(wm_path("/api/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&mock)
+            .await;
+        let state = with_companion(test_state(pool.clone()), &mock.uri());
+        let s = lover(&pool, on_her_period(), 51).await;
+        let failed = draw_event_at(
+            &state,
+            s.session_id,
+            s.user_id,
+            desire_req("k"),
+            Utc::now(),
+            rolls(0.5),
+        )
+        .await;
+        assert!(matches!(failed, Err(AppError::Upstream(_))));
+        let asked = calls(&mock).await.len();
+
+        let again = s.draw(&state, "k").await;
+        let event = again.event.expect("the event stays");
+        assert_eq!(event.kind, EventKindDto::SuddenDesire);
+        assert_eq!(event.message_id, None);
+        assert!(again.message.is_none());
+        assert_eq!(calls(&mock).await.len(), asked, "she is not asked again");
+        assert_eq!(s.desires().await, vec![None]);
+        let hers: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM engine.chat_messages \
+              WHERE session_id = $1 AND role = 'assistant'",
+        )
+        .bind(s.session_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(hers, 1, "only the reply `lover` recorded");
+        let choices: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM engine.life_choices WHERE session_id = $1")
+                .bind(s.session_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(choices, 0);
+    }
+
+    /// Her ask is written under the scopes the pair's replies recorded, as an
+    /// ask of hers after a turn is, and not under the request's: at (3, 4) the
+    /// pair reads its own composed name. The ordinary message reads the
+    /// request's.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn her_angry_ask_reads_the_recorded_scopes(pool: PgPool) {
+        for (ago, name, scope) in [
+            (on_her_period(), "两情相悦的人", AffinityScope::full()),
+            (chrono::Duration::days(10), "死党", AffinityScope::default()),
+        ] {
+            let mock = MockServer::start().await;
+            mount_companion(&mock, ANGRY_TEXT).await;
+            let state = with_companion(test_state(pool.clone()), &mock.uri());
+            let s = lover(&pool, ago, 51).await;
+            sqlx::query(
+                "UPDATE engine.companion_affinity \
+                    SET trust = 0.5, intrigue = 0.5, updated_at = now() \
+                  WHERE session_id = $1",
+            )
+            .bind(s.session_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+            let out = draw_event_at(
+                &state,
+                s.session_id,
+                s.user_id,
+                req("k", Some(vec![EventKindDto::SuddenDesire])),
+                Utc::now(),
+                rolls(0.5),
+            )
+            .await
+            .unwrap();
+            let message = out.message.expect("she speaks");
+            let wire = calls(&mock).await[0].to_string();
+            let line = format!("你是用户的{name}");
+            assert!(wire.contains(&line), "{line}: {wire}");
+            assert_eq!(
+                row_meta(&pool, message.message_id).await["affinity_scope"],
+                json!(scope),
+                "{name}"
+            );
+        }
+    }
+
+    /// A call over the cap writes nothing, the event included.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_angry_ask_over_the_cap_writes_nothing(pool: PgPool) {
+        let state = test_state(pool.clone());
+        let s = lover(&pool, on_her_period(), 51).await;
+        let _held: Vec<_> = (0..CONCURRENT_STREAMS_PER_USER)
+            .map(|_| {
+                state
+                    .stream_slots
+                    .try_acquire(s.user_id, CONCURRENT_STREAMS_PER_USER)
+                    .unwrap()
+            })
+            .collect();
+        let refused = draw_event_at(
+            &state,
+            s.session_id,
+            s.user_id,
+            desire_req("k"),
+            Utc::now(),
+            rolls(0.5),
+        )
+        .await;
+        assert!(matches!(refused, Err(AppError::TooManyRequests(_))));
+        assert!(s.desires().await.is_empty());
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn her_angry_ask_on_her_period_can_be_accepted(pool: PgPool) {
+        let mock = MockServer::start().await;
+        mount_companion(&mock, ANGRY_TEXT).await;
+        let state = with_companion(test_state(pool.clone()), &mock.uri());
+        let s = lover(&pool, on_her_period(), 51).await;
+        s.draw(&state, "k").await.message.expect("she asks");
+        let choice: Uuid = sqlx::query_scalar(
+            "SELECT id FROM engine.life_choices WHERE session_id = $1 AND status = 'pending'",
+        )
+        .bind(s.session_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        crate::routes::life_choices::respond_at(
+            &state,
+            s.session_id,
+            choice,
+            s.user_id,
+            serde_json::from_value(json!({"response": "accept"})).unwrap(),
+            Utc::now(),
+        )
+        .await
+        .unwrap();
+        let (status, kind): (String, String) = sqlx::query_as(
+            "SELECT c.status, e.kind FROM engine.life_choices c \
+               JOIN engine.persona_events e ON e.id = c.event_id WHERE c.id = $1",
+        )
+        .bind(choice)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            (status.as_str(), kind.as_str()),
+            ("accepted", "having_sex_together")
+        );
+    }
+
+    /// The day read is this cycle's, and what has started by now.
+    #[test]
+    fn sex_on_this_cycles_ovulation_day() {
+        use chrono::Duration;
+        let now = Utc::now();
+        let past = |kind, ago: Duration| events::PastEvent {
+            kind,
+            started_at: now - ago,
+            ends_at: now - ago + Duration::minutes(30),
+        };
+        // Her cycle began 48 days ago, the one under way 20 days ago: its day
+        // ran from 6 to 5 days ago, the last one's from 34 to 33.
+        let rows = CycleRows {
+            period: Some(past(EventKind::Period, Duration::days(48))),
+            scare: None,
+        };
+        let read =
+            |kind, ago, rows: &CycleRows| sex_on_ovulation_day(rows, &[past(kind, ago)], now);
+        let on_the_day = Duration::days(5) + Duration::hours(12);
+        for kind in EventKind::SEX {
+            assert!(read(kind, on_the_day, &rows), "{kind:?}");
+        }
+        assert!(read(EventKind::HavingSex, Duration::days(6), &rows));
+        for (label, ago) in [
+            ("before it", Duration::days(6) + Duration::hours(1)),
+            ("as it ends", Duration::days(5)),
+            ("last cycle's", Duration::days(33) + Duration::hours(12)),
+        ] {
+            assert!(!read(EventKind::HavingSex, ago, &rows), "{label}");
+        }
+        assert!(!read(EventKind::Masturbating, on_the_day, &rows));
+        assert!(!read(
+            EventKind::HavingSex,
+            on_the_day,
+            &CycleRows::default()
+        ));
+        // On the day itself, a row that has not started yet does not count.
+        let today = CycleRows {
+            period: Some(past(EventKind::Period, on_her_day())),
+            scare: None,
+        };
+        assert!(read(EventKind::HavingSex, Duration::minutes(5), &today));
+        assert!(!read(EventKind::HavingSex, -Duration::minutes(5), &today));
+        assert!(events::lookback() >= Duration::days(cycle::CYCLE_DAYS));
+    }
+
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn sex_on_this_cycles_ovulation_day_is_what_the_draw_hears(pool: PgPool) {
+        use chrono::Duration;
+        let mock = MockServer::start().await;
+        mount_companion(&mock, "算了算日子").await;
+        let state = with_companion(test_state(pool.clone()), &mock.uri());
+        let on_the_day = Duration::days(5) + Duration::hours(12);
+        let an_hour = Duration::hours(1);
+        // Draw order is animal_encounter 3 then pregnancy_scare 0.5, or 1.5:
+        // 0.8 × 3.5 = 2.8 is the animal, 0.8 × 4.5 = 3.6 the scare.
+        for (label, anchor, sex, kind) in [
+            (
+                "this cycle's day",
+                Some(Duration::days(48)),
+                on_the_day,
+                EventKindDto::PregnancyScare,
+            ),
+            (
+                "last cycle's day",
+                Some(Duration::days(48)),
+                on_the_day + Duration::days(28),
+                EventKindDto::AnimalEncounter,
+            ),
+            ("no anchor", None, on_the_day, EventKindDto::AnimalEncounter),
+        ] {
+            let user_id = Uuid::new_v4();
+            let (instance_id, session_id) = setup(&pool, user_id).await;
+            set_art(&pool, instance_id, json!({"gender": "female"})).await;
+            make_lovers(&pool, user_id, instance_id, session_id).await;
+            let s = Lover {
+                pool: pool.clone(),
+                user_id,
+                instance_id,
+                session_id,
+            };
+            if let Some(ago) = anchor {
+                s.event_row(EventKind::Period, ago, Duration::days(3)).await;
+            }
+            s.event_row(EventKind::HavingSexTogether, sex, an_hour)
+                .await;
+            let out = draw_event_at(
+                &state,
+                session_id,
+                user_id,
+                req(
+                    "k",
+                    Some(vec![
+                        EventKindDto::AnimalEncounter,
+                        EventKindDto::PregnancyScare,
+                    ]),
+                ),
+                Utc::now(),
+                rolls(0.8),
+            )
+            .await
+            .unwrap();
+            assert_eq!(out.event.map(|e| e.kind), Some(kind), "{label}");
+        }
     }
 
     // ── custom_together (spec 2026-11-26-more-together-actions-bath-outfit-

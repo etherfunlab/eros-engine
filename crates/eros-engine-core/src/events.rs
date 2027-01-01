@@ -3444,6 +3444,19 @@ fn sex_before_period_factor(
     }
 }
 
+/// What her ovulation day does (spec 2027-01-01-her-cycle-period-asks-and-
+/// ovulation-day-design.md Part C): on it `sudden_desire` is three times as
+/// likely, and after sex on it both scares are, until that cycle ends.
+fn ovulation_factor(kind: EventKind, ovulating: bool, sex_on_ovulation_day: bool) -> f64 {
+    match kind {
+        EventKind::SuddenDesire if ovulating => PREFERENCE_FACTOR,
+        EventKind::PeriodScare | EventKind::PregnancyScare if sex_on_ovulation_day => {
+            PREFERENCE_FACTOR
+        }
+        _ => 1.0,
+    }
+}
+
 /// How `homesick` steers a trip within its category (spec §5): home three
 /// times or a third as likely, and leisure trips a third as likely for a
 /// persona whose home is her base. `business_trip` is work and untouched.
@@ -3747,6 +3760,10 @@ pub struct DrawInput<'a> {
     /// `now`, however old (spec 2026-11-24-period-cycle-design.md §5);
     /// `CycleRows::default()` for a persona with no period.
     pub cycle: CycleRows,
+    /// Whether sex (any of [`EventKind::SEX`]) started inside the ovulation
+    /// day of the cycle `now` is in (spec 2027-01-01-her-cycle-period-asks-
+    /// and-ovulation-day-design.md Part C).
+    pub sex_on_ovulation_day: bool,
 }
 
 /// Three uniform draws in [0, 1): one per stage, one for the length.
@@ -3797,6 +3814,7 @@ pub fn draw(input: &DrawInput, rolls: Rolls) -> Option<Drawn> {
     let cycle_state = cycle::state(&cycle, health, input.now);
     let on_period = cycle_state.is_some_and(|s| s.kind == EventKind::Period);
     let latest_period = cycle::latest_period(&cycle, health, input.now);
+    let ovulating = cycle::ovulating(&cycle, input.now);
     // Her next due moment, and the window before it that a scare can start in.
     let due = cycle
         .period
@@ -3898,7 +3916,8 @@ pub fn draw(input: &DrawInput, rolls: Rolls) -> Option<Drawn> {
                 * moody_factor(k, input.persona)
                 * outdoorsy_factor(k, input.persona)
                 * trait_factor(k, input.persona)
-                * sex_before_period_factor(k, input.history, window);
+                * sex_before_period_factor(k, input.history, window)
+                * ovulation_factor(k, ovulating, input.sex_on_ovulation_day);
             (k, weight)
         })
         .collect();
@@ -4076,6 +4095,7 @@ mod tests {
         draw(
             &DrawInput {
                 fkk_lately: false,
+                sex_on_ovulation_day: false,
                 now: now(),
                 month: now().month(),
                 needs,
@@ -4097,6 +4117,7 @@ mod tests {
         draw(
             &DrawInput {
                 fkk_lately: false,
+                sex_on_ovulation_day: false,
                 now: now(),
                 month: now().month(),
                 needs: None,
@@ -4130,6 +4151,7 @@ mod tests {
         draw(
             &DrawInput {
                 fkk_lately: false,
+                sex_on_ovulation_day: false,
                 now: now(),
                 month: now().month(),
                 needs: None,
@@ -4560,6 +4582,7 @@ mod tests {
             draw(
                 &DrawInput {
                     fkk_lately: false,
+                    sex_on_ovulation_day: false,
                     now: now(),
                     month: now().month(),
                     needs: None,
@@ -5070,6 +5093,7 @@ mod tests {
             draw(
                 &DrawInput {
                     fkk_lately: false,
+                    sex_on_ovulation_day: false,
                     now: now(),
                     month: now().month(),
                     needs: None,
@@ -5275,6 +5299,7 @@ mod tests {
             draw(
                 &DrawInput {
                     fkk_lately: false,
+                    sex_on_ovulation_day: false,
                     now: now(),
                     month: now().month(),
                     needs: None,
@@ -5743,6 +5768,7 @@ mod tests {
         draw(
             &DrawInput {
                 fkk_lately: false,
+                sex_on_ovulation_day: false,
                 now: now(),
                 month: now().month(),
                 needs: None,
@@ -5842,6 +5868,127 @@ mod tests {
             pick_with(&addict, None, 2, &[], &[SuddenDesire], rolls(0.0, 0.0)),
             None
         );
+    }
+
+    /// An anchor 14 days and an hour ago: her ovulation day began an hour ago.
+    fn ovulating_now() -> CycleRows {
+        cycle_of(anchor(14 * 24 + 1))
+    }
+
+    /// Spec 2027-01-01-her-cycle-period-asks-and-ovulation-day-design.md Part C.
+    #[test]
+    fn her_ovulation_day_triples_sudden_desire() {
+        let both = [SuddenDesire, Showering];
+        let at = |sex_addict, rows, k| {
+            let p = PersonaTraits {
+                sex_addict,
+                ..female()
+            };
+            draw_cycle(&p, rows, &[], &both, 3, rolls(0.0, k)).map(|d| d.kind)
+        };
+        // Draw order: SuddenDesire, Showering at 2. The roll the two part at:
+        // (sex_addict, on the day, on any other).
+        for (sex_addict, on_the_day, ordinary) in [
+            (None, 6.0 / 8.0, 2.0 / 4.0),
+            (Some(true), 18.0 / 20.0, 6.0 / 8.0),
+            (Some(false), 2.0 / 4.0, (2.0 / 3.0) / (8.0 / 3.0)),
+        ] {
+            for (rows, parts) in [
+                (ovulating_now(), on_the_day),
+                // An hour before the day, and an hour after it.
+                (cycle_of(anchor(14 * 24 - 1)), ordinary),
+                (cycle_of(anchor(15 * 24 + 1)), ordinary),
+                (CycleRows::default(), ordinary),
+            ] {
+                let label = format!("{sex_addict:?} {rows:?}");
+                assert_eq!(
+                    at(sex_addict, rows, parts - 0.01),
+                    Some(SuddenDesire),
+                    "{label}"
+                );
+                assert_eq!(
+                    at(sex_addict, rows, parts + 0.01),
+                    Some(Showering),
+                    "{label}"
+                );
+            }
+        }
+    }
+
+    /// A card with no period has no such day, whatever rows its instance holds.
+    #[test]
+    fn a_persona_with_no_period_has_no_ovulation_day() {
+        let p = PersonaTraits {
+            period: false,
+            ..female()
+        };
+        let both = [SuddenDesire, Showering];
+        let d = draw_cycle(&p, ovulating_now(), &[], &both, 3, rolls(0.0, 0.6)).unwrap();
+        assert_eq!(d.kind, Showering);
+    }
+
+    #[test]
+    fn sex_on_her_ovulation_day_triples_both_scares() {
+        // In the window of `period_scare`, rung 3, sex ever: an animal at 3
+        // against the scare at 0.5 times its factors.
+        let parts = |scare, history: &[PastEvent], sex_on_ovulation_day, k| {
+            draw(
+                &DrawInput {
+                    fkk_lately: false,
+                    sex_on_ovulation_day,
+                    now: now(),
+                    month: now().month(),
+                    needs: None,
+                    intimacy_rung: 3,
+                    persona: &female(),
+                    history,
+                    allowed: &[AnimalEncounter, scare],
+                    ever_had_sex: true,
+                    romance_compatible: false,
+                    cycle: cycle_of(due_tomorrow()),
+                },
+                rolls(0.0, k),
+            )
+            .map(|d| d.kind)
+        };
+        let lately = [past(HavingSexTogether, 24, 1)];
+        for scare in [PeriodScare, PregnancyScare] {
+            // Sex yesterday is `sex_before_period_factor` to the one and a
+            // live prior to the other: three times, either way.
+            for (history, on_the_day, weight) in [
+                (&[][..], false, 0.5),
+                (&[][..], true, 1.5),
+                (&lately[..], false, 1.5),
+                (&lately[..], true, 4.5),
+            ] {
+                let at = 3.0 / (3.0 + weight);
+                let label = format!("{scare:?} {on_the_day} {weight}");
+                assert_eq!(
+                    parts(scare, history, on_the_day, at - 0.01),
+                    Some(AnimalEncounter),
+                    "{label}"
+                );
+                assert_eq!(
+                    parts(scare, history, on_the_day, at + 0.01),
+                    Some(scare),
+                    "{label}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn her_ovulation_day_moves_three_kinds_only() {
+        for k in EventKind::ALL {
+            let (on_it, after_it) = match k {
+                SuddenDesire => (PREFERENCE_FACTOR, 1.0),
+                PeriodScare | PregnancyScare => (1.0, PREFERENCE_FACTOR),
+                _ => (1.0, 1.0),
+            };
+            assert_eq!(ovulation_factor(k, true, false), on_it, "{k:?}");
+            assert_eq!(ovulation_factor(k, false, true), after_it, "{k:?}");
+            assert_eq!(ovulation_factor(k, false, false), 1.0, "{k:?}");
+        }
     }
 
     fn rated(outing: NeedLevel, indulgence: NeedLevel, emotional: NeedLevel) -> Option<Needs> {
@@ -9114,6 +9261,7 @@ mod tests {
         draw(
             &DrawInput {
                 fkk_lately: false,
+                sex_on_ovulation_day: false,
                 now: now(),
                 month,
                 needs: None,
@@ -10687,6 +10835,7 @@ mod tests {
         draw(
             &DrawInput {
                 fkk_lately: false,
+                sex_on_ovulation_day: false,
                 now: now(),
                 month: now().month(),
                 needs: None,

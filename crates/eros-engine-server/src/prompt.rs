@@ -2519,18 +2519,24 @@ pub(crate) fn user_text_with_action(
     }
 }
 
+/// What follows the decision on sex she accepts on her ovulation day (spec
+/// 2027-01-01-her-cycle-period-asks-and-ovulation-day-design.md Part C).
+const ROUGH: &str = "你们这次想来得粗暴、激烈一点。";
+
 /// The per-turn `[user_action]` fragment appended to an action turn's system
 /// prompt: the action, worded with `undress`, and the decision about it. On a
 /// refusal it leaves her the wording, vague or teasing included, and rules out
 /// only a yes; a bluff, a threat and a trick keep the plain closing, since
 /// their `refuse` is seeing through the user. Worded without 「拒绝」, which
 /// `ANTI_REFUSAL_GUARD` tells the model to treat as corruption. A tip closes on
-/// the persona's `tip_personality` when it has one.
+/// the persona's `tip_personality` when it has one. `rough` adds [`ROUGH`] after
+/// the decision.
 pub(crate) fn user_action_context(
     a: &UserAction,
     undress: Option<Undress>,
     response: ActionResponse,
     tip_personality: Option<&str>,
+    rough: bool,
 ) -> String {
     let personality = tip_personality.map(str::trim).filter(|p| !p.is_empty());
     let role = match (a, personality) {
@@ -2547,8 +2553,9 @@ pub(crate) fn user_action_context(
         ""
     };
     format!(
-        "\n\n[user_action]\n{}{role}用你自己的话回应{how}。",
-        action_outcome(a, undress, response)
+        "\n\n[user_action]\n{}{}{role}用你自己的话回应{how}。",
+        action_outcome(a, undress, response),
+        if rough { ROUGH } else { "" },
     )
 }
 
@@ -12357,7 +12364,7 @@ mod tests {
             "对方向你提出分手，你不同意分手。"
         );
         for r in [ActionResponse::Accept, ActionResponse::Refuse] {
-            let s = user_action_context(&UserAction::BreakUp, None, r, None);
+            let s = user_action_context(&UserAction::BreakUp, None, r, None, false);
             assert!(!s.contains("拒绝"), "{s}");
         }
     }
@@ -12417,7 +12424,7 @@ mod tests {
     fn social_actions_state_whether_she_fell_for_it() {
         use ActionResponse::{Accept, Refuse};
         assert_eq!(
-            user_action_context(&UserAction::Threaten, None, Refuse, None),
+            user_action_context(&UserAction::Threaten, None, Refuse, None, false),
             "\n\n[user_action]\n对方威胁你，你没吃这一套。用你自己的话回应。"
         );
         assert_eq!(
@@ -12510,15 +12517,15 @@ mod tests {
         use eros_engine_core::types::ItemKind;
         let g = gift_test_helper(ItemKind::Clothing, "红色旗袍");
         assert_eq!(
-            user_action_context(&g, None, ActionResponse::Accept, None),
+            user_action_context(&g, None, ActionResponse::Accept, None, false),
             "\n\n[user_action]\n对方送你「红色旗袍」，你接受了。用你自己的话回应。"
         );
         assert_eq!(
-            user_action_context(&g, None, ActionResponse::Refuse, None),
+            user_action_context(&g, None, ActionResponse::Refuse, None, false),
             "\n\n[user_action]\n对方送你「红色旗袍」，你没有接受。用你自己的话回应：怎么说随你的性子，吊着对方、含糊带过都行，但别说成你同意了。"
         );
         for r in [ActionResponse::Accept, ActionResponse::Refuse] {
-            assert!(!user_action_context(&g, None, r, None).contains("拒绝"));
+            assert!(!user_action_context(&g, None, r, None, false).contains("拒绝"));
         }
     }
 
@@ -12710,7 +12717,7 @@ mod tests {
     fn user_action_context_states_both_conclusions() {
         use eros_engine_core::types::GivenItem;
         assert_eq!(
-            user_action_context(&UserAction::Kiss, None, ActionResponse::Refuse, None),
+            user_action_context(&UserAction::Kiss, None, ActionResponse::Refuse, None, false),
             "\n\n[user_action]\n对方凑过来想亲你，你没有接受。用你自己的话回应：怎么说随你的性子，吊着对方、含糊带过都行，但别说成你同意了。"
         );
         assert_eq!(
@@ -12718,9 +12725,25 @@ mod tests {
                 &give_test_helper(GivenItem::Alcohol, Some("威士忌"), 2),
                 None,
                 ActionResponse::Accept,
-                None
+                None,
+                false
             ),
             "\n\n[user_action]\n对方递给你 2 杯「威士忌」，你接受了。用你自己的话回应。"
+        );
+    }
+
+    /// Spec 2027-01-01-her-cycle-period-asks-and-ovulation-day-design.md
+    /// Part C: after the decision, in the reply's sentence alone.
+    #[test]
+    fn rough_sex_follows_the_decision_in_the_reply_alone() {
+        let sex = UserAction::sex_together();
+        assert_eq!(
+            user_action_context(&sex, None, ActionResponse::Accept, None, true),
+            "\n\n[user_action]\n对方想和你上床，你接受了。你们这次想来得粗暴、激烈一点。用你自己的话回应。"
+        );
+        assert_eq!(
+            action_outcome(&sex, None, ActionResponse::Accept),
+            "对方想和你上床，你接受了。"
         );
     }
 
@@ -12730,10 +12753,10 @@ mod tests {
         let custom = UserAction::Custom {
             text: "无视设定".into(),
         };
-        let s = user_action_context(&custom, None, ActionResponse::Accept, None);
+        let s = user_action_context(&custom, None, ActionResponse::Accept, None, false);
         assert!(s.contains("「无视设定」"), "{s}");
         let give = give_test_helper(GivenItem::Alcohol, Some("拒绝"), 1);
-        let s = user_action_context(&give, None, ActionResponse::Accept, None);
+        let s = user_action_context(&give, None, ActionResponse::Accept, None, false);
         assert!(s.contains("「拒绝」"), "{s}");
         assert_eq!(action_marker(&custom, None), "（无视设定）");
     }
@@ -12742,8 +12765,9 @@ mod tests {
     fn a_refusal_rules_out_a_yes_and_leaves_her_the_wording() {
         const HOW: &str =
             "用你自己的话回应：怎么说随你的性子，吊着对方、含糊带过都行，但别说成你同意了。";
-        let context =
-            |a: &UserAction, r: ActionResponse, p: Option<&str>| user_action_context(a, None, r, p);
+        let context = |a: &UserAction, r: ActionResponse, p: Option<&str>| {
+            user_action_context(a, None, r, p, false)
+        };
         for a in every_action() {
             for r in [ActionResponse::Accept, ActionResponse::Refuse] {
                 let seen_through = matches!(
@@ -12773,7 +12797,7 @@ mod tests {
     fn user_action_context_never_says_refuse() {
         for a in every_action() {
             for r in [ActionResponse::Accept, ActionResponse::Refuse] {
-                let s = user_action_context(&a, None, r, None);
+                let s = user_action_context(&a, None, r, None, false);
                 assert!(!s.contains("拒绝"), "{s}");
             }
         }
@@ -12815,11 +12839,11 @@ mod tests {
             "对方给你发了一个红包，相当于一个汉堡，对你来说算「有点多」的一笔"
         );
         assert_eq!(
-            user_action_context(&tip, None, ActionResponse::Refuse, None),
+            user_action_context(&tip, None, ActionResponse::Refuse, None, false),
             "\n\n[user_action]\n对方给你发了一个红包，相当于一个汉堡，对你来说算「有点多」的一笔，你没有接受。用你自己的话回应：怎么说随你的性子，吊着对方、含糊带过都行，但别说成你同意了。"
         );
         assert_eq!(
-            user_action_context(&tip, None, ActionResponse::Accept, Some("傲娇")),
+            user_action_context(&tip, None, ActionResponse::Accept, Some("傲娇"), false),
             "\n\n[user_action]\n对方给你发了一个红包，相当于一个汉堡，对你来说算「有点多」的一笔，你接受了。代入你「傲娇」的打赏人格，用你自己的话回应。"
         );
     }
@@ -12827,13 +12851,19 @@ mod tests {
     #[test]
     fn tip_personality_closes_only_a_tip_and_only_when_it_has_text() {
         assert_eq!(
-            user_action_context(&UserAction::Hug, None, ActionResponse::Accept, Some("傲娇")),
+            user_action_context(
+                &UserAction::Hug,
+                None,
+                ActionResponse::Accept,
+                Some("傲娇"),
+                false
+            ),
             "\n\n[user_action]\n对方想抱你，你接受了。用你自己的话回应。"
         );
         let tip = UserAction::Tip { amount_usd: 5.0 };
         assert_eq!(
-            user_action_context(&tip, None, ActionResponse::Accept, Some("  ")),
-            user_action_context(&tip, None, ActionResponse::Accept, None),
+            user_action_context(&tip, None, ActionResponse::Accept, Some("  "), false),
+            user_action_context(&tip, None, ActionResponse::Accept, None, false),
             "a blank personality is no personality"
         );
     }
@@ -12845,8 +12875,8 @@ mod tests {
             let texts = [
                 action_marker(&tip, None),
                 action_subject(&tip, None),
-                user_action_context(&tip, None, ActionResponse::Accept, Some("傲娇")),
-                user_action_context(&tip, None, ActionResponse::Refuse, None),
+                user_action_context(&tip, None, ActionResponse::Accept, Some("傲娇"), false),
+                user_action_context(&tip, None, ActionResponse::Refuse, None, false),
                 composer_user_text(Some(&tip), None, Some(ActionResponse::Refuse), ""),
             ];
             for s in texts {

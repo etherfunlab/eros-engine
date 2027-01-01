@@ -859,10 +859,9 @@ async fn angry_enough(affinity: &Affinity, her: &Her<'_>, wakes: bool) -> Result
 
 /// She asks for sex out of temper (spec 2026-12-29-angry-sex-unprotected-ask-
 /// and-two-together-actions-design.md §5): [`angry_enough`], a
-/// romance-compatible pair that has
-/// exchanged more than [`ANGRY_AFTER_MESSAGES`] messages, no such ask of hers
-/// in the last [`ANGRY_COOLDOWN_DAYS`], and neither her period nor the water
-/// or the bed ([`intimate_now`]). It reads no status, no warmth, no want and
+/// romance-compatible pair, no such ask of hers in the last
+/// [`ANGRY_COOLDOWN_DAYS`], not her period, and what
+/// [`desire_turned_angry`] checks. It reads no status, no warmth, no want and
 /// no card key, and a cold war does not hold it back.
 async fn try_angry(
     state: &AppState,
@@ -882,22 +881,15 @@ async fn try_angry(
         Some((_, scope)) if romance_compatible(scope) => {}
         _ => return Ok(()),
     }
-    let choices = LifeChoiceRepo { pool: &state.pool };
-    if choices
+    if (LifeChoiceRepo { pool: &state.pool })
         .angry_asked_since(instance_id, now - Duration::days(ANGRY_COOLDOWN_DAYS))
         .await?
         || on_period(state, instance_id, persona, now).await?
-        || intimate_now(state, instance_id, now).await?
-        || chat.messages_with_user(instance_id, user_id).await? <= ANGRY_AFTER_MESSAGES
-        || !runway_clear(state, session_id, instance_id, now).await?
     {
         return Ok(());
     }
-
-    let cue = LifeChoiceCue::Ask {
-        kind: LifeChoiceKind::SleepTogether,
-        variant: Some(SleepVariant::Angry),
-        anchor_seen: choices.streak_anchor(session_id).await?,
+    let Some(cue) = desire_turned_angry(state, session_id, user_id, instance_id, now).await? else {
+        return Ok(());
     };
     if speak(
         state,
@@ -913,6 +905,36 @@ async fn try_angry(
         tracing::info!(%session_id, "she asked for sex out of temper");
     }
     Ok(())
+}
+
+/// The cue of her `angry` ask, when the two have exchanged more than
+/// [`ANGRY_AFTER_MESSAGES`] messages, she is not in the water or the bed
+/// ([`intimate_now`]) and she is free to ask ([`runway_clear`]). The events
+/// route reads it for the ask that takes the place of the `sudden_desire`
+/// message on her period or her ovulation day (spec 2027-01-01-her-cycle-
+/// period-asks-and-ovulation-day-design.md Parts B and C), having checked the
+/// kind, her cycle and the pair's compatibility; [`try_angry`] reads it last.
+pub(crate) async fn desire_turned_angry(
+    state: &AppState,
+    session_id: Uuid,
+    user_id: Uuid,
+    instance_id: Uuid,
+    now: DateTime<Utc>,
+) -> Result<Option<LifeChoiceCue>, AppError> {
+    let chat = ChatRepo { pool: &state.pool };
+    if intimate_now(state, instance_id, now).await?
+        || chat.messages_with_user(instance_id, user_id).await? <= ANGRY_AFTER_MESSAGES
+        || !runway_clear(state, session_id, instance_id, now).await?
+    {
+        return Ok(None);
+    }
+    Ok(Some(LifeChoiceCue::Ask {
+        kind: LifeChoiceKind::SleepTogether,
+        variant: Some(SleepVariant::Angry),
+        anchor_seen: (LifeChoiceRepo { pool: &state.pool })
+            .streak_anchor(session_id)
+            .await?,
+    }))
 }
 
 /// Her confession (spec 2026-11-23-affinity-50 §7.2): from a status it can
@@ -6102,6 +6124,59 @@ mod tests {
             s.pending_variants().await,
             vec![("eat_together".to_string(), None)]
         );
+    }
+
+    /// What the events route asks before a `sudden_desire` becomes her ask:
+    /// 51 messages, no ask that waits, and not in the water or the bed. No
+    /// cause, and the last one is not looked at.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn when_a_sudden_desire_can_turn_angry(pool: PgPool) {
+        let state = test_state(pool.clone());
+        let turned = |s: &Scene| {
+            let (state, ids) = (state.clone(), (s.session_id, s.user_id, s.instance_id));
+            async move {
+                desire_turned_angry(&state, ids.0, ids.1, ids.2, Utc::now())
+                    .await
+                    .unwrap()
+            }
+        };
+        // `sure_scene` has her recorded reply beside the 49.
+        let s = sure_scene(&pool, 0.5).await;
+        assert_eq!(turned(&s).await, None, "50 messages");
+        s.talk(1).await;
+        assert_eq!(
+            turned(&s).await,
+            Some(LifeChoiceCue::Ask {
+                kind: LifeChoiceKind::SleepTogether,
+                variant: Some(SleepVariant::Angry),
+                anchor_seen: None,
+            }),
+            "51 messages"
+        );
+
+        // One an hour ago does not hold it back, and moves the anchor.
+        s.sleep_asked(s.session_id, Some("angry"), "declined", Duration::hours(1))
+            .await;
+        assert!(matches!(
+            turned(&s).await,
+            Some(LifeChoiceCue::Ask {
+                anchor_seen: Some(_),
+                ..
+            })
+        ));
+
+        for kind in [EventKind::HavingSexTogether, EventKind::BathingTogether] {
+            let s = sure_scene(&pool, 0.5).await;
+            s.talk(1).await;
+            s.event_ago(Uuid::new_v4().as_u128(), kind, 1).await;
+            assert_eq!(turned(&s).await, None, "{kind:?}");
+        }
+
+        let s = sure_scene(&pool, 0.5).await;
+        s.talk(1).await;
+        s.seed_romantic(LifeChoiceKind::EatTogether, "pending", Duration::minutes(1))
+            .await;
+        assert_eq!(turned(&s).await, None, "an ask waits");
     }
 
     /// Being woken is a cause at chemistry −1 or below, and only when woken.

@@ -233,7 +233,9 @@ pub enum ProtocolFrame {
     },
     /// `/events`, first frame: the event drawn, or `null`. With a
     /// `message_id` it is not stored yet and stands once that message's
-    /// `done` arrives; without one it is stored.
+    /// `done` arrives; without one it is stored. A `sudden_desire` she tells
+    /// as an ask of hers is the exception: it is stored before this frame,
+    /// starts at its own `started_at`, and stays if no `done` follows.
     Event {
         event: Option<crate::routes::session_events::EventView>,
     },
@@ -3767,13 +3769,16 @@ fn build_pde_ctx(
 /// what a goodwill roll decided this turn (`accept`, `refuse` or
 /// `offline_reply`), absent when none did (spec 2026-12-13-water-group-and-
 /// goodwill-design.md §5). `accept_chance` is the threshold the goodwill roll
-/// was held to on a lifted turn, and `refuse_chance` the taste roll's once
-/// softened, each absent otherwise (spec 2026-12-19-goodwill-and-bond-lifts-
-/// on-fkk-and-unprotected-sex-design.md §5). `fame` is the user's fame as
-/// read on a turn that carries an action, absent on any other turn; the roll
-/// reads it only on a turn that is neither lifted nor a `sex_together`, and
-/// `goodwill_roll` then reports the roll goodwill and fame share (spec
-/// 2026-12-19-fame-design.md §5, §7).
+/// was held to when it ran on a lifted turn or on a `sex_together` her cycle
+/// changes, and `refuse_chance` the taste roll's once softened, each absent
+/// otherwise (spec
+/// 2026-12-19-goodwill-and-bond-lifts-on-fkk-and-unprotected-sex-design.md §5,
+/// 2027-01-01-her-cycle-period-asks-and-ovulation-day-design.md). `fame` is the
+/// user's fame as read on a turn that carries an action, absent on any other
+/// turn; the roll reads it on a turn that is neither lifted nor a
+/// `sex_together`, where `goodwill_roll` reports the roll goodwill and fame
+/// share (spec 2026-12-19-fame-design.md §5, §7), and on the ask without
+/// protection on her period.
 fn pde_inputs_snapshot(
     a: &eros_engine_core::affinity::Affinity,
     needs: Option<&eros_engine_core::needs::Levels>,
@@ -7150,14 +7155,22 @@ pub(crate) fn run_stream_with(
             && !together_refused
             && !world_refused
             && pde::vehicle_ruled_out(&input.event, current.foreground.as_ref().map(|e| e.kind));
-        // During her period sex and the water actions are rolled (spec
-        // 2026-11-24-period-cycle-design.md §8): refused, and free. The rule-
-        // outs above come first and keep their own outcomes. A late period
-        // is not her period.
+        // During her period sex with protection and the water actions are
+        // rolled (spec 2026-11-24-period-cycle-design.md §8): refused, and
+        // free. The rule-outs above come first and keep their own outcomes. A
+        // late period is not her period.
         let on_period = current
             .cycle
             .as_ref()
             .is_some_and(|c| c.kind == eros_engine_core::events::EventKind::Period);
+        // What her cycle does to the goodwill roll on a `sex_together` (spec
+        // 2027-01-01-her-cycle-period-asks-and-ovulation-day-design.md Part A,
+        // Part C).
+        let cycle = pde::cycle_lift(
+            &input.event,
+            on_period,
+            eros_engine_core::cycle::ovulating(&current.cycle_rows, current.at),
+        );
         let period_refused = !strip_refused
             && !together_refused
             && !world_refused
@@ -7264,13 +7277,14 @@ pub(crate) fn run_stream_with(
         // outcome, never goodwill. On a turn that is neither lifted nor a
         // `sex_together` the roll reads fame beside goodwill (spec
         // 2026-12-19-fame-design.md §5), and the judge is never told fame
-        // either.
+        // either. On a `sex_together` it reads her cycle.
         let goodwill_action = match (&user_msg.action, refused_by_rule || taste_roll.is_some()) {
             (Some(action), false) => eros_engine_core::goodwill::action_roll(
                 action,
                 lift,
                 affinity.goodwill,
                 fame.unwrap_or(0.0),
+                cycle,
                 rand::thread_rng().gen(),
             ),
             _ => None,
@@ -7278,12 +7292,21 @@ pub(crate) fn run_stream_with(
         if let Some(response) = goodwill_action {
             goodwill_roll = Some(response.as_str());
         }
-        // The accept chance the goodwill roll was held to, when it ran on a
-        // lifted turn, for the decision audit (§5).
+        // The goodwill roll's accept chance, for the decision audit: when the
+        // roll ran on a lifted turn (§5) or on a `sex_together` her cycle
+        // changes (spec 2027-01-01-her-cycle-period-asks-and-ovulation-day-
+        // design.md).
         let accept_chance = (!refused_by_rule
             && taste_roll.is_none()
-            && lift != eros_engine_core::goodwill::Lift::None)
-            .then(|| eros_engine_core::goodwill::accept_chance(lift, affinity.goodwill));
+            && (lift != eros_engine_core::goodwill::Lift::None || cycle != pde::CycleLift::None))
+            .then(|| {
+                eros_engine_core::goodwill::chance_to_accept(
+                    lift,
+                    affinity.goodwill,
+                    fame.unwrap_or(0.0),
+                    cycle,
+                )
+            });
         let rolled = taste_roll.or(goodwill_action);
         let refused_before_judge = refused_by_rule
             || rolled == Some(eros_engine_core::types::ActionResponse::Refuse);
@@ -8340,6 +8363,9 @@ pub(crate) fn run_stream_with(
                     action: user_msg.action.clone(),
                     action_undress,
                     action_response: plan.action_response,
+                    rough: cycle == pde::CycleLift::Ovulation
+                        && plan.action_response
+                            == Some(eros_engine_core::types::ActionResponse::Accept),
                     undress,
                     torn: crate::pipeline::turn::torn_in_fight(
                         traits.setting,
@@ -39674,10 +39700,9 @@ data: [DONE]\n\n"
     /// Spec 2026-12-07-sex-together-protection-design.md §6: the rules that
     /// refuse before the judge come before the roll. A pair that is not
     /// romance-compatible is refused whatever `risky` says, and
-    /// `ignore_orientation` lets the roll run; during her period the period's
-    /// roll comes first, and its refusal stays free. A persona who loves risk
-    /// is never refused by the roll, so a refusal before the judge is the
-    /// gate's.
+    /// `ignore_orientation` lets the roll run; her period refuses none of it.
+    /// A persona who loves risk is never refused by the roll, so a refusal
+    /// before the judge is the gate's.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn the_gates_come_before_the_unprotected_roll(pool: PgPool) {
         let loves_risk = serde_json::json!({"risky": "love"});
@@ -39726,48 +39751,290 @@ data: [DONE]\n\n"
             forced && judged,
             "ignore_orientation: both outcomes within 64 turns"
         );
-        // Her period started 28 days and an hour ago: the next one began an
-        // hour before the turn.
-        let day = 24 * 60;
-        let period = [ev("period", 28 * day + 60, -(25 * day + 60))];
+        // On her period it is the card's roll or the judge, never the period's
+        // (spec 2027-01-01-her-cycle-period-asks-and-ovulation-day-design.md
+        // Part A).
         let on_period = serde_json::json!({"gender": "female", "risky": "love"});
-        let (mut by_period, mut by_roll) = (false, false);
+        let (mut by_roll, mut judged) = (false, false);
         for _ in 0..64 {
-            let (frames, mock, umid) = run_together_turn_mock(
+            let (frames, mock, _) = run_together_turn_mock(
                 &pool,
                 unprotected(false),
                 Some("refuse"),
                 true,
-                &period,
+                &[period_under_way()],
                 false,
                 Some(on_period.clone()),
             )
             .await;
             let reqs = mock.received_requests().await.unwrap();
-            let decided_before = judge_calls(&reqs) == 0;
-            if decided_before && action_response_of(&frames) == "refuse" {
-                by_period = true;
+            if judge_calls(&reqs) == 0 {
+                by_roll = true;
+                assert_eq!(action_response_of(&frames), "accept");
+            } else {
+                judged = true;
+                let judge = judge_request(&reqs);
+                assert!(judge.contains(UNPROTECTED_OPEN), "{judge}");
+                assert_eq!(action_response_of(&frames), "refuse");
+            }
+            if by_roll && judged {
+                break;
+            }
+        }
+        assert!(
+            by_roll && judged,
+            "her period: both outcomes within 64 turns"
+        );
+    }
+
+    // ── Her cycle on the turn (spec 2027-01-01-her-cycle-period-asks-and-
+    // ovulation-day-design.md Part A, Part C) ──
+
+    const A_DAY: i32 = 24 * 60;
+
+    /// Her first period, started `days` days and an hour ago and over after
+    /// three days.
+    fn first_period(days: i32) -> EventSeed {
+        ev("period", days * A_DAY + 60, -((days - 3) * A_DAY + 60))
+    }
+
+    /// Her first period 28 days and an hour ago: the next one began an hour
+    /// before the turn.
+    fn period_under_way() -> EventSeed {
+        first_period(28)
+    }
+
+    fn female() -> Option<serde_json::Value> {
+        Some(serde_json::json!({"gender": "female"}))
+    }
+
+    /// Start every session this database creates from here on with its user's
+    /// fame at `fame`: the harness makes the turn's own user.
+    async fn default_fame(pool: &PgPool, fame: f64) {
+        sqlx::query(&format!(
+            "CREATE FUNCTION engine.test_user_fame() RETURNS trigger \
+             LANGUAGE plpgsql AS $$ BEGIN \
+                 INSERT INTO engine.user_metadata (user_id, fame) \
+                 VALUES (NEW.user_id, {fame}) ON CONFLICT (user_id) DO NOTHING; \
+                 RETURN NEW; \
+             END $$"
+        ))
+        .execute(pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "CREATE TRIGGER test_user_fame AFTER INSERT ON engine.chat_sessions \
+             FOR EACH ROW EXECUTE FUNCTION engine.test_user_fame()",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    /// The `accept_chance` of the turn's decision row, when it has one.
+    async fn accept_chance_of(pool: &PgPool, umid: Uuid) -> Option<f64> {
+        decision_inputs(pool, umid)
+            .await
+            .get("accept_chance")
+            .map(|v| v.as_f64().expect("a number"))
+    }
+
+    fn near(a: Option<f64>, b: f64) -> bool {
+        a.is_some_and(|a| (a - b).abs() < 1e-9)
+    }
+
+    /// One `action` turn of a compatible pair with `events` seeded, on a
+    /// female card, the judge answering `response`.
+    async fn cycle_turn(
+        pool: &PgPool,
+        action: eros_engine_core::types::UserAction,
+        response: &str,
+        events: &[EventSeed],
+    ) -> (Vec<ProtocolFrame>, wiremock::MockServer, Uuid) {
+        run_together_turn_mock(pool, action, Some(response), true, events, false, female()).await
+    }
+
+    /// Part A: with a neutral taste and nothing from goodwill or fame, every
+    /// ask without protection on her period reaches the judge.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_unprotected_ask_on_her_period_is_never_refused_by_the_period(pool: PgPool) {
+        for _ in 0..24 {
+            let (_, _, umid) =
+                cycle_turn(&pool, unprotected(false), "accept", &[period_under_way()]).await;
+            let (response, by) = stored_answer(&pool, umid).await;
+            assert_eq!((response.as_str(), by.as_str()), ("accept", "judge"));
+        }
+    }
+
+    /// With protection her period still refuses it two times in three, free.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_protected_ask_on_her_period_is_still_refused_by_it(pool: PgPool) {
+        let mut by_period = 0;
+        for _ in 0..24 {
+            let (_, _, umid) = cycle_turn(
+                &pool,
+                eros_engine_core::types::UserAction::sex_together(),
+                "accept",
+                &[period_under_way()],
+            )
+            .await;
+            let (response, by) = stored_answer(&pool, umid).await;
+            if by == "period_roll" {
+                by_period += 1;
+                assert_eq!(response, "refuse");
                 let (context, _) = turn_affinity_row(&pool, umid).await;
                 assert!(
                     context.get("tier_drop").is_none(),
                     "her period's refusal is free: {context}"
                 );
-            } else if decided_before {
-                by_roll = true;
-                assert_eq!(action_response_of(&frames), "accept");
             } else {
-                let judge = judge_request(&reqs);
-                assert!(judge.contains(UNPROTECTED_OPEN), "{judge}");
-                assert_eq!(action_response_of(&frames), "refuse");
-            }
-            if by_period && by_roll {
-                break;
+                assert_eq!((response.as_str(), by.as_str()), ("accept", "judge"));
             }
         }
-        assert!(
-            by_period && by_roll,
-            "her period: both rolls within 64 turns"
+        assert!(by_period > 0, "her period refused none of 24 turns");
+    }
+
+    /// Fame's part joins goodwill's and the bond's on her period, and only
+    /// then.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn fame_joins_the_accept_on_her_period(pool: PgPool) {
+        for column in ["goodwill", "trust", "intrigue"] {
+            default_affinity(&pool, column, "1.0").await;
+        }
+        default_fame(&pool, 1.0).await;
+        let (_, _, umid) =
+            cycle_turn(&pool, unprotected(false), "refuse", &[period_under_way()]).await;
+        assert_eq!(
+            stored_answer(&pool, umid).await,
+            ("accept".to_string(), "goodwill_roll".to_string())
         );
+        let chance = accept_chance_of(&pool, umid).await;
+        assert!(near(chance, 1.2), "{chance:?}");
+        // Ten days into the cycle: neither her period nor her ovulation day.
+        let (_, _, umid) =
+            cycle_turn(&pool, unprotected(false), "refuse", &[first_period(10)]).await;
+        let chance = accept_chance_of(&pool, umid).await;
+        assert!(near(chance, 0.9), "{chance:?}");
+    }
+
+    /// The taste roll runs on her period as on any other day.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_virgin_can_still_refuse_it_on_her_period(pool: PgPool) {
+        let mut by_taste = 0;
+        for _ in 0..24 {
+            let (_, _, umid) = run_together_turn_mock(
+                &pool,
+                unprotected(false),
+                Some("accept"),
+                true,
+                &[period_under_way()],
+                false,
+                Some(serde_json::json!({"gender": "female", "is_virgin": true})),
+            )
+            .await;
+            let (response, by) = stored_answer(&pool, umid).await;
+            if by == "taste_roll" {
+                by_taste += 1;
+                assert_eq!(response, "refuse");
+            } else {
+                assert_eq!((response.as_str(), by.as_str()), ("accept", "judge"));
+            }
+            // No roll on goodwill runs on a turn the taste roll settled;
+            // where one runs, nothing from goodwill or fame.
+            let recorded = (by != "taste_roll").then_some(0.0);
+            assert_eq!(accept_chance_of(&pool, umid).await, recorded, "{by}");
+        }
+        assert!(by_taste > 0, "the taste roll refused none of 24 turns");
+    }
+
+    /// Part C: three times the chance on her ovulation day, recorded on an ask
+    /// without a lift; none the day before, or for another action on the day.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn on_her_ovulation_day_the_accept_is_tripled(pool: PgPool) {
+        use eros_engine_core::types::UserAction;
+        default_affinity(&pool, "goodwill", "0.3").await;
+        let (_, _, umid) = cycle_turn(
+            &pool,
+            UserAction::sex_together(),
+            "accept",
+            &[first_period(14)],
+        )
+        .await;
+        let chance = accept_chance_of(&pool, umid).await;
+        assert!(near(chance, 0.27), "{chance:?}");
+        // The day before, and another action on the day.
+        for (action, days) in [(UserAction::sex_together(), 13), (UserAction::Hug, 14)] {
+            let (_, _, umid) =
+                cycle_turn(&pool, action.clone(), "accept", &[first_period(days)]).await;
+            let chance = accept_chance_of(&pool, umid).await;
+            assert_eq!(chance, None, "{action:?} on day {days}");
+        }
+    }
+
+    /// Part C: sex she accepts on the day is rough, in the reply alone.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn accepted_sex_on_her_ovulation_day_is_rough(pool: PgPool) {
+        use eros_engine_core::types::UserAction;
+        const ROUGH: &str = "你们这次想来得粗暴、激烈一点。";
+        let sex = UserAction::sex_together;
+        for (action, response, days, rough) in [
+            (sex(), "accept", 14, true),
+            (sex(), "refuse", 14, false),
+            (sex(), "accept", 13, false),
+            (UserAction::Hug, "accept", 14, false),
+        ] {
+            let (frames, mock, _) =
+                cycle_turn(&pool, action.clone(), response, &[first_period(days)]).await;
+            assert_eq!(action_response_of(&frames), response, "{action:?}");
+            let reqs = mock.received_requests().await.unwrap();
+            let reply = chat_request_body(&reqs);
+            assert_eq!(
+                reply.contains(ROUGH),
+                rough,
+                "{action:?} {response} on day {days}: {reply}"
+            );
+            if rough {
+                let whole = format!("对方想和你上床，你接受了。{ROUGH}用你自己的话回应。");
+                assert!(reply.contains(&whole), "{reply}");
+            }
+            let judge = judge_request(&reqs);
+            assert!(!judge.contains(ROUGH), "{judge}");
+        }
+        // In the `erotic` tone, whose reply is built apart, and with a
+        // picture: the composer is not told.
+        let (frames, mock, _) = run_together_turn_toned(
+            &pool,
+            sex(),
+            Some("accept"),
+            true,
+            &[first_period(14)],
+            true,
+            female(),
+            Some(0.7),
+            "tones = { erotic = 1.0 }",
+            |_| {},
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        let reqs = mock.received_requests().await.unwrap();
+        assert!(chat_request_body(&reqs).contains(ROUGH));
+        let composer = reqs
+            .iter()
+            .map(|r| String::from_utf8_lossy(&r.body).into_owned())
+            .find(|b| b.contains("\"model\":\"composer\""))
+            .expect("the composer ran");
+        assert!(!composer.contains(ROUGH), "{composer}");
+        // Accepted by a roll, the judge never asked.
+        for column in ["goodwill", "trust", "intrigue"] {
+            default_affinity(&pool, column, "1.0").await;
+        }
+        let (_, mock, umid) =
+            cycle_turn(&pool, unprotected(false), "refuse", &[first_period(14)]).await;
+        assert_eq!(
+            stored_answer(&pool, umid).await,
+            ("accept".to_string(), "goodwill_roll".to_string())
+        );
+        assert!(chat_request_body(&mock.received_requests().await.unwrap()).contains(ROUGH));
     }
 
     /// No key, or the naked dance: the judge decides, the line has no ending.
