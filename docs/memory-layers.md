@@ -226,7 +226,8 @@ back into the prompt through recall, it pulled replies toward repeating a line.
 member into that member's private layer: every seated member of a group of up to
 seven, whether or not it spoke, since every member was present, and in a larger
 group only those who spoke or were mentioned. A member whose persona instance is inactive is not
-seated that turn. Nothing goes to the shared layer. Group rows carry the group
+seated that turn. A [join turn](group-chat.md#a-join-turn) with blank `content` writes
+no row. Nothing goes to the shared layer. Group rows carry the group
 as `session_id` and the prefix `（群聊）用户：`, so a later 1:1 recall knows where
 the line was said. See [group-chat.md](group-chat.md#what-reaches-11).
 

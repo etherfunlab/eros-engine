@@ -41,6 +41,10 @@
 # this model and uses the result as the image subject. On a group image turn
 # with a companion, one more labeled section ([同框人物]) names the second
 # person in the picture; a custom prompt should depict both when it is present.
+# The picture of a World Town post ([tasks.world_post_image]) reads this prompt
+# when that block has none of its own: its payload ends with [贴文], the post's
+# text, and [最近场景] and [对方最新消息] read （无）. A custom prompt should say
+# that the picture then shows what the post describes.
 # The final image prompt is the style preset, the persona appearance verbatim
 # and that subject. An outfit written in the appearance therefore reaches the
 # image model on every picture, whatever [此刻穿着] says: keep a card's
@@ -163,7 +167,8 @@
 # index or key falls back to the BUILT-IN prompt above, same as any other miss
 # — never an error.
 #
-# Variants are honored on this task and [tasks.chat_image_edit_compose] only.
+# Variants are honored on this task, [tasks.chat_image_edit_compose] and
+# [tasks.world_post_image] only.
 # An array/table `filter_prompt` on any other task refuses to boot rather than
 # sit there unreachable. A [tasks.chat_image_prompt_compose.tiers.*] block
 # refuses to boot in ANY shape: the composer resolves with no tier, so the

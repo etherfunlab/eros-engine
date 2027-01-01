@@ -257,7 +257,7 @@ BYOC 角色的这几个键在她的卡片上，engine 只在一轮对话里才�
 - **回复**得到她的需求，按上表的顺序，用 `；` 连起来，作为 `[character_state]` 里的一行：
 
   ```
-  [character_state]（这段关系里目前的状况，不是人设；与上面冲突时以上面为准）
+  [character_state]（这段关系里目前的状况，不是人设；与人设冲突时以人设为准，与上面的近况冲突时以这里为准）
   - 此刻的需要：想找人说说话；很想被在乎
   ```
 
@@ -518,7 +518,7 @@ engine 用到这份状态的地方有三处：事件抽取的权重（见[下文
 | `period` | `true`、`false`、不写（默认） | 她有没有月经（见[她的周期](#她的周期)）。不写时，人类女性（`species` 不写、留空或为 `"human"`）有，其他物种的女性没有。`true` 或 `false` 对不是机器的女性说了算；机器，以及 `gender` 不是 `"female"` 的角色，一律没有 |
 | `smoking`、`alcoholic`、`drug`、`coffee`、`gluttony`、`sugar`、`salty`、`spicy`、`hotpot`、`ice`、`milk_tea`、`cooking` | 各为 `true`、`false`、不写（默认） | 她抽不抽烟、喝不喝酒、用不用大麻、喝不喝咖啡、贪不贪吃（`false` 表示她忌口）、爱不爱吃甜、口味重不重咸、爱不爱吃辣、爱不爱吃火锅、爱不爱吃冰的、爱不爱喝奶茶、爱不爱下厨：决定 `indulgence` 静息在哪、回来得多快（见[回合之间的时间](#回合之间的时间)）、`high` 的 `indulgence` 在回复里点名什么，以及她怎么对待递来的这样东西（`sugar` 对应 `dessert`；`ice` 对应 `ice_treat`；`milk_tea` 对应 `milk_tea`；`salty`、`spicy`、`cooking` 不对应任何物品）、怎么对待用户请她一起抽烟、抽大麻、喝酒、吃火锅、下厨、烧烤或吃海鲜，以及用户请她吃饭、喝奶茶或让她请客（见下）；`smoking`、`alcoholic`、`drug` 为 `true` 时，她才会抽到 `smoking`、`drinking`、`smoking_weed`；`gluttony` 或 `cooking` 为 `true` 时，`high` 的 `indulgence` 会让她想和对方一起吃饭（见[一起吃饭或吃正式大餐](#一起吃饭或吃正式大餐)）。在 `drinkers` 里不写的 `alcoholic` 读作 `true`（见[世界规则](#世界规则)） |
 | `diet` | `true`、`false`、不写（默认） | `true`：她在节食，递来的 `food`、`cuisine`、`dessert` 或 `ice_treat`，`hotpot_together`、`cook_together`、`bbq_together`、`seafood_together`，以及 `treat_meal` 或 `ask_treat_meal`，要过习惯那一掷（见下），不管其他键怎么写；`milk_tea` 不管是递来的还是请客的，都和所有饮品一样不受影响。它不是习惯：不影响 `indulgence`，也不会被点名 |
-| `dance`、`naturism`、`risky`、`bet` | 各为 `"love"`、`"neutral"`（默认）、`"dislike"`；其他值按 `neutral` | 她怎么对待一支舞、天然组的一起做的动作或 `underwear`（`underwear` 键为 `neutral` 时）、`towel`、`leaves`、`leaf`、`naked_apron` 的 `ask_wear`，以及刺激组的一起做的动作、冲浪、玩帆板或水肺潜水（`sea_activities` 和 `outdoorsy` 都为 `neutral` 时）、`topless` 的 `ask_wear` 或打赌：打赌在 `bet` 不是 `neutral` 时读 `bet`，并肩作战和切磋在 `fighting` 不是 `neutral` 时读 `fighting`，否则读 `risky`；打麻将和打扑克只读 `bet`，而且只在它不是 `neutral` 时读（见[她爱什么、不爱什么](#她爱什么不爱什么)）；不戴套的 `sex_together` 也读 `risky`，和 `is_virgin` 合起来算（见[激情组](#激情组)）。在 `crime_city` 里，`neutral` 或不写的 `risky` 读作 `love`（见[世界规则](#世界规则)）。生活事件不读它们。`dance`、`naturism`、`risky` 不进任何 prompt；`bet` 给她的回复 prompt 加一句（见[角色卡](eros-character/eros-character-v2.0.md#the-trait-sentences)） |
+| `dance`、`naturism`、`risky`、`bet` | 各为 `"love"`、`"neutral"`（默认）、`"dislike"`；其他值按 `neutral` | 她怎么对待一支舞、天然组的一起做的动作或 `underwear`（`underwear` 键为 `neutral` 时）、`towel`、`leaves`、`leaf`、`foam`、`naked_apron` 的 `ask_wear`，以及刺激组的一起做的动作、冲浪、玩帆板或水肺潜水（`sea_activities` 和 `outdoorsy` 都为 `neutral` 时）、`topless` 的 `ask_wear` 或打赌：打赌在 `bet` 不是 `neutral` 时读 `bet`，并肩作战和切磋在 `fighting` 不是 `neutral` 时读 `fighting`，否则读 `risky`；打麻将和打扑克只读 `bet`，而且只在它不是 `neutral` 时读（见[她爱什么、不爱什么](#她爱什么不爱什么)）；不戴套的 `sex_together` 也读 `risky`，和 `is_virgin` 合起来算（见[激情组](#激情组)）。在 `crime_city` 里，`neutral` 或不写的 `risky` 读作 `love`（见[世界规则](#世界规则)）。生活事件不读它们。`dance`、`naturism`、`risky` 不进任何 prompt；`bet` 给她的回复 prompt 加一句（见[角色卡](eros-character/eros-character-v2.0.md#the-trait-sentences)） |
 | `reading` | `"love"`、`"neutral"`（默认）、`"dislike"`；其他值按 `neutral` | `mid` 内部：`love` 时 `reading` 3 倍，`dislike` 时三分之一。`love` 和 `dislike` 各给她的回复 prompt 加一句 |
 | `narcissistic` | `true`、`false`、不写（默认） | `short` 内部：`true` 时 `taking_selfie` 3 倍，并给她的回复 prompt 加一句 |
 | `fear_heat` | `true`、`false`、不写（默认） | `short` 内部：`true` 时 `want_hot_spring` 与 `want_sauna` 三分之一，她就很少主动想要自己随后会推掉的东西：用户请她蒸桑拿、泡温泉、晒日光浴和吃火锅，她三次里拒绝两次（见[她爱什么、不爱什么](#她爱什么不爱什么)）。它给她的回复 prompt 加一句，[服装管家](model-config.zh.md#taskspde_wardrobe--服装管家opt-in)也读它 |
@@ -622,6 +622,9 @@ prompt；她是什么样的人由写角色的人写进人设，和其他人设�
 她下一次月经该来之前的三天里，若有 `having_sex`、`just_have_sex` 或 `having_sex_together` 开始，`period_scare`
 的权重也乘 3，不论几次都只乘一次（见[她的周期](#她的周期)）。
 
+[她的排卵日](#她的排卵日)里，`sudden_desire` 的权重乘 3。这三种里有一种在那一天开始过，`period_scare` 和 `pregnancy_scare` 的权重就各乘 3，
+直到那个周期结束。两者都和其他系数相乘。
+
 `health` 为 `weak` 的角色（见[角色设置](#角色设置)），下面任何一件正在进行、或在同样的 48 小时内结束时，`unwell` 的权重乘 3，
 不论几件都只乘一次：`smoking`、`drinking`、`smoking_weed`、`smoking_together`、`drinking_together`、`smoking_weed_together`，
 或请求里带了 `fkk` 的一起做的事件，不论哪一对。被接受的 `sex_together` 不算，裸奔和天然组的动作也不算：它们不读 `fkk`。
@@ -695,6 +698,9 @@ prompt；她是什么样的人由写角色的人写进人设，和其他人设�
 保留正在进行的事件。这条消息的行带 `metadata.tone = "emotional"`。其余事件，以及语气关闭时的所有事件，
 照上面的方式讲。`sudden_desire` 的那条消息，在[那种语气](#她想要你的时候)掷中时改用 `erotic`。
 
+**代替突然很想要的请求。** 她的经期里或排卵日里，抽到的 `sudden_desire` 可能不讲出来，而是变成她约用户上床（见[出气](#出气)）。
+这时本节其余的都不适用：提示、语气和写下的东西都照那个请求的来。
+
 然后：
 
 - 输出正则规则照常生效。回复为空，或被规则剥到一无所剩，什么都不写，响应的 `event` 和 `message` 都是 `null`。生成失败返回上游错误，什么都不写。
@@ -725,8 +731,8 @@ prompt；她是什么样的人由写角色的人写进人设，和其他人设�
   从 48 小时起按整天四舍五入。`{label}` 是每个种类固定的中文名（`reading` 是 `在看书`，`long_trip` 是
   `长途旅游`）。没有进行中的事件、没有未解释的离线时段、没有等着标记归来的存量分开、也没有未交代的虚惊（见下）时，这一行不出现。
 - **回复**在 `[now]` 块里得到 `- 正在经历：`，排在时间、节日、生日和纪念日几行之后，列出同样的事件，只写结束时间；
-  下文的 `- 刚才：` 行紧跟其后。两行都不在 `[character_state]` 里：那个块的表头让位于它上面的块，
-  放在那里，事件开始之前写下的故事摘要就会盖过事件：
+  下文的 `- 刚才：` 行紧跟其后。两行写的都是此刻的事实，所以放在 `[now]` 里，
+  不放在 `[character_state]` 里，那个块写的是这段关系目前的状况：
 
   ```
   - 正在经历：长途旅游（约 3 天后结束）；在看书（约 2 小时后结束）
@@ -831,7 +837,7 @@ prompt；她是什么样的人由写角色的人写进人设，和其他人设�
 | 她接受[激情组](#激情组)动作（`sex_together`、`body_wash_together`、`hot_tub_together`）时的那条回复 | `tones.erotic` 的值 |
 | 她接受带[激情属性](#激情属性)的动作时的那条回复 | `tones.erotic` 的值 |
 | 用户接受她提的 `sleep_together`（为了[出气](#出气)提的除外）、`bathe_together`、`body_wash_together` 或 `hot_tub_together` 时，她的那条回复 | `tones.erotic` 的值 |
-| `sudden_desire` 开始时发的那条消息 | `tones.erotic` 的值 |
+| `sudden_desire` 开始时发的那条消息，[代替它的请求](#出气)除外 | `tones.erotic` 的值 |
 | 不带用户动作的 1:1 文字回合，`sex_addict` 为 `true`（[角色设置](#角色设置)），chemistry 在档 3 及以上，没有插曲在进行，或进行中的是 `sudden_desire`、`strip`、`streaking`、`just_have_sex`、`masturbating`，或天然组、激情组的事件 | 八分之一，不管这个键取多少 |
 | 其他 | 没有 |
 
@@ -970,7 +976,7 @@ ghosting 开关关闭时，已经在进行的一段不会让任何轮次沉默�
 ### 虚惊
 
 `period_scare` 和 `pregnancy_scare` 是两个 `short` 种类，最后都证明是一场空。`pregnancy_scare` 是持续一小时的插曲，
-只对不是机器的女性角色、在亲密度档 3 抽取，她的世界里有 `no_contraception` 时权重是 3 倍（见[世界规则](#世界规则)）。`period_scare` 是月经推迟，属于[她的周期](#她的周期)：从档 2 起，
+只对不是机器的女性角色、在亲密度档 3 抽取，她的世界里有 `no_contraception` 时权重是 3 倍（见[世界规则](#世界规则)）。[她的排卵日](#她的排卵日)里有过性事之后，两者的权重都是 3 倍，直到那个周期结束。`period_scare` 是月经推迟，属于[她的周期](#她的周期)：从档 2 起，
 只在她的月经该来之前的三天里抽取，持续到那一刻之后的一到三天。它进行期间不算插曲：别的插曲和背景照样会抽到。
 经期里两者都不抽。她把它当作惊吓本身，用一条主动消息讲出来：
 
@@ -1020,7 +1026,7 @@ ghosting 开关关闭时，已经在进行的一段不会让任何轮次沉默�
 
 **月经推迟。** `period_scare` 只在实例有锚点、亲密度档 2 及以上、下一次月经该来之前的三天里，并且既不在经期、
 也没有推迟在进行时才抽：每个周期至多一次。它在 `short` 内的权重是 0.5，这三天里若有 `having_sex`、`just_have_sex`
-或 `having_sex_together` 开始，就乘 3，不论几次都只乘一次。它持续到到期时刻之后整整一、二或三天，机会均等。
+或 `having_sex_together` 开始，就乘 3，不论几次都只乘一次；同一个周期的[排卵日](#她的排卵日)里开始过其中一种，再乘 3。它持续到到期时刻之后整整一、二或三天，机会均等。
 那一次月经在推迟结束时开始，时长照常；之后的到期时刻不变。它怎么讲出来、怎么交代，见[虚惊](#虚惊)。
 
 **三个槽位。** 某一时刻正在进行的事件至多占三个槽位：插曲、背景（出行，或经期以外的 `body` 状态）和周期
@@ -1038,9 +1044,11 @@ ghosting 开关关闭时，已经在进行的一段不会让任何轮次沉默�
 - 不抽 `trip` 或 `body` 种类，也不抽 `period_scare` 与 `pregnancy_scare`（见[上文](#同一时间一件插曲一个背景)）；
 - `irritable` 和 `unwell` 在经期里及结束后 48 小时内权重乘 3（见[关联系数](#关联系数)）；
 - 经期里抽到的插曲从经期里讲出来（见[她怎么讲出来](#她怎么讲出来)）；
-- 用户的 `sex_together`，以及每个在水里做的一起做的动作（`swim_together`、`scuba_dive_together`、`surf_together`、`windsurf_together`、`hot_spring_together`、`shower_together`、
+- 用户戴套的 `sex_together`，以及每个在水里做的一起做的动作（`swim_together`、`scuba_dive_together`、`surf_together`、`windsurf_together`、`hot_spring_together`、`shower_together`、
   `bath_together`、`body_wash_together`、`hot_tub_together`、`free_dive_together`、`hot_spring_naked_together`），三次里有两次在判官之前就被拒，不付代价（见[一起做的动作](#一起淋浴泡澡和蒸桑拿)）；
-- 她不提 `sleep_together` 和 `bathe_together`（见[浪漫选择](#浪漫选择)、[一起洗澡](#一起洗澡)）。
+- 用户不戴套的 `sex_together` 不会因经期被拒，那一轮 goodwill 那一掷会读 fame，并且只会接受（见[激情组](#激情组)）；
+- 回合之后她不提 `sleep_together` 和 `bathe_together`（见[浪漫选择](#浪漫选择)、[一起洗澡](#一起洗澡)）；
+- 抽到的 `sudden_desire` 可能变成她约用户上床（见[出气](#出气)）。
 
 经期不涉及别的：她的需求、语气、好感度，以及她别的请求（`fall_asleep_together`、`propose`、`travel_together`、`formal_dinner`、`eat_together`）
 都和平常一样。进行中的月经推迟不起上面任何作用：不排除任何种类，不带出任何种类，也不改变任何动作或请求。
@@ -1052,6 +1060,23 @@ ghosting 开关关闭时，已经在进行的一段不会让任何轮次沉默�
 没有 `message_id`，`changes_at` 也计入 `cycle_event` 的结束和她下一次月经的开始（见
 [effects 路由](api-reference.zh.md#get-v2compsessionsession_ideffects)）。故事导演和世界导演只读事件行：
 她的第一次月经和任何事件一样会被它们读到，之后的不会，`period` 行也从不是它们读到的那个在途背景（见[聊天之外](#聊天之外)）。
+
+#### 她的排卵日
+
+每个周期有一天：从这个周期的到期时刻起满 14 天开始的 24 小时，锚点所在的那个周期也算。它从锚点的那个钟点到第二天的同一钟点，
+不对应日历上的哪一天。它和经期一样在读取时推导，从不存下，月经推迟也不会挪动它。没有周期的角色没有这一天，
+还没来过第一次月经的也没有。没有 prompt 提到这一天，没有路由返回它，世界系统的导演也不读它。
+
+这一天里：
+
+- `sudden_desire` 在抽取里的权重乘 3，和 `sex_addict` 对它的作用相乘；
+- 抽到的 `sudden_desire` 可能变成她约用户上床（见[出气](#出气)）；
+- goodwill 那一掷接受用户 `sex_together` 的机会是三倍，戴不戴套都一样（见[激情组](#激情组)）；
+- 她答应的、或用户答应她的性事来得粗暴。用户的 `sex_together` 被接受时，她的回复多读一句（见[激情组](#激情组)）；用户答应她的 `sleep_together` 时，
+  她的回应用另一条提示：普通的请求是 （对方答应了你的邀请，你们这次想来得粗暴、激烈一点。），[不戴套的](#她不戴套的请求)和为了[出气](#出气)的见下文。图、事件和拒绝都和平常一样。
+
+这一天之后，如果 `having_sex`、`just_have_sex` 或 `having_sex_together` 在这一天里开始过，`period_scare` 和 `pregnancy_scare` 在下一个到期时刻之前的每次抽取里
+权重都各乘 3。两者什么时候才能抽到不变，戴没戴套也不读。
 
 常量和推导在 `crates/eros-engine-core/src/cycle.rs`。
 
@@ -1156,7 +1181,7 @@ composer 照着她的话画（见 [api-reference](api-reference.zh.md#post-v2com
 | 键 | 它管的动作 |
 |---|---|
 | `dance` | `ask_dancing`、`dance_together`，带不带舞风都算 |
-| `naturism` | 天然组的每个一起做的动作（见[分组](#一起做的动作的分组)），包括 `dance_naked_together`，但不包括带 `fkk` 做的别组动作，以及 `underwear`（`underwear` 键为 `neutral` 时）、`towel`、`leaves`、`leaf` 或 `naked_apron` 的 `ask_wear`（见[请她换衣服](#请她换衣服)）。`battle_maidens` 和 `body_cult` 里为 `neutral` 或不写的键读作 `love`（见[美斗士的世界](#美斗士的世界)、[世界规则](#世界规则)）；`unclothed` 里这个键不管任何动作（见[没有衣服的世界](#没有衣服的世界)） |
+| `naturism` | 天然组的每个一起做的动作（见[分组](#一起做的动作的分组)），包括 `dance_naked_together`，但不包括带 `fkk` 做的别组动作，以及 `underwear`（`underwear` 键为 `neutral` 时）、`towel`、`leaves`、`leaf`、`foam` 或 `naked_apron` 的 `ask_wear`（见[请她换衣服](#请她换衣服)）。`battle_maidens` 和 `body_cult` 里为 `neutral` 或不写的键读作 `love`（见[美斗士的世界](#美斗士的世界)、[世界规则](#世界规则)）；`unclothed` 里这个键不管任何动作（见[没有衣服的世界](#没有衣服的世界)） |
 | `risky` | 刺激组的每个一起做的动作，包括 `streak_together`（`fight_together` 和 `spar_together` 只在 `fighting` 为 `neutral` 时，`fight_together` 还要 `loyal` 没读作 `true`，`commit_crime_together` 只在 `loves_stealing` 没读作 `true` 时），`sea_activities` 和 `outdoorsy` 都为 `neutral` 时的 `surf_together`、`windsurf_together` 和 `scuba_dive_together`，`topless` 的 `ask_wear`，以及 `bet` 为 `neutral` 时的 `bet`。在 `crime_city` 里，`neutral` 或不写时读作 `love`（见[世界规则](#世界规则)） |
 | `bet` | `bet`、`play_mahjong` 和 `play_poker`，在它为 `love` 或 `dislike` 时。它为 `neutral` 时，`bet` 归 `risky` 管，两种牌局什么都不掷：`risky` 不读它们 |
 | `underwear` | `underwear` 或 `lingerie` 的 `ask_wear`，在它为 `love` 或 `dislike` 时（见[请她换衣服](#请她换衣服)） |
@@ -1193,7 +1218,7 @@ composer 照着她的话画（见 [api-reference](api-reference.zh.md#post-v2com
 
 不戴套的 `sex_together` 掷的是同一掷，用的是 `risky` 和卡上的 `is_virgin` 合成的一个取值（见[激情组](#激情组)）。
 
-没有被规则拒掉、喜好掷骰也没有定下来的动作，在判官之前还要再掷一次，掷的是这段关系的 [goodwill](affinity-model.zh.md#goodwill)（她怎么看用户这个人）与用户的 [fame](affinity-model.zh.md#fame)（他的动作在所有角色那里被接受得怎样）之和：令 `net = 0.3 × goodwill + 0.3 × fame`，高于 0 时，她以 `net` 的概率答应；低于 0 时，她以 `|net|` 的概率拒绝；其余由判官决定。`fkk` 确实让这一对脱了衣服的回合和每个 `sex_together` 只读 goodwill，不读 fame。前者高于 0 时答应的概率是 `0.6 × goodwill`，低于 0 时拒绝的概率是 `0.3 × (−goodwill)`。性向相容的一对发来的不戴套的 `sex_together`，答应的概率是 `0.6 × max(goodwill, 0)` 加上 bond 从第 3 档起的加成，不看 goodwill 的正负（见 [goodwill](affinity-model.zh.md#goodwill)）。其余的 `sex_together`，戴套的在内，高于 0 时以 `0.3 × goodwill` 答应，低于 0 时以 `0.3 × (−goodwill)` 拒绝。定下来的动作和喜好掷骰定下的一样不再问判官，拒绝的代价就是这个动作被拒的代价。`break_up` 和 `propose` 只由判官决定。
+没有被规则拒掉、喜好掷骰也没有定下来的动作，在判官之前还要再掷一次，掷的是这段关系的 [goodwill](affinity-model.zh.md#goodwill)（她怎么看用户这个人）与用户的 [fame](affinity-model.zh.md#fame)（他的动作在所有角色那里被接受得怎样）之和：令 `net = 0.3 × goodwill + 0.3 × fame`，高于 0 时，她以 `net` 的概率答应；低于 0 时，她以 `|net|` 的概率拒绝；其余由判官决定。`fkk` 确实让这一对脱了衣服的回合和每个 `sex_together` 只读 goodwill，不读 fame，只有她经期里不戴套的那种例外（见下）。前者高于 0 时答应的概率是 `0.6 × goodwill`，低于 0 时拒绝的概率是 `0.3 × (−goodwill)`。性向相容的一对发来的不戴套的 `sex_together`，答应的概率是 `0.6 × max(goodwill, 0)` 加上 bond 从第 3 档起的加成，不看 goodwill 的正负（见 [goodwill](affinity-model.zh.md#goodwill)）。其余的 `sex_together`，戴套的在内，高于 0 时以 `0.3 × goodwill` 答应，低于 0 时以 `0.3 × (−goodwill)` 拒绝。[她的周期](#她的周期)会改变 `sex_together` 的这一掷：经期里不戴套的，答应的概率再加 `0.3 × max(fame, 0)`，并且什么都不拒绝；[她的排卵日](#她的排卵日)里，戴不戴套都一样，答应的概率是三倍，最多为 1（见[激情组](#激情组)）。定下来的动作和喜好掷骰定下的一样不再问判官，拒绝的代价就是这个动作被拒的代价。`break_up` 和 `propose` 只由判官决定。
 
 **怕冷和怕热。** 怕不是一种单独的取值：它挪动读这个动作的那个取值，一个动作只掷一次，不会掷两次。
 
@@ -1232,7 +1257,7 @@ bond 线和她的需求。性向不相容的一对只有在第 5 档才过得了
 
 ### 请她换衣服
 
-`ask_wear` 请她换一身衣服（见[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)）。可选的 `style` 是三十八种固定款式之一，
+`ask_wear` 请她换一身衣服（见[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)）。可选的 `style` 是三十九种固定款式之一，
 或 `custom` 加一个用户自己说的 `name`（1 到 32 个字符）；不带款式时，换什么由她挑。它不写事件，也没有哪个款式会因她的
 种族或性别被排除。有四个世界会排除款式，都在判官之前，不付任何代价：`unclothed` 带不带款式每个 `ask_wear` 都拒
 （见[没有衣服的世界](#没有衣服的世界)）；`no_underwear`、`no_outerwear` 和 `leaf_clothes` 拒掉各自规矩不留的款式，后两个连 `custom` 也拒，
@@ -1272,6 +1297,7 @@ bond 线和她的需求。性向不相容的一对只有在第 5 档才过得了
 | `yukata` | 日式浴衣 | 一般组 |
 | `leaves` | 树叶做的衣服 | 天然组 |
 | `leaf` | 几片树叶 | 天然组 |
+| `foam` | 泡沫 | 天然组 |
 | `ninja` | 忍者服 | 一般组 |
 | `samurai` | 日本武士服 | 一般组 |
 | `nurse` | 护士服 | 一般组 |
@@ -1307,11 +1333,12 @@ bond 线和她的需求。性向不相容的一对只有在第 5 档才过得了
 | `favorite` | 想让你换上你最喜欢的那身衣服 |
 | `topless` | 想让你把上身的衣服脱了 |
 | `leaf` | 想让你只用几片树叶遮住身体 |
+| `foam` | 想让你只用泡沫遮住身体 |
 | `custom` | 想让你换上「{name}」 |
 
-`leaf` 是身上只用几片树叶遮着、别的什么都没有；`leaves` 是树叶做的衣服。
+`leaf` 是身上只用几片树叶遮着、别的什么都没有，`foam` 是身上只用泡沫遮着、别的什么都没有；`leaves` 是树叶做的衣服。
 判官那一行写明两种回答各自的意思：`[用户动作] 对方想让你换上女仆装（accept：换上；refuse：不换）`，`topless` 是
-`（accept：上身脱光，下身不动；refuse：不脱）`，`leaf` 是 `（accept：只用几片树叶遮着；refuse：不换）`。判官之前就有规则或掷骰定了结果的请求不问判官。
+`（accept：上身脱光，下身不动；refuse：不脱）`，`leaf` 是 `（accept：只用几片树叶遮着；refuse：不换）`，`foam` 是 `（accept：只用泡沫遮着；refuse：不换）`。判官之前就有规则或掷骰定了结果的请求不问判官。
 
 **图。** 被接受时，如果请求带 `image`、部署配了合成器，这一回合是出图回合，和被接受的 `ask_dancing` 一样：先是她的话，再是一条
 `image_request`。不满足时只回文字，之后什么都不变。那张图里她的 `[此刻穿着]` 照这次请求写，盖过正在进行的事件（泡澡时的
@@ -1329,6 +1356,7 @@ composer 自己定。她穿什么：
 | `swimsuit`，角色的 `gender` 既不是 `female` 也不是 `male` | 服装管家的答案 | 泳衣 |
 | `towel` | 性向相容的一对是 身上只松松地裹着一条浴巾，否则是 身上只裹着一条浴巾。不问服装管家 | 相同 |
 | `leaf` | 不论哪一对，都是 身上只用几片树叶遮着。不问服装管家 | 相同 |
+| `foam` | 不论哪一对，都是 身上只用泡沫遮着。不问服装管家 | 相同 |
 | `topless` | 服装管家的答案；它从 `[上次穿着]` 读她原来穿的 | 上身什么都没穿，下半身还是原来的：{她上一张图的穿着}；上一张图本身就是 `topless` 时，照用那张图的那一句；没有上一张图，或那张图穿着一格为空时，上身什么都没穿 |
 | `favorite`，或不带款式 | 服装管家的答案 | `（无）` |
 | 其余款式 | 服装管家的答案 | 款式的措辞；自定义的名字带引号，「{name}」 |
@@ -1342,7 +1370,7 @@ composer 自己定。她穿什么：
 和不带款式时没有这一行：服装管家的答案只进图。
 
 **解开一半。** `ask_wear` 带 `fkk: true`，是请她把那一身穿成解开一半的样子（见[发送路由](api-reference.zh.md#post-compchatsession_idmessagestream)）。
-它要性向相容的一对，或 [chemistry 到第 5 档的一对](#chemistry-到第-5-档的一对)；其他的一对、以及 `topless` 和 `leaf`，这个键被忽略，请求照不带它的来。
+它要性向相容的一对，或 [chemistry 到第 5 档的一对](#chemistry-到第-5-档的一对)；其他的一对、以及 `topless`、`leaf` 和 `foam`，这个键被忽略，请求照不带它的来。
 请求的措辞带上 fkk 动作的那个后缀，按谁来读而不同：判官的那一行读到
 `想让你换上女仆装（天体，衣服还穿着，只解开一半）`，她回复里的动作语境和它的历史行读到 `想让你换上女仆装（天体）`，合成器的用户行和对话记录读到不带后缀的请求。被接受时，图里她的 `[此刻穿着]` 和她回复的穿着一行读作
 `{那一身}，解开了一半`，那一身照上面两张表来，表里没有时读 衣服。
@@ -1412,10 +1440,10 @@ composer 自己定。她穿什么：
 `smoke_together`、`smoke_weed_together`、`drink_together`、`hotpot_together`、`treat_meal`、`treat_milk_tea`、`ask_treat_meal`、`ask_treat_milk_tea`、`cook_together`、`bbq_together` 和 `seafood_together` 要过习惯掷骰（见下）。
 被拒时什么都不写，按[被拒的代价](#被拒的代价)那张表降线；她的世界排除掉的动作、经期掷骰拒掉的动作（见下）、因她所乘的交通工具而被拒的动作（见[交通工具](#交通工具)）被拒时哪条线都不降；她自己提出的 `bathe_together`（[一起洗澡](#一起洗澡)）读这些动作写下的事件：被接受的 `sex_together` 写下的 `having_sex_together` 正是让她提出的东西，那次上床之后开始的在水里的种类算洗过了，之后她就不提。它的冷却一样都不读。她的 `eat_together` 和 `formal_dinner` 的冷却同样不读这些动作；两种请求都在这些动作写下的事件或冷却期进行期间等着，`eat_together` 还要等任何一顿一起吃的饭开始满 4 小时，不论是谁提的、在角色的哪个 session 里（见[一起吃饭或吃正式大餐](#一起吃饭或吃正式大餐)）。
 
-她的经期里（见[她的周期](#她的周期)），上面的规则没有拒掉的 `sex_together`，以及事件在水里的一起做的动作（`swim_together`、`scuba_dive_together`、`surf_together`、`windsurf_together`、`hot_spring_together`、
+她的经期里（见[她的周期](#她的周期)），上面的规则没有拒掉的、戴套的 `sex_together`，以及事件在水里的一起做的动作（`swim_together`、`scuba_dive_together`、`surf_together`、`windsurf_together`、`hot_spring_together`、
 `shower_together`、`bath_together`、`body_wash_together`、`hot_tub_together`、`free_dive_together`、`hot_spring_naked_together`），要在判官之前掷一次。三次里有两次她拒绝，不问判官，有没有 LLM 判官都一样：
 这次拒绝什么都不写，哪条线都不降。其余那一次照平常交给判官，
-判官判的拒绝照常付代价。月经推迟时不掷。
+判官判的拒绝照常付代价。月经推迟时不掷，不戴套的 `sex_together` 也不因经期掷（见[激情组](#激情组)）。
 
 被接受的动作写入一个事件，与存下的回答在同一个事务里。除 `asleep_together` 是 1 到 4 小时外，每种都持续 30 分钟：
 
@@ -1655,7 +1683,7 @@ composer 自己定。她穿什么：
 
 户外组的每个动作都读 `outdoorsy`：`outdoor` 的角色容易答应，`indoor` 的角色容易拒绝。它排在动作自己的键后面：游泳先读 `water`，冲浪、帆板和潜水先读 `sea_activities`（两个都为 `neutral` 才读 `risky`），露营先读 `camping`（见[她爱什么、不爱什么](#她爱什么不爱什么)）。被拒的代价不由分组而来，各归各的：慢跑、爬山、钓鱼、骑单车、骑马、露营、种田、捕鱼和三个海上动作降 bond，游泳、散步、看星星、晒日光浴、烧烤、健身和瑜伽降 chemistry（见下）。
 
-其余由水决定。她的经期对 `sex_together` 和每个在水里做的一起做的动作掷骰（见[上文](#一起淋浴泡澡和蒸桑拿)）。在水里的种类的冷却期或 `having_sex_together` 进行期间，
+其余由水决定。她的经期对戴套的 `sex_together` 和每个在水里做的一起做的动作掷骰（见[上文](#一起淋浴泡澡和蒸桑拿)）。在水里的种类的冷却期或 `having_sex_together` 进行期间，
 她不提 `sleep_together`（见[浪漫选择](#浪漫选择)）。她的 `bathe_together` 跟在一起上床之后：正在进行的是那个 `having_sex_together`
 或什么都没有时她才提，此后开始过在水里的种类就不提（见[一起洗澡](#一起洗澡)）。它写下的淋浴或泡澡期间，她可能提议更进一步（见[她提议更进一步](#她提议更进一步)）。
 
@@ -1708,7 +1736,7 @@ engine 不自带任何名称：客户端每次请求时传它想要的那个，e
   | `dislike` | `true` | dislike | 三次里两次她拒绝 |
 
   既爱冒险又是处女的角色，按两样都没有来读；`dislike` 加 `is_virgin` 不会比其中一样降得更多。这一掷排在判官之前就拒绝的规则
-  （上面的门槛、[她的经期](#她的周期)的那一掷）之后，所以爱冒险的角色照样会被它们拒掉。被这一掷拒绝，代价照这个动作被拒的代价算；
+  （上面的门槛也是其中之一）之后，所以爱冒险的角色照样会被它们拒掉。[她的经期](#她的周期)不在其中：不戴套的请求不会因经期被拒。被这一掷拒绝，代价照这个动作被拒的代价算；
   被这一掷接受，就是一次完整的被接受的 `sex_together`。每一掷剩下的那部分，以及 neutral 的几行，交给判官，判官读到的是不戴套的请求，
   并据此决定：两个键都没有的角色，不戴套和戴套得到的回答也可能不同。这里的 `is_virgin` 只读卡上的值，和 [`erotic` 语气](#她想要你的时候)
   的读法一样：第一次之后它也不失效。戴套时不读任何键；这两个键也不进任何 prompt。
@@ -1719,6 +1747,13 @@ engine 不自带任何名称：客户端每次请求时传它想要的那个，e
   这一掷放过去的请求，和读作 neutral 的角色的请求一样，接着掷 goodwill 那一掷，接受的概率是 `0.6 × max(goodwill, 0)` 加上
   bond 第 3、4、5 档的 `0.1`、`0.2`、`0.3`。读作 love 的角色仍是三次里两次答应。不相容的一对带 `ignore_orientation` 发来的请求两样都没有：
   掷的是表里的那一掷和普通的 goodwill 掷骰。
+- **经期里不戴套。** 喜好那一掷和平常一样。之后 goodwill 那一掷还读用户的 [fame](affinity-model.zh.md#fame)，并且只会接受，概率是
+  `0.6 × max(goodwill, 0)` 加上面说的 bond 部分，再加 `0.3 × max(fame, 0)`。不相容的一对带 `ignore_orientation` 发来时是
+  `0.3 × max(goodwill, 0) + 0.3 × max(fame, 0)`。低于 0 的 goodwill 或 fame 不减掉什么，也不拒绝什么。这一掷没定下来的交给判官。
+- **排卵日里。** 戴不戴套都一样，goodwill 那一掷接受的概率是平常的三倍，最多为 1：goodwill 为 `0.2` 的一对戴套的请求，
+  一百次里接受 18 次，而不是 6 次。概率为 0 时仍是 0。低于 0 的 goodwill 照平常那样拒绝，不读 fame。
+  被接受的 `sex_together`，不论是谁接受的，都来得粗暴：她回复的 `[user_action]` 在决定之后多一句，
+  `对方想和你上床，你接受了。你们这次想来得粗暴、激烈一点。用你自己的话回应。`（见[她的排卵日](#她的排卵日)）。
 - **谁主动。** 给了 `active` 就按它。否则看这一回合的 `user_gender` 和角色的 `art_metadata.gender`：男性用户、女性角色，用户主动；女性用户、男性角色，角色主动；其余情形用户主动。用到时才推算，从不存下。
 - **文字。** 历史、判官和回复读到的动作标记是 想和你上床，带名称时是 想和你上床：「{name}」；不戴套时是 想和你上床，不戴套 或
   想和你上床，不戴套：「{name}」。戴套时不写任何字。1:1 聊天的图里 `[此刻状态]` 读作 和对方上床：「{name}」；
@@ -2434,7 +2469,7 @@ chemistry 第 3 档的性向相容的一对来读：
 
 `battle_maidens` 里的斗士们不怕被人看。它的清单是 `fantasy` 大类的基础清单：`on_the_road`、`on_a_carriage`、`fighting_together`。
 
-**天然组。** 喜好那一掷读 `naturism` 的地方（天然组的每个一起做的动作，以及 `towel`、`leaves`、`leaf`、`naked_apron` 的 `ask_wear`，
+**天然组。** 喜好那一掷读 `naturism` 的地方（天然组的每个一起做的动作，以及 `towel`、`leaves`、`leaf`、`foam`、`naked_apron` 的 `ask_wear`，
 和 `underwear` 键为 `neutral` 时 `underwear` 的 `ask_wear`），`naturism` 为 `neutral` 或不写时读作 `love`：三次里两次她在判官之前就答应
 （见[她爱什么、不爱什么](#她爱什么不爱什么)）。`love` 和 `dislike` 不变。判官之前就拒绝的规则照样先算，她的怕也照样把取值降一级：
 `fear_heat` 时 `hot_spring_naked_together` 读作 `neutral`，由判官决定。
@@ -2905,7 +2940,7 @@ engine 不接收性别或性取向，也不判断谁会被谁吸引。
 `confess` 只读 warmth，`partner_up` 只读 patience：warmth 受 chemistry 加成，patience 受 bond 加成，另一条线低于约 0.415 时温暖的回合根本出不来，
 明显一头热的一对就永远不会被问到。*状态变化*指状态真的挪动了的 `relationship` 事件；冷战开始或结束不算。任何形式的回答指接受、拒绝或不理会；过期不算。
 让冷战开始的那一轮会挪动连续起算点，所以 `break_up` 要在它之后再有三个最低档的回合。`propose` 与她的同睡请求同一轮都满足时，触发 `propose`。
-她的经期里（见[她的周期](#她的周期)）她不提 `sleep_together`，也不拿 `fall_asleep_together` 顶替；这个请求等到经期过后的回合再提。
+她的经期里（见[她的周期](#她的周期)），回合之后她不提 `sleep_together`，也不拿 `fall_asleep_together` 顶替；这个请求等到经期过后的回合再提。为了出气的请求在经期里仍然可能提出，用来[代替突然很想要](#代替突然很想要)。
 `propose`，以及状态对应的 `fall_asleep_together`，照常提出。这一对在水里或在床上时也一样，即正在进行的是在水里的种类的冷却期（见[一起做的动作的分组](#一起做的动作的分组)：
 `swimming_together`、`scuba_diving_together`、`surfing_together`、`windsurfing_together`、`hot_spring_together`、`showering_together`、`bathing_together`、`body_washing_together`、`hot_tub_together`、`free_diving_together`、`naked_hot_spring_together`）
 或 `having_sex_together`：她不提 `sleep_together`，这个请求等到它结束之后被判官评过的回合再提。
@@ -2971,17 +3006,19 @@ engine 不接收性别或性取向，也不判断谁会被谁吸引。
 | 她的世界 | 用户答应时，她回应的提示 |
 |---|---|
 | 任何世界 | `（对方答应了你的邀请，你们这次不戴套。）` |
-| 其中有 [`no_contraception`](#世界规则) | `（对方答应了你的邀请，你们这次想来得粗暴、激烈一点。）` |
+| 任何世界，在[她的排卵日](#她的排卵日)里 | `（对方答应了你的邀请，你们这次不戴套，想来得粗暴、激烈一点。）` |
+| 其中有 [`no_contraception`](#世界规则)，哪一天都一样 | `（对方答应了你的邀请，你们这次想来得粗暴、激烈一点。）` |
 
-没有避孕措施的世界里，戴不戴套没有意义，同样条件下的同一个请求就变成了来得粗暴一点。读的是用户回答那一刻她的世界。
+没有避孕措施的世界里，戴不戴套没有意义，同样条件下的同一个请求就变成了来得粗暴一点。她的世界和这一天都按用户回答的那一刻读。
 
 **回答**的代价和写下的东西和普通请求一样：拒绝让 chemistry 降一档，用普通的提示；接受开始 `having_sex_together`，它对她状态的改动再加 `play` +0.20
 （见[事件改动她的状态](#2-事件改动她的状态)）。用户答应时她的回应，是 [`erotic` 语气](#她想要你的时候)的时刻之一。
 
 #### 出气
 
-她心里不痛快时，可能会为了发泄约用户上床：在接口上是同一个 `sleep_together`，出于火气而不是温情，而且总是不戴套。只有她能开这个头，没有哪个用户动作可以请求它。
-每个被判官评过的 1:1 文字回合之后检查，排在 `break_up` 之后、`confess` 之前，下面几条都要满足：
+她心里不痛快时，可能会为了发泄约用户上床：在接口上是同一个 `sleep_together`，出于火气而不是温情，而且总是不戴套。只有她能开这个头，没有哪个用户动作可以请求它。它在回合之后提出，或者[代替突然很想要](#代替突然很想要)。
+
+回合之后的那种，在每个被判官评过的 1:1 文字回合之后检查，排在 `break_up` 之后、`confess` 之前，下面几条都要满足：
 
 - 有一个起因（见下），并且掷中了（概率见下）；
 - 这一对在浪漫上相容，判法和其他浪漫选择相同；
@@ -3012,9 +3049,24 @@ engine 不接收性别或性取向，也不判断谁会被谁吸引。
 |---|---|
 | 她的请求 | `（你心里憋着一股火，不想讲道理，只想和对方狠狠做一场，把火发泄出来。你直接开口，问对方来不来，希望对方给你一个答复。）` |
 | 用户答应时，她的回应 | `（对方答应了。你火气还没消，你们现在就上床，这次不戴套。）`；她的世界里有 `no_contraception` 时是 `（对方答应了。你火气还没消，你们现在就上床。）` |
+| 在[她的排卵日](#她的排卵日)里答应时，她的回应 | `（对方答应了。你火气还没消，你们现在就上床，这次不戴套，想来得粗暴、激烈一点。）`；她的世界里有 `no_contraception` 时是 `（对方答应了。你火气还没消，你们现在就上床，想来得粗暴、激烈一点。）` |
 | 用户拒绝时，她的回应 | `（对方没有答应，你的火气还没消。）` |
 
 **回答。** 接受和普通请求一样开始 30 分钟的 `having_sex_together`，带不戴套请求的那份 `play`，不会结束冷战。拒绝、不理会和过期都没有代价。
+
+##### 代替突然很想要
+
+[事件路由](api-reference.zh.md#post-v2compsessionsession_idevents)在她的经期里或排卵日里抽到 `sudden_desire` 时，下面四条都成立，她发的那一条消息就是这个请求：
+
+- 这一对在浪漫上相容，按他们的回复最近记下的 scope 判，不看请求带的；
+- 她和用户之间超过 50 条消息，算法同上；
+- 没有在水里的种类的冷却期，也没有正在进行的 `having_sex_together`；
+- 每种请求都要的跑道清空和合适的 session。
+
+不需要起因，也不掷骰；她的经期和距离她上一次这种请求的三天都不读。四条里有一条不成立时，她照讲任何事件那样讲出 `sudden_desire`（见[她怎么讲出来](#她怎么讲出来)）。
+
+`sudden_desire` 事件先写下，时长和冷却照常，没有自己的消息，也没有[剧本](#事件的剧本)。然后按记下的 scope、用上面的提示生成这个请求；
+它和别的这种请求没有区别：选择那一行、用户的回答，以及让下一次回合之后的请求等三天，都一样。没有写成请求时（回复为空、调用失败、她的另一个请求或两人关系状态的变化先落库），事件留下，她什么都不说。
 
 #### 分手的代价
 
@@ -3300,14 +3352,14 @@ engine 不给正式大餐写穿着：开着[服装管家](model-config.zh.md#tas
 - `crates/eros-engine-core/src/drives.rs`：十个维度（`Dim`）、`params`（各自静息在哪、回来得多快）、`level`、`Label` 与 `Label::deltas`、`apply_deltas`（名义增量）、`apply_turn`（一个回合的消息做了什么）与 `advance`（往前推算），以及习惯化、时机信号、心境、离开的时间和没等到回复这几组常量。
 - `crates/eros-engine-core/src/needs.rs`：`Habits`、`levels`、`voice` 与 `unvoiced`（需求那一行的节奏）、`give_deltas`、`accepted_deltas` 与 `event_deltas`（各张表）、`UNPROTECTED_SEX`（不戴套的性加的 `play`）、`bad_feelings`（几项负面情绪为 `high`）、`is_shared_meal`（哪些种类算一起吃的一顿饭）、`stored` 与 `snapshot_json`（存下的形式）、`next_level_change`；`Want` 与 `wants`，她的请求等的是什么。
 - `crates/eros-engine-core/src/sleep.rs`：`Chronotype`、`windows` 与 `window_at`、`asleep_spans`、`run_start` 与 `arrival`（消息在她的睡眠时段里遇到什么）、`status`；`near_bedtime`，她提 `fall_asleep_together` 的时段。
-- `crates/eros-engine-core/src/pde.rs`：`refuses_give` 与 `UNUSED_SUBSTANCE_ACCEPT`，即 give 时掷的那一次；`period_refuses` 与 `PERIOD_ACCEPT`，即经期里掷的那一次；`together_ruled_out`，即激情组的门槛、泡泡浴和按摩浴缸的门槛，以及机器角色的上厕所；`world_ruled_out`，即她的世界拒绝的动作，`naturism_taste`，即她的世界怎么读 `naturism`；`romance_ruled_out`，即 `strip`、激情属性和 `lingerie`、`sexy_pajamas` 的 `ask_wear` 的门槛。
-- `crates/eros-engine-core/src/goodwill.rs`：`action_roll`，动作上读 goodwill 与 fame 的那一掷；`lift_of` 和 `accept_chance`，`fkk` 与不戴套在这一掷上的加成；`refusal_relief`，从角色卡对不戴套的拒绝里减掉的部分；`replies_offline`，她离线时让文字轮次得到回复的那一掷。
+- `crates/eros-engine-core/src/pde.rs`：`refuses_give` 与 `UNUSED_SUBSTANCE_ACCEPT`，即 give 时掷的那一次；`period_refuses` 与 `PERIOD_ACCEPT`，即经期里掷的那一次；`cycle_lift`，她的周期对 `sex_together` 的 goodwill 那一掷做什么；`together_ruled_out`，即激情组的门槛、泡泡浴和按摩浴缸的门槛，以及机器角色的上厕所；`world_ruled_out`，即她的世界拒绝的动作，`naturism_taste`，即她的世界怎么读 `naturism`；`romance_ruled_out`，即 `strip`、激情属性和 `lingerie`、`sexy_pajamas` 的 `ask_wear` 的门槛。
+- `crates/eros-engine-core/src/goodwill.rs`：`action_roll`，动作上读 goodwill 与 fame 的那一掷；`lift_of` 和 `accept_chance`，`fkk` 与不戴套在这一掷上的加成；`chance_to_accept`，读过她的周期之后的接受概率；`refusal_relief`，从角色卡对不戴套的拒绝里减掉的部分；`replies_offline`，她离线时让文字轮次得到回复的那一掷。
 - `crates/eros-engine-core/src/fame.rs`：`accept_value`，被接受的动作给 fame 加多少；`REFUSE_VALUE`，一次拒绝扣多少；`in_roll`，哪些动作的那一掷读 fame。
 - `crates/eros-engine-core/src/events.rs`：类别和种类、每个种类的规则、门槛、需求与角色系数、`EventKind::fits`、`Setting::class`、`WorldClass`（各大类的基础清单）与 `Setting::has_bound`（一个世界的清单：基础清单、它添的、它去掉的）、`Setting::has_toilets`、`has_firearms` 与 `has_weapons`（几条禁令）、`Setting::hygienic`、`loves_money`、`alcoholic` 与 `sex_addict`（对键的读法）、`Setting::clothing_line` 与 `wears`（给服装管家的那一行和它留下的款式）、`world_factor`（权重）、`Worlds::lives_off_the_land`（nature 大类的效果）、`Worlds`（一张卡的一到五个世界：`from_card`，以及多个世界怎么合并）与 `Setting::is_premise`、`lucky_factor`、`just_rained`（打雷的门槛）、`is_offline` 与 `is_told`、`slot`（`Slot::Together` 是一起做的动作的冷却期）、`told_to_scene`（冷却期里告诉场景任务的种类）、`draw`、`lookback`；一起做的动作的属性 `together_group`、`is_wet`、`clothed_counterpart`、`undressed_by_fkk`，`dressing_undress`（`doing_makeup` 与 `changing_clothes` 的解开一半），以及由它们推出的 `ENDS_ON_CHEMISTRY_DROP`（淋浴和泡澡除外）和 `HOLDS_BACK_INTIMATE_ASKS`。
 - `crates/eros-engine-core/src/types.rs`：`UserAction::together_kind`、`together_group`、`group`、`is_passion`、`refusal_lines` 与 `speaks_emotionally`；`stored_action`，用户行存下的带 `fkk` 的动作；`WearStyle` 与 `wear_words`，`ask_wear` 的各款式、措辞、分组，以及哪些会带进水里（`kept_in`）。
 - `crates/eros-engine-server/src/pipeline/wardrobe.rs`：`asked_wear`，被接受的 `ask_wear` 怎么给它的图定穿着；`inherited` 与 `keeps_into_the_water`，她把什么穿进在水里的一起做的事件。
 - `crates/eros-engine-server/src/pipeline/turn.rs`：`TurnFacts::carried_outfit` 与 `reply_outfit`，回复带入的穿着；`shown_clothing`，天体事件加在它上面的解开一半。
-- `crates/eros-engine-core/src/cycle.rs`：她的周期、`state`、`next_period_start` 与各常量。
+- `crates/eros-engine-core/src/cycle.rs`：她的周期、`state`、`next_period_start`、`ovulation_day`、`ovulating` 与各常量。
 - `crates/eros-engine-server/src/routes/session_events.rs`：events 路由、抽取的输入、离线类的两道门槛、睡眠时段里的暂停。
 - `crates/eros-engine-server/src/routes/life_choices.rs`：结算端点。
 - `crates/eros-engine-server/src/routes/bff/affinity.rs`：delta 上的 `life_choice` 字段。

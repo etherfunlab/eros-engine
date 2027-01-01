@@ -27,7 +27,7 @@ A group builds no relationship of its own. Each persona's affinity lives in its
   removes that persona from every group in the same transaction, along with its
   affinity and memories. Later turns cast only the remaining members.
 - Group storage is `engine.chat_sessions` (`channel = 'group'`, `title`),
-  `engine.chat_session_members` (group, member, `joined_at`),
+  `engine.chat_session_members` (group, member, `joined_at`, `is_admin`),
   `engine.chat_messages.speaker_session_id` (who spoke each assistant line) and
   `engine.chat_message_reactions` (the members' [reactions](#reactions) to the
   user's lines). The user's reaction to a member's line is on that line's own
@@ -48,6 +48,7 @@ Every route requires the JWT user to own the group; anything else is
 | `GET` | `/v2/comp/group/{group_id}` | group DTO |
 | `PATCH` | `/v2/comp/group/{group_id}` | `{title}`; `null` clears |
 | `POST` | `/v2/comp/group/{group_id}/members` | `{member_session_id}` |
+| `PATCH` | `/v2/comp/group/{group_id}/members/{member_session_id}` | `{admin}`, a boolean: make the member an [admin](#admins), or not → group DTO |
 | `DELETE` | `/v2/comp/group/{group_id}/members/{member_session_id}` | kick |
 | `DELETE` | `/v2/comp/group/{group_id}` | dissolve |
 
@@ -55,7 +56,7 @@ Group DTO:
 
 ```json
 {"group_id": "…", "title": "周末爬山",
- "members": [{"member_session_id": "…", "instance_id": "…", "joined_at": "…"}],
+ "members": [{"member_session_id": "…", "instance_id": "…", "joined_at": "…", "admin": false}],
  "created_at": "…", "last_active_at": "…",
  "last_message": {"message_id": "…", "role": "assistant", "speaker_session_id": "…",
                   "preview": "山顶的风好大", "is_image": false, "sent_at": "…"},
@@ -67,7 +68,9 @@ Group DTO:
 `speaker_session_id` is the speaker on an assistant row and `null` on a user
 row; `preview` is the content trimmed and cut to its first 120 characters
 (empty for an image-only row, with `is_image` true). A client lists groups
-without fetching each one's history.
+without fetching each one's history. Content that is only spaces, tabs and line
+breaks does not count as text here, so the user row of a [join turn](#a-join-turn)
+sent with an empty `content` is not visible and is never `last_message`.
 
 `unread_count` is how many rows
 [`POST /comp/chat/{session_id}/read`](api-reference.md#post-compchatsession_idread)
@@ -90,12 +93,24 @@ Create and add-member refusals:
 | Blank, over-long or control-character title | `422 invalid_title` |
 | `member_session_ids` is empty (create) | `422 unprocessable` |
 
-Kicking a session that is not a member of the group returns
-`404 member_not_found`.
+Kicking a session that is not a member of the group, or setting `admin` on one,
+returns `404 member_not_found`.
 
 A kicked persona's past lines stay attributed through
 `speaker_session_id`. Dissolving a group keeps the memory rows it produced:
 they belong to the members' relationships.
+
+### Admins
+
+`admin` on a member says whether the user made that persona an admin of the
+group. No member starts as one, and a group can have any number of admins. The
+flag is on the membership, so a member who is kicked and added again is no longer
+one.
+
+It is an identity and carries no power. The admin reads her own role in her
+`[群聊]` block, the other speakers read it in their roster
+([One turn](#one-turn)), and the director reads it in `[成员]`
+([The director](#the-director)). No rule, cast order or fallback reads it.
 
 ### Send
 
@@ -105,7 +120,8 @@ async variant.
 Request body: `content`, `client_msg_id`, `tier`, `prompt_traits`,
 `user_timezone` / `user_country` / `user_region` / `user_language`, the 1:1 `image` block, the
 1:1 `audit` block, an optional `mentions: [member_session_id]` for a
-client-side @, and an optional `member_scopes`: an object keyed by
+client-side @, an optional `joined: [member_session_id]` for the members the
+user has just added, and an optional `member_scopes`: an object keyed by
 `member_session_id`, each value `{memory_scope?, affinity_scope?}` with the
 1:1 send's types. Each speaker runs on its own entry; a member without one,
 or a missing key inside one, gets the engine default for that field
@@ -122,6 +138,12 @@ not stored; what the 1:1 send records for a scope, the speaker's row records.
 - Mentions must name members of the group; an unknown id returns
   `422 unprocessable`. A `member_scopes` key that is not a seated member is
   refused the same way, before anything is enqueued.
+- `joined` makes the send a [join turn](#a-join-turn). Each id must name a
+  member of the group; an unknown one returns `422 unprocessable` before
+  anything is enqueued, and duplicates are dropped. `content` may be blank only
+  when `joined` names somebody; otherwise a blank `content` returns
+  `422 unprocessable`. The engine does not check when the members joined, so a
+  client can open a group it just created by listing any of its members.
 - An optional `expected_members: [member_session_id]` names the seats the
   client computed its checks against. When present and not the same set as the
   group's active members (order and duplicates do not matter), the send is
@@ -163,7 +185,9 @@ History entries of a group carry `speaker_session_id` on assistant rows
 (omitted otherwise). A client resolves a departed speaker's name through
 session, then instance. A user row the members reacted to carries `reactions`,
 and a member's line the user reacted to carries `reaction`
-([reactions](#reactions)).
+([reactions](#reactions)). The user row of a [join turn](#a-join-turn) carries
+`joined`, the member session ids of that send, and its `content` may be blank; the
+key is absent on every other row. A client draws its join notice from it.
 
 ### Routes that refuse a group session
 
@@ -238,14 +262,21 @@ lines (what the user told a persona about their work, health and the like).
 
 [群聊]
 你现在在群聊「{title}」里。          ← 你现在在一个群聊里。 when untitled
+你是这个群的管理员。                ← only when the speaker is an admin
 在场的还有：
 - {name}：{personality}；{relation}  ← each only when there is one; - {name} when neither
+你刚被对方拉进这个群。              ← only on a join turn, for a speaker who just joined
 只说你自己的话，不替别人说话，不在开头写名字。
 ```
 
 `{relation}` is what that member is to the speaker, from her own side
 ([Relations between personas](world-system.md#relations-between-personas)). A
-persona who is not in the group is not mentioned.
+persona who is not in the group is not mentioned. An admin's line has `（管理员）`
+after her name: `- {name}（管理员）：{personality}；{relation}`.
+
+On a [join turn](#a-join-turn) a speaker who is not among the newcomers reads
+`{name}、{name}刚被对方拉进这个群。` in place of `你刚被对方拉进这个群。`. On any
+other turn neither line is there.
 
 A speaker alone in the group gets `群里只有你和对方。` in place of the
 `在场的还有：` line and its list.
@@ -257,7 +288,8 @@ speaker's own lines are `assistant`; the user's lines are `user` with the
 prefix `用户：`; other personas' lines are `user` with the prefix `{name}：`
 (`某位群友` when that persona is gone). The group transcript the director and
 composer read skips empty non-image rows; an image row reads
-`（发了一张照片）`.
+`（发了一张照片）`. The user row of a [join turn](#a-join-turn) reads as its join line,
+here and in the transcript, and is not skipped when its `content` is blank.
 
 **Images.** Image availability is one value for the turn: whether
 `[tasks.chat_image_prompt_compose]` is configured, as on 1:1. On a request with
@@ -318,6 +350,55 @@ A failed speaker does not stop the relay: the other members are independent and
 still answer. A group turn is a single attempt with no retry, and each speaker
 is a single attempt too.
 
+### A join turn
+
+A send with `joined` lets the group react to the members the user has just added.
+The user does not have to say anything:
+
+```json
+{"content": "", "client_msg_id": "…", "joined": ["<member_session_id>", "…"]}
+```
+
+Its frames, time budget, settle and replay are those of any turn.
+
+**The row.** The user row stores `content` as sent, blank or not, and the ids in
+`metadata.joined`. The director, the speakers and the picture composer read it, on
+its own turn and later, as the join line:
+
+```
+（把{name}、{name}拉进了群聊）{content}
+```
+
+The names are in the order of `joined`, and the line ends at the parenthesis when
+`content` is blank. A member who has since been removed keeps her name; `某位群友`
+stands for one whose name cannot be resolved. On its own turn the join line takes
+the place of the user's message: in the director's `[用户最新消息]`, in the user
+message each speaker answers (after `用户：`) and in what the picture composer reads
+as the user's text. On later turns it is that row's line in the transcript and in
+every speaker's history. Two readers get `content` as sent and not the join line:
+post-process, and a later speaker's [`[reactions]`](#reactions) section, which quotes
+what the user said when a member reacted to the row.
+
+**The director** reads who is new in a `[新成员]` line ([The director](#the-director)).
+With blank `content` the normalized cast is cut to its first three speakers; with
+text it is not cut.
+
+**The rule fallback** casts the mentioned members first, all of them, then the
+newcomers in the order of `joined` until the turn has three speakers, each with
+`reply_text`. Nobody else is drawn. When no mentioned member and no newcomer is
+seated, the [ordinary rule](#the-director) applies.
+
+**The speakers** each read one more line in the `[群聊]` block, which says who was
+just added ([One turn](#one-turn)).
+
+**Afterwards**, a join turn with blank `content` runs no post-process: no memory row,
+no reaction and no run of the views reader, which does not count the blank row as
+a line either. With text, post-process runs as on any turn.
+
+A newcomer whose persona instance is inactive is not seated. She is named in the
+join line but not in `[新成员]` or the `[群聊]` line, and with no newcomer seated both
+are absent.
+
 ## The director
 
 One `[tasks.group_director]` call replaces the 1:1 PDE judge for a group turn:
@@ -369,6 +450,7 @@ section is omitted when it has nothing to say.
 [最近群聊]
 {transcript}                                           ← "（无）" when empty
 [用户点名] {name}、{name}                               ← only when mentions are present
+[新成员] {name}（m3）、{name}（m4）刚被用户拉进群。          ← only on a join turn
 
 [用户最新消息]
 {content}
@@ -379,6 +461,15 @@ Bond and Chemistry tier keys; affinity reaches the director as tier labels and
 a rung, never as numbers. Transcript lines are `用户：{content}` and
 `{name}：{content}` (`{name}：（发了一张照片）` for an empty image row), joined
 with `\n`.
+
+An [admin](#admins)'s line has `[管理员]` right before `bond=`:
+`- m1：{name}（{personality}）[管理员] bond=…`, or `- m2：{name} [管理员] bond=…`
+with no personality.
+
+On a [join turn](#a-join-turn) `[新成员]` lists the seated newcomers with their
+handles, in the order of `joined`, and `{content}` is the join line. When the user
+sent no text, the line goes on, after `刚被用户拉进群。`, with one more sentence:
+`安排 1 到 3 位发言：新成员打招呼，或在场的成员招呼新成员，都可以。`
 
 **Output:**
 
@@ -439,7 +530,8 @@ of the people present, the user counted, rounded down.
 
 It
 applies when the director fails, times out, returns unparseable output or an
-empty list, and when `[tasks.group_director]` is absent.
+empty list, and when `[tasks.group_director]` is absent. A
+[join turn](#a-join-turn) has a cast of its own.
 
 **Audit.** One `companion_decision_events` row per director run: the parsed
 verdict, a `reasoning` key, the roster as the director saw it, and the
@@ -463,7 +555,7 @@ director's `generation_id`. See [llm-audit.md](llm-audit.md#group-director).
 
 Post-process is spawned once after `final` and never blocks the stream. A
 turn that ends without `final` (no reply, or the generation timeout) runs
-none.
+none, and neither does a [join turn](#a-join-turn) with blank `content`.
 
 - **Memory.** The user's message is embedded once. With up to seven
   seated members, **every one of them**, whether or not it spoke, gets one
@@ -490,7 +582,8 @@ chat. A group needs no configuration of its own: the block, its prompt and its
   or not she spoke, so one message can carry several reactions. With more than seven
   seated, seven drawn at random for the turn roll. The seats are
   the turn's snapshot: a member kicked mid-turn may still react to it. It is
-  part of post-process, so only a turn at least one member answered rolls.
+  part of post-process, so only a turn at least one member answered rolls, and a
+  [join turn](#a-join-turn) with blank `content` does not.
 - **The call.** Each hit is one model call of that member's own, with her
   persona. The calls run together, and one that fails takes nothing from the
   others. The payload is the 1:1 one, read from the group: `[最近对话]` is the
@@ -567,6 +660,6 @@ configuration, and the allowed range is the deployment's
 - Proactive group messages: the director only answers the user.
 - More than one round per user turn: each member speaks at most once.
 - Must-speak / may-speak dice weighted by affinity.
-- Join and leave lines in transcripts: the roster states who is present.
+- A line in the transcript when a member is removed, or added without a [join turn](#a-join-turn): the roster states who is present.
 - Dreaming over group sessions.
 - A group turn moving what two personas are to each other: speakers and director read it, and only the world director's round changes it.

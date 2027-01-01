@@ -434,7 +434,7 @@ The erase does not touch these tables. Some of them hold text. Most go by their 
 | Table | Holds | Goes when |
 |-------|-------|-----------|
 | `chat_sessions` (apart from the `voice_bootstrap` key) | The session and its metadata | The caller deletes it, or its persona instance |
-| `chat_session_members` | Which member sessions a group seats: two session ids and `joined_at`, no text | Either session is deleted |
+| `chat_session_members` | Which member sessions a group seats: two session ids, `joined_at` and the admin flag, no text | Either session is deleted |
 | `chat_messages` | The chat history, with what a turn wrote on the row, such as the description of a picture the user sent | The caller deletes it, or its session |
 | `activities` | A date, with its `place` and `content` | Its session is deleted |
 | `life_choices` | What she asked, and how it ended | Its session is deleted |

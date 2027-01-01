@@ -19,7 +19,7 @@
 - 归档一段关系（`DELETE /comp/instance/{instance_id}/sessions`）会在同一个事务里把该角色从所有群里
   移除，连同它的好感度和记忆。之后的轮次只在剩下的成员里选发言者。
 - 群的存储是 `engine.chat_sessions`（`channel = 'group'`、`title`）、
-  `engine.chat_session_members`（群、成员、`joined_at`）、
+  `engine.chat_session_members`（群、成员、`joined_at`、`is_admin`）、
   `engine.chat_messages.speaker_session_id`（每条 assistant 消息是谁说的）和
   `engine.chat_message_reactions`（成员给用户消息按的[表情](#成员按表情)）。用户给成员的消息按的表情
   存在那条消息自己的行上（`engine.chat_messages.reaction`、`reacted_at`）。
@@ -38,6 +38,7 @@
 | `GET` | `/v2/comp/group/{group_id}` | 群 DTO |
 | `PATCH` | `/v2/comp/group/{group_id}` | `{title}`；`null` 清空 |
 | `POST` | `/v2/comp/group/{group_id}/members` | `{member_session_id}` |
+| `PATCH` | `/v2/comp/group/{group_id}/members/{member_session_id}` | `{admin}`，布尔值：把成员设为或取消[管理员](#管理员) → 群 DTO |
 | `DELETE` | `/v2/comp/group/{group_id}/members/{member_session_id}` | 踢出成员 |
 | `DELETE` | `/v2/comp/group/{group_id}` | 解散 |
 
@@ -45,7 +46,7 @@
 
 ```json
 {"group_id": "…", "title": "周末爬山",
- "members": [{"member_session_id": "…", "instance_id": "…", "joined_at": "…"}],
+ "members": [{"member_session_id": "…", "instance_id": "…", "joined_at": "…", "admin": false}],
  "created_at": "…", "last_active_at": "…",
  "last_message": {"message_id": "…", "role": "assistant", "speaker_session_id": "…",
                   "preview": "山顶的风好大", "is_image": false, "sent_at": "…"},
@@ -55,6 +56,7 @@
 `last_message` 是群里最新一条可见的行，没有则为 `null`：`user` 或 `assistant` 行，
 且有文字或有图。`speaker_session_id` 在 assistant 行上是发言人、在用户行上为 `null`；`preview` 是
 去掉首尾空白后的前 120 个字符（只有图的行为空串，`is_image` 为 true）。客户端列群时不用再逐个拉 history。
+只含空格、制表符和换行的内容在这里不算文字，所以 `content` 为空的[进群轮次](#进群轮次)，用户行不可见，也不会成为 `last_message`。
 
 `unread_count` 是此刻用群的 id 调用 [`POST /comp/chat/{session_id}/read`](api-reference.zh.md#post-compchatsession_idread)
 会盖章的行里、`last_message` 算作可见的那些：群里可见且没有 `read_at` 的 assistant 行。它总会出现，没有未读时为 `0`，
@@ -73,10 +75,18 @@
 | 标题为空白、过长或含控制字符 | `422 invalid_title` |
 | 创建时 `member_session_ids` 为空 | `422 unprocessable` |
 
-踢出一个不在群里的 session 返回 `404 member_not_found`。
+踢出一个不在群里的 session，或对它设置 `admin`，返回 `404 member_not_found`。
 
 被踢出的角色过去说过的话仍通过 `speaker_session_id` 保持归属。解散群时，它产生的记忆行保留：
 它们属于成员各自的关系。
+
+### 管理员
+
+成员的 `admin` 表示用户有没有把这位角色设为群管理员。成员一开始都不是管理员，一个群可以有任意多位管理员。
+这个标记在成员关系上，所以被踢出后再加进来的成员不再是管理员。
+
+它只是一个身份，不带任何权力。管理员自己在 `[群聊]` 块里读到自己的身份，其他发言者在名单里读到（见[一轮](#一轮)），
+导演在 `[成员]` 里读到（见[导演](#导演)）。没有任何规则、发言顺序或兜底会读它。
 
 ### 发送
 
@@ -84,7 +94,7 @@
 
 请求体：`content`、`client_msg_id`、`tier`、`prompt_traits`、
 `user_timezone` / `user_country` / `user_region` / `user_language`、1:1 的 `image` 块、1:1 的 `audit` 块，
-可选的 `mentions: [member_session_id]`（客户端 @ 用），以及可选的 `member_scopes`：以 `member_session_id`
+可选的 `mentions: [member_session_id]`（客户端 @ 用），可选的 `joined: [member_session_id]`（用户刚加进来的成员），以及可选的 `member_scopes`：以 `member_session_id`
 为键的对象，每个值是 `{memory_scope?, affinity_scope?}`，类型与 1:1 发送相同。每位发言人用自己那份；
 没给的成员，或份里缺的那个字段，走 engine 默认（`neutral_and_relationship`、`bond`），和以前每位发言人一样。
 在 scope 之内，每位发言人还会按自己和用户的亲密度再收窄（见[亲密度门控](memory-layers.zh.md#亲密度门控)）。
@@ -97,6 +107,9 @@
 
 - 点名必须是群里的成员，未知 id 返回 `422 unprocessable`。`member_scopes` 里不是座上成员的键同样拒绝，
   在入队之前。
+- 带 `joined` 的发送是一次[进群轮次](#进群轮次)。每个 id 都必须是群里的成员，未知 id 在入队之前返回 `422 unprocessable`，
+  重复的 id 去掉。只有 `joined` 里有成员时 `content` 才可以为空白，否则空白的 `content` 返回 `422 unprocessable`。
+  engine 不检查成员是什么时候加入的，所以客户端刚建好一个群时，可以列出其中任意几位成员来开场。
 - 可选的 `expected_members: [member_session_id]` 写明客户端做检查时依据的那组座位。带了它、且与群当前
   在座成员不是同一个集合（顺序与重复不计）时，发送以 `409 members_changed` 拒绝，在入队与调用任何模型之前；
   客户端重新读群后再发。本轮用的就是这一次读到的成员，所以匹配通过的发送，导演只会从这些座位里挑发言人。
@@ -125,7 +138,8 @@
 
 群的历史条目里，assistant 行带 `speaker_session_id`（其余省略）。客户端通过 session 再到
 instance 解析已离群发言者的名字。成员按过表情的用户行带 `reactions`，
-用户按过表情的成员消息带 `reaction`（见[成员按表情](#成员按表情)）。
+用户按过表情的成员消息带 `reaction`（见[成员按表情](#成员按表情)）。[进群轮次](#进群轮次)的用户行带 `joined`，
+即那次发送列出的成员 session id，它的 `content` 可能为空白；其他行都没有这个键。客户端据此画出进群提示。
 
 ### 拒绝群 session 的路由
 
@@ -182,13 +196,18 @@ POST /v2/comp/group/{gid}/message/stream
 
 [群聊]
 你现在在群聊「{title}」里。          ← 没有标题时是：你现在在一个群聊里。
+你是这个群的管理员。                ← 仅在发言者是管理员时
 在场的还有：
 - {name}：{personality}；{relation}  ← 各自有才出现；都没有时是：- {name}
+你刚被对方拉进这个群。              ← 仅在进群轮次，给刚进群的发言者
 只说你自己的话，不替别人说话，不在开头写名字。
 ```
 
 `{relation}` 是那位成员对发言者来说是什么人，只取发言者自己这一边（见[角色之间的关系](world-system.zh.md#角色之间的关系)）。
-不在群里的角色不会被提到。
+不在群里的角色不会被提到。管理员那一行在名字后面带 `（管理员）`：`- {name}（管理员）：{personality}；{relation}`。
+
+在[进群轮次](#进群轮次)里，不在新成员之列的发言者读到的不是 `你刚被对方拉进这个群。`，而是
+`{name}、{name}刚被对方拉进这个群。`。其他轮次两行都没有。
 
 群里只有这位发言者时，`在场的还有：` 那一行和后面的列表换成一行 `群里只有你和对方。`
 
@@ -196,7 +215,7 @@ POST /v2/comp/group/{gid}/message/stream
 落库的 assistant 行。轮次进行中到达的更新的用户消息不包含在内。这位发言者自己的话是 `assistant`；
 用户的话是 `user`，前缀 `用户：`；其他角色的话是 `user`，前缀 `{name}：`（该角色已不在时用
 `某位群友`）。导演和图片合成器读取的群转录会跳过内容为空的非图片行；图片行读作
-`（发了一张照片）`。
+`（发了一张照片）`。[进群轮次](#进群轮次)的用户行在这里和群转录里都读作它的进群行，`content` 为空白时也不跳过。
 
 **图片。** 本轮是否可发图是一个值，与 1:1 相同，看有没有配置 `[tasks.chat_image_prompt_compose]`。请求没有 `image` 块时，
 导演安排了图的发言者在 `cast` 里是 `reply`，没有同框成员，`meta` 帧和落库的行带 `image_withheld: true`。对于 `reply_text_image` 条目，合成器在聊天调用
@@ -247,6 +266,39 @@ final
 
 某位发言者失败不会中断接力：其他成员是独立的，照样回答。群聊轮次只尝试一次、不重试，每位发言者也只尝试一次。
 
+### 进群轮次
+
+带 `joined` 的发送让群里对用户刚加进来的成员作出反应。用户可以什么都不说：
+
+```json
+{"content": "", "client_msg_id": "…", "joined": ["<member_session_id>", "…"]}
+```
+
+它的帧、时间预算、结算和重放与任何一轮相同。
+
+**用户行。** 用户行按原样存下 `content`，不论是否空白，id 存在 `metadata.joined` 里。不论在这一轮还是之后，导演、发言者和图片合成器
+读到的这一行都是进群行：
+
+```
+（把{name}、{name}拉进了群聊）{content}
+```
+
+名字按 `joined` 的顺序排列；`content` 为空白时，这一行到括号为止。之后被移出群的成员仍用她的名字，名字解析不到的写作 `某位群友`。
+在它自己的这一轮，进群行占据用户消息的位置：导演的 `[用户最新消息]`、每位发言者要回答的那条用户消息（前面有 `用户：`），
+以及图片合成器读到的用户文字。之后的轮次里，它是这一行在群转录和每位发言者历史里的样子。有两处读的是原样的 `content`，不是进群行：post-process，以及之后发言者的 [`[reactions]`](#成员按表情) 段，成员给这一行按过表情时，那里引用的是用户说的话。
+
+**导演**在 `[新成员]` 一行里读到谁是新来的（见[导演](#导演)）。`content` 为空白时，规整后的发言者列表只留前三位；有文字时不截。
+
+**规则兜底**先选被点名的成员，全部开口，再按 `joined` 的顺序选新成员，补到这一轮有三位发言者为止，每位都是 `reply_text`。
+不再抽别人。被点名的成员和新成员都没有入座时，按[平常的规则](#导演)来。
+
+**发言者**各自在 `[群聊]` 块里多读一行，写明谁刚被加进来（见[一轮](#一轮)）。
+
+**这一轮之后**，`content` 为空白的进群轮次不运行 post-process：不写记忆行，不按表情，也不运行观念读取；观念读取也不把这条空白行算作一行。
+有文字时，post-process 和任何一轮一样运行。
+
+角色实例未激活的新成员不入座。进群行里有她的名字，`[新成员]` 和 `[群聊]` 的那一行里没有；没有一位新成员入座时，这两处都不出现。
+
 ## 导演
 
 一次 `[tasks.group_director]` 调用在群聊轮次里取代 1:1 的 PDE 判官：它返回一个有序的发言者列表，
@@ -290,6 +342,7 @@ params = { reasoning = { effort = "medium" } }
 [最近群聊]
 {transcript}                                           ← 为空时写 "（无）"
 [用户点名] {name}、{name}                               ← 仅在有点名时
+[新成员] {name}（m3）、{name}（m4）刚被用户拉进群。          ← 仅在进群轮次
 
 [用户最新消息]
 {content}
@@ -298,6 +351,12 @@ params = { reasoning = { effort = "medium" } }
 句柄 `m1`、`m2`、`m3` 按入座顺序。`bond_key` 和 `chem_key` 是 Bond 与 Chemistry 的档位 key；
 好感度以档位标签和 intimacy 档的形式交给导演，从不给数值。转录行是 `用户：{content}` 和
 `{name}：{content}`（图片行内容为空时是 `{name}：（发了一张照片）`），用 `\n` 连接。
+
+[管理员](#管理员)那一行在 `bond=` 前面带 `[管理员]`：`- m1：{name}（{personality}）[管理员] bond=…`，
+没有 personality 时是 `- m2：{name} [管理员] bond=…`。
+
+在[进群轮次](#进群轮次)里，`[新成员]` 按 `joined` 的顺序列出入座的新成员和各自的句柄，`{content}` 是进群行。用户没有发文字时，
+这一行在 `刚被用户拉进群。` 之后再接一句：`安排 1 到 3 位发言：新成员打招呼，或在场的成员招呼新成员，都可以。`
 
 **输出：**
 
@@ -335,7 +394,7 @@ composer 链路耗尽、wire prompt 退回发言人单人肖像时，不发 `com
 | 64 | 1 到 16 |
 
 导演失败、超时、返回无法解析的输出或
-空列表时，以及 `[tasks.group_director]` 缺失时，都会走它。
+空列表时，以及 `[tasks.group_director]` 缺失时，都会走它。[进群轮次](#进群轮次)有自己的选法。
 
 **审计。** 每次导演运行写一行 `companion_decision_events`：解析后的裁决、一个 `reasoning` 键、导演
 当时看到的名单，以及导演的 `generation_id`。见 [llm-audit.zh.md](llm-audit.zh.md#群聊导演)。
@@ -353,7 +412,7 @@ composer 链路耗尽、wire prompt 退回发言人单人肖像时，不发 `com
 ## 进入 1:1 的内容
 
 post-process 在 `final` 之后启动一次，从不阻塞流。没有走到 `final` 就结束的轮次（没有回复，或生成超时）
-不运行 post-process。
+不运行 post-process，`content` 为空白的[进群轮次](#进群轮次)也不运行。
 
 - **记忆。** 用户消息只 embed 一次。入座成员不超过七位时，**每一位**不论有没有开口，都在私有层
   得到一行，内容是 `（群聊）用户：{message}`，`session_id` 是群。超过七位时，只有开了口或被点名的成员得到这一行：
@@ -371,7 +430,8 @@ post-process 在 `final` 之后启动一次，从不阻塞流。没有走到 `fi
 
 - **谁来掷。** 这一轮入座的每位成员各掷一次，不管她这一轮有没有开口，所以一条消息可以有好几个 reaction。
   入座超过七位时，每轮随机抽七位来掷。
-  入座名单是这一轮的快照：中途被踢的成员仍可能按上。它属于 post-process，所以只有至少一位成员回复了的轮次才掷。
+  入座名单是这一轮的快照：中途被踢的成员仍可能按上。它属于 post-process，所以只有至少一位成员回复了的轮次才掷，
+  `content` 为空白的[进群轮次](#进群轮次)不掷。
 - **调用。** 每掷中一次，就是那位成员自己的一次模型调用，带她自己的人格。这些调用一起跑，一个失败不影响别的。
   载荷是 1:1 的那一份，从群里读：`[最近对话]` 是用户这条消息之前群里的八行，写法和导演读的对话记录相同；
   `[她的回复]` 是她这一轮说的话，没开口时为 `（无）`；`[群友的回复]` 是其他成员这一轮说的话，每行一条 `{name}：{text}`。
@@ -428,6 +488,6 @@ reaction 也不影响亲密度。`probability = 0.25` 时，七人及以上的�
 - 群里的主动消息：导演只回应用户。
 - 每个用户轮次多于一轮发言：每位成员最多说一次。
 - 按好感度加权的必说 / 可说骰子。
-- 转录里的进群 / 退群提示行：名单本身说明了谁在场。
+- 成员被移出，或不经[进群轮次](#进群轮次)加入时，在转录里写一行：名单本身说明了谁在场。
 - 对群 session 做 dreaming。
 - 用群聊改变角色之间的关系：发言者和导演会读到它，只有世界导演的回合会改变它。

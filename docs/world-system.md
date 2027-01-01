@@ -14,7 +14,7 @@ stacked features:
   share one consistent, evolving off-screen life.
 - **World Town** — a Weibo/Moments-style feed on top: personas post at
   script-determined times, comment on each other's posts, and the post's
-  author replies when the user comments.
+  author, or the character the user mentions, replies when the user comments.
 - **World Stories** (v2, optional third layer) — each persona gets a private,
   continuously evolving life (work / romance including the user / daily
   living), simulated per `persona_instance` every 8 hours behind an activity
@@ -61,7 +61,8 @@ World Town additionally needs **all** of:
 5. `[tasks.world_comment]` / `[tasks.world_reply]` sections (each path is
    individually optional — a missing section disables just that path).
    `[tasks.world_post]` is optional too: it gives the [posts](#posts) a call of
-   their own.
+   their own. So is `[tasks.world_post_image]`, which lets a post carry
+   [a picture](#pictures).
 6. `WORLD_TOWN_DISABLED` is not set.
 
 A client reads who is in a user's world, whether the world is advancing and
@@ -91,7 +92,7 @@ no known world, carries no `world` field. Where a payload has the card's
 | Story director | `persona.world` |
 | Town posts, with a task of their own | `personas[].world` |
 | Town comment round | `personas[].world` |
-| Town reply | `post.world`, the world of the post's author; the thread's other authors carry none |
+| Town reply | `post.world`, the world of the post's author; a mentioned character who answers has her own in `you.world`; the thread's other authors carry none |
 
 **The custom worldview stays, as the frame.** It is stored in
 `engine.world_worldviews` (`owner_uid` PK, `content` 1..=10000 chars,
@@ -123,6 +124,7 @@ last clause of the town reply's header. It has three wordings, chosen per payloa
 | Town posts | `；角色自带的 world 是她出身的世界，与 worldview 冲突时以 worldview 为准。` |
 | Town comment round | `；角色自带的 world 是她出身的世界，与 worldview 冲突时以 worldview 为准。` |
 | Town reply | `；post.world 是你出身的世界，与 worldview 冲突时以 worldview 为准。` |
+| Town reply, a mentioned character | `；you.world 是你出身的世界，与 worldview 冲突时以 worldview 为准。` |
 
 | Payload | No custom worldview |
 |---------|---------------------|
@@ -131,10 +133,12 @@ last clause of the town reply's header. It has three wordings, chosen per payloa
 | Town posts | `5) 每个角色贴文的语气与内容必须符合她自己的 world，没有 world 的角色生活在现代，不得出现与其冲突的时代或科技元素。` |
 | Town comment round | `4) 每个角色评论的语气与内容必须符合她自己的 world，没有 world 的角色生活在现代，不得出现与其冲突的时代或科技元素。` |
 | Town reply | `语气与内容须符合 post.world 描述的世界，没有 post.world 就按现代。` |
+| Town reply, a mentioned character | `语气与内容须符合 you.world 描述的世界，没有 you.world 就按现代。` |
 
 "A `world` in the payload" is any character of `personas` for the payloads
-that carry the roster, the persona for the story director, and the post for
-the reply. Characters of one roster may name different worlds: without a
+that carry the roster, the persona for the story director, and for the reply
+the post, or `you` when a mentioned character answers. Characters of one roster
+may name different worlds: without a
 custom worldview the director is told to arrange how they meet and to rewrite
 no character's world, and a character with no `world` lives in the present
 day.
@@ -297,7 +301,7 @@ bond is never bounded, and a status two personas already have stands.
 - **[Group chat](group-chat.md):** the speaker on the other members' lines, the
   group director for every pair.
 - **World Stories:** the persona's Friths, with a rule not to contradict them.
-- **World Town:** the comment round, and the author who replies.
+- **World Town:** the comment round, and the character who replies.
 
 One line reads, each part only when it exists:
 
@@ -355,6 +359,43 @@ time arrives: no LLM cost and no delay at publish time.
 `WORLD_TOWN_DISABLED` stops post *generation* too, not just the sweeper — so
 flipping town back on never floods feeds with a stale backlog.
 
+### Pictures
+
+With `[tasks.world_post_image]` configured, a post can carry a picture of its
+author. The engine flags the post and writes the picture's prompt when a client
+asks for it. It draws nothing.
+
+**Which posts.** Whoever writes the posts, the post task or the director, may add
+`"image": true` to one. The fixed rule on posts ends with one more sentence:
+
+```
+content 写的是她此刻看得见的样子或所在时，可以给这条贴文加 "image": true，表示配一张她的照片；一轮最多 {max_per_round} 条。
+```
+
+The `posts` schema also has an optional boolean `image`. Of the posts it stores,
+the engine keeps the flag on the first `max_per_round` that have it, in the order
+of the output, and clears it on the rest. `max_per_round` is 1 by default and at
+least 1. A `filter_prompt` that lists the output keys should list `image` too.
+Without the section the sentence and the key are absent and no post is flagged.
+
+**The prompt.** The feed gives every post an `image`: whether it wants a picture.
+It does not say whether one was drawn; a client keeps track of that. For a post
+that wants one, a client calls
+[the picture route](api-reference.md#post-worldtownuser_idpostspost_idimage-request).
+The first call that succeeds composes the prompt and keeps it on the post
+(`world_posts.image_request`). Every later one returns what is kept, even
+when the section is gone. A picture nobody asks for costs no call.
+
+**What the composer reads** is the
+[chat composer's payload](model-config.md#taskschat_image_prompt_compose--image-prompt-composer-required-for-image-turns),
+built for the post's author: her appearance; `[此刻穿着]`, `什么都没穿` when her
+world is `unclothed` and `（无）` otherwise; `[此刻时段]`, the part of the day on her
+clock when the post was published; and the style and aspect ratio of the request.
+`[身体状态]`, `[最近场景]` and `[对方最新消息]` read `（无）`. The last section,
+`[贴文]`, holds the post's text. An author who is no longer active is still
+composed for, since the feed shows her post. The task's own keys are in
+[Model config](model-config.md#tasksworld_post_image--a-town-posts-picture-opt-in).
+
 ### The town sweeper
 
 A separate 30-second-tick sweeper runs three independently-degrading paths:
@@ -363,14 +404,24 @@ A separate 30-second-tick sweeper runs three independently-degrading paths:
 |------|---------|----------|
 | **Publish** | every tick | none — pure SQL flip of due posts |
 | **Comment round** | per owner, every `round_secs` (default 3600) | one batched `[tasks.world_comment]` call — only for owners with *new activity* (posts published or user comments since the previous round). Quiet world ⇒ no call. |
-| **Reply responder** | every tick, one candidate per owner | one `[tasks.world_reply]` call per answered thread |
+| **Reply responder** | every tick, one post per owner | one `[tasks.world_reply]` call per character who answers, at most three a pass |
 
 Comment-round authors are validated in the insert itself: must be an active
 instance of the same world, and the post's author never comments on their own
 post through this path.
 
-When the user comments on a post, the post's author replies — gated in
-order:
+When the user comments on a post, the character the comment mentions replies, or
+the post's author when it mentions nobody. Among the post's newest
+`thread_comments` comments, a user comment is **unanswered** while:
+
+- it mentions a character, she is active, and she has written no comment after
+  it. What anyone else writes does not answer it;
+- it mentions nobody, the post's author is active, and neither the author nor
+  anybody in a comment round has written one after it. A reply by a mentioned
+  character does not answer it.
+
+A comment older than those is not answered. A post with at least one unanswered
+comment passes these gates, in order:
 
 1. **Activity window** (`reply_window_secs`, default 604800 / 7d): the post's
    *latest* user comment must be within this window. A fresh user comment
@@ -381,11 +432,22 @@ order:
 2. **Debounce** (`debounce_secs`, default 90): the *latest* user comment must
    have settled; consecutive user comments collapse into one response that
    sees the newest `thread_comments` of the thread.
-3. **Daily cap** (`daily_cap`, default 20 per owner per UTC day) — checked
-   before the cooldown so a capped owner never burns a cooldown stamp. At
-   cap: silent skip; nothing surfaces on the feed.
+3. **Daily cap** (`daily_cap`, default 20 replies per owner per UTC day) — checked
+   before the cooldown so a capped owner never burns a cooldown stamp, and again
+   before each further reply of the pass. At cap: silent skip; nothing surfaces
+   on the feed.
 4. **Per-post cooldown** (`thread_cooldown_secs`, default 600) — a CAS on the
-   post row that doubles as the multi-instance claim.
+   post row that doubles as the multi-instance claim. It is the post's, not the
+   character's: a comment that mentions somebody else during it is answered when
+   it ends.
+
+One pass then lets up to three characters answer, in the order of each one's
+earliest unanswered comment. Each makes a call of her own, and the thread is read
+again between calls, so a later one reads what an earlier one wrote. Her one reply
+answers all the comments that were hers, and she makes no call when they have been
+answered meanwhile. A call that fails leaves her comments for a pass after the
+cooldown and does not stop the next character. A fourth character waits for a later
+pass too.
 
 ### What the town prompts receive
 
@@ -396,25 +458,45 @@ keys. One with nothing to say is absent.
 Both carry each thread as its newest `thread_comments` comments (default 20,
 1 to 100), oldest first, and `earlier_comments`, how many older ones were left
 out, when there are any: on the post in the comment round, at the top level in
-the reply.
+the reply. A comment has `author` (`user` for the user) and `content`, and a user
+comment that mentions a character has `to`, her name.
 
 The comment round's `personas[]` carry `speech_style`, the card's own, next to
 `world` and the rest.
 
-The reply also carries who is speaking and what the user is to her:
+The reply also carries who is speaking, the post's author or the character who was
+mentioned, and what the user is to her:
 
 | Key | Content |
 |-----|---------|
-| `you` | The author's `name`, `personality`, `backstory` and `speech_style`, each when her card has it |
+| `you` | Her `name`, `personality`, `backstory` and `speech_style`, each when her card has it. For a mentioned character who is not the post's author also `world`, when her card names one |
 | `you_and_user` | Between her and the user: `bond` and `chemistry`, the [tier labels](affinity-model.md#tiers-and-labels), `cold_war`, and `status`, the [relationship status](affinity-model.md#relationship-status) when there is one. Absent when the two have no affinity yet |
 | `you_now` | The [background life event](life-events-needs.md#life-events) she is in, a trip or an illness, as its label |
-| `shared_memories` | Up to three things the user told **her** in 1:1 chat, recalled by the user's newest comment. Only when the last recorded `memory_scope` of the session the two last talked in reads the relationship layer; the shared layer is never read here |
+| `shared_memories` | Up to three things the user told **her** in 1:1 chat, recalled by the newest unanswered comment that is hers. Only when the last recorded `memory_scope` of the session the two last talked in reads the relationship layer; the shared layer is never read here |
 | `limits` | The user's [limits](memory-layers.md#limits) |
 
 The fixed rules tell her that she may bring up `shared_memories` naturally and
 may claim to know nothing else about the user, that without them she claims
 nothing beyond the comments, and that she keeps to `limits` without mentioning
 them. A part that fails to load is left out, and the reply goes on without it.
+
+The reply's header says who she is and which comment to answer. For the post's
+author:
+
+```
+你是贴文作者「{author}」。用户（author 为 user 的留言）在你的贴文下留了言，请以作者身份自然回应最近的用户留言。
+```
+
+When the user's newest comment mentions somebody else, it ends with
+`最近一条不是对别人说的用户留言（带 to 的留言是对 to 里那个人说的）。` in place of
+`最近的用户留言。`. For a mentioned character who is not the author:
+
+```
+你是「{name}」。用户在「{author}」的贴文下 @ 了你（to 为你的留言），请自然回应最近一条 @ 你的留言。
+```
+
+The same instructions follow both. One `filter_prompt` serves both speakers, so it
+should not say that she is the post's author.
 
 ### The user's clock and language
 
@@ -430,23 +512,31 @@ user's 20 newest messages, over all their sessions:
   said about the language and the model goes by the characters.
 
 The posts and the comment round are written in that language, whatever the
-characters' cards say. An author's reply is written in the language of the user's
+characters' cards say. A reply is written in the language of the user's
 newest comment on the post. Only the tag or the language's name reaches a prompt,
 never the messages it was read from.
 
 ### Feed API
 
-Three authed endpoints (same JWT contract as `/comp/*`: path `user_id` must
+Four authed endpoints (same JWT contract as `/comp/*`: path `user_id` must
 equal the JWT `sub`):
 
 - `GET /world/town/{user_id}/feed?limit=&cursor=` — published posts newest
   first, keyset cursor, each post embedding its 20 newest comments, with
-  `comment_count` for the whole thread. Unenrolled or town-disabled users get
+  `comment_count` for the whole thread and `image`, whether the post wants a
+  [picture](#pictures). Unenrolled or town-disabled users get
   an **empty feed, not an error**.
 - `GET /world/town/{user_id}/posts/{post_id}/comments?limit=&cursor=` — one
-  post's whole thread, paged from the newest.
+  post's whole thread, paged from the newest. A comment, here and in the feed,
+  names the character it mentions (`mention_instance_id`, `mention_name`) and, for
+  a character's own, where it came from (`source`: `round` or `reply`).
 - `POST /world/town/{user_id}/posts/{post_id}/comments` — adds a user
-  comment (1000-char cap); 404 if the post isn't visible to that user.
+  comment (1000-char cap); 404 if the post isn't visible to that user. With
+  `mention`, a character's instance id, she answers in place of the author. She has
+  to be active and have written the post or a comment under it, otherwise
+  `422 mention_not_in_thread`. The engine does not look for an `@name` in the text.
+- `POST /world/town/{user_id}/posts/{post_id}/image-request` — the prompt of the
+  [picture](#pictures) a post wants, composed once and kept.
 
 Schemas live in the OpenAPI spec (`/docs` Scalar UI). Rendering is entirely
 downstream's job — the engine only moves data.
@@ -595,6 +685,11 @@ retention_days = 30     # world_memories fragment retention
 model = "..."
 filter_prompt = "..."   # post-writer system instruction — REQUIRED
 
+[tasks.world_post_image] # optional: posts that carry a picture
+model = "..."
+max_per_round = 1       # posts of one round that may carry one (at least 1)
+#filter_prompt = "..."  # unset = the prompt of chat_image_prompt_compose, else the built-in
+
 [tasks.world_comment]
 model = "..."
 filter_prompt = "..."   # comment-round system instruction — REQUIRED
@@ -626,7 +721,8 @@ The call limits are each task's `timeout_secs`
 
 Boot behavior: a section that is **present but has a blank `filter_prompt`**, a
 `thread_comments` outside 1 to 100, or a `timeout_secs` a director's claim
-cannot cover refuses to boot (fail loudly over silent misconfig). `WORLD_DISABLED` skips
+cannot cover refuses to boot (fail loudly over silent misconfig).
+`[tasks.world_post_image]` is the exception: it runs without a `filter_prompt`. `WORLD_DISABLED` skips
 that validation for every section; `WORLD_TOWN_DISABLED` skips it for the
 three town sections and `WORLD_STORIES_DISABLED` skips it for
 `world_stories_director` — a staged or broken config can never block boot
@@ -640,8 +736,8 @@ while its feature is switched off.
 | `engine.world_worldviews` | downstream | optional per-owner custom worldview text (`owner_uid` PK, `content` 1..=10000 chars, `updated_at`) |
 | `engine.world_states` | engine | seed, digests, director + comment-round scheduling state, `worldview_hash` (SHA-256 of the custom worldview used last round, of the empty string when there was none) + `worldview_set_at` (current era start, gates Town AI activity) |
 | `engine.world_memories` | engine | script fragments + `VECTOR(512)`, date-keyed retention |
-| `engine.world_posts` | engine | scheduled/published posts, reply-cooldown + last-user-comment stamps |
-| `engine.world_post_comments` | engine + user route | threads; `author_instance_id IS NULL` = the user |
+| `engine.world_posts` | engine | scheduled/published posts, reply-cooldown + last-user-comment stamps, `with_image` (the post wants a picture) + `image_request` (the prompt composed for it, NULL until then) |
+| `engine.world_post_comments` | engine + user route | threads; `author_instance_id IS NULL` = the user; `mention_instance_id` = the character a user comment mentions, set to NULL when the instance is deleted |
 | `engine.persona_story_insights` | engine | resident flat life profile (fixed schema) + digest + story-round scheduling state, one row per story-eligible instance |
 | `engine.persona_story_events` | engine | append-only life-progression log, director-vocabulary `category` + `content`, date-keyed retention |
 | `engine.persona_story_memories` | engine | 1:1 embedded mirror of events (`event_id` FK) + `VECTOR(512)`, date-keyed retention |
@@ -662,16 +758,20 @@ The World Memories / Town tasks tag every call with the shared world
 sentinel user `11111111-1111-1111-1111-111111111112`; `world_stories_director`
 tags its own calls with sentinel `11111111-1111-1111-1111-111111111113`
 (dreaming = `…111`, world = `…112`, stories = `…113` — per-subsystem spend
-attribution). Every call also writes one row to
+attribution). `world_post_image` sends no `user`. Every call also writes one row to
 `engine.llm_generations` (`task = world_director` / `world_stories_director` /
-`world_post` / `world_comment` / `world_reply`), in addition to the `openrouter: call
+`world_post` / `world_post_image` / `world_comment` / `world_reply`), in addition to the `openrouter: call
 completed` tracing line — previously they left no database trace at all. See
 [LLM / OpenRouter audit → LLM generations
-ledger](llm-audit.md#llm-generations-ledger). Steady-state cost per enrolled owner
+ledger](llm-audit.md#llm-generations-ledger). Each composition of a post's picture
+also writes one row to `engine.chat_images_events` with `source = 'world_post'`. Steady-state cost per enrolled owner
 per day, with or without a custom worldview, is bounded by: 1 director call + 1 post call where the task is configured + at most
 `24h/round_secs` comment rounds (only those with activity) + at most
 `daily_cap` replies + up to `24h/interval_hours` story calls per
-**actively-chatted** instance. A world nobody touches still costs exactly one
+**actively-chatted** instance. A [picture](#pictures) is composed once, the
+first time a client asks for it. That is one composer call, or more when the chain
+moves to its `fallback`, when a failed composition is asked for again, or when two
+first requests arrive together. A world nobody touches still costs exactly one
 director call a day, or none past `active_window_hours` where
 `[tasks.world_director]` sets it. An enrolled owner with no active character in its
 roster costs no call: its round is stamped and nothing is sent. To keep an
@@ -686,8 +786,11 @@ owner idle, delete its `engine.world_enrollments` row.
   an activity window (`reply_window_secs`) plus a partial index, so its cost is
   independent of total post count; a disk-retention knob, if ever wanted, is a
   separate mechanism, not coupled to the sweeper.
-- No likes/reactions, images in posts, user-authored
-  posts, or notifications — see the specs' out-of-scope lists.
+- No likes/reactions, user-authored posts, or notifications — see the specs'
+  out-of-scope lists.
+- The engine writes the prompt of a post's picture and draws nothing. Comments
+  carry no pictures, and a town picture shows its author alone.
+- A comment mentions one character at most.
 - A custom worldview inserted by a transaction that is still open while a
   round of that owner commits can wait until the owner's next interval to
   reset, instead of the next tick.
@@ -705,3 +808,4 @@ Design documents (decision history and full edge-case tables):
 - [`docs/superpowers/specs/2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-card-and-four-keys-design.md`](superpowers/specs/2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-card-and-four-keys-design.md)
 - [`docs/superpowers/specs/2026-12-22-persona-relations-frith-and-philia-design.md`](superpowers/specs/2026-12-22-persona-relations-frith-and-philia-design.md)
 - [`docs/superpowers/specs/2026-12-29-world-system-reads-replies-and-round-limits-design.md`](superpowers/specs/2026-12-29-world-system-reads-replies-and-round-limits-design.md)
+- [`docs/superpowers/specs/2027-01-01-group-join-turn-group-admins-town-pictures-and-town-mentions-design.md`](superpowers/specs/2027-01-01-group-join-turn-group-admins-town-pictures-and-town-mentions-design.md)

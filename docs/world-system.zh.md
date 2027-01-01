@@ -10,7 +10,7 @@
   [角色之间的关系](#角色之间的关系)，并为每个角色写下当期剧本片段；聊天时注入该角色的世界摘要与召回的
   剧本片段，让所有角色共享一条连贯、持续演化的屏幕外生活线。
 - **World Town（小镇动态）**——在其上叠加的朋友圈式贴文流：角色按剧本安排的
-  时间发贴、互相评论；用户留言时，贴文作者会回复。
+  时间发贴、互相评论；用户留言时，贴文作者或用户点名的角色会回复。
 - **World Stories（人生故事，v2，可选的第三层）**——每个角色拥有一段私有的、
   持续演化的人生（工作 / 感情——包括与用户的关系 / 日常生活），按
   `persona_instance` 每 8 小时模拟一轮，前置一道活跃度闸门。Stories 会喂给
@@ -46,7 +46,7 @@ World Town 额外需要**全部**满足：
 
 4. 该 owner 的 enrollment 行上 `town_enabled = true`（同样由下游写入）。
 5. 存在 `[tasks.world_comment]` / `[tasks.world_reply]` section（两条路径各自
-   独立可选——缺哪个 section 就只关哪条路径）。`[tasks.world_post]` 也是可选的：有了它，[贴文](#贴文)由单独一次调用来写。
+   独立可选——缺哪个 section 就只关哪条路径）。`[tasks.world_post]` 也是可选的：有了它，[贴文](#贴文)由单独一次调用来写。`[tasks.world_post_image]` 同样可选，有了它，贴文可以带[配图](#贴文配图)。
 6. 未设置 `WORLD_TOWN_DISABLED`。
 
 客户端用 [`GET /world/{user_id}/roster`](api-reference.zh.md#世界名单) 读到用户的世界里有谁、这个世界是否在往前走、谁的人生在往前走，用[读世界](api-reference.zh.md#读世界)的两个端点读到一个角色的故事事件和两个角色之间的来往。
@@ -68,7 +68,7 @@ World Town 额外需要**全部**满足：
 | 故事导演 | `persona.world` |
 | 小镇贴文（有自己的任务时） | `personas[].world` |
 | 小镇评论轮 | `personas[].world` |
-| 小镇回复 | `post.world`，贴文作者的世界；贴文串里其他作者不带 |
+| 小镇回复 | `post.world`，贴文作者的世界；由被点名的角色回复时，她自己的在 `you.world`；贴文串里其他作者不带 |
 
 **自定义世界观保留，作为框架。** 它存放于 `engine.world_worldviews`（`owner_uid` 主键，`content` 1..=10000 字符，`updated_at`）。
 与 `world_enrollments` 一样，这张表**由下游管理**：引擎只做 SELECT；下游通过 service_role/owner 连接执行 INSERT/UPDATE/DELETE。
@@ -93,6 +93,7 @@ World Town 额外需要**全部**满足：
 | 小镇贴文 | `；角色自带的 world 是她出身的世界，与 worldview 冲突时以 worldview 为准。` |
 | 小镇评论轮 | `；角色自带的 world 是她出身的世界，与 worldview 冲突时以 worldview 为准。` |
 | 小镇回复 | `；post.world 是你出身的世界，与 worldview 冲突时以 worldview 为准。` |
+| 小镇回复，由被点名的角色来写 | `；you.world 是你出身的世界，与 worldview 冲突时以 worldview 为准。` |
 
 | Payload | 没有自定义世界观 |
 |---------|------------------|
@@ -101,8 +102,9 @@ World Town 额外需要**全部**满足：
 | 小镇贴文 | `5) 每个角色贴文的语气与内容必须符合她自己的 world，没有 world 的角色生活在现代，不得出现与其冲突的时代或科技元素。` |
 | 小镇评论轮 | `4) 每个角色评论的语气与内容必须符合她自己的 world，没有 world 的角色生活在现代，不得出现与其冲突的时代或科技元素。` |
 | 小镇回复 | `语气与内容须符合 post.world 描述的世界，没有 post.world 就按现代。` |
+| 小镇回复，由被点名的角色来写 | `语气与内容须符合 you.world 描述的世界，没有 you.world 就按现代。` |
 
-「payload 里有 `world`」，对带名单的几个 payload 是指 `personas` 里任何一个角色带了，对故事导演是指这个角色带了，对回复是指贴文带了。
+「payload 里有 `world`」，对带名单的几个 payload 是指 `personas` 里任何一个角色带了，对故事导演是指这个角色带了，对回复是指贴文带了，由被点名的角色回复时是指 `you` 带了。
 同一份名单里的角色可以写不同的世界：没有自定义世界观时，导演被告知由它安排她们如何相遇，且不得改写任何角色的世界；
 没有 `world` 的角色生活在现代。
 
@@ -259,6 +261,28 @@ payload 如下，你的 `filter_prompt` 是 system 消息，数据之后跟着�
 `WORLD_TOWN_DISABLED` 同时停掉贴文*生成*，而不只是 sweeper——所以重新打开
 小镇绝不会把积压的过期贴文一次性灌进信息流。
 
+### 贴文配图
+
+配置了 `[tasks.world_post_image]` 时，贴文可以带一张作者的照片。引擎给贴文打标记，在客户端请求时写出这张图的提示词。引擎不画图。
+
+**哪些贴文。** 写贴文的一方（贴文任务或导演）可以给一条贴文加 `"image": true`。固定规则里讲贴文的那一条末尾多一句：
+
+```
+content 写的是她此刻看得见的样子或所在时，可以给这条贴文加 "image": true，表示配一张她的照片；一轮最多 {max_per_round} 条。
+```
+
+`posts` 的 schema 也多一个可选的布尔值 `image`。在存下的贴文里，引擎按输出的先后保留前 `max_per_round` 条带标记的，其余的标记去掉。
+`max_per_round` 默认 1，最少 1。列出输出键的 `filter_prompt` 也应该列上 `image`。没有这个 section 时，没有这一句，也没有这个键，不会有贴文被标记。
+
+**提示词。** 信息流里每条贴文都带 `image`：它要不要配图。它不说明图画了没有，这由客户端自己记。对要配图的贴文，客户端调用
+[配图路由](api-reference.zh.md#post-worldtownuser_idpostspost_idimage-request)。第一次成功的调用写出提示词，存在贴文上（`world_posts.image_request`）；
+之后每次都返回存下的那一份，不论这个 section 还在不在。没有人请求的图不产生任何调用。
+
+**合成器读到什么。** 载荷是[聊天合成器的那一份](model-config.zh.md#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)，为贴文作者构建：
+她的外观；`[此刻穿着]`，她的世界是 `unclothed` 时为 `什么都没穿`，否则为 `（无）`；`[此刻时段]`，贴文发布时她的时钟上是哪一段；以及请求里的风格和画幅。
+`[身体状态]`、`[最近场景]` 和 `[对方最新消息]` 为 `（无）`。最后一段 `[贴文]` 是贴文的正文。作者不再活跃时照样合成，因为信息流还显示她的贴文。
+这个任务自己的键见[模型配置](model-config.zh.md#tasksworld_post_image--贴文配图opt-in)。
+
 ### 小镇 sweeper
 
 一个独立的 30 秒 tick sweeper 跑三条相互独立降级的路径：
@@ -267,12 +291,18 @@ payload 如下，你的 `filter_prompt` 是 system 消息，数据之后跟着�
 |------|------|----------|
 | **发布** | 每 tick | 无——纯 SQL 翻转到期贴文 |
 | **评论轮** | 每 owner 每 `round_secs`（默认 3600）秒 | 一次批量 `[tasks.world_comment]` 调用——只对*有新活动*的 owner（上轮之后有贴文发布或用户留言）。安静的世界 ⇒ 不调用。 |
-| **回复响应** | 每 tick，每 owner 取一个候选 | 每条被回复的贴文串一次 `[tasks.world_reply]` 调用 |
+| **回复响应** | 每 tick，每 owner 取一条贴文 | 每位回复的角色一次 `[tasks.world_reply]` 调用，一趟最多三次 |
 
 评论轮的作者校验折叠在插入语句里：必须是同一世界的活跃角色，且贴文作者不会
 通过这条路径评论自己的贴子。
 
-用户在贴文下留言时，由贴文作者回复——按顺序过四道闸：
+用户在贴文下留言时，由留言点名的角色回复；没有点名时由贴文作者回复。在这条贴文最新的 `thread_comments` 条评论里，
+满足下面条件的用户留言算作**未回应**：
+
+- 点了名的：被点名的角色是活跃的，并且在它之后没有写过评论。别人写了什么不算回应它；
+- 没有点名的：贴文作者是活跃的，并且在它之后，作者没有写过评论，也没有任何角色在评论轮里写过评论。被点名的角色写的回复不算回应它。
+
+比这些更早的留言不再回应。至少有一条未回应留言的贴文，按顺序过四道闸：
 
 1. **活跃窗口**（`reply_window_secs`，默认 604800 / 7 天）：贴文的*最新一条*
    用户留言必须落在这个窗口内。新的用户留言会给贴文重新盖戳
@@ -282,11 +312,15 @@ payload 如下，你的 `filter_prompt` 是 system 消息，数据之后跟着�
 2. **防抖**（`debounce_secs`，默认 90）：*最新一条*用户留言必须已沉淀；连续
    多条用户留言合并成一次回应，回应能看到这条贴文串最新的
    `thread_comments` 条。
-3. **每日上限**（`daily_cap`，默认每 owner 每 UTC 日 20 条）——在冷却之前
-   检查，达到上限的 owner 绝不会白白烧掉冷却戳。到上限：静默跳过，信息流上
-   不出现任何失败状态。
+3. **每日上限**（`daily_cap`，默认每 owner 每 UTC 日 20 条回复）——在冷却之前
+   检查，达到上限的 owner 绝不会白白烧掉冷却戳；同一趟里每多一条回复之前再查一次。
+   到上限：静默跳过，信息流上不出现任何失败状态。
 4. **单贴冷却**（`thread_cooldown_secs`，默认 600）——对贴文行的 CAS，同时
-   充当多实例认领。
+   充当多实例认领。冷却属于贴文，不属于角色：冷却期间到的、点名别人的留言，等冷却结束再回应。
+
+随后的一趟里最多由三位角色回复，按各自最早一条未回应留言的先后。每位各调用一次，两次调用之间重新读取贴文串，所以后面的能读到前面的写了什么。
+她的一条回复就回应了所有该由她回应的留言；这些留言在此期间已经有了回应时，她不再调用。失败的调用把她的留言留到冷却之后的某一趟，
+也不妨碍下一位。第四位角色同样等之后的某一趟。
 
 ### 小镇的提示词能读到什么
 
@@ -294,22 +328,38 @@ payload 如下，你的 `filter_prompt` 是 system 消息，数据之后跟着�
 没有内容的键不出现。
 
 两者里的每条贴文串都只带最新的 `thread_comments` 条评论（默认 20，取值 1 到 100），从旧到新排列；有更早的评论没带上时，
-`earlier_comments` 写明有几条，评论轮里写在各条贴文上，回复里写在最外层。
+`earlier_comments` 写明有几条，评论轮里写在各条贴文上，回复里写在最外层。一条评论带 `author`（用户写作 `user`）和 `content`，
+点了名的用户留言还带 `to`，即那位角色的名字。
 
 评论轮的 `personas[]` 除了 `world` 等栏位，还带角色卡自己的 `speech_style`。
 
-回复还带上说话的人是谁、用户对她来说是什么人：
+回复还带上说话的人是谁（贴文作者，或被点名的角色）、用户对她来说是什么人：
 
 | 键 | 内容 |
 |----|------|
-| `you` | 作者的 `name`、`personality`、`backstory`、`speech_style`，卡上有哪个就带哪个 |
+| `you` | 她的 `name`、`personality`、`backstory`、`speech_style`，卡上有哪个就带哪个。被点名而不是贴文作者的角色，卡上写了世界时还带 `world` |
 | `you_and_user` | 她和用户之间：`bond` 和 `chemistry` 的[档位名](affinity-model.zh.md#档位与标签)、`cold_war`，以及有[关系状态](affinity-model.zh.md#关系状态)时的 `status`。两人还没有亲密度时不出现 |
 | `you_now` | 她正处在的[背景事件](life-events-needs.zh.md#生活事件)的标签，出行或生病 |
-| `shared_memories` | 用户在 1:1 聊天里告诉过**她**的事，按用户最新一条留言召回，最多三条。只有两人最近聊过的那个会话最后记录的 `memory_scope` 会读关系层时才有；共享层在这里从不读取 |
+| `shared_memories` | 用户在 1:1 聊天里告诉过**她**的事，按该由她回应的最新一条未回应留言召回，最多三条。只有两人最近聊过的那个会话最后记录的 `memory_scope` 会读关系层时才有；共享层在这里从不读取 |
 | `limits` | 用户的[界限](memory-layers.zh.md#limits) |
 
 固定规则告诉她：`shared_memories` 可以自然提起，除此之外不能声称知道用户的事；没有 `shared_memories` 时，不说留言以外的事；
 `limits` 要遵守，但不提起。哪一部分读取失败就略过哪一部分，回复照常进行。
+
+回复的标题句说明她是谁、要回应哪一条留言。贴文作者读到的是：
+
+```
+你是贴文作者「{author}」。用户（author 为 user 的留言）在你的贴文下留了言，请以作者身份自然回应最近的用户留言。
+```
+
+用户最新那条留言点名的是别人时，末尾的 `最近的用户留言。` 换成
+`最近一条不是对别人说的用户留言（带 to 的留言是对 to 里那个人说的）。`。被点名而不是作者的角色读到的是：
+
+```
+你是「{name}」。用户在「{author}」的贴文下 @ 了你（to 为你的留言），请自然回应最近一条 @ 你的留言。
+```
+
+两者后面跟着同样的说明。同一份 `filter_prompt` 两种人都用，所以不要在里面写她是贴文作者。
 
 ### 用户的时钟与语言
 
@@ -319,21 +369,24 @@ payload 如下，你的 `filter_prompt` 是 system 消息，数据之后跟着�
 - **语言**取客户端随消息传来的最新一个 [`user_language`](api-reference.zh.md)。一个都没有时，引擎在服务端从消息文字里识别，
   带动作的消息不算，简体和繁体分得开。识别不可靠时就不提语言，由模型看着角色写。
 
-贴文和评论轮都用这种语言写，不管角色卡是什么语言。作者回复用户时，用的是用户在这条贴文下最新那条留言的语言。
+贴文和评论轮都用这种语言写，不管角色卡是什么语言。回复用户时，用的是用户在这条贴文下最新那条留言的语言。
 进到提示词里的只有语言标签或语言名，不会有读到的那些消息。
 
 ### 信息流 API
 
-三个鉴权端点（与 `/comp/*` 相同的 JWT 约定：路径 `user_id` 必须等于 JWT
+四个鉴权端点（与 `/comp/*` 相同的 JWT 约定：路径 `user_id` 必须等于 JWT
 `sub`）：
 
 - `GET /world/town/{user_id}/feed?limit=&cursor=`——已发布贴文按最新优先，
   keyset 游标分页，每条贴文内嵌最新的 20 条评论，整条评论串有多少条看
-  `comment_count`。未注册或未开小镇的用户得到**空信息流，而不是报错**。
+  `comment_count`，要不要[配图](#贴文配图)看 `image`。未注册或未开小镇的用户得到**空信息流，而不是报错**。
 - `GET /world/town/{user_id}/posts/{post_id}/comments?limit=&cursor=`——一条
-  贴文的整条评论串，从最新的开始分页。
+  贴文的整条评论串，从最新的开始分页。这里和信息流里的每条评论都写明点了谁的名
+  （`mention_instance_id`、`mention_name`），角色写的评论还写明来源（`source`：`round` 或 `reply`）。
 - `POST /world/town/{user_id}/posts/{post_id}/comments`——添加一条用户留言
-  （上限 1000 字符）；贴文对该用户不可见时返回 404。
+  （上限 1000 字符）；贴文对该用户不可见时返回 404。带上 `mention`（一位角色的 instance id）时，由她代替作者回复。
+  她必须是活跃的，并且写过这条贴文或它下面的某条评论，否则返回 `422 mention_not_in_thread`。引擎不从正文里识别 `@名字`。
+- `POST /world/town/{user_id}/posts/{post_id}/image-request`——要[配图](#贴文配图)的贴文的图片提示词，只合成一次，之后保留。
 
 schema 见 OpenAPI 规范（`/docs` 的 Scalar UI）。渲染完全是下游的事——引擎
 只负责搬数据。
@@ -458,6 +511,11 @@ retention_days = 30     # world_memories 片段保留天数
 model = "..."
 filter_prompt = "..."   # 写贴文的 system instruction——必填
 
+[tasks.world_post_image] # 可选：贴文可以带配图
+model = "..."
+max_per_round = 1       # 一轮里可以带配图的贴文条数（最少 1）
+#filter_prompt = "..."  # 不写 = 用 chat_image_prompt_compose 的提示词，没有时用内置的
+
 [tasks.world_comment]
 model = "..."
 filter_prompt = "..."   # 评论轮 system instruction——必填
@@ -488,7 +546,7 @@ context_days = 7            # 每轮喂给导演的聊天/亲密度证据窗口
 
 启动行为：**section 存在但 `filter_prompt` 空白**、`thread_comments` 不在 1 到 100 之间、
 或某个导演的 `timeout_secs` 超出认领能覆盖的范围，都会拒绝启动（宁可大声失败，
-不要静默错配）。`WORLD_DISABLED` 会跳过全部 section 的校验；
+不要静默错配）。`[tasks.world_post_image]` 例外：没有 `filter_prompt` 也能运行。`WORLD_DISABLED` 会跳过全部 section 的校验；
 `WORLD_TOWN_DISABLED` 跳过三个小镇 section 的校验，
 `WORLD_STORIES_DISABLED` 跳过 `world_stories_director` 的校验——功能关着的
 时候，暂存的或写坏的配置绝不会挡住启动。
@@ -501,8 +559,8 @@ context_days = 7            # 每轮喂给导演的聊天/亲密度证据窗口
 | `engine.world_worldviews` | 下游 | 可选的 per-owner 自定义世界观文本（`owner_uid` 主键，`content` 1..=10000 字符，`updated_at`） |
 | `engine.world_states` | 引擎 | 种子、摘要、导演 + 评论轮调度状态，`worldview_hash`（上一轮所用自定义世界观的 SHA-256，没有时是空字符串的）+ `worldview_set_at`（当前纪元起点，决定 Town AI 活动的作用范围） |
 | `engine.world_memories` | 引擎 | 剧本片段 + `VECTOR(512)`，按日期保留 |
-| `engine.world_posts` | 引擎 | 定时/已发布贴文、回复冷却戳 + 最新用户留言戳 |
-| `engine.world_post_comments` | 引擎 + 用户路由 | 评论串；`author_instance_id IS NULL` = 用户本人 |
+| `engine.world_posts` | 引擎 | 定时/已发布贴文、回复冷却戳 + 最新用户留言戳、`with_image`（这条贴文要配图）+ `image_request`（为它合成的提示词，合成之前为 NULL） |
+| `engine.world_post_comments` | 引擎 + 用户路由 | 评论串；`author_instance_id IS NULL` = 用户本人；`mention_instance_id` = 用户留言点名的角色，该实例被删除时置为 NULL |
 | `engine.persona_story_insights` | 引擎 | 常驻扁平人生画像（固定 schema）+ digest + 故事回合调度状态，每个 story-eligible instance 一行 |
 | `engine.persona_story_events` | 引擎 | 只追加的人生进展日志，导演词汇的 `category` + `content`，按日期保留 |
 | `engine.persona_story_memories` | 引擎 | 事件的 1:1 嵌入镜像（`event_id` 外键）+ `VECTOR(512)`，按日期保留 |
@@ -520,15 +578,16 @@ context_days = 7            # 每轮喂给导演的聊天/亲密度证据窗口
 World Memories / Town 的任务都用共享的世界哨兵用户
 `11111111-1111-1111-1111-111111111112` 标记每次调用；`world_stories_director`
 用自己的哨兵 `11111111-1111-1111-1111-111111111113`（dreaming = `…111`、
-world = `…112`、stories = `…113`——按子系统分摊花费）。每次调用也都会在
+world = `…112`、stories = `…113`——按子系统分摊花费）。`world_post_image` 不带 `user`。每次调用也都会在
 `engine.llm_generations` 里各落一行
-（`task = world_director` / `world_stories_director` / `world_post` / `world_comment` /
+（`task = world_director` / `world_stories_director` / `world_post` / `world_post_image` / `world_comment` /
 `world_reply`），在 `openrouter: call completed` 这行 tracing 之外——此前它们
 在数据库里完全没有留下任何痕迹。见
 [LLM / OpenRouter 审计 → LLM 生成记录表](llm-audit.zh.md#llm-生成记录表)。
+每次合成贴文配图的提示词，还会在 `engine.chat_images_events` 里写一行，`source = 'world_post'`。
 稳态下每个注册 owner 每天的成本上界，不管有没有自定义世界观，都是：1 次导演调用 + 配置了贴文任务时的 1 次贴文调用 + 至多 `24h/round_secs` 次评论轮
 （且只有有活动的那些）+ 至多 `daily_cap` 条回复 + 每个**近期有聊天的**
-instance 至多 `24h/interval_hours` 次故事回合。没人碰的世界依然恰好每天只花
+instance 至多 `24h/interval_hours` 次故事回合。一张[配图](#贴文配图)只在客户端第一次请求时合成一次。这是一次合成器调用；换到 `fallback` 里的模型、失败之后再次请求，或两个第一次请求同时到达时，会多几次。没人碰的世界依然恰好每天只花
 一次导演调用；`[tasks.world_director]` 写了 `active_window_hours` 的，过了窗口就一次都不花。名单里没有活跃角色的注册 owner 不产生调用：这一轮只盖时间戳，什么都不发。
 想让某个 owner 不跑，就删掉它在 `engine.world_enrollments` 里的那一行。
 
@@ -539,8 +598,10 @@ instance 至多 `24h/interval_hours` 次故事回合。没人碰的世界依然�
   `world_memories`），这是刻意的。回复响应扫描由活跃窗口（`reply_window_secs`）
   加一个 partial index 限定，成本与贴文总数无关；未来若要磁盘 retention 旋钮，
   也是独立机制，不与 sweeper 耦合。
-- 无点赞/表态、贴文配图、用户发贴、通知——见两份 spec 的
+- 无点赞/表态、用户发贴、通知——见两份 spec 的
   out-of-scope 清单。
+- 引擎写贴文配图的提示词，不画图。评论不带图，小镇的图里只有贴文作者一个人。
+- 一条留言最多点名一位角色。
 - 自定义世界观如果是由一个事务插入的，而该 owner 的一轮提交时这个事务还没提交，重置可能要等到该 owner 的下一个周期，而不是下一个 tick。
 
 ## 设计文档
@@ -556,3 +617,4 @@ instance 至多 `24h/interval_hours` 次故事回合。没人碰的世界依然�
 - [`docs/superpowers/specs/2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-card-and-four-keys-design.md`](superpowers/specs/2026-12-10-card-v1-7-composite-worlds-world-system-follows-the-card-and-four-keys-design.md)
 - [`docs/superpowers/specs/2026-12-22-persona-relations-frith-and-philia-design.md`](superpowers/specs/2026-12-22-persona-relations-frith-and-philia-design.md)
 - [`docs/superpowers/specs/2026-12-29-world-system-reads-replies-and-round-limits-design.md`](superpowers/specs/2026-12-29-world-system-reads-replies-and-round-limits-design.md)
+- [`docs/superpowers/specs/2027-01-01-group-join-turn-group-admins-town-pictures-and-town-mentions-design.md`](superpowers/specs/2027-01-01-group-join-turn-group-admins-town-pictures-and-town-mentions-design.md)

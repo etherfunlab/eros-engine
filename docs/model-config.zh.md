@@ -660,7 +660,7 @@ tones = { emotional = 0.05, focused = 1.0, erotic = 1.0, mean = 1.0, drowsy = 1.
   `focused = 1.0` 让上班时的这类回合全都用 `focused`；这个键只负责打开不上班时的那两个机会，不缩放它们。见
   [life-events-needs.zh.md](life-events-needs.zh.md#上班时)。
 - **带二十三种用户动作之一的 1:1 回合**（`french_kiss`、`tease`、`hug_from_behind`、`touch`、`strip`、`ask_strip`，天然组和激情组的一起做的动作
-  `shower_together`、`bath_together`、`body_wash_together`、`hot_tub_together`、`free_dive_together`、`ride_horse_naked_together`、`yoga_naked_together`、`hike_naked_together`、`hot_spring_naked_together`、`dance_naked_together`、`massage_naked_together`、`catch_fish_naked_together` 和 `sex_together`，以及 `propose`、`break_up`、`threaten`、`tip`），以及 `underwear`、`towel`、`leaves`、`leaf`、`naked_apron`、`lingerie` 或 `sexy_pajamas` 的 `ask_wear`，在 `emotional` 大于 0 时一律用 `emotional`，接受、拒绝都一样。其余带动作的回合从不用 `emotional`，带动作的回合也从不用 `focused`。
+  `shower_together`、`bath_together`、`body_wash_together`、`hot_tub_together`、`free_dive_together`、`ride_horse_naked_together`、`yoga_naked_together`、`hike_naked_together`、`hot_spring_naked_together`、`dance_naked_together`、`massage_naked_together`、`catch_fish_naked_together` 和 `sex_together`，以及 `propose`、`break_up`、`threaten`、`tip`），以及 `underwear`、`towel`、`leaves`、`leaf`、`foam`、`naked_apron`、`lingerie` 或 `sexy_pajamas` 的 `ask_wear`，在 `emotional` 大于 0 时一律用 `emotional`，接受、拒绝都一样。其余带动作的回合从不用 `emotional`，带动作的回合也从不用 `focused`。
 - **生活事件开始时发的那条消息**，在 `emotional` 大于 0 时有二十五种事件用 `emotional`（[life-events-needs.zh.md](life-events-needs.zh.md#她怎么讲出来)）。
 - **她为了[出气](life-events-needs.zh.md#出气)约上床的那条消息**，和她对任何一种回答的回应，在 `emotional` 大于 0 时一律用 `emotional`，从不用 `erotic`。
 - **四个时刻**以概率 `erotic` 用 `erotic`，各掷一次：
@@ -670,7 +670,7 @@ tones = { emotional = 0.05, focused = 1.0, erotic = 1.0, mean = 1.0, drowsy = 1.
   | 用户的激情组动作（`sex_together`、`body_wash_together`、`hot_tub_together`）被她接受 | 她在这一轮的回复 | 照上面用 `emotional`，否则是默认回复 |
   | 带[激情属性](life-events-needs.zh.md#激情属性)的动作（`french_kiss`、`tease`、`lick`、`touch`、`ask_massage`）被她接受 | 她在这一轮的回复 | `french_kiss`、`tease` 和 `touch` 照上面用 `emotional`，否则是默认回复 |
   | 她提的 `sleep_together`、`bathe_together`、`body_wash_together` 或 `hot_tub_together` 被用户接受（为了出气提的 `sleep_together` 除外） | 她对这个答复的回复 | 默认回复 |
-  | `sudden_desire` | 事件开始时发的那条消息 | 照上面用 `emotional`，否则是默认消息 |
+  | `sudden_desire`，照事件讲出来的，[代替它的请求](life-events-needs.zh.md#出气)不算 | 事件开始时发的那条消息 | 照上面用 `emotional`，否则是默认消息 |
 
   每个时刻只有这一条消息：之后的回合照常掷。被她拒绝的激情组动作或带激情属性的动作、她开口邀请的那条、用户拒绝后她的回复、
   以及 `fall_asleep_together` 都不在其中。`erotic = 1.0` 让这些时刻全都用 `erotic`。
@@ -840,7 +840,7 @@ history_rows = 3
 |---|---|---|
 | `pde_decision` | 15 | 每次尝试，包括等它打开 |
 | `pde_scene` | 15 | 整条链 |
-| `pde_wardrobe`、`chat_reaction`、`chat_output_filter`、`chat_input_filter`、`chat_vision`、`chat_image_prompt_compose`、`chat_image_edit_compose` | 15 | 每次尝试 |
+| `pde_wardrobe`、`chat_reaction`、`chat_output_filter`、`chat_input_filter`、`chat_vision`、`chat_image_prompt_compose`、`chat_image_edit_compose`、`world_post_image` | 15 | 每次尝试 |
 | `scene_extraction` | 30 | 每次尝试 |
 | `affinity_evaluation`、`affinity_summary` | 30 | 整次调用，含 fallback |
 | `activity_judge` | 45 | 整次调用，含 fallback |
@@ -914,6 +914,7 @@ dreaming 清扫器一次认领最多十段关系，轮到哪一段才刷新哪�
 | `world_director` | `pipeline::world::sweeper`，经由 `resolve_world_director()`（后台按 owner 逐一执行的世界状态 director 轮次；任务块缺失/空白、设置了 `WORLD_DISABLED`，或 `WORLD_TICK_SECS=0` 时关闭） | live（opt-in） |
 | `world_stories_director` | `pipeline::story::sweeper`，经由 `resolve_world_stories_director()`（按角色执行的故事轮次，有自己的循环，还要求 `world_director` 已配置；任务块缺失/空白、设置了 `WORLD_DISABLED` 或 `WORLD_STORIES_DISABLED`，或 `WORLD_TICK_SECS=0` 时关闭） | live（opt-in） |
 | `world_post` | `pipeline::world_post::run`，在 `pipeline::world::sweeper` 的一轮存好之后，经由 `resolve_world_post()`（[小镇的贴文](world-system.zh.md#贴文)由单独一次调用来写；任务块缺失时由导演写；小镇关着的 owner、或设置了 `WORLD_TOWN_DISABLED` 时不调用） | live（opt-in） |
+| `world_post_image` | `routes::world_town`，经由 `resolve_world_post_image()`（[贴文配图](world-system.zh.md#贴文配图)的提示词，在客户端第一次请求时合成；有这个任务块时，写贴文的一方才可以给贴文打标记，一轮最多 `max_per_round` 条；任务块缺失时不会有贴文被标记，没有存下提示词的贴文在该路由得到 409。见[下文](#tasksworld_post_image--贴文配图opt-in)） | live（opt-in） |
 | `world_comment` | `pipeline::world_town::sweeper`，经由 `resolve_world_comment()`（每小时一次的 world-town 评论轮次，还要求 `world_director` 已配置——贴文只能在它下游产生；任务块缺失/空白、设置了 `WORLD_DISABLED` 或 `WORLD_TOWN_DISABLED`、或 `WORLD_TICK_SECS=0` 时关闭） | live（opt-in） |
 | `world_reply` | `pipeline::world_town::sweeper`，经由 `resolve_world_reply()`（对 world-town 帖子上用户评论的去抖/冷却/限额 responder 回复，还要求 `world_director` 已配置；任务块缺失/空白、设置了 `WORLD_DISABLED` 或 `WORLD_TOWN_DISABLED`、或 `WORLD_TICK_SECS=0` 时关闭） | live（opt-in） |
 | `embedding` | 启动时的 `EmbeddingRouter::from_config()`（`main.rs`），经由 `ModelConfig::resolve_embedding()`——把 `embed_query`/`embed_document`/`embed_documents` 路由到原生 Voyage、内置 OpenRouter embeddings 端点、或某个 `[providers]` 条目；块缺失 = 原生 Voyage `voyage-4-lite` | live |
@@ -929,6 +930,7 @@ dreaming 清扫器一次认领最多十段关系，轮到哪一段才刷新哪�
 - `crates/eros-engine-server/src/routes/voice.rs` → `chat_voice`，通过 `resolve_voice()`
 - `crates/eros-engine-server/src/routes/speech.rs` → `chat_speech`，通过 `resolve_speech()`
 - `crates/eros-engine-server/src/pipeline/world.rs`、`story.rs`、`world_post.rs`、`world_town.rs` → `world_director`、`world_stories_director`、`world_post`、`world_comment`、`world_reply`（world 各 sweeper，opt-in）
+- `crates/eros-engine-server/src/routes/world_town.rs` → `world_post_image`，通过 `resolve_world_post_image()`（贴文配图的提示词，opt-in，只在要合成时才解析）
 - `crates/eros-engine-server/src/pipeline/activity.rs` → `activity_judge`，通过 `resolve_activity_judge()`（约会的结算，来自结束路由、一次发送或 `/open`）
 - `crates/eros-engine-server/src/pipeline/dreaming/scan.rs` → `dreaming_scan`，通过 `resolve_dreaming_scan()`；`arc_rewrite`，通过 `resolve_arc_rewrite()`（关系扫描和它发起的弧线改写；入口有三个：待扫轮数到 20 时的 post-process、dreaming 清扫器、`backfill-dreaming` 子命令）
 - `crates/eros-engine-server/src/pipeline/proactive.rs` → `chat_image_prompt_compose`，通过 `build_delegated_image_prompt_for`（`taking_selfie` 事件的图，events 请求带 `image` 时；审计 `source = event`）
@@ -1128,7 +1130,7 @@ user 载荷由下面这些行按这个顺序拼成。`propose` 和 `break_up` �
 
 **规则或掷骰先定下什么。** 引擎的规则和掷骰都排在判官之前，它们的结果就是生效的回应。顺序是：排除动作的各条规则、经期掷骰、give 时的嗜好掷骰、喜好掷骰、goodwill 掷骰。下一段逐条说明，只有两样不在其中：她在[交通工具](life-events-needs.zh.md#交通工具)上时，除 `sex_together` 和 `custom_together` 外，一起做的动作一律拒绝，不付任何代价，除非别的规则已先拒绝了它；前面都没有定下的动作，除 `propose` 和 `break_up` 外，还要掷一次 [goodwill](affinity-model.zh.md#goodwill-改变什么)，可能接受，也可能拒绝。所以下一段说交给判官的动作，除这两个外，都先掷这一次。由其中任何一样定下的动作不再问判官，所以判官读到的 `[用户动作]` 一行上没有结果。下一段引用的那些行尾，写在[场景主管](#taskspde_scene--场景主管opt-in)读到的同一行上。
 
-**give 时掷的那一次。** 一轮的 `give` 是 `cigarette`、`alcohol`、`herb`、`coffee`、`cuisine`、`dessert`、`ice_treat` 或 `milk_tea`，而角色对应的 `art_metadata` 键（`smoking`、`alcoholic`、`drug`、`coffee`、`gluttony`、`sugar`、`ice`、`milk_tea`）为 `false` 时，或者 `give` 是 `food`、`cuisine`、`dessert` 或 `ice_treat` 而她的 `art_metadata.diet` 为 `true` 时，引擎在判官运行之前掷一次。三次里有一次什么都不变。其余情况 `[用户动作]` 一行末尾加上 `，这次你不会收下`（例如 `[用户动作] 对方递给你 1 支烟，这次你不会收下`），生效的回应是 `refuse`，有没有判官 prompt 都一样。这一行只陈述结果，不给理由。习惯键为 `true` 或不写时从不掷，`diet` 为 `false` 或不写时也不掷。`smoke_together`、`smoke_weed_together` 或 `drink_together` 按一次给 1 份 `cigarette`、`herb` 或 `alcohol` 的 give 来掷，`treat_meal`、`ask_treat_meal`、`bbq_together` 或 `seafood_together` 按给 1 份 `cuisine`、`treat_milk_tea` 或 `ask_treat_milk_tea` 按给 1 份 `milk_tea` 来掷，`hotpot_together` 在 `hotpot` 为 `false`、`diet` 为 `true` 或 `fear_heat` 为 `true` 时掷，`cook_together` 在 `cooking` 为 `false` 或 `diet` 为 `true` 时掷，`ask_treat_meal` 和 `ask_treat_milk_tea` 在 `loves_money` 为 `true` 时也掷，几条成立都只掷一次，拒绝时这一行末尾是 `，这次你不会答应`，例如 `[用户动作] 对方想和你一起去抽根烟，这次你不会答应`。这一轮 `affinity_scope` 性向不相容（chemistry 到第 5 档的一对读作相容，下面每一条因 scope 而拒的规则也一样）的 `strip` 也这样处理，只是不掷：这一行末尾加上 `，这次你不会让对方这样做`，生效的回应是 `refuse`。同一条件下的 `sex_together`（除非带 `ignore_orientation: true`）、同一条件下的 `french_kiss`、`tease`、`lick`、`touch` 或 `ask_massage`（带[激情属性](life-events-needs.zh.md#激情属性)的动作）、同一条件下的 `body_wash_together` 或 `hot_tub_together`，以及机器角色（`art_metadata.species` 为 `"robot"` 或 `"android"`）收到的 `toilet_together`，也一样，这一行末尾是 `，这次你不会答应`，例如 `[用户动作] 对方想和你上床，这次你不会答应`；其余一起做的动作都不因这一对的 scope 被拒，天然组的其他动作（淋浴、泡澡、裸奔、裸泳、裸体自由潜水、裸体冲浪、裸体骑马、裸体做瑜伽、裸体爬山、裸体滑雪、裸体泡温泉、裸舞、脱了衣服互相按摩、裸身捕鱼）也一样。写明了做什么的 `sex_together` 读作 `[用户动作] 对方想和你上床：「{name}」`；不戴套的（`protection: false`）读作 `[用户动作] 对方想和你上床，不戴套`，写明了做什么时是 `对方想和你上床，不戴套：「{name}」`。写入的事件不属于角色那个世界的一起做的动作也一样：世界（`art_metadata.setting`）里没有对应事件的角色收到的 `fight_together`、`cycle_together`、`disco_together`、`hot_tub_together`、`view_house_together`、`high_speed_rail_together` 或 `buy_car_together`（见[她的世界](life-events-needs.zh.md#她的世界)），末尾相同（`[用户动作] 对方想和你一起去战斗，这次你不会答应`、`[用户动作] 对方想和你一起骑单车，这次你不会答应`），没有厕所的 `no_toilets` 里的 `toilet_together` 也一样（见[世界规则](life-events-needs.zh.md#世界规则)），这样的拒绝哪条线都不降。世界里不存在的东西也以同样的方式被拒，不付任何代价：`no_firearms` 里递来的 `gun`、`atlantis` 里递来的 `knife` 或 `gun`（`[用户动作] 对方递给你 1 把防身的枪，这次你不会收下`），以及 `no_underwear`、`no_outerwear`、`leaf_clothes` 不让穿的款式的 `ask_wear`（`[用户动作] 对方想让你换上女仆装（accept：换上；refuse：不换），这次你不会答应`）。她的经期里（见[她的周期](life-events-needs.zh.md#她的周期)），上述规则没有拒掉的 `sex_together`，以及在水里做的一起做的动作（`swim_together`、`scuba_dive_together`、`surf_together`、`windsurf_together`、`hot_spring_together`、`sauna_together`、`shower_together`、`bath_together`、`body_wash_together`、`hot_tub_together`、`skinny_dip_together`、`free_dive_together`、`surf_naked_together`、`hot_spring_naked_together`），也一样，由掷骰决定，三次里有两次，末尾相同（`[用户动作] 对方想和你一起游泳，这次你不会答应`）；这样的拒绝同样哪条线都不降，其余那一次照常交给判官。genome 实例上状态不是 `dating`、`fwb` 或 `situationship` 时的 `propose`（BYOC 实例上的 `propose` 照常交给判官），状态不可分手时的 `break_up`，以及 BYOC 实例上的任何 `break_up`（见 [affinity-model.zh.md](affinity-model.zh.md#迁移)）也一样：这一行末尾加上 `，这次你不会答应`，例如 `[用户动作] 对方向你求婚，这次你不会答应`，这样的拒绝哪条线都不降，也不挪动状态。[门槛](activities.zh.md#门槛)不通过的 `date`（bond 不到第 2 档的 `mid` 约会，或她离线、正在另一场约会里时的任何约会）同样如此：这一行末尾加上 `，这次你不会答应`，例如 `[用户动作] 对方邀请你去约会：地点「海边」，安排「看海」，大约 4 小时，这次你不会答应`。性向不相容的一对发来的 `ask_strip` 也一样，和 `strip` 相同，这一行以 `，这次你不会答应` 结尾；规则放行的 `ask_strip` 会写明在这一对的 chemistry 档位上答应意味着什么，例如 `[用户动作] 对方想让你把衣服脱了（accept：脱到只剩内衣；refuse：不脱）`（见[请她自己脱](life-events-needs.zh.md#请她自己脱)）。这样的一对发来的 `lingerie` 或 `sexy_pajamas` 的 `ask_wear` 也一样，没有办法越过，这一行以 `，这次你不会答应` 结尾；每个 `ask_wear` 都会写明答应意味着什么，例如 `[用户动作] 对方想让你换上女仆装（accept：换上；refuse：不换）`，`topless` 是 `（accept：上身脱光，下身不动；refuse：不脱）`，`leaf` 是 `对方想让你只用几片树叶遮住身体（accept：只用几片树叶遮着；refuse：不换）`（见[请她换衣服](life-events-needs.zh.md#请她换衣服)）。最后，以上规则都没有拒绝时，还有喜好掷骰：动作归角色的 `art_metadata.dance`、`naturism`、`risky`、`bet`、`underwear`、`fighting`、`camping`、`sea_activities`、`water` 或 `jewelry` 键管时（一支舞；天然组的一起做的动作或 `towel`、`leaves`、`leaf`、`naked_apron` 的 `ask_wear`；`underwear` 的 `ask_wear`：它读 `underwear`，`underwear` 为 `"neutral"` 时读 `naturism`；`lingerie` 的 `ask_wear`：`underwear` 不是 `"neutral"` 时读它；刺激组的一起做的动作或 `topless` 的 `ask_wear`；`bet`：它读 `bet`，`bet` 为 `"neutral"` 时读 `risky`；`play_mahjong` 或 `play_poker`：它读 `bet`，`bet` 为 `"neutral"` 时什么都不读；`fight_together` 或 `spar_together`：它读 `fighting`，`fighting` 为 `"neutral"` 时读 `risky`；`camp_together`：它读 `camping`；`surf_together`、`windsurf_together` 或 `scuba_dive_together`：它读 `sea_activities`，`sea_activities` 为 `"neutral"` 时读 `risky`；`swim_together`：`water` 不是 `"neutral"` 时读它；递来的 `jewelry`、`necklace` 或 `gem`，以及 `necklace` 或 `earrings` 的 `ask_wear_accessory`：`jewelry` 不是 `"neutral"` 时读它），掷一次。`loves_money: true` 把 `tip` 和递来的贵重物品读作 `"love"`，其中 `jewelry`、`necklace` 和 `gem` 只在 `jewelry` 为 `"neutral"` 时；`fear_cold: true` 让滑雪的取值降一级，`fear_heat: true` 让裸体泡温泉的取值降一级，并把蒸桑拿、泡温泉和晒日光浴读作 `"dislike"`；不管谁管，一个动作只掷一次。键为 `"dislike"` 时三次里有两次拒绝，这一行以 `，这次你不会答应` 结尾；键为 `"love"` 时三次里有两次接受，这一行以 `，这次你会答应` 结尾（例如 `[用户动作] 对方想和你一起跳探戈，这次你会答应`），生效的回应是 `accept`。其余那一次，以及键为 `"neutral"` 或不写时，照常由判官决定（见[她爱什么、不爱什么](life-events-needs.zh.md#她爱什么不爱什么)）。不戴套的 `sex_together` 也掷这一次，用的是 `risky` 和 `is_virgin` 合成的一个取值（`love` 加 `is_virgin: true` 是 neutral；没有 `love` 的 `is_virgin: true` 是 dislike），结尾相同，例如 `[用户动作] 对方想和你上床，不戴套，这次你会答应`（见[激情组](life-events-needs.zh.md#激情组)）。带舞风的舞读作 `[用户动作] 对方想和你一起跳探戈`；自定义的舞把用户起的名字放进引号，`对方想和你一起跳「竹竿舞」`。判官的 `[角色人格]` 块不列这些键。见 [life-events-needs.zh.md](life-events-needs.zh.md#角色设置)。
+**give 时掷的那一次。** 一轮的 `give` 是 `cigarette`、`alcohol`、`herb`、`coffee`、`cuisine`、`dessert`、`ice_treat` 或 `milk_tea`，而角色对应的 `art_metadata` 键（`smoking`、`alcoholic`、`drug`、`coffee`、`gluttony`、`sugar`、`ice`、`milk_tea`）为 `false` 时，或者 `give` 是 `food`、`cuisine`、`dessert` 或 `ice_treat` 而她的 `art_metadata.diet` 为 `true` 时，引擎在判官运行之前掷一次。三次里有一次什么都不变。其余情况 `[用户动作]` 一行末尾加上 `，这次你不会收下`（例如 `[用户动作] 对方递给你 1 支烟，这次你不会收下`），生效的回应是 `refuse`，有没有判官 prompt 都一样。这一行只陈述结果，不给理由。习惯键为 `true` 或不写时从不掷，`diet` 为 `false` 或不写时也不掷。`smoke_together`、`smoke_weed_together` 或 `drink_together` 按一次给 1 份 `cigarette`、`herb` 或 `alcohol` 的 give 来掷，`treat_meal`、`ask_treat_meal`、`bbq_together` 或 `seafood_together` 按给 1 份 `cuisine`、`treat_milk_tea` 或 `ask_treat_milk_tea` 按给 1 份 `milk_tea` 来掷，`hotpot_together` 在 `hotpot` 为 `false`、`diet` 为 `true` 或 `fear_heat` 为 `true` 时掷，`cook_together` 在 `cooking` 为 `false` 或 `diet` 为 `true` 时掷，`ask_treat_meal` 和 `ask_treat_milk_tea` 在 `loves_money` 为 `true` 时也掷，几条成立都只掷一次，拒绝时这一行末尾是 `，这次你不会答应`，例如 `[用户动作] 对方想和你一起去抽根烟，这次你不会答应`。这一轮 `affinity_scope` 性向不相容（chemistry 到第 5 档的一对读作相容，下面每一条因 scope 而拒的规则也一样）的 `strip` 也这样处理，只是不掷：这一行末尾加上 `，这次你不会让对方这样做`，生效的回应是 `refuse`。同一条件下的 `sex_together`（除非带 `ignore_orientation: true`）、同一条件下的 `french_kiss`、`tease`、`lick`、`touch` 或 `ask_massage`（带[激情属性](life-events-needs.zh.md#激情属性)的动作）、同一条件下的 `body_wash_together` 或 `hot_tub_together`，以及机器角色（`art_metadata.species` 为 `"robot"` 或 `"android"`）收到的 `toilet_together`，也一样，这一行末尾是 `，这次你不会答应`，例如 `[用户动作] 对方想和你上床，这次你不会答应`；其余一起做的动作都不因这一对的 scope 被拒，天然组的其他动作（淋浴、泡澡、裸体自由潜水、裸体骑马、裸体做瑜伽、裸体爬山、裸体泡温泉、裸舞、脱了衣服互相按摩、裸身捕鱼）也一样。写明了做什么的 `sex_together` 读作 `[用户动作] 对方想和你上床：「{name}」`；不戴套的（`protection: false`）读作 `[用户动作] 对方想和你上床，不戴套`，写明了做什么时是 `对方想和你上床，不戴套：「{name}」`。写入的事件不属于角色那个世界的一起做的动作也一样：世界（`art_metadata.setting`）里没有对应事件的角色收到的 `fight_together`、`cycle_together`、`disco_together`、`hot_tub_together`、`view_house_together`、`high_speed_rail_together` 或 `buy_car_together`（见[她的世界](life-events-needs.zh.md#她的世界)），末尾相同（`[用户动作] 对方想和你一起去战斗，这次你不会答应`、`[用户动作] 对方想和你一起骑单车，这次你不会答应`），没有厕所的 `no_toilets` 里的 `toilet_together` 也一样（见[世界规则](life-events-needs.zh.md#世界规则)），这样的拒绝哪条线都不降。世界里不存在的东西也以同样的方式被拒，不付任何代价：`no_firearms` 里递来的 `gun`、`atlantis` 里递来的 `knife` 或 `gun`（`[用户动作] 对方递给你 1 把防身的枪，这次你不会收下`），以及 `no_underwear`、`no_outerwear`、`leaf_clothes` 不让穿的款式的 `ask_wear`（`[用户动作] 对方想让你换上女仆装（accept：换上；refuse：不换），这次你不会答应`）。她的经期里（见[她的周期](life-events-needs.zh.md#她的周期)），上述规则没有拒掉的、戴套的 `sex_together`，以及在水里做的一起做的动作（`swim_together`、`scuba_dive_together`、`surf_together`、`windsurf_together`、`hot_spring_together`、`shower_together`、`bath_together`、`body_wash_together`、`hot_tub_together`、`free_dive_together`、`hot_spring_naked_together`），也一样，由掷骰决定，三次里有两次，末尾相同（`[用户动作] 对方想和你一起游泳，这次你不会答应`）；这样的拒绝同样哪条线都不降，其余那一次照常交给判官。genome 实例上状态不是 `dating`、`fwb` 或 `situationship` 时的 `propose`（BYOC 实例上的 `propose` 照常交给判官），状态不可分手时的 `break_up`，以及 BYOC 实例上的任何 `break_up`（见 [affinity-model.zh.md](affinity-model.zh.md#迁移)）也一样：这一行末尾加上 `，这次你不会答应`，例如 `[用户动作] 对方向你求婚，这次你不会答应`，这样的拒绝哪条线都不降，也不挪动状态。[门槛](activities.zh.md#门槛)不通过的 `date`（bond 不到第 2 档的 `mid` 约会，或她离线、正在另一场约会里时的任何约会）同样如此：这一行末尾加上 `，这次你不会答应`，例如 `[用户动作] 对方邀请你去约会：地点「海边」，安排「看海」，大约 4 小时，这次你不会答应`。性向不相容的一对发来的 `ask_strip` 也一样，和 `strip` 相同，这一行以 `，这次你不会答应` 结尾；规则放行的 `ask_strip` 会写明在这一对的 chemistry 档位上答应意味着什么，例如 `[用户动作] 对方想让你把衣服脱了（accept：脱到只剩内衣；refuse：不脱）`（见[请她自己脱](life-events-needs.zh.md#请她自己脱)）。这样的一对发来的 `lingerie` 或 `sexy_pajamas` 的 `ask_wear` 也一样，没有办法越过，这一行以 `，这次你不会答应` 结尾；每个 `ask_wear` 都会写明答应意味着什么，例如 `[用户动作] 对方想让你换上女仆装（accept：换上；refuse：不换）`，`topless` 是 `（accept：上身脱光，下身不动；refuse：不脱）`，`leaf` 是 `对方想让你只用几片树叶遮住身体（accept：只用几片树叶遮着；refuse：不换）`，`foam` 是 `对方想让你只用泡沫遮住身体（accept：只用泡沫遮着；refuse：不换）`（见[请她换衣服](life-events-needs.zh.md#请她换衣服)）。最后，以上规则都没有拒绝时，还有喜好掷骰：动作归角色的 `art_metadata.dance`、`naturism`、`risky`、`bet`、`underwear`、`fighting`、`camping`、`sea_activities`、`water` 或 `jewelry` 键管时（一支舞；天然组的一起做的动作或 `towel`、`leaves`、`leaf`、`foam`、`naked_apron` 的 `ask_wear`；`underwear` 的 `ask_wear`：它读 `underwear`，`underwear` 为 `"neutral"` 时读 `naturism`；`lingerie` 的 `ask_wear`：`underwear` 不是 `"neutral"` 时读它；刺激组的一起做的动作或 `topless` 的 `ask_wear`；`bet`：它读 `bet`，`bet` 为 `"neutral"` 时读 `risky`；`play_mahjong` 或 `play_poker`：它读 `bet`，`bet` 为 `"neutral"` 时什么都不读；`fight_together` 或 `spar_together`：它读 `fighting`，`fighting` 为 `"neutral"` 时读 `risky`；`camp_together`：它读 `camping`；`surf_together`、`windsurf_together` 或 `scuba_dive_together`：它读 `sea_activities`，`sea_activities` 为 `"neutral"` 时读 `risky`；`swim_together`：`water` 不是 `"neutral"` 时读它；递来的 `jewelry`、`necklace` 或 `gem`，以及 `necklace` 或 `earrings` 的 `ask_wear_accessory`：`jewelry` 不是 `"neutral"` 时读它），掷一次。`loves_money: true` 把 `tip` 和递来的贵重物品读作 `"love"`，其中 `jewelry`、`necklace` 和 `gem` 只在 `jewelry` 为 `"neutral"` 时；`fear_cold: true` 让滑雪的取值降一级，`fear_heat: true` 让裸体泡温泉的取值降一级，并把蒸桑拿、泡温泉和晒日光浴读作 `"dislike"`；不管谁管，一个动作只掷一次。键为 `"dislike"` 时三次里有两次拒绝，这一行以 `，这次你不会答应` 结尾；键为 `"love"` 时三次里有两次接受，这一行以 `，这次你会答应` 结尾（例如 `[用户动作] 对方想和你一起跳探戈，这次你会答应`），生效的回应是 `accept`。其余那一次，以及键为 `"neutral"` 或不写时，照常由判官决定（见[她爱什么、不爱什么](life-events-needs.zh.md#她爱什么不爱什么)）。不戴套的 `sex_together` 也掷这一次，用的是 `risky` 和 `is_virgin` 合成的一个取值（`love` 加 `is_virgin: true` 是 neutral；没有 `love` 的 `is_virgin: true` 是 dislike），结尾相同，例如 `[用户动作] 对方想和你上床，不戴套，这次你会答应`（见[激情组](life-events-needs.zh.md#激情组)）。带舞风的舞读作 `[用户动作] 对方想和你一起跳探戈`；自定义的舞把用户起的名字放进引号，`对方想和你一起跳「竹竿舞」`。判官的 `[角色人格]` 块不列这些键。见 [life-events-needs.zh.md](life-events-needs.zh.md#角色设置)。
 
 **需求上下文行。** 每个有判官的回合，上下文里都有一行 `[需求]`，位于 `[身体状态]` 之前：这一轮开始时、这条消息之前她的状态，由引擎给出。判官只读，不评。三项需求每次都在，各为 低、中 或 高：`[需求] 社交欲=低 情感需求=高 外出=中`（`social`、`emotional`、`outing`）。只有 `indulgence` 为 `high` 时才接上 ` 享受=高`，没有它就读作“不高”。后面再列每一种处在 `mid` 或 `high` 的情绪，写作 中 或 高，顺序是 焦虑（`anxiety`）、低落（`dejection`）、烦躁（`irritability`）、害怕（`fear`）、兴奋（`elation`）、玩心（`play`）；处在 `low` 的情绪不列：`[需求] 社交欲=高 情感需求=中 外出=中 享受=高 焦虑=中 低落=高 害怕=中 兴奋=高 玩心=中`。还没有为她存下状态时，这一行是 `[需求] 尚未判定`。参考 prompt 里告诉了判官怎么读这一行。这份状态是什么、回复从中取什么，见[她的需求和情绪](#她的需求和情绪)。
 
@@ -1177,12 +1179,16 @@ user 载荷由下面这些行按这个顺序拼成。`propose` 和 `break_up` �
 | 她对“不”的回应（`break_up`） | 用户拒绝 | `（对方不同意分手，你们还在冷战。）` |
 | 她提出上床 | `sleep_together` 触发条件满足 | `（你们最近越来越亲密，你很想和对方更进一步。你决定主动开口，问对方愿不愿意和你上床，希望对方给你一个答复。）` |
 | 她对“好”的回应（`sleep_together`） | 用户接受 | `（对方答应了你的邀请。）` |
+| 她对“好”的回应（`sleep_together`） | 同上，在[她的排卵日](life-events-needs.zh.md#她的排卵日)里 | `（对方答应了你的邀请，你们这次想来得粗暴、激烈一点。）` |
 | 她对“不”的回应（`sleep_together`） | 用户拒绝 | `（对方拒绝了你的邀请，你有点失落。）` |
 | 她对“好”的回应（`sleep_together`） | 用户接受了[不戴套的请求](life-events-needs.zh.md#她不戴套的请求) | `（对方答应了你的邀请，你们这次不戴套。）` |
-| 她对“好”的回应（`sleep_together`） | 同上，她的世界里有 `no_contraception` | `（对方答应了你的邀请，你们这次想来得粗暴、激烈一点。）` |
-| 她为了[出气](life-events-needs.zh.md#出气)提出上床 | 出气的检查通过 | `（你心里憋着一股火，不想讲道理，只想和对方狠狠做一场，把火发泄出来。你直接开口，问对方来不来，希望对方给你一个答复。）` |
+| 她对“好”的回应（`sleep_together`） | 同上，在她的排卵日里 | `（对方答应了你的邀请，你们这次不戴套，想来得粗暴、激烈一点。）` |
+| 她对“好”的回应（`sleep_together`） | 同上，她的世界里有 `no_contraception`，哪一天都一样 | `（对方答应了你的邀请，你们这次想来得粗暴、激烈一点。）` |
+| 她为了[出气](life-events-needs.zh.md#出气)提出上床 | 出气的检查通过，或这个请求代替了 `sudden_desire` | `（你心里憋着一股火，不想讲道理，只想和对方狠狠做一场，把火发泄出来。你直接开口，问对方来不来，希望对方给你一个答复。）` |
 | 她对“好”的回应（出气的 `sleep_together`） | 用户接受 | `（对方答应了。你火气还没消，你们现在就上床，这次不戴套。）` |
 | 她对“好”的回应（出气的 `sleep_together`） | 同上，她的世界里有 `no_contraception` | `（对方答应了。你火气还没消，你们现在就上床。）` |
+| 她对“好”的回应（出气的 `sleep_together`） | 用户在她的排卵日里接受 | `（对方答应了。你火气还没消，你们现在就上床，这次不戴套，想来得粗暴、激烈一点。）` |
+| 她对“好”的回应（出气的 `sleep_together`） | 同上，她的世界里有 `no_contraception` | `（对方答应了。你火气还没消，你们现在就上床，想来得粗暴、激烈一点。）` |
 | 她对“不”的回应（出气的 `sleep_together`） | 用户拒绝 | `（对方没有答应，你的火气还没消。）` |
 | 她提出一起躺下睡觉 | `fall_asleep_together` 触发条件满足 | `（你们最近越来越亲近，你很想今晚和对方睡在一起，只是躺在一起睡觉。你决定主动开口，问对方愿不愿意，希望对方给你一个答复。）` |
 | 她对“好”的回应（`fall_asleep_together`） | 用户接受 | `（对方答应了，你们现在一起躺下睡觉。）` |
@@ -1280,7 +1286,7 @@ user 载荷由下面这些行按这个顺序拼成。`propose` 和 `break_up` �
 
 **谁给她定穿着。** 聊天流水线画的每一张图——1:1 回合的图（判官选的、强制的，或被接受的动作出的图，约会里也一样）、群聊回合的图（给发言人定穿着）、事件消息的图——`[此刻穿着]` 取下面第一个有值的：
 
-1. 引擎自己写的穿着：天然组种类、裸奔、性（怕冷的角色加上[那件外套](life-events-needs.zh.md#那件外套)）、泳装阶梯、桑拿的阶梯、浴巾、她穿进在水里的一起做的事件里的那一身（见[合成器](#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)），这些只在开始那件事的那一轮，以及 `having_sex_together` 或邀请时带了 `fkk` 的 `asleep_together` 进行期间才写；以及被接受的 `ask_wear` 的泳衣、浴巾或几片树叶，关闭服装管家时还有它的那一句（见下）；
+1. 引擎自己写的穿着：天然组种类、裸奔、性（怕冷的角色加上[那件外套](life-events-needs.zh.md#那件外套)）、泳装阶梯、桑拿的阶梯、浴巾、她穿进在水里的一起做的事件里的那一身（见[合成器](#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)），这些只在开始那件事的那一轮，以及 `having_sex_together` 或邀请时带了 `fkk` 的 `asleep_together` 进行期间才写；以及被接受的 `ask_wear` 的泳衣、浴巾、几片树叶或泡沫，关闭服装管家时还有它的那一句（见下）；
 2. 被接受的 `ask_wear_accessory` 上，她存下的穿着，存于 45 分钟之内且不是空白，不管是谁定的（见下）；
 3. 这一轮自己的穿着：指定的 `outfit`、被接受的 `strip` 或 `ask_strip`、`strip` 事件；
 4. 服装管家的答案；
@@ -1292,12 +1298,12 @@ user 载荷由下面这些行按这个顺序拼成。`propose` 和 `break_up` �
 
 **被接受的 `ask_wear`。** 被接受的 [`ask_wear`](life-events-needs.zh.md#请她换衣服) 的图照这次请求穿，盖过正在进行的事件，只管这一张图：
 
-- **`swimsuit`、`towel` 和 `leaf`。** 由 engine 来写，不问服装管家：按这位角色和这一对取泳装阶梯上的那一件，但没有 什么都没穿 那一级（chemistry 到 0.95 起仍是第 5 档的泳装）；浴巾，性向相容的一对裹得松松的；几片树叶，不论哪一对都是 身上只用几片树叶遮着；不相容的一对到 chemistry 第 5 档时，前两样都照第 3 档的相容一对来（见 [chemistry 到第 5 档的一对](life-events-needs.zh.md#chemistry-到第-5-档的一对)）。角色的 `gender` 既不是 `female` 也不是 `male`、泳装阶梯不给她穿的 `swimsuit`，和下面的款式一样交给服装管家。
+- **`swimsuit`、`towel`、`leaf` 和 `foam`。** 由 engine 来写，不问服装管家：按这位角色和这一对取泳装阶梯上的那一件，但没有 什么都没穿 那一级（chemistry 到 0.95 起仍是第 5 档的泳装）；浴巾，性向相容的一对裹得松松的；几片树叶和泡沫，不论哪一对都是 身上只用几片树叶遮着 和 身上只用泡沫遮着；不相容的一对到 chemistry 第 5 档时，前两样都照第 3 档的相容一对来（见 [chemistry 到第 5 档的一对](life-events-needs.zh.md#chemistry-到第-5-档的一对)）。角色的 `gender` 既不是 `female` 也不是 `male`、泳装阶梯不给她穿的 `swimsuit`，和下面的款式一样交给服装管家。
 - **其余款式和不带款式都问服装管家**，载荷里多一段 `[对方想让她换上]`（见下），由它的答案给她定穿着。
 - **请求带 `fkk` 时。** 问不问服装管家，和不带它的请求完全一样。解开一半的那一行，是在写 `[此刻穿着]` 和她回复的穿着一行时，加在给她定下的那一身之上的；这一行的 `inputs.clothing` 和她存下的穿着记的只是那一身本身（见[请她换衣服](life-events-needs.zh.md#请她换衣服)）。
 - **这次请求的那一句。** engine 还会为这次请求写一句：款式的措辞（自定义的名字带引号，「{name}」；泳装阶梯不给穿的 `swimsuit` 写 `泳衣`），`topless` 写 上身什么都没穿，下半身还是原来的：{她上一张图的穿着}（上一张图本身就是 `topless` 时照用那张图的那一句；没有上一张图，或那张图穿着一格为空时写 上身什么都没穿）。`favorite` 和不带款式没有这一句。开启服装管家时，这一句是整条链没给出答案时的兜底，关闭服装管家时，这一句直接给她定穿着；`favorite` 和不带款式两种情形下都读作 `（无）`。
 
-这一行的 `clothing_source`：泳装阶梯、桑拿的阶梯、浴巾、几片树叶和这次请求的那一句记 `engine`，服装管家的答案记 `steward`，这一轮自己的穿着记 `plan`；款式记在 `inputs.wear`（见 [LLM audit](llm-audit.zh.md#enginechat_images_events)）。
+这一行的 `clothing_source`：泳装阶梯、桑拿的阶梯、浴巾、几片树叶、泡沫和这次请求的那一句记 `engine`，服装管家的答案记 `steward`，这一轮自己的穿着记 `plan`；款式记在 `inputs.wear`（见 [LLM audit](llm-audit.zh.md#enginechat_images_events)）。
 
 **被接受的 `ask_wear_accessory`。** 被接受的 [`ask_wear_accessory`](life-events-needs.zh.md#请她戴上配饰) 上，上面胜出的那一行后面接配饰的说法，`{那一行}，{戴上之后}`（`女仆装，戴着项链`），图里和回复的穿着一行里都是，出不出图都一样；已经有这句话的那一行保持原样，空白的或没有的那一行什么都不加。以她存下的穿着为底子时不问服装管家，所以这一轮她的衣服不会变；否则问不问服装管家和任何一张图一样，它的载荷里没有 `[对方想让她换上]`。`[此刻状态]` 末尾是 `刚戴上对方想看的项链，正在给对方看`，用的是这样配饰自己的动词和叫法（口红是 `刚涂上对方想看的口红`，丝袜是 `刚穿上对方想看的丝袜`），`[最近场景]` 和任何一张图一样照发。以她存下的穿着为底子时，这一行记那身穿着的 `clothing_source` 和 `wear`，配饰记在 `inputs.accessory`。
 
@@ -1339,7 +1345,7 @@ user 载荷由下面这些行按这个顺序拼成。`propose` 和 `break_up` �
 
 **她的上一张图。** 有两处读取点名的是某一张图，从 `engine.chat_images_events` 取，不读存下的穿着：被接受的 `topless` 的那一句，以及天然组和激情组之外在水里的一起做的事件、晒日光浴和蒸桑拿在开始的那一轮让她穿着什么。两者都取这个角色实例最新的一行，不分会话、不分 `source`，创建时间在它的时刻之前 45 分钟以内、且严格早于这一时刻，`inputs.clothing` 不为空或带有 `inputs.wear`；为事件拍的图也算。`topless` 那一句在这一轮的时刻读；在水里的一起做的事件在写入它的那条用户消息的时刻读，不退回当前时间，用来决定她把什么穿进水里（见[她先换了衣服](life-events-needs.zh.md#她先换了衣服)）。读取失败时记一条警告，按没有这一行处理。
 
-**带入的那一行。** `[character_state]` 里的穿着一行（`- 此刻的穿着：…`）取下面第一个有值的：1:1 聊天回合上，画图第 1 步里 engine 自己写的穿着（被接受的 `ask_wear` 的泳衣、浴巾或几片树叶，关闭服装管家时还有它的那一句；激情组里她的穿着；开始动作的那一轮上，水里或天然组给她的那一句，或她穿进水里的那一身），这样的回复回合都算，画不画图都一样；这一轮自己的穿着（指定的 `outfit`、被接受的 `strip` 或 `ask_strip`，群聊里关闭服装管家时还有导演的 `clothing`；事件消息上是事件的 `outfit` 或 `strip` 事件写的那一句）；图文同回的 1:1 回合上，服装管家为这张图给出的答案，前提是它在等待之内到达（见上面的**何时调用**）；接受了 `ask_wear` 的 1:1 回合上、开启服装管家时，这次请求的那一句；她存下的穿着，前提是它带有 `wear`（被接受的 `ask_wear` 的图，或把那一身穿进水里的图），或由 engine 写下（开始一件一起做的事的那张图），开不开服装管家都一样，或者开启服装管家时它由服装管家定；都没有就不出现这一行。有值但为空白的来源不写这一行，也什么都不带。只带入这几种：她存下的穿着若是由这一轮自己的穿着定的，就什么都不带。穿着一格为空的存下的穿着什么都不带。接受了 `ask_wear` 的那一轮不带存下的穿着，所以既没有服装管家的答案、又说不出新穿着的回复就什么都不说（见[请她换衣服](life-events-needs.zh.md#请她换衣服)）。接受了 `ask_wear_accessory` 的 1:1 回合上，窗口内她存下的穿着不管是谁定的，都紧排在 engine 自己写的穿着之后，胜出的那一行后面接配饰的说法（见[请她戴上配饰](life-events-needs.zh.md#请她戴上配饰)）。群聊发言人的回复和事件消息的文字不取 engine 写的穿着：它们的这一行是这一轮自己的穿着或存下的穿着，旁边的图则穿 engine 写的那一句。唯一的例外是 `unclothed`：每个带穿着一行的 reply prompt，包括它们的，都读作 什么都没穿；在 `battle_maidens` 里，开始并肩作战或切磋的那一轮也会撕破回复里的那一行，和撕破图里的一样（见[她的世界](life-events-needs.zh.md#她的世界)）；她的 `doing_makeup` 或 `changing_clothes` 是前景时，每条回复里的那一行都解开一半，和图里的一样，只是 `decorum` 为 `"love"` 的角色化妆时照常穿着。自己没有穿着的 reply prompt，开不开服装管家都读存下的穿着。这一行的写法和位置与 `outfit` 给出的相同，不提图，也不提时间。凡是带穿着一行的 reply prompt 都读它——任何语气下的 1:1 回合、群聊发言人，以及她主动发的每一条消息（包括事件消息）——只有随改好的图一起发的那句文字回复例外；判官和导演的上下文都不带。服装管家被调用的那一轮，回复读的是这一轮之前存下的穿着，没有就不带这一行：服装管家这一轮的答案只进图。没有可带入的穿着时，她的话和旁边那张图对她穿什么可能说得不一样。存下穿着的新图会替换它并重新开始计时，别的都不会让它续期。带入的穿着从不算作这一轮自己的穿着，所以在画图入口它不算已经给她定了穿着，窗口内的第二张图照样会问服装管家。关闭服装管家时，只带入带 `wear` 的或 engine 写下的穿着。
+**带入的那一行。** `[character_state]` 里的穿着一行（`- 此刻的穿着：…`）取下面第一个有值的：1:1 聊天回合上，画图第 1 步里 engine 自己写的穿着（被接受的 `ask_wear` 的泳衣、浴巾、几片树叶或泡沫，关闭服装管家时还有它的那一句；激情组里她的穿着；开始动作的那一轮上，水里或天然组给她的那一句，或她穿进水里的那一身），这样的回复回合都算，画不画图都一样；这一轮自己的穿着（指定的 `outfit`、被接受的 `strip` 或 `ask_strip`，群聊里关闭服装管家时还有导演的 `clothing`；事件消息上是事件的 `outfit` 或 `strip` 事件写的那一句）；图文同回的 1:1 回合上，服装管家为这张图给出的答案，前提是它在等待之内到达（见上面的**何时调用**）；接受了 `ask_wear` 的 1:1 回合上、开启服装管家时，这次请求的那一句；她存下的穿着，前提是它带有 `wear`（被接受的 `ask_wear` 的图，或把那一身穿进水里的图），或由 engine 写下（开始一件一起做的事的那张图），开不开服装管家都一样，或者开启服装管家时它由服装管家定；都没有就不出现这一行。有值但为空白的来源不写这一行，也什么都不带。只带入这几种：她存下的穿着若是由这一轮自己的穿着定的，就什么都不带。穿着一格为空的存下的穿着什么都不带。接受了 `ask_wear` 的那一轮不带存下的穿着，所以既没有服装管家的答案、又说不出新穿着的回复就什么都不说（见[请她换衣服](life-events-needs.zh.md#请她换衣服)）。接受了 `ask_wear_accessory` 的 1:1 回合上，窗口内她存下的穿着不管是谁定的，都紧排在 engine 自己写的穿着之后，胜出的那一行后面接配饰的说法（见[请她戴上配饰](life-events-needs.zh.md#请她戴上配饰)）。群聊发言人的回复和事件消息的文字不取 engine 写的穿着：它们的这一行是这一轮自己的穿着或存下的穿着，旁边的图则穿 engine 写的那一句。唯一的例外是 `unclothed`：每个带穿着一行的 reply prompt，包括它们的，都读作 什么都没穿；在 `battle_maidens` 里，开始并肩作战或切磋的那一轮也会撕破回复里的那一行，和撕破图里的一样（见[她的世界](life-events-needs.zh.md#她的世界)）；她的 `doing_makeup` 或 `changing_clothes` 是前景时，每条回复里的那一行都解开一半，和图里的一样，只是 `decorum` 为 `"love"` 的角色化妆时照常穿着。自己没有穿着的 reply prompt，开不开服装管家都读存下的穿着。这一行的写法和位置与 `outfit` 给出的相同，不提图，也不提时间。凡是带穿着一行的 reply prompt 都读它——任何语气下的 1:1 回合、群聊发言人，以及她主动发的每一条消息（包括事件消息）——只有随改好的图一起发的那句文字回复例外；判官和导演的上下文都不带。服装管家被调用的那一轮，回复读的是这一轮之前存下的穿着，没有就不带这一行：服装管家这一轮的答案只进图。没有可带入的穿着时，她的话和旁边那张图对她穿什么可能说得不一样。存下穿着的新图会替换它并重新开始计时，别的都不会让它续期。带入的穿着从不算作这一轮自己的穿着，所以在画图入口它不算已经给她定了穿着，窗口内的第二张图照样会问服装管家。关闭服装管家时，只带入带 `wear` 的或 engine 写下的穿着。
 
 [改图端点](#taskschat_image_edit_compose--图片-edit-合成器可选)既不问服装管家，也不改变带入的穿着：它的文字回复没有穿着一行，改好的图也不记穿着。独立的 compose 端点同样不问它。
 
@@ -1508,7 +1514,7 @@ filter_prompt = """…"""
 
 群聊回合用同一个块跑同一个任务：一份 `filter_prompt`、一个 `probability` 同时管 1:1 和群，没有群专用的键（见 [group-chat.zh.md](group-chat.zh.md#成员按表情)）。
 
-- **什么时候。** 在群聊回合的 post-process 里，所以是在至少一位成员回复了的轮次之后。这一轮入座的每位成员各对着 `probability` 抽一次，不管她有没有开口；入座超过七位时，随机抽七位来掷。入座名单是这一轮的快照。
+- **什么时候。** 在群聊回合的 post-process 里，所以是在至少一位成员回复了的轮次之后，`content` 为空白的[进群轮次](group-chat.zh.md#进群轮次)除外。这一轮入座的每位成员各对着 `probability` 抽一次，不管她有没有开口；入座超过七位时，随机抽七位来掷。入座名单是这一轮的快照。
 - **调用。** 每位掷中的成员一次，带她自己的 `[角色人格]`，尝试链和答案的规则同上。这些调用一起跑，一个失败不影响别的。
 - **它读什么。** `[最近对话]` 是用户这条消息之前群里的八行，写法和[导演读的对话记录](group-chat.zh.md#导演)相同：每一行挂在说话人的名字下，用户的挂在 `用户` 下。`[对方这条消息]` 是用户的文字。`[她的回复]` 是她这一轮的消息，用换行连接，只有图没有文字的读作 `（发了一张照片）`；她没开口时为 `（无）`。`[群友的回复]` 是只有群里的调用才有的一段：其他成员这一轮说的话，按开口的顺序，每行一条 `{name}：{text}`；没有时不出现。
 - **写入。** 每个 reaction 在 `engine.chat_message_reactions` 里写一行（消息、成员的 1:1 session、emoji、写入的那一刻），不写用户那一行的两列。只写在这个群 `role = 'user'` 的行上，只在群和成员自己的 session 都仍然有效时写，每位成员对每条消息只写一次：第二次不写。
@@ -1550,7 +1556,12 @@ filter_prompt = """…"""
 **没有肖像回退**——整条链失败直接返回一个带 provider 自己状态码的 HTTP 错误
 （该端点兼作合成器的调试面，报告失败而不是掩盖失败）。
 
-`[此刻穿着]` 是本轮穿着：请求的 `outfit`，或者[服装管家](#taskspde_wardrobe--服装管家opt-in)的答案，只在还没有别的来源给她定穿着时才问它。关闭服装管家时，1:1 回合只有 `outfit` 和下面引擎自己写的那些，群聊回合有导演的 `clothing`。都没有时为 `（无）`；compose 端点固定发 `（无）`。`art_metadata.setting` 为 `unclothed`（或含它的数组）的角色，每张图都是 `什么都没穿`，盖过下面的每一行（见[没有衣服的世界](life-events-needs.zh.md#没有衣服的世界)）；在 `battle_maidens` 里，开始 `fighting_together` 或 `sparring_together` 的那一轮，给她定穿着的那一行后面接 `，在战斗中被撕破了大半`（见[美斗士的世界](life-events-needs.zh.md#美斗士的世界)）。被接受的 `ask_wear` 的图照这次请求穿，盖过下面的一切；被接受的 `ask_wear_accessory` 的图，给她定穿着的那一行后面接配饰的说法（见[服装管家](#taskspde_wardrobe--服装管家opt-in)）。开始天然组种类、`streaking_together`、`swimming_together`、`sunbathing_together`、`scuba_diving_together`、`surfing_together`、`windsurfing_together`、`hot_spring_together` 或 `sauna_together` 的那一轮，以及 `having_sex_together` 进行期间，由引擎来写，盖过指定的穿着，引擎写了的地方不问服装管家：天然组种类、裸奔和性写 `什么都没穿`（性的 1:1 聊天图改写动作里她那一方，见下），`art_metadata.fear_cold` 为 `true` 的角色在陆地上改写 `身上只披着一件外套，里面什么都没穿`（见下文那件外套）；游泳、晒日光浴和泡温泉时写一件泳装，取自固定的阶梯，看角色的 `art_metadata.gender`、这一对是否性向相容、她是否处女和 chemistry 档位，以英文写入（性向不相容时女性角色是 `plain one-piece swimsuit`、男性角色是 `board shorts`；性向相容时 chemistry 到 0.95 起是 `什么都没穿`；其他性别游泳时不写，合成器读服装管家的穿着，关闭服装管家时是 `（无）`）；蒸桑拿时按这一对是否性向相容和 chemistry 档位走一道阶梯，从 `身上只穿着一件浴袍`、`身上只裹着一条浴巾`、`身上只松松地裹着一条浴巾`，到性向相容的一对在第 5 档的 `什么都没穿`；角色性别既不是 `female` 也不是 `male` 时泡温泉裹浴巾，性向相容的一对裹得松松的（[表](life-events-needs.zh.md#她在水里穿什么)）。性向不相容的一对到 chemistry 第 5 档时，照第 3 档的相容一对来穿（见 [chemistry 到第 5 档的一对](life-events-needs.zh.md#chemistry-到第-5-档的一对)）。她在写入一起游泳、晒日光浴、水肺潜水、冲浪、玩帆板、泡温泉或蒸桑拿的那条用户消息之前，为被接受的 `ask_wear` 换上了泳衣、浴巾、浴袍或日式浴衣时，事件改穿那一身，原样照用，浴袍和日式浴衣只在泡温泉和蒸桑拿时穿着（见[她先换了衣服](life-events-needs.zh.md#她先换了衣服)）。被用户的 `fkk` 脱了的事件，开始的那一轮也由引擎写（见 [fkk](api-reference.zh.md#post-compchatsession_idmessagestream)）：两人都不穿的写 `什么都没穿`，盖过上面每一行；解开一半的，写她不带 `fkk` 时会穿的那一行，后面接 `，解开了一半`（她没有那一行时先写 `衣服`；已经是 `什么都没穿` 的保持原样），这是写这一段时才加上去的，所以审计行的 `inputs.clothing` 留的是它底下的那一行，存下的穿着则是图里显示的这一行。她自己的 `doing_makeup` 或 `changing_clothes` 也用同样的方式让她解开一半，不论哪一对，虽然没有发 `fkk`；`decorum` 为 `"love"` 的角色化妆时照常穿着（见[化妆与换衣服](life-events-needs.zh.md#化妆与换衣服)）。被接受的 `ask_wear` 的图这些都不适用；自己带 `fkk` 的 `ask_wear`，则在这张图上用同样的方式把它请她换上的那一身写成解开一半；`topless` 和 `leaf` 不看 `fkk`。带 `remain_clothing: true` 的 `sex_together`，写的是用户提出时她身上的那一身；同时带 `fkk: true` 时，把那一行解开一半（见[激情组](life-events-needs.zh.md#激情组)）。开始一件一起做的事的那一轮之后，引擎不再为它写穿着：图里读服装管家的答案，没有别的来源时读那一轮存下的那一行（见[服装管家](#taskspde_wardrobe--服装管家opt-in)）。`[身体状态]` 是角色因被接受的 give 而带着的余效（见[接口参考](api-reference.zh.md#post-compchatsession_idmessagestream)），没有时为 `（无）`；compose 端点固定发 `（无）`。
+World Town 贴文的配图有[自己的任务](#tasksworld_post_image--贴文配图opt-in)，契约相同；它没有自己的 `filter_prompt` 时，用的是本任务的。
+它的载荷是七个基础槽位加 `[此刻时段]`，末尾多一段 `[贴文]`，即贴文的正文；这时 `[最近场景]` 和 `[对方最新消息]` 为 `（无）`。内置提示词里有一句说明它：
+`When a [贴文] section is present, it is the post the picture goes with: the picture shows what that post describes, and there is no chat scene or user message to read.`
+两边共用的自定义 `filter_prompt` 要写上同样的一句，每个变体都要。
+
+`[此刻穿着]` 是本轮穿着：请求的 `outfit`，或者[服装管家](#taskspde_wardrobe--服装管家opt-in)的答案，只在还没有别的来源给她定穿着时才问它。关闭服装管家时，1:1 回合只有 `outfit` 和下面引擎自己写的那些，群聊回合有导演的 `clothing`。都没有时为 `（无）`；compose 端点固定发 `（无）`。`art_metadata.setting` 为 `unclothed`（或含它的数组）的角色，每张图都是 `什么都没穿`，盖过下面的每一行（见[没有衣服的世界](life-events-needs.zh.md#没有衣服的世界)）；在 `battle_maidens` 里，开始 `fighting_together` 或 `sparring_together` 的那一轮，给她定穿着的那一行后面接 `，在战斗中被撕破了大半`（见[美斗士的世界](life-events-needs.zh.md#美斗士的世界)）。被接受的 `ask_wear` 的图照这次请求穿，盖过下面的一切；被接受的 `ask_wear_accessory` 的图，给她定穿着的那一行后面接配饰的说法（见[服装管家](#taskspde_wardrobe--服装管家opt-in)）。开始天然组种类、`streaking_together`、`swimming_together`、`sunbathing_together`、`scuba_diving_together`、`surfing_together`、`windsurfing_together`、`hot_spring_together` 或 `sauna_together` 的那一轮，以及 `having_sex_together` 进行期间，由引擎来写，盖过指定的穿着，引擎写了的地方不问服装管家：天然组种类、裸奔和性写 `什么都没穿`（性的 1:1 聊天图改写动作里她那一方，见下），`art_metadata.fear_cold` 为 `true` 的角色在陆地上改写 `身上只披着一件外套，里面什么都没穿`（见下文那件外套）；游泳、晒日光浴和泡温泉时写一件泳装，取自固定的阶梯，看角色的 `art_metadata.gender`、这一对是否性向相容、她是否处女和 chemistry 档位，以英文写入（性向不相容时女性角色是 `plain one-piece swimsuit`、男性角色是 `board shorts`；性向相容时 chemistry 到 0.95 起是 `什么都没穿`；其他性别游泳时不写，合成器读服装管家的穿着，关闭服装管家时是 `（无）`）；蒸桑拿时按这一对是否性向相容和 chemistry 档位走一道阶梯，从 `身上只穿着一件浴袍`、`身上只裹着一条浴巾`、`身上只松松地裹着一条浴巾`，到性向相容的一对在第 5 档的 `什么都没穿`；角色性别既不是 `female` 也不是 `male` 时泡温泉裹浴巾，性向相容的一对裹得松松的（[表](life-events-needs.zh.md#她在水里穿什么)）。性向不相容的一对到 chemistry 第 5 档时，照第 3 档的相容一对来穿（见 [chemistry 到第 5 档的一对](life-events-needs.zh.md#chemistry-到第-5-档的一对)）。她在写入一起游泳、晒日光浴、水肺潜水、冲浪、玩帆板、泡温泉或蒸桑拿的那条用户消息之前，为被接受的 `ask_wear` 换上了泳衣、浴巾、浴袍或日式浴衣时，事件改穿那一身，原样照用，浴袍和日式浴衣只在泡温泉和蒸桑拿时穿着（见[她先换了衣服](life-events-needs.zh.md#她先换了衣服)）。被用户的 `fkk` 脱了的事件，开始的那一轮也由引擎写（见 [fkk](api-reference.zh.md#post-compchatsession_idmessagestream)）：两人都不穿的写 `什么都没穿`，盖过上面每一行；解开一半的，写她不带 `fkk` 时会穿的那一行，后面接 `，解开了一半`（她没有那一行时先写 `衣服`；已经是 `什么都没穿` 的保持原样），这是写这一段时才加上去的，所以审计行的 `inputs.clothing` 留的是它底下的那一行，存下的穿着则是图里显示的这一行。她自己的 `doing_makeup` 或 `changing_clothes` 也用同样的方式让她解开一半，不论哪一对，虽然没有发 `fkk`；`decorum` 为 `"love"` 的角色化妆时照常穿着（见[化妆与换衣服](life-events-needs.zh.md#化妆与换衣服)）。被接受的 `ask_wear` 的图这些都不适用；自己带 `fkk` 的 `ask_wear`，则在这张图上用同样的方式把它请她换上的那一身写成解开一半；`topless`、`leaf` 和 `foam` 不看 `fkk`。带 `remain_clothing: true` 的 `sex_together`，写的是用户提出时她身上的那一身；同时带 `fkk: true` 时，把那一行解开一半（见[激情组](life-events-needs.zh.md#激情组)）。开始一件一起做的事的那一轮之后，引擎不再为它写穿着：图里读服装管家的答案，没有别的来源时读那一轮存下的那一行（见[服装管家](#taskspde_wardrobe--服装管家opt-in)）。`[身体状态]` 是角色因被接受的 give 而带着的余效（见[接口参考](api-reference.zh.md#post-compchatsession_idmessagestream)），没有时为 `（无）`；compose 端点固定发 `（无）`。
 
 **解开一半的那一行。** 上面那一行不点任何身体部位：它只说衣服解开了一半，所以对比基尼、泳裤、浴巾和瑜伽服都成立。payload 里只有这一处说到它：解开一半时，`[此刻状态]`、`[对方最新消息]` 和 `[最近场景]` 写的都是普通动作，也没有任何一处写对方穿什么，对方由合成器按这项活动来穿。这一行到的是合成器，一个文字模型，而画图模型自己的 prompt 扩写器还可能把合成器写的东西再改一遍；画图模型照着写明了的衣物状态画，否则会退回全穿或全裸。所以内置提示词为它备了一段：`When [此刻穿着] or [亲密] says a garment is half undone (解开了一半), that garment stays on, in place on the body, and stays recognisably the garment it is. Name it as given and, in place of the words "half undone", write one concrete way that kind of garment comes half undone: the ties of a bikini top left untied, a shirt unbuttoned halfway down, a zip pulled halfway, one strap off one shoulder. The line is about the person it is written for; it says nothing about what anyone else in the picture wears.` 自定义的 `filter_prompt`（它的每个变体）需要同样一段，和下面外观里的穿着那条规则一样；不加的话，这一行会被读到，但图里的她可能全穿或全裸。
 
@@ -1574,7 +1585,7 @@ filter_prompt = """…"""
 | 19–22 | `晚上` |
 | 23–4 | `深夜` |
 
-`[now]` 里时间那一行，以及服装管家和场景主管的 `[此刻时间]`，末尾用的是同一个词。聊天流水线画的每一张图都带这一段：聊天回合的图、群聊回合的图（用发言人的时钟）和事件消息的图。独立的 compose 端点没有时钟，改图保留原图的光线，所以两个端点都不带。内置提示词让它决定光线：在户外或从窗户看得到外面时，画出那个时段的天空和明暗；看不到外面的地方用那里自己的灯光，不画天空。对方要求了别的时段，或正在演的场景设在别的时段时，以那个时段为准；只是之前聊到过的时间不算。自定义的 `filter_prompt` 应该写上同样的话；不写的话，这一段送到了却没有任何说明。审计行的 `inputs` 以 `day_part` 记录它。
+`[now]` 里时间那一行，以及服装管家和场景主管的 `[此刻时间]`，末尾用的是同一个词。聊天流水线画的每一张图都带这一段：聊天回合的图、群聊回合的图（用发言人的时钟）和事件消息的图。贴文的配图也带，写的是贴文发布的那一刻。独立的 compose 端点没有时钟，改图保留原图的光线，所以两个端点都不带。内置提示词让它决定光线：在户外或从窗户看得到外面时，画出那个时段的天空和明暗；看不到外面的地方用那里自己的灯光，不画天空。对方要求了别的时段，或正在演的场景设在别的时段时，以那个时段为准；只是之前聊到过的时间不算。自定义的 `filter_prompt` 应该写上同样的话；不写的话，这一段送到了却没有任何说明。审计行的 `inputs` 以 `day_part` 记录它，贴文配图的行除外。
 
 `[对方最新消息]` 是这一轮用户的那一行：用户的文字带上动作标记，再加一句说明已作出的回应的话，即审计行 `inputs.latest_user_msg` 记下的内容（见 [LLM audit](llm-audit.zh.md#enginechat_images_events)）。1:1 回合里用户发了图时，前面先放回复读到的这张图的前导：`[用户发送了一张图片]` 和它的描述，没能识别时为 `[用户发送了一张图片，但内容无法识别]`。`reply_image` 回合不识别这张图，这一行没有前导。服装管家读的是同一行，场景秘书的 `[用户消息]` 前面也是同一个前导。
 
@@ -1608,7 +1619,7 @@ max_tokens   = 700
 
 **内置默认提示词。** 不同于其他每个任务（提示词必须来自配置），合成器自带一个通用、**不含产品身份**的内置默认。它**从上下文生成** prompt 和 caption——人格外观、此刻穿着、身体状态、此刻状态、对方的性别、激情组里谁主动和对方穿着什么、最近场景、对方最新消息、style、宽高比——**不**软化、不降级、不审查、不拒绝，也不自带内容审核层——审核交给画图模型供应商和下游部署，不在这一步。非空 `filter_prompt` 覆盖它（且必须遵守上面的 JSON 契约）；空白/缺失则回退到它。
 
-**变体（variants）。** 这个任务的 `filter_prompt` 接受纯字符串以外的形态（`[tasks.chat_image_edit_compose]` 的也接受，见下文）。前端在每个 chat 轮次通过发消息请求体上的 `image.prompt_variant` 挑一个。三种形态：
+**变体（variants）。** 这个任务的 `filter_prompt` 接受纯字符串以外的形态（`[tasks.chat_image_edit_compose]` 和 `[tasks.world_post_image]` 的也接受，见下文）。前端在每个 chat 轮次通过发消息请求体上的 `image.prompt_variant` 挑一个。三种形态：
 
 ```toml
 filter_prompt = "…"                       # 单一提示词；prompt_variant 被忽略
@@ -1633,7 +1644,7 @@ b = """
 
 `prompt_variant = "raw"` 不带任何特殊含义。它和其他任意变体名一样，只有当该部署把某个变体配置在这个字面量 key 下（不论大小写）时才会命中；下标/key 没命中——包括未配置的 `"raw"`——都会像其他任何 miss 一样回退到上面的内置提示词，绝不报错。`raw` 不再是保留字：表里出现字面量为 `raw` 的 key 可以正常启动。
 
-变体只在这一个任务和 `[tasks.chat_image_edit_compose]` 上生效。任何其他任务的数组/表形态 `filter_prompt` 都会拒绝启动，而不是留在那里永远选不到。本任务自己的 `[tasks.chat_image_prompt_compose.tiers.*]` 块则**不论写什么**都会拒绝启动——合成器解析时永远不走 tier，整个块都不可达（见上方"tier 块只对两个任务生效"）。
+变体只在这个任务、`[tasks.chat_image_edit_compose]` 和 `[tasks.world_post_image]` 上生效。任何其他任务的数组/表形态 `filter_prompt` 都会拒绝启动，而不是留在那里永远选不到。本任务自己的 `[tasks.chat_image_prompt_compose.tiers.*]` 块则**不论写什么**都会拒绝启动——合成器解析时永远不走 tier，整个块都不可达（见上方"tier 块只对两个任务生效"）。
 
 调用点：`crates/eros-engine-server/src/pipeline/stream.rs`，通过 `model_config.rs` 中的 `resolve_image_prompt_compose()`。
 
@@ -1676,6 +1687,39 @@ prompt，而不是聊天合成器自己的 `filter_prompt`（那个是为从对�
 
 调用点：`crates/eros-engine-server/src/routes/image_edit.rs`，通过
 `model_config.rs` 中的 `resolve_image_edit_compose()`。
+
+### `[tasks.world_post_image]` — 贴文配图（opt-in）
+
+让 [World Town](world-system.zh.md#贴文配图) 的贴文可以带配图。这个块管两件事：有它时，写贴文的一方可以给贴文打标记；
+`POST /world/town/{user_id}/posts/{post_id}/image-request`
+（见 [api-reference.zh.md](api-reference.zh.md#post-worldtownuser_idpostspost_idimage-request)）
+为打了标记的贴文合成图片提示词。引擎不画图。
+
+```toml
+[tasks.world_post_image]
+model         = "x-ai/grok-4.20"
+fallback      = ["google/gemini-3.1-flash-lite"]
+retry_depth   = 1
+temperature   = 0.7
+max_tokens    = 700
+max_per_round = 1           # 一轮里可以带配图的贴文条数
+#filter_prompt = """…"""    # 不写 = 用 chat_image_prompt_compose 的，没有时用内置的
+```
+
+- **开启条件**：块存在。块缺失时不会有贴文被标记，写贴文的一方读不到关于配图的话；之前标记过、但没有存下提示词的贴文，在该路由得到
+  `409 image_unavailable`。已经存下的提示词照常返回。
+- **`max_per_round`**（默认 `1`；`0` 按 `1` 算）：一轮里保留标记的贴文条数，按输出的先后取最前面的。
+- **模型链和参数都用这个块自己的**：`model`、`fallback`、`retry_depth`（默认 `1`；`fallback` 截到这么多个）、`temperature`、`max_tokens`、采样参数和
+  `timeout_secs`（默认 15，按每次尝试算）。不向 `[tasks.chat_image_prompt_compose]` 借用。不支持 tier。
+- **提示词**可选。请求的 `image.prompt_variant` 先在这个块的 `filter_prompt` 里选；它不写、空白或选不出时，在 `[tasks.chat_image_prompt_compose]` 的里面选；
+  还是没有时，用内置的合成器提示词。三种[形态](#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)都接受。两个块的 `filter_prompt` 都没有的变体会记一条 `warn`。
+- **不是 fail-open。** 没有肖像回退：整条链都没给出结果时，响应和 [compose 端点](api-reference.zh.md#post-personainstance_idimagecompose)在同一情形下的一样，什么都不存。
+
+载荷，以及自定义提示词要为 `[贴文]` 那一段写的话，见[合成器](#taskschat_image_prompt_compose--出图-prompt-合成器图片轮次必需)。每次合成在
+`engine.chat_images_events` 里写一行，`source = 'world_post'`（见 [LLM audit](llm-audit.zh.md#enginechat_images_events)），它的调用在 `engine.llm_generations` 里是
+`task = 'world_post_image'` 的行。
+
+调用点：`crates/eros-engine-server/src/routes/world_town.rs`，通过 `model_config.rs` 中的 `resolve_world_post_image()`。
 
 ### `[tasks.chat_video_prompt_compose]` — 视频提示词合成器（opt-in）
 
@@ -2293,6 +2337,7 @@ key，引用 preset 的任务于是跑在 `defaults.fallback_model` 或编译时
 - `vision_models`（可选，位于 `[tasks.chat_companion]`）、`output_filter` 的
   `"inline"` 取值，以及 `inline_prompt`（可选，位于 `[tasks.chat_output_filter]`
   和 per-tier 中）：v3.1.5 新增。三者都不用的配置照旧加载，行为不变。
+- `[tasks.world_post_image]`（新任务，带 `max_per_round` 键）：v3.5.2 新增。默认不存在，这时贴文不带配图。
 - `[tasks.world_post]`（新任务）：v3.5.1 新增。默认不存在，这时小镇的贴文照旧由导演写。
 - `[tasks.event_script]`（新任务，带 `groups` 表）：v3.5 新增。默认不存在，
   没有它的配置载入结果不变。
