@@ -724,7 +724,10 @@ impl UserAction {
     /// it.
     pub fn fkk_undress(&self, fkk: bool, romance_compatible: bool) -> Option<Undress> {
         if let UserAction::AskWear { style, .. } = self {
-            let ignores_fkk = matches!(style, Some(WearStyle::Topless | WearStyle::Leaf));
+            let ignores_fkk = matches!(
+                style,
+                Some(WearStyle::Topless | WearStyle::Leaf | WearStyle::Foam)
+            );
             return (fkk && romance_compatible && !ignores_fkk).then_some(Undress::Half);
         }
         self.together_kind()?
@@ -1266,6 +1269,8 @@ pub enum WearStyle {
     /// (spec 2026-12-09-world-classes-six-together-actions-leaf-makeup-
     /// thunder-design.md §3).
     Leaf,
+    /// Foam over her and nothing else (spec 2027-01-01-ask-wear-foam-design.md).
+    Foam,
     Ninja,
     Samurai,
     /// Spec 2026-12-09-unclothed-world-battle-maidens-and-four-wear-styles-
@@ -1280,7 +1285,7 @@ pub enum WearStyle {
 
 impl WearStyle {
     /// Every style, `Custom` last.
-    pub const ALL: [WearStyle; 39] = [
+    pub const ALL: [WearStyle; 40] = [
         WearStyle::Home,
         WearStyle::Casual,
         WearStyle::Sportswear,
@@ -1313,6 +1318,7 @@ impl WearStyle {
         WearStyle::Yukata,
         WearStyle::Leaves,
         WearStyle::Leaf,
+        WearStyle::Foam,
         WearStyle::Ninja,
         WearStyle::Samurai,
         WearStyle::Nurse,
@@ -1357,6 +1363,7 @@ impl WearStyle {
             WearStyle::Yukata => "yukata",
             WearStyle::Leaves => "leaves",
             WearStyle::Leaf => "leaf",
+            WearStyle::Foam => "foam",
             WearStyle::Ninja => "ninja",
             WearStyle::Samurai => "samurai",
             WearStyle::Nurse => "nurse",
@@ -1407,6 +1414,7 @@ impl WearStyle {
             WearStyle::Yukata => "日式浴衣",
             WearStyle::Leaves => "树叶做的衣服",
             WearStyle::Leaf => "几片树叶",
+            WearStyle::Foam => "泡沫",
             WearStyle::Ninja => "忍者服",
             WearStyle::Samurai => "日本武士服",
             WearStyle::Nurse => "护士服",
@@ -1428,6 +1436,7 @@ impl WearStyle {
             | WearStyle::Towel
             | WearStyle::Leaves
             | WearStyle::Leaf
+            | WearStyle::Foam
             | WearStyle::NakedApron => ActionGroup::Nude,
             WearStyle::Lingerie | WearStyle::SexyPajamas => ActionGroup::Sex,
             WearStyle::Topless => ActionGroup::Thrill,
@@ -3962,6 +3971,7 @@ mod tests {
             (WearStyle::Yukata, "yukata", Some("日式浴衣"), General),
             (WearStyle::Leaves, "leaves", Some("树叶做的衣服"), Nude),
             (WearStyle::Leaf, "leaf", Some("几片树叶"), Nude),
+            (WearStyle::Foam, "foam", Some("泡沫"), Nude),
             (WearStyle::Ninja, "ninja", Some("忍者服"), General),
             (WearStyle::Samurai, "samurai", Some("日本武士服"), General),
             (WearStyle::Nurse, "nurse", Some("护士服"), General),
@@ -4331,6 +4341,20 @@ mod tests {
         assert_eq!(WearStyle::parse("leaf"), Some(WearStyle::Leaf));
     }
 
+    /// Spec 2027-01-01-ask-wear-foam-design.md: `foam` is `leaf` with foam.
+    #[test]
+    fn foam_is_asked_as_leaf_is() {
+        let foam = UserAction::AskWear {
+            style: Some(WearStyle::Foam),
+            name: None,
+        };
+        assert_eq!(foam.fkk_undress(true, true), None);
+        assert_eq!(foam.refusal_lines(), &[AffinityLine::Chemistry]);
+        assert_eq!(foam.group(), Some(ActionGroup::Nude));
+        assert_eq!(WearStyle::parse("foam"), Some(WearStyle::Foam));
+        assert_eq!(WearStyle::Foam.zh(), Some("泡沫"));
+    }
+
     /// Spec 2026-12-05-sauna-ladder-and-ask-wear-fkk-design.md §7.2: `fkk` on
     /// an `ask_wear` is the outfit half undressed for a pair that reads as
     /// compatible, never naked, and nothing on `topless`.
@@ -4343,8 +4367,11 @@ mod tests {
                 style: Some(style),
                 name: (style == WearStyle::Custom).then(|| "白衬衫".to_string()),
             };
-            let want =
-                (!matches!(style, WearStyle::Topless | WearStyle::Leaf)).then_some(Undress::Half);
+            let want = (!matches!(
+                style,
+                WearStyle::Topless | WearStyle::Leaf | WearStyle::Foam
+            ))
+            .then_some(Undress::Half);
             assert_eq!(named.fkk_undress(true, true), want, "{style:?}");
             assert_eq!(named.fkk_undress(true, false), None, "{style:?}");
             assert_eq!(named.fkk_undress(false, true), None, "{style:?}");
