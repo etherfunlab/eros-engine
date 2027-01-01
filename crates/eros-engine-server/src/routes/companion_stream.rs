@@ -1390,6 +1390,26 @@ pub(crate) fn folded_style_text(text: Option<&str>) -> Option<String> {
     (!folded.is_empty()).then_some(folded)
 }
 
+/// The preset of a finished prompt and the composer's `[风格]` slot, from a
+/// request's `style` and `style_text`. The user's own words fill the slot and
+/// leave the preset out.
+pub(crate) fn preset_and_style_slot(
+    style: Option<StyleKey>,
+    style_text: Option<&str>,
+) -> (Option<StyleKey>, String) {
+    let key = style.unwrap_or_default();
+    match folded_style_text(style_text) {
+        Some(text) => (None, text),
+        None => {
+            let slot = serde_json::to_value(key)
+                .ok()
+                .and_then(|v| v.as_str().map(String::from))
+                .unwrap_or_else(|| "realistic".to_string());
+            (Some(key), slot)
+        }
+    }
+}
+
 /// `style_text` is at most [`MAX_STYLE_TEXT_CHARS`] once folded.
 pub(crate) fn validate_style_text(text: Option<&str>) -> Result<(), AppError> {
     if folded_style_text(text).is_some_and(|t| t.chars().count() > MAX_STYLE_TEXT_CHARS) {

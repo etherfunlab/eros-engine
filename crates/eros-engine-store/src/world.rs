@@ -38,6 +38,8 @@ pub struct PostInsert {
     pub instance_id: Uuid,
     pub content: String,
     pub scheduled_at: DateTime<Utc>,
+    /// The writer asked for a picture to go with it.
+    pub with_image: bool,
 }
 
 /// What [`WorldRepo::worldview_state`] reads: the owner's custom worldview,
@@ -859,11 +861,14 @@ mod tests {
             .await
             .unwrap();
             if owner == commenting {
-                crate::world_town::WorldTownRepo { pool: &pool }
-                    .insert_user_comment(owner, post, "hi")
+                let inserted = crate::world_town::WorldTownRepo { pool: &pool }
+                    .insert_user_comment(owner, post, "hi", None)
                     .await
-                    .unwrap()
-                    .expect("a published post takes the comment");
+                    .unwrap();
+                assert!(
+                    matches!(inserted, crate::world_town::CommentInsert::Created(_)),
+                    "a published post takes the comment"
+                );
             } else {
                 sqlx::query(
                     "INSERT INTO engine.world_post_comments \
@@ -2273,6 +2278,7 @@ mod tests {
             instance_id: inst,
             content: "今天试了新的拉花".into(),
             scheduled_at: at,
+            with_image: false,
         }];
         repo.persist_round(
             owner,

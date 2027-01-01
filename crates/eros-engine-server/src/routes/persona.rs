@@ -120,7 +120,12 @@ pub struct ComposeResponse {
     pub generation_id: Option<String>,
 }
 
-fn pre(status: StatusCode, code: &'static str, message: &str, user_message: &str) -> AppError {
+pub(crate) fn pre(
+    status: StatusCode,
+    code: &'static str,
+    message: &str,
+    user_message: &str,
+) -> AppError {
     AppError::StreamPre(StreamPreError {
         status,
         code,

@@ -271,8 +271,8 @@ built-in composer prompt gains one sentence saying that `[贴文]`, when
 present, is what the picture shows. The finished prompt is layered as a chat
 picture's (`compose_image_prompt`).
 
-The call is recorded in `engine.llm_generations` as `task = world_post_image`
-under the world sentinel user, and each composition writes a row of
+The call is recorded in `engine.llm_generations` as `task = world_post_image`,
+and each composition writes a row of
 `engine.chat_images_events` with `source = 'world_post'` (a new value of that
 column's CHECK), as the chat composer's do.
 
@@ -349,8 +349,11 @@ The four gates keep their meaning and their order. What changes:
 - The speaker blocks (`you`, `you_and_user`, `you_now`, `shared_memories`,
   `limits`) are loaded for the responder. `shared_memories` is recalled by the
   newest unanswered comment that is hers to answer.
-- For the author the header sentence is unchanged. For a mentioned character
-  who is not the author it reads:
+- For the author the header sentence is unchanged, with one exception: when
+  the newest user comment in the thread mentions somebody other than her, she
+  is in the pass for an older comment, and the sentence names it:
+  `…请以作者身份自然回应最近一条不是对别人说的用户留言（带 to 的留言是对 to 里那个人说的）。`
+  For a mentioned character who is not the author it reads:
   `你是「{name}」。用户在「{author}」的贴文下 @ 了你（to 为你的留言），请自然回应最近一条 @ 你的留言。`
   followed by the same instructions as the author's.
 - The world clause of the header must speak of the responder's world. For a

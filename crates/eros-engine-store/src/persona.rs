@@ -203,6 +203,23 @@ impl<'a> PersonaRepo<'a> {
         &self,
         instance_id: Uuid,
     ) -> Result<Option<CompanionPersona>, sqlx::Error> {
+        self.load_genome_persona(instance_id, false).await
+    }
+
+    /// [`Self::load_companion`] for an instance of any `status`: the author of
+    /// a town post the feed still shows.
+    pub async fn load_companion_any_status(
+        &self,
+        instance_id: Uuid,
+    ) -> Result<Option<CompanionPersona>, sqlx::Error> {
+        self.load_genome_persona(instance_id, true).await
+    }
+
+    async fn load_genome_persona(
+        &self,
+        instance_id: Uuid,
+        any_status: bool,
+    ) -> Result<Option<CompanionPersona>, sqlx::Error> {
         #[derive(sqlx::FromRow)]
         struct Joined {
             // instance side
@@ -235,10 +252,11 @@ impl<'a> PersonaRepo<'a> {
                 {INSTANCE_ITEMS_SQL} \
              FROM engine.persona_instances pi \
              JOIN engine.persona_genomes pg ON pg.id = pi.genome_id \
-             WHERE pi.id = $1 AND pi.status = 'active'",
+             WHERE pi.id = $1 AND (pi.status = 'active' OR $3)",
         ))
         .bind(instance_id)
         .bind(PROMPT_ITEMS_PER_KIND)
+        .bind(any_status)
         .fetch_optional(self.pool)
         .await?;
 
@@ -684,6 +702,8 @@ mod tests {
 
         let companion = repo.load_companion(instance_id).await.unwrap();
         assert!(companion.is_none());
+        let companion = repo.load_companion_any_status(instance_id).await.unwrap();
+        assert_eq!(companion.unwrap().instance.status, "archived");
     }
 
     #[sqlx::test(migrations = "./migrations")]
