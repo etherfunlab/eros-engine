@@ -302,8 +302,8 @@ World Stories 按实例生活模拟）默认完全关闭：模型配置里没有
   - 迁移 `0093` 建 `engine.chat_scene_state`，每个角色实例一行，存她所在的地方和她上次的穿着。不论两个任务开没开，聊天回合都读它；画图时写入她的穿着，两个任务写入她所在的地方。启动带它的镜像之前先跑 `migrate`：没有这张表时，聊天回合照常进行，只是没有带入的地方和穿着；有地方要存的场景秘书行会丢掉；归档一段关系会失败；抹除路由会在提交墓碑之后失败（表建好之后再调用一次即可把抹除做完）。见 [v2.9.5 迁移指南](migrating/v2-9-5-turn-facts-and-scene-state.md)。
   - 回滚这个功能是一次配置部署，删掉两个 `filter_prompt` 即可；表可以留着。
 - **生活事件：** 角色一天里发生的事件是 `engine.persona_events` 里的行（见[生活事件与需求](life-events-needs.zh.md)）。
-- **迁移 `0116`（贴文配图与点名）：** 不论用不用[贴文配图](world-system.zh.md#贴文配图)，都要先跑 `migrate`，再启动带它的镜像：它给 `engine.world_posts` 加上 `with_image` 和 `image_request` 两列，给 `engine.world_post_comments` 加上 `mention_instance_id`，新镜像每次读写贴文和评论都会用到它们。它还让 `world_post` 成为 `engine.chat_images_events` 允许的 `source`。
-- **迁移 `0115`（群管理员）：** 先跑 `migrate`，再启动带它的镜像：它给 `engine.chat_session_members` 加上 `is_admin` 列，新镜像每次载入群成员都会读这一列，包括[群聊](group-chat.zh.md)的发送。
+- **迁移 `0116`（贴文配图与点名）：** 不论用不用[贴文配图](world-system.zh.md#贴文配图)，都要先跑 `migrate`，再启动带它的镜像：它给 `engine.world_posts` 加上 `with_image` 和 `image_request` 两列，给 `engine.world_post_comments` 加上 `mention_instance_id`，新镜像每次读写贴文和评论都会用到它们。它还让 `world_post` 成为 `engine.chat_images_events` 允许的 `source`。见[指南](migrating/v3-5-2-group-town-and-her-cycle.md)（英文）。
+- **迁移 `0115`（群管理员）：** 先跑 `migrate`，再启动带它的镜像：它给 `engine.chat_session_members` 加上 `is_admin` 列，新镜像每次载入群成员都会读这一列，包括[群聊](group-chat.zh.md)的发送。见[指南](migrating/v3-5-2-group-town-and-her-cycle.md)（英文）。
 - **迁移 `0114`（角色卡的 phases）：** 先跑 `migrate`，再启动带它的镜像：它给 `engine.persona_genomes` 加一个可空的列，新镜像每次载入角色都会读这一列。等没有旧镜像在服务之后，再发带 `data.phases` 或 `spec_version` 为 `"2.0"` 的卡。见[指南](migrating/v3-5-card-2-0-phases.md)（英文）。
 - **迁移 `0113`（事件剧本）：** 不论用不用[事件编剧](model-config.zh.md#tasksevent_script--事件编剧opt-in)，都要先跑 `migrate`，再启动带它的镜像：没有这两张表时，归档一段关系和抹除用户都会失败。任务的分组要比代码晚一次部署再加。见[指南](migrating/v3-5-event-scriptwriter.md)（英文）。
 - **自带密钥（可选）：** 让下游把终端用户的回复放到该用户自己的端点和 key 上生成；见 [byok.zh.md](byok.zh.md)。
