@@ -41,8 +41,8 @@ const REPLY_PASS_RESPONDERS: usize = 3;
 const TOWN_ROUND_COMMENTS_CAP: usize = 12;
 
 const WORLD_COMMENT_RULES: &str = "规则：\
-1) 只使用给出的 post_id 和 instance_id；发帖者不评论自己的贴子。\
-2) 评论要符合 relationships 里的角色关系，没有列出的两人互不相识；贴子下有用户（user）留言时，角色可以自然回应它。\
+1) 只使用给出的 post_id 和 instance_id；回复某条留言时，reply_to 填那条留言的 no（同一贴子下、别人写的），不是回复谁就省略；发帖者在自己的贴子下只回复别的角色，必须带 reply_to，不回复用户。\
+2) 评论要符合 relationships 里的角色关系，没有列出的两人互不相识；留言的 to 是它说话的对象；贴子下有用户（user）或别的角色的留言时，角色可以自然回应它。\
 3) 输出 0 到 N 条评论；没有值得评论的就输出空数组。每条评论一两句话，口语化。";
 
 /// Rule 4 of the comment round under a custom worldview; the three wordings
@@ -106,6 +106,10 @@ struct RoundComment {
     post_id: Uuid,
     author_instance_id: Uuid,
     content: String,
+    /// The `no` of the comment it answers. Whatever is not one leaves the
+    /// comment without a target.
+    #[serde(default)]
+    reply_to: serde_json::Value,
 }
 
 /// Run forever; spawn once at boot. Inert when the world subsystem is off,
@@ -315,6 +319,7 @@ async fn run_comment_round(
 
     let output = parse_comment_output(&raw.reply)
         .ok_or_else(|| "world_comment output did not parse".to_string())?;
+    let numbered = numbered(&posts, &threads);
     let mut inserted = 0usize;
     for entry in output.comments.into_iter().take(TOWN_ROUND_COMMENTS_CAP) {
         let Ok(c) = serde_json::from_value::<RoundComment>(entry) else {
@@ -326,7 +331,13 @@ async fn run_comment_round(
             continue;
         }
         match repo
-            .insert_round_comment(owner, c.post_id, c.author_instance_id, content)
+            .insert_round_comment(
+                owner,
+                c.post_id,
+                c.author_instance_id,
+                content,
+                target(&numbered, &c.reply_to),
+            )
             .await
         {
             Ok(true) => inserted += 1,
@@ -341,6 +352,23 @@ async fn run_comment_round(
         tracing::info!(%owner, inserted, "world_town: comment round persisted");
     }
     Ok(())
+}
+
+/// The comments of a round's payload in the order it lists them: the `no` of
+/// each is its index + 1 (spec 2027-01-02-town-reply-target-design.md §6).
+fn numbered(posts: &[FeedPost], threads: &HashMap<Uuid, Thread>) -> Vec<Uuid> {
+    posts
+        .iter()
+        .filter_map(|p| threads.get(&p.post_id))
+        .flat_map(|t| t.comments.iter().map(|c| c.comment_id))
+        .collect()
+}
+
+/// The comment a round comment's `reply_to` names. Whether it may be answered
+/// there is the insert's to say.
+fn target(numbered: &[Uuid], reply_to: &serde_json::Value) -> Option<Uuid> {
+    let at = usize::try_from(reply_to.as_u64()?).ok()?.checked_sub(1)?;
+    numbered.get(at).copied()
 }
 
 /// Whether the owner's replies of today have reached the cap.
@@ -471,8 +499,9 @@ async fn run_reply(
             let Some(card) = card else {
                 return Ok(ControlFlow::Continue(()));
             };
-            let comment = &thread.comments[at].content;
-            let mut speaker = load_speaker(state, cand.owner_uid, responder, &card, comment).await;
+            let comment = &thread.comments[at];
+            let mut speaker =
+                load_speaker(state, cand.owner_uid, responder, &card, &comment.content).await;
             if responder != author {
                 speaker.mentioned = true;
                 if let Some(world) = super::scene::world_line(&card.art_metadata) {
@@ -491,7 +520,7 @@ async fn run_reply(
             );
             let content = write_reply(state, resolved, payload).await?;
             let inserted = repo
-                .insert_reply_comment(cand.post_id, responder, &content)
+                .insert_reply_comment(cand.post_id, responder, &content, comment.comment_id)
                 .await
                 .map_err(|e| format!("reply insert failed: {e}"))?;
             if !inserted {
@@ -578,7 +607,9 @@ async fn write_reply(
 /// hers, in the order of each responder's earliest unanswered comment. The
 /// responder of a comment is the character it mentions, else `author`; only an
 /// `active` one owes anything. Any later comment of hers answers it, and a
-/// comment that mentions nobody is answered by anybody's `round` comment too.
+/// comment that mentions nobody is answered by anybody's `round` comment too;
+/// one that answers a character answers nothing of the user's (spec 2027-01-02-
+/// town-reply-target-design.md §7).
 /// The scan reads the same rule (`WorldTownRepo::list_reply_candidates`; spec
 /// 2027-01-01-group-join-turn-group-admins-town-pictures-and-town-mentions-
 /// design.md §7.4).
@@ -595,8 +626,9 @@ fn responders(
         let plain = comment.mention_instance_id.is_none();
         let responder = comment.mention_instance_id.unwrap_or(author);
         let answered = comments[i + 1..].iter().any(|later| {
-            later.author_instance_id == Some(responder)
-                || (plain && later.source.as_deref() == Some("round"))
+            later.reply_to_instance_id.is_none()
+                && (later.author_instance_id == Some(responder)
+                    || (plain && later.source.as_deref() == Some("round")))
         });
         if answered || !active.contains(&responder) {
             continue;
@@ -609,19 +641,26 @@ fn responders(
     owed
 }
 
-/// A thread as a town payload lists it, oldest first. `to` is on a comment
-/// that mentions somebody.
-fn thread_json(thread: &Thread) -> serde_json::Value {
+/// A thread as a town payload lists it, oldest first. `to` is on a user's
+/// comment that mentions somebody and on a character's that answers one.
+/// `first_no` numbers the comments from there.
+fn thread_json(thread: &Thread, first_no: Option<usize>) -> serde_json::Value {
     thread
         .comments
         .iter()
-        .map(|c| {
+        .enumerate()
+        .map(|(n, c)| {
             let mut entry = serde_json::json!({
                 "author": c.author_name.clone().unwrap_or_else(|| "user".into()),
                 "content": c.content,
             });
+            if let Some(first) = first_no {
+                entry["no"] = (first + n).into();
+            }
             if let Some(to) = &c.mention_name {
                 entry["to"] = to.clone().into();
+            } else if c.reply_to_comment_id.is_some() {
+                entry["to"] = c.reply_to_name.as_deref().unwrap_or("user").into();
             }
             entry
         })
@@ -804,6 +843,7 @@ fn comment_round_payload(
         })
         .collect();
     let empty = Thread::default();
+    let mut next_no = 1;
     let posts_json: Vec<serde_json::Value> = posts
         .iter()
         .map(|p| {
@@ -813,8 +853,9 @@ fn comment_round_payload(
                 "author_instance_id": p.instance_id,
                 "author": p.author_name,
                 "content": p.content,
-                "comments": thread_json(thread),
+                "comments": thread_json(thread, Some(next_no)),
             });
+            next_no += thread.comments.len();
             if thread.earlier() > 0 {
                 post["earlier_comments"] = thread.earlier().into();
             }
@@ -878,7 +919,7 @@ fn reply_payload(
     let mut data = serde_json::json!({
         "seed": seed,
         "post": { "author": post.author_name, "content": post.content },
-        "thread": thread_json(thread),
+        "thread": thread_json(thread, None),
     });
     if thread.earlier() > 0 {
         data["earlier_comments"] = thread.earlier().into();
@@ -915,8 +956,8 @@ fn reply_payload(
         let name = data["you"]["name"].as_str().unwrap_or_default();
         (
             format!(
-                "你是「{name}」。用户在「{author}」的贴文下 @ 了你（to 为你的留言），\
-                 请自然回应最近一条 @ 你的留言。"
+                "你是「{name}」。用户在「{author}」的贴文下 @ 了你（author 为 user、to 为你的留言），\
+                 请自然回应用户最近一条 @ 你的留言。"
             ),
             speaker.you.contains_key("world"),
             WORLD_REPLY_YOUR_WORLD_CLAUSE,
@@ -978,7 +1019,8 @@ fn world_comment_response_format() -> serde_json::Value {
                             "properties": {
                                 "post_id": { "type": "string" },
                                 "author_instance_id": { "type": "string" },
-                                "content": { "type": "string" }
+                                "content": { "type": "string" },
+                                "reply_to": { "type": ["integer", "null"] }
                             }
                         }
                     }
@@ -1415,7 +1457,7 @@ mod tests {
     }
 
     /// The comment round's rules under a custom worldview, as one line.
-    const RULES_UNDER_WORLDVIEW: &str = "规则：1) 只使用给出的 post_id 和 instance_id；发帖者不评论自己的贴子。2) 评论要符合 relationships 里的角色关系，没有列出的两人互不相识；贴子下有用户（user）留言时，角色可以自然回应它。3) 输出 0 到 N 条评论；没有值得评论的就输出空数组。每条评论一两句话，口语化。4) 评论的语气与内容必须符合 worldview 描述的世界观，不得出现与其冲突的时代或科技元素。";
+    const RULES_UNDER_WORLDVIEW: &str = "规则：1) 只使用给出的 post_id 和 instance_id；回复某条留言时，reply_to 填那条留言的 no（同一贴子下、别人写的），不是回复谁就省略；发帖者在自己的贴子下只回复别的角色，必须带 reply_to，不回复用户。2) 评论要符合 relationships 里的角色关系，没有列出的两人互不相识；留言的 to 是它说话的对象；贴子下有用户（user）或别的角色的留言时，角色可以自然回应它。3) 输出 0 到 N 条评论；没有值得评论的就输出空数组。每条评论一两句话，口语化。4) 评论的语气与内容必须符合 worldview 描述的世界观，不得出现与其冲突的时代或科技元素。";
 
     fn entry(name: &str, art: serde_json::Value) -> eros_engine_store::world::RosterEntry {
         eros_engine_store::world::RosterEntry {
@@ -1454,6 +1496,9 @@ mod tests {
             mention_instance_id: None,
             mention_name: None,
             source: None,
+            reply_to_comment_id: None,
+            reply_to_instance_id: None,
+            reply_to_name: None,
         };
         let thread = Thread {
             comments: vec![comment],
@@ -1479,7 +1524,7 @@ mod tests {
                 "author_instance_id": post.instance_id,
                 "author": "Aria",
                 "content": "开店了",
-                "comments": [{"author": "user", "content": "恭喜"}],
+                "comments": [{"author": "user", "content": "恭喜", "no": 1}],
             }],
             "worldview": "现代都市",
         });
@@ -1579,7 +1624,10 @@ mod tests {
                 .collect()
         };
         let d = payload(0);
-        assert_eq!(d["posts"][0]["comments"], said(&["c4", "c5"]));
+        let mut numbered = said(&["c4", "c5"]);
+        numbered[0]["no"] = 1.into();
+        numbered[1]["no"] = 2.into();
+        assert_eq!(d["posts"][0]["comments"], numbered);
         assert_eq!(d["posts"][0]["earlier_comments"], 3);
         let d = payload(1);
         assert_eq!(d["thread"], said(&["c3", "c4", "c5"]));
@@ -2164,7 +2212,7 @@ mod tests {
     }
 
     #[test]
-    fn a_thread_names_who_a_user_comment_mentions() {
+    fn a_thread_names_whom_a_comment_is_for() {
         let comment = |author: Option<&str>, content: &str, to: Option<&str>| {
             eros_engine_store::world_town::FeedComment {
                 comment_id: Uuid::new_v4(),
@@ -2176,24 +2224,48 @@ mod tests {
                 mention_instance_id: to.map(|_| Uuid::new_v4()),
                 mention_name: to.map(Into::into),
                 source: author.map(|_| "round".into()),
+                reply_to_comment_id: None,
+                reply_to_instance_id: None,
+                reply_to_name: None,
             }
+        };
+        let to_user = FeedComment {
+            reply_to_comment_id: Some(Uuid::new_v4()),
+            ..comment(Some("Rin"), "谢谢", None)
+        };
+        let to_rin = FeedComment {
+            reply_to_comment_id: Some(Uuid::new_v4()),
+            reply_to_instance_id: Some(Uuid::new_v4()),
+            reply_to_name: Some("Rin".into()),
+            ..comment(Some("Mo"), "真的", None)
         };
         let thread = Thread {
             comments: vec![
                 comment(None, "你看呢", Some("Rin")),
                 comment(None, "好看", None),
                 comment(Some("Rin"), "嗯", None),
+                to_user,
+                to_rin,
             ],
-            total: 3,
+            total: 5,
         };
         assert_eq!(
-            thread_json(&thread),
+            thread_json(&thread, None),
             serde_json::json!([
                 {"author": "user", "content": "你看呢", "to": "Rin"},
                 {"author": "user", "content": "好看"},
                 {"author": "Rin", "content": "嗯"},
+                {"author": "Rin", "content": "谢谢", "to": "user"},
+                {"author": "Mo", "content": "真的", "to": "Rin"},
             ])
         );
+        let numbers: Vec<_> = thread_json(&thread, Some(4))
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["no"].as_u64().unwrap())
+            .collect();
+        assert_eq!(numbers, [4, 5, 6, 7, 8]);
     }
 
     #[test]
@@ -2209,10 +2281,18 @@ mod tests {
             mention_instance_id: to,
             mention_name: to.map(|_| "她".into()),
             source: by.map(|(_, source)| source.into()),
+            reply_to_comment_id: None,
+            reply_to_instance_id: None,
+            reply_to_name: None,
         };
         let user = |to| comment(None, to);
         let round = |who| comment(Some((who, "round")), None);
         let reply = |who| comment(Some((who, "reply")), None);
+        let answering = |whom: Option<Uuid>, comment: FeedComment| FeedComment {
+            reply_to_comment_id: Some(Uuid::new_v4()),
+            reply_to_instance_id: whom,
+            ..comment
+        };
         let everybody = HashSet::from([author, b, c, d, e]);
         let without = |who| {
             let mut active = everybody.clone();
@@ -2242,6 +2322,34 @@ mod tests {
             (
                 "a plain comment, then the author's reply",
                 vec![user(None), reply(author)],
+                &everybody,
+                vec![],
+            ),
+            (
+                "a plain comment, then characters answering each other",
+                vec![
+                    user(None),
+                    answering(Some(b), round(c)),
+                    answering(Some(c), round(author)),
+                ],
+                &everybody,
+                vec![(author, 0)],
+            ),
+            (
+                "a plain comment, then a round comment to the user",
+                vec![user(None), answering(None, round(c))],
+                &everybody,
+                vec![],
+            ),
+            (
+                "a mention, then her answer to a character",
+                vec![user(Some(b)), answering(Some(c), round(b))],
+                &everybody,
+                vec![(b, 0)],
+            ),
+            (
+                "a mention, then her answer to the user",
+                vec![user(Some(b)), answering(None, reply(b))],
                 &everybody,
                 vec![],
             ),
@@ -2438,7 +2546,7 @@ mod tests {
 
         let p = user_payload(&mock, 0).await;
         assert!(
-            p.starts_with("你是「Bea」。用户在「Aria」的贴文下 @ 了你（to 为你的留言），请自然回应最近一条 @ 你的留言。只输出评论正文，一两句话，口语化，语气与内容须符合 worldview 描述的世界观。用用户最近那条留言所用的语言回复。除了留言本身，不要声称知道用户的事。\n\n"),
+            p.starts_with("你是「Bea」。用户在「Aria」的贴文下 @ 了你（author 为 user、to 为你的留言），请自然回应用户最近一条 @ 你的留言。只输出评论正文，一两句话，口语化，语气与内容须符合 worldview 描述的世界观。用用户最近那条留言所用的语言回复。除了留言本身，不要声称知道用户的事。\n\n"),
             "{p}"
         );
         let d = data_of(&p);
@@ -2525,9 +2633,154 @@ mod tests {
                 {"author": "Bea", "content": "来了"},
                 {"author": "user", "content": "好看"},
                 {"author": "user", "content": "你呢", "to": "Bea"},
-                {"author": "Aria", "content": "嗯"},
+                {"author": "Aria", "content": "嗯", "to": "user"},
             ])
         );
+        assert_eq!(
+            targets(&pool, post, "reply").await,
+            [
+                ("嗯".to_string(), Some("好看".to_string())),
+                ("嗯".to_string(), Some("你呢".to_string())),
+            ]
+        );
+    }
+
+    /// The comments of `source` under `post`, in order, each with the content
+    /// of the one it answers.
+    async fn targets(
+        pool: &sqlx::PgPool,
+        post: Uuid,
+        source: &str,
+    ) -> Vec<(String, Option<String>)> {
+        sqlx::query_as(
+            "SELECT c.content, t.content FROM engine.world_post_comments c \
+             LEFT JOIN engine.world_post_comments t ON t.id = c.reply_to_comment_id \
+             WHERE c.post_id = $1 AND c.source = $2 ORDER BY c.created_at, c.id",
+        )
+        .bind(post)
+        .bind(source)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+
+    /// Spec 2027-01-02-town-reply-target-design.md §5: one reply to several
+    /// comments of hers names the newest.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_reply_names_the_newest_comment_it_answers(pool: sqlx::PgPool) {
+        let (owner, author, _) = seed_town_world(&pool).await;
+        let (post, _) = seed_thread(&pool, owner, author, &[]).await;
+        user_says(&pool, post, &[("好看", None), ("在哪里", None)]).await;
+        let mock = MockServer::start().await;
+        answers(&mock).await;
+        let state = town_test_state(pool.clone(), &mock.uri(), REPLY_TOML);
+        reply_tick(&state).await;
+        assert_eq!(
+            targets(&pool, post, "reply").await,
+            [("嗯".to_string(), Some("在哪里".to_string()))]
+        );
+    }
+
+    /// Spec 2027-01-02-town-reply-target-design.md §6: a round comment carries
+    /// the target its `no` names, and stays without one when that is no
+    /// comment of the post; the author speaks under her own post only to
+    /// another character.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_round_comment_carries_the_target_it_names(pool: sqlx::PgPool) {
+        let (owner, author, rin) = seed_town_world(&pool).await;
+        // The newest post is listed first: 1 and 2 are under `post`, 3 under
+        // `older`.
+        let (older, _) = seed_thread(&pool, owner, author, &["Cai"]).await;
+        let (post, _) = seed_thread(&pool, owner, author, &["Bea"]).await;
+        user_says(&pool, post, &[("好看", None)]).await;
+        let say = |who: Uuid, content: &str, to: serde_json::Value| {
+            serde_json::json!({
+                "post_id": post, "author_instance_id": who, "content": content, "reply_to": to,
+            })
+        };
+        let output = serde_json::json!({"comments": [
+            say(rin, "回Bea", 1.into()),
+            say(rin, "回用户", 2.into()),
+            say(rin, "别的贴子", 3.into()),
+            say(rin, "没有这条", 4.into()),
+            say(rin, "零", 0.into()),
+            say(rin, "负数", (-1).into()),
+            say(rin, "字符串", "1".into()),
+            say(rin, "空", serde_json::Value::Null),
+            say(author, "作者回Bea", 1.into()),
+            say(author, "作者回用户", 2.into()),
+            say(author, "作者自言自语", serde_json::Value::Null),
+        ]});
+        let mock = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "g", "model": "w/c",
+                "choices": [{"message": {"content": output.to_string()}}],
+            })))
+            .mount(&mock)
+            .await;
+        let state = town_test_state(pool.clone(), &mock.uri(), COMMENT_TOML);
+        let resolved = state.model_config.resolve_world_comment().unwrap();
+        run_comment_round(&state, &resolved, owner).await.unwrap();
+
+        let d = data_of(&user_payload(&mock, 0).await);
+        assert_eq!(d["posts"][0]["post_id"], post.to_string());
+        assert_eq!(
+            d["posts"][0]["comments"],
+            serde_json::json!([
+                {"author": "Bea", "content": "来了", "no": 1},
+                {"author": "user", "content": "好看", "no": 2},
+            ])
+        );
+        assert_eq!(d["posts"][1]["post_id"], older.to_string());
+        assert_eq!(d["posts"][1]["comments"][0]["no"], 3);
+
+        let written = targets(&pool, post, "round").await;
+        let written: Vec<(&str, Option<&str>)> = written
+            .iter()
+            .map(|(content, to)| (content.as_str(), to.as_deref()))
+            .collect();
+        assert_eq!(
+            written,
+            [
+                ("来了", None),
+                ("回Bea", Some("来了")),
+                ("回用户", Some("好看")),
+                ("别的贴子", None),
+                ("没有这条", None),
+                ("零", None),
+                ("负数", None),
+                ("字符串", None),
+                ("空", None),
+                ("作者回Bea", Some("来了")),
+            ]
+        );
+    }
+
+    /// Spec 2027-01-02-town-reply-target-design.md §7: the author's answer to a
+    /// character leaves the user's comment to be answered.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn the_author_still_answers_the_user_after_a_character(pool: sqlx::PgPool) {
+        let (owner, author, _) = seed_town_world(&pool).await;
+        let (post, _) = seed_thread(&pool, owner, author, &["Bea"]).await;
+        user_says(&pool, post, &[("好看", None)]).await;
+        let hers: Uuid = sqlx::query_scalar(
+            "SELECT id FROM engine.world_post_comments \
+             WHERE post_id = $1 AND author_instance_id IS NOT NULL",
+        )
+        .bind(post)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(WorldTownRepo { pool: &pool }
+            .insert_round_comment(owner, post, author, "来坐", Some(hers))
+            .await
+            .unwrap());
+        let mock = MockServer::start().await;
+        answers(&mock).await;
+        let state = town_test_state(pool.clone(), &mock.uri(), REPLY_TOML);
+        reply_tick(&state).await;
+        assert_eq!(repliers(&pool, post).await, [author]);
     }
 
     /// Only the user's newest comment decides which header the author reads.
@@ -2545,6 +2798,9 @@ mod tests {
             mention_instance_id: to,
             mention_name: to.map(|_| "她".into()),
             source: by.map(|_| "reply".into()),
+            reply_to_comment_id: None,
+            reply_to_instance_id: None,
+            reply_to_name: None,
         };
         let user = |to| comment(None, to);
         for (case, comments, for_another) in [
@@ -2679,7 +2935,7 @@ mod tests {
         let mock = MockServer::start().await;
         answers(&mock).await;
         let state = town_test_state(pool.clone(), &mock.uri(), REPLY_TOML);
-        const HEAD: &str = "你是「Bea」。用户在「Aria」的贴文下 @ 了你（to 为你的留言），请自然回应最近一条 @ 你的留言。只输出评论正文，一两句话，口语化，";
+        const HEAD: &str = "你是「Bea」。用户在「Aria」的贴文下 @ 了你（author 为 user、to 为你的留言），请自然回应用户最近一条 @ 你的留言。只输出评论正文，一两句话，口语化，";
         for (n, clause) in [
             "语气与内容须符合 worldview 描述的世界观；you.world 是你出身的世界，与 worldview 冲突时以 worldview 为准。",
             "语气与内容须符合 you.world 描述的世界，没有 you.world 就按现代。",
