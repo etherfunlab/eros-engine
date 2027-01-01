@@ -3767,9 +3767,9 @@ fn build_pde_ctx(
 /// what a goodwill roll decided this turn (`accept`, `refuse` or
 /// `offline_reply`), absent when none did (spec 2026-12-13-water-group-and-
 /// goodwill-design.md §5). `accept_chance` is the threshold the goodwill roll
-/// was held to on a lifted turn, also recorded on a `sex_together` her cycle
-/// changes, whoever settled it, and `refuse_chance` the taste roll's once
-/// softened, each absent otherwise (spec
+/// was held to when it ran on a lifted turn or on a `sex_together` her cycle
+/// changes, and `refuse_chance` the taste roll's once softened, each absent
+/// otherwise (spec
 /// 2026-12-19-goodwill-and-bond-lifts-on-fkk-and-unprotected-sex-design.md §5,
 /// 2027-01-01-her-cycle-period-asks-and-ovulation-day-design.md). `fame` is the
 /// user's fame as read on a turn that carries an action, absent on any other
@@ -7291,13 +7291,12 @@ pub(crate) fn run_stream_with(
             goodwill_roll = Some(response.as_str());
         }
         // The goodwill roll's accept chance, for the decision audit: when the
-        // roll ran on a lifted turn (§5), and on every `sex_together` her
-        // cycle changes, whoever settled it (spec 2027-01-01-her-cycle-period-
-        // asks-and-ovulation-day-design.md).
-        let lifted_roll = !refused_by_rule
+        // roll ran on a lifted turn (§5) or on a `sex_together` her cycle
+        // changes (spec 2027-01-01-her-cycle-period-asks-and-ovulation-day-
+        // design.md).
+        let accept_chance = (!refused_by_rule
             && taste_roll.is_none()
-            && lift != eros_engine_core::goodwill::Lift::None;
-        let accept_chance = (lifted_roll || cycle != pde::CycleLift::None)
+            && (lift != eros_engine_core::goodwill::Lift::None || cycle != pde::CycleLift::None))
             .then(|| {
                 eros_engine_core::goodwill::chance_to_accept(
                     lift,
@@ -39938,14 +39937,16 @@ data: [DONE]\n\n"
             } else {
                 assert_eq!((response.as_str(), by.as_str()), ("accept", "judge"));
             }
-            // Recorded whoever settled it: nothing from goodwill or fame.
-            assert_eq!(accept_chance_of(&pool, umid).await, Some(0.0), "{by}");
+            // No roll on goodwill runs on a turn the taste roll settled;
+            // where one runs, nothing from goodwill or fame.
+            let recorded = (by != "taste_roll").then_some(0.0);
+            assert_eq!(accept_chance_of(&pool, umid).await, recorded, "{by}");
         }
         assert!(by_taste > 0, "the taste roll refused none of 24 turns");
     }
 
-    /// Part C: three times the chance on her ovulation day, recorded with or
-    /// without a lift, whoever settles the answer.
+    /// Part C: three times the chance on her ovulation day, recorded on an ask
+    /// without a lift; none the day before, or for another action on the day.
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn on_her_ovulation_day_the_accept_is_tripled(pool: PgPool) {
         use eros_engine_core::types::UserAction;
