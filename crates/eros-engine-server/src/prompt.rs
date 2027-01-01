@@ -1399,6 +1399,7 @@ pub(crate) fn action_phrase(a: &UserAction) -> String {
         UserAction::AskWear { style, name } => match style {
             Some(WearStyle::Topless) => "想让你把上身的衣服脱了".into(),
             Some(WearStyle::Leaf) => "想让你只用几片树叶遮住身体".into(),
+            Some(WearStyle::Foam) => "想让你只用泡沫遮住身体".into(),
             Some(style) => match wear_words(*style, name.as_deref()) {
                 Some(words) => format!("想让你换上{words}"),
                 None => "想让你换身衣服".into(),
@@ -2786,6 +2787,10 @@ pub(crate) fn ask_wear_outcomes(a: &UserAction) -> Option<(&'static str, &'stati
             style: Some(WearStyle::Leaf),
             ..
         } => Some(("只用几片树叶遮着", "不换")),
+        UserAction::AskWear {
+            style: Some(WearStyle::Foam),
+            ..
+        } => Some(("只用泡沫遮着", "不换")),
         UserAction::AskWear { .. } => Some(("换上", "不换")),
         UserAction::AskWearAccessory { accessory } => Some((accessory.verb(), accessory.refusal())),
         _ => None,
@@ -11900,7 +11905,10 @@ mod tests {
             "想让你换身衣服"
         );
         for s in WearStyle::ALL {
-            if !matches!(s, WearStyle::Topless | WearStyle::Leaf | WearStyle::Custom) {
+            if !matches!(
+                s,
+                WearStyle::Topless | WearStyle::Leaf | WearStyle::Foam | WearStyle::Custom
+            ) {
                 assert_eq!(
                     action_phrase(&ask(Some(s), None)),
                     format!("想让你换上{}", s.zh().unwrap())
@@ -11920,6 +11928,18 @@ mod tests {
         };
         assert_eq!(action_phrase(&leaf), "想让你只用几片树叶遮住身体");
         assert_eq!(ask_wear_outcomes(&leaf), Some(("只用几片树叶遮着", "不换")));
+    }
+
+    /// Spec 2027-01-01-ask-wear-foam-design.md.
+    #[test]
+    fn foam_reads_as_the_spec_says() {
+        use eros_engine_core::types::{UserAction, WearStyle};
+        let foam = UserAction::AskWear {
+            style: Some(WearStyle::Foam),
+            name: None,
+        };
+        assert_eq!(action_phrase(&foam), "想让你只用泡沫遮住身体");
+        assert_eq!(ask_wear_outcomes(&foam), Some(("只用泡沫遮着", "不换")));
     }
 
     /// What the judge reads an `ask_wear`'s answers as (spec

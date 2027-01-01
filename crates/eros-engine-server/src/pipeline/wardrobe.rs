@@ -57,6 +57,10 @@ pub(crate) struct AskedWear {
 /// together-actions-leaf-makeup-thunder-design.md §3).
 const LEAF: &str = "身上只用几片树叶遮着";
 
+/// Her clothing on an accepted `foam` (spec 2027-01-01-ask-wear-foam-
+/// design.md).
+const FOAM: &str = "身上只用泡沫遮着";
+
 /// The bare half of the `topless` line.
 const TOPLESS: &str = "上身什么都没穿";
 
@@ -77,6 +81,7 @@ pub(crate) fn asked_wear(
         Some(WearStyle::Swimsuit) => swimsuit(water, false),
         Some(WearStyle::Towel) => Some(towel_line(water.romance_compatible)),
         Some(WearStyle::Leaf) => Some(LEAF),
+        Some(WearStyle::Foam) => Some(FOAM),
         _ => None,
     }
     .map(String::from);
@@ -1406,6 +1411,15 @@ mod tests {
             assert_eq!(a.wear, "leaf");
         }
 
+        // Foam (spec 2027-01-01-ask-wear-foam-design.md): the engine's line
+        // for any pair.
+        for w in [&her, &water(Wearer::Female, false, 0.97)] {
+            let a = ask(Some(Foam), None, w);
+            assert_eq!(a.engine.as_deref(), Some("身上只用泡沫遮着"));
+            assert_eq!(a.fallback, a.engine);
+            assert_eq!(a.wear, "foam");
+        }
+
         assert_eq!(
             ask(Some(Maid), None, &her),
             AskedWear {
@@ -1445,7 +1459,10 @@ mod tests {
         );
 
         for style in WearStyle::ALL {
-            if matches!(style, Swimsuit | Towel | Leaf | Topless | Favorite | Custom) {
+            if matches!(
+                style,
+                Swimsuit | Towel | Leaf | Foam | Topless | Favorite | Custom
+            ) {
                 continue;
             }
             let a = ask(Some(style), None, &her);
