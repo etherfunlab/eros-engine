@@ -203,6 +203,10 @@ pub(crate) struct TurnFacts {
     pub action_undress: Option<Undress>,
     /// Her answer to the user's action.
     pub action_response: Option<ActionResponse>,
+    /// She accepted a `sex_together` on her ovulation day, read by the reply
+    /// alone (spec 2027-01-01-her-cycle-period-asks-and-ovulation-day-
+    /// design.md Part C).
+    pub rough: bool,
     /// How far the user's `fkk` undresses her this turn, by the turn's
     /// compatibility: the foreground's on the event under way; on a turn an
     /// accepted `ask_wear` dresses, that ask's own, the event's never (spec

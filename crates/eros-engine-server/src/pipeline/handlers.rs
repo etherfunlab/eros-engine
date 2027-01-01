@@ -1845,6 +1845,7 @@ pub(crate) async fn build_reply_request_with(
             a.fkk_undress(*fkk, compatible),
             response,
             input.persona.genome.tip_personality.as_deref(),
+            facts.rough,
         ));
     }
 
@@ -2131,6 +2132,7 @@ pub(crate) async fn build_emotional_reply_request(
                 undress,
                 response,
                 input.persona.genome.tip_personality.as_deref(),
+                facts.rough,
             ));
     }
     // The driving row in its model-facing form (image preamble and action
