@@ -1604,11 +1604,10 @@ async fn try_travel(
     }
     // Her period is no background and holds back no travel ask (spec
     // 2026-11-24-period-cycle-design.md §9).
-    let background = (EventRepo { pool: &state.pool })
+    let current = (EventRepo { pool: &state.pool })
         .current(instance_id, None, now, None)
-        .await?
-        .background;
-    if background.is_some()
+        .await?;
+    if current.lasting_background().is_some()
         || !her.wants(Want::Trip).await
         || !runway_clear(state, session_id, instance_id, now).await?
     {
@@ -1682,7 +1681,7 @@ async fn meal_held_back(
         .incident()
         .is_some_and(|e| e.kind.together_group().is_some())
         || current
-            .background
+            .lasting_background()
             .is_some_and(|e| e.kind != EventKind::TravelingTogether))
 }
 
@@ -7662,5 +7661,36 @@ mod tests {
         let work = now.background.expect("her work, behind it");
         assert_eq!(work.kind, EventKind::TempWork);
         assert!(work.ends_at > Utc::now() + Duration::hours(23), "{work:?}");
+    }
+
+    /// Spec 2027-01-02-middle-ground-events-and-four-draw-changes-design.md
+    /// §5.5: her trip ask and her meal asks wait for a background that
+    /// lasts (she is away, ill or apart), not for her work gone on behind
+    /// an incident.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn her_work_behind_an_incident_holds_back_neither_a_trip_nor_a_meal(pool: PgPool) {
+        for meal in [false, true] {
+            let (s, text, kind) = if meal {
+                (eat_scene(&pool, 12).await, EAT_TEXT, "eat_together")
+            } else {
+                let s = scene_with_lines(&pool, 0.5, 0.5).await;
+                s.record_bond_only().await;
+                s.set_status("partner", false).await;
+                (s, TRAVEL_TEXT, "travel_together")
+            };
+            s.event_under_way_as(EventKind::TempWork, "work").await;
+            s.event_under_way_as(EventKind::Reading, "read").await;
+            let now = EventRepo { pool: &pool }
+                .current(s.instance_id, None, Utc::now(), None)
+                .await
+                .unwrap();
+            assert_eq!(now.background.map(|e| e.kind), Some(EventKind::TempWork));
+            let mock = mock_llm(WARM, Some(text)).await;
+            let state = with_models(test_state(pool.clone()), &mock.uri());
+            for _ in 0..3 {
+                s.turn(&state, SEEN).await;
+            }
+            assert_eq!(s.kinds().await, vec![pending(kind)], "{kind}");
+        }
     }
 }

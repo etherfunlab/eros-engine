@@ -92,6 +92,16 @@ impl CurrentEvents {
         }
     }
 
+    /// The background that lasts: a row of a background kind (she is away,
+    /// ill or apart), not a middle-ground event gone on behind an incident
+    /// (spec 2027-01-02-middle-ground-events-and-four-draw-changes-design.md
+    /// §5.5).
+    pub fn lasting_background(&self) -> Option<&EventRecord> {
+        self.background
+            .as_ref()
+            .filter(|e| e.kind.slot() == Slot::Background)
+    }
+
     /// Whether the foreground goes on behind `starting`, an event that begins
     /// this moment: `starting` is an incident and the foreground is a
     /// middle-ground event with room behind it.
