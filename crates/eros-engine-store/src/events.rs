@@ -218,9 +218,16 @@ pub const BESIDE_A_GUARDED_EVENT: chrono::Duration = chrono::Duration::seconds(1
 /// The middle-ground kinds that give way when no background is under way
 /// (`EventKind::has_room_behind`), as the strings a query binds.
 fn give_way_strs() -> Vec<&'static str> {
+    give_way_to(None)
+}
+
+/// [`give_way_strs`], or with a background that is starting, those of them
+/// it may start over (`events::background_fits_over`).
+fn give_way_to(background: Option<EventKind>) -> Vec<&'static str> {
     EventKind::MIDDLE
         .into_iter()
         .filter(|k| k.has_room_behind(false))
+        .filter(|k| background.is_none_or(|b| events::background_fits_over(b, *k)))
         .map(EventKind::as_str)
         .collect()
 }
@@ -359,7 +366,10 @@ impl EventRepo<'_> {
         .bind(e.kind.is_background())
         .bind(&background)
         .bind(&blocking)
-        .bind(give_way_strs())
+        // A background starts over a middle-ground event only when it would
+        // not have ruled it out; the draw's own filter can have read the
+        // table before her work was written.
+        .bind(give_way_to(e.kind.is_background().then_some(e.kind)))
         .bind(e.kind.is_middle())
         .bind(kind_strs(Slot::Background))
         .fetch_optional(&mut *tx)
@@ -4900,7 +4910,7 @@ mod tests {
     #[sqlx::test(migrations = "./migrations")]
     async fn a_drawn_event_lands_over_a_middle_ground_event_with_room_behind(pool: PgPool) {
         // (what is under way, what is drawn, whether it is written)
-        let cases: [(&[EventKind], EventKind, bool); 7] = [
+        let cases: [(&[EventKind], EventKind, bool); 9] = [
             (&[TempWork], Reading, true),
             (&[BusinessTrip, TempWork], Reading, false),
             (&[OnAPlane], Reading, false),
@@ -4908,6 +4918,10 @@ mod tests {
             (&[TempWork, Gaming], BusinessTrip, false),
             (&[TempWork], WatchingShow, false),
             (&[OnAPlane], BusinessTrip, false),
+            // A background that would have ruled her work out does not start
+            // over it, whatever a draw read before her work was written.
+            (&[TempWork], Hospitalized, false),
+            (&[WantToGoOut], Hospitalized, true),
         ];
         for (under_way, drawn, written) in cases {
             let (_, i, s) = instance_and_session(&pool).await;

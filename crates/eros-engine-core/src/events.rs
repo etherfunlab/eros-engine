@@ -473,7 +473,8 @@ pub struct Grounds {
 pub fn arrange(foreground: &[EventKind], together: bool, background: bool) -> Grounds {
     let newest = (!foreground.is_empty()).then_some(0);
     let middle = foreground.iter().rposition(|k| k.is_middle());
-    let other = foreground.iter().position(|k| !k.is_middle());
+    // The newest row that came after it, a second middle-ground one included.
+    let other = (0..foreground.len()).find(|i| Some(*i) != middle);
     let (front, behind) = match middle {
         None => (newest, None),
         Some(m) if foreground[m].guards_front(background) => (Some(m), None),
@@ -701,8 +702,8 @@ impl EventKind {
 
     /// The kinds bad enough that she may ask for sex out of temper within the
     /// hour (spec 2026-12-29-angry-sex-unprotected-ask-and-two-together-
-    /// actions-design.md §5.2): a quarrel, a scolding or a blow, a bad mood,
-    /// an ex, the police.
+    /// actions-design.md §5.2): a quarrel, a scolding or a blow, an ex, the
+    /// police.
     pub const BAD_EVENTS: [EventKind; 17] = [
         EventKind::WantQuarrel,
         EventKind::WantQuarrelStranger,
@@ -3789,6 +3790,14 @@ fn rules_out(background: EventKind, kind: EventKind) -> bool {
     }
 }
 
+/// Whether `background` may start while the middle-ground event `middle` is
+/// under way with room behind it: not when it would have ruled that kind
+/// out, as a stay in hospital rules out her work (spec 2027-01-02-middle-
+/// ground-events-and-four-draw-changes-design.md §5.3).
+pub fn background_fits_over(background: EventKind, middle: EventKind) -> bool {
+    !rules_out(background, middle)
+}
+
 /// An event that already happened (or is under way).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PastEvent {
@@ -3978,7 +3987,11 @@ pub fn draw(input: &DrawInput, rolls: Rolls) -> Option<Drawn> {
         })
         // Over a middle-ground event: no second one, and no background that
         // would have ruled it out.
-        .filter(|k| over.is_none_or(|m| !k.is_middle() && !(k.is_background() && rules_out(*k, m))))
+        .filter(|k| {
+            over.is_none_or(|m| {
+                !k.is_middle() && !(k.is_background() && !background_fits_over(*k, m))
+            })
+        })
         .collect();
     let categories: Vec<(EventCategory, f64)> = EventCategory::ALL
         .into_iter()
@@ -11974,6 +11987,25 @@ mod tests {
         );
         assert_eq!(arrange(&[Reading], false, true), g(Some(0), None));
         assert_eq!(arrange(&[], true, false), g(None, None));
+        // Two middle-ground rows, which no writer leaves: the older one with
+        // room behind it gives way to the newer, and a vehicle stays in front
+        // of whatever is newer.
+        assert_eq!(
+            arrange(&[OnAPlane, TempWork], false, false),
+            g(Some(0), Some(1))
+        );
+        assert_eq!(
+            arrange(&[WatchingShow, TempWork], false, false),
+            g(Some(0), Some(1))
+        );
+        assert_eq!(
+            arrange(&[TempWork, OnAPlane], false, false),
+            g(Some(1), None)
+        );
+        assert!(!background_fits_over(Hospitalized, TempWork));
+        assert!(!background_fits_over(PostSurgery, WatchingShow));
+        assert!(background_fits_over(Hospitalized, WantToGoOut));
+        assert!(background_fits_over(BusinessTrip, TempWork));
     }
 
     /// §5.3.
