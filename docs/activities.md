@@ -83,7 +83,9 @@ stored affinity after time decay, the same read the turn makes:
 For either length the gate also fails while she is out of reach: an offline incident under way,
 `taking_space` included, or another date of hers that has not ended. The second case is an
 invitation queued or sent while the turn that opened the other date was still being generated;
-once a date is open, the send routes turn invitations away. The pair's `affinity_scope` and the
+once a date is open, the send routes turn invitations away. It fails too while a background is
+under way and a `temp_work` is her foreground: the date would cut her work off
+([the middle ground](life-events-needs.md#the-middle-ground)). The pair's `affinity_scope` and the
 chemistry line are not read.
 
 A failed gate refuses the invitation the way the habit roll refuses a give: the response
@@ -118,7 +120,8 @@ persona instance's lock, writes:
 1. the sub-session: an `engine.chat_sessions` row with `channel = 'activity'` and the parent's
    user and instance;
 2. the `on_a_date` event, from her reply's `sent_at`, lasting 1 or 4 hours. It ends an incident
-   under way and the cooldown of a together action, as an accepted life choice does; a background carries on underneath;
+   under way and the cooldown of a together action, as an accepted life choice does; a background carries on underneath,
+   and a [middle-ground](life-events-needs.md#the-middle-ground) event with room behind it is not ended and goes on behind the date;
 3. the `engine.activities` row that ties the invitation, the sub-session and the event
    together.
 
