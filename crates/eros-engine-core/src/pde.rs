@@ -381,12 +381,18 @@ pub fn together_ruled_out(event: &Event, machine: bool, chemistry: f64) -> bool 
 
 /// Whether this turn's action is a together action she cannot take up from
 /// where she is, ruled out before the judge (spec 2026-12-21-together-
-/// actions-on-a-vehicle-design.md §4): her `foreground` is a vehicle
-/// ([`crate::events::EventKind::is_vehicle`]) and the action would place a
-/// together event. A `sex_together` and a `custom_together` are left to the
-/// judge; accepted, they do not replace the vehicle either. Such a refusal
-/// drops no tier.
-pub fn vehicle_ruled_out(event: &Event, foreground: Option<crate::events::EventKind>) -> bool {
+/// actions-on-a-vehicle-design.md §4; spec 2027-01-02-middle-ground-events-
+/// and-four-draw-changes-design.md §5.4): her `foreground` is guarded
+/// ([`crate::events::EventKind::guards_front`]: a vehicle, or a `temp_work`
+/// while a background is under way, `background`) and the action would place
+/// a together event. A `sex_together` and a `custom_together` are left to
+/// the judge; accepted, they do not replace the guarded event either. Such a
+/// refusal drops no tier.
+pub fn guard_ruled_out(
+    event: &Event,
+    foreground: Option<crate::events::EventKind>,
+    background: bool,
+) -> bool {
     let Event::UserMessage {
         action: Some(action),
         ..
@@ -394,7 +400,7 @@ pub fn vehicle_ruled_out(event: &Event, foreground: Option<crate::events::EventK
     else {
         return false;
     };
-    foreground.is_some_and(crate::events::EventKind::is_vehicle)
+    foreground.is_some_and(|kind| kind.guards_front(background))
         && action.together_kind().is_some()
         && !matches!(
             action,
@@ -1594,6 +1600,46 @@ mod tests {
         }
     }
 
+    /// Spec 2027-01-02-middle-ground-events-and-four-draw-changes-design.md
+    /// §5.4: a `temp_work` with no room behind it is guarded as a vehicle is.
+    #[test]
+    fn a_together_action_is_ruled_out_over_a_temp_work_during_a_background() {
+        use crate::events::EventKind;
+        let sex: UserAction =
+            serde_json::from_value(serde_json::json!({"type": "sex_together"})).unwrap();
+        let custom = UserAction::CustomTogether {
+            text: "看窗外的云".into(),
+        };
+        let refused = [
+            UserAction::ViewHouseTogether,
+            UserAction::WalkTogether,
+            UserAction::ShowerTogether,
+        ];
+        for a in &refused {
+            assert!(
+                guard_ruled_out(&action_msg(a.clone()), Some(EventKind::TempWork), true),
+                "{a:?}"
+            );
+            for (foreground, background) in [
+                (Some(EventKind::TempWork), false),
+                (Some(EventKind::WatchingShow), true),
+                (Some(EventKind::Breakup), true),
+                (None, true),
+            ] {
+                assert!(
+                    !guard_ruled_out(&action_msg(a.clone()), foreground, background),
+                    "{a:?} {foreground:?} {background}"
+                );
+            }
+        }
+        for a in [sex, custom, UserAction::Hug] {
+            assert!(
+                !guard_ruled_out(&action_msg(a.clone()), Some(EventKind::TempWork), true),
+                "{a:?}"
+            );
+        }
+    }
+
     /// Spec 2026-12-21-together-actions-on-a-vehicle-design.md §4.
     #[test]
     fn a_together_action_is_ruled_out_on_a_vehicle() {
@@ -1614,13 +1660,13 @@ mod tests {
         for vehicle in EventKind::VEHICLES {
             for a in &refused {
                 assert!(
-                    vehicle_ruled_out(&action_msg(a.clone()), Some(vehicle)),
+                    guard_ruled_out(&action_msg(a.clone()), Some(vehicle), false),
                     "{a:?} on {vehicle:?}"
                 );
             }
             for a in &never {
                 assert!(
-                    !vehicle_ruled_out(&action_msg(a.clone()), Some(vehicle)),
+                    !guard_ruled_out(&action_msg(a.clone()), Some(vehicle), false),
                     "{a:?} on {vehicle:?}"
                 );
             }
@@ -1635,7 +1681,7 @@ mod tests {
         ] {
             for a in &refused {
                 assert!(
-                    !vehicle_ruled_out(&action_msg(a.clone()), foreground),
+                    !guard_ruled_out(&action_msg(a.clone()), foreground, false),
                     "{a:?} {foreground:?}"
                 );
             }

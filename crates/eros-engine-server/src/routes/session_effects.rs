@@ -1040,7 +1040,7 @@ mod tests {
                     instance_id,
                     session_id,
                     event_key: "k1",
-                    kind: eros_engine_core::events::EventKind::Irritable,
+                    kind: eros_engine_core::events::EventKind::WantQuarrel,
                     started_at: now - chrono::Duration::minutes(5),
                     ends_at: now + chrono::Duration::hours(1),
                 },

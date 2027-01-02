@@ -1628,10 +1628,10 @@ mod tests {
         seed_scripted_event(
             &pool,
             s.session_id,
-            "temp_work",
+            "reading",
             (now - Duration::hours(1), now + Duration::hours(2)),
-            "临时被叫回公司改标书",
-            &["数据源是错的", "上司打电话来了"],
+            "在读一本放了很久的小说",
+            &["读到主角离家那一章", "泡了一杯茶"],
             &[now - Duration::minutes(40)],
         )
         .await;
@@ -1647,7 +1647,7 @@ mod tests {
         let system = asked[0]["messages"][0]["content"].as_str().unwrap();
         assert!(system.contains("- 正在经历：和对方一起吃饭"), "{system}");
         assert!(!system.contains("的经过"), "{system}");
-        assert!(!system.contains("临时接到工作"), "{system}");
+        assert!(!system.contains("在看书"), "{system}");
     }
 
     /// A user message that landed after the request began: her answer yields

@@ -104,7 +104,6 @@ pub enum EventKindDto {
     Gaming,
     AwayFromPhone,
     Unwell,
-    Irritable,
     Busy,
     InBattle,
     Napping,
@@ -282,7 +281,6 @@ impl From<EventKindDto> for EventKind {
             EventKindDto::Gaming => EventKind::Gaming,
             EventKindDto::AwayFromPhone => EventKind::AwayFromPhone,
             EventKindDto::Unwell => EventKind::Unwell,
-            EventKindDto::Irritable => EventKind::Irritable,
             EventKindDto::Busy => EventKind::Busy,
             EventKindDto::InBattle => EventKind::InBattle,
             EventKindDto::Napping => EventKind::Napping,
@@ -449,7 +447,6 @@ impl From<EventKind> for EventKindDto {
             EventKind::Gaming => EventKindDto::Gaming,
             EventKind::AwayFromPhone => EventKindDto::AwayFromPhone,
             EventKind::Unwell => EventKindDto::Unwell,
-            EventKind::Irritable => EventKindDto::Irritable,
             EventKind::Busy => EventKindDto::Busy,
             EventKind::InBattle => EventKindDto::InBattle,
             EventKind::Napping => EventKindDto::Napping,
@@ -1305,7 +1302,14 @@ async fn plan_event(
         return Ok((EventPlan::Stored, traits));
     }
 
-    let background = current.background.as_ref().map(|e| e.kind);
+    // What the drawn event is told from: the background, or the
+    // middle-ground event that gives way to it (spec 2027-01-02-middle-
+    // ground-events-and-four-draw-changes-design.md §5.6).
+    let background = current
+        .under(drawn.kind)
+        .background
+        .as_ref()
+        .map(|e| e.kind);
     let on_period = current
         .cycle
         .as_ref()
@@ -2367,6 +2371,66 @@ mod tests {
         );
     }
 
+    /// Spec 2027-01-02-middle-ground-events-and-four-draw-changes-design.md
+    /// §5.3, §5.6: an incident is drawn over her work when no background is
+    /// under way, told from her work, which goes on behind it.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_incident_over_her_work_is_told_from_her_work(pool: PgPool) {
+        let user_id = Uuid::new_v4();
+        let (instance_id, session_id) = setup(&pool, user_id).await;
+        let started = Utc::now() - chrono::Duration::hours(1);
+        eros_engine_store::events::EventRepo { pool: &pool }
+            .insert(
+                &eros_engine_store::events::NewEvent {
+                    instance_id,
+                    session_id,
+                    event_key: "work",
+                    kind: EventKind::TempWork,
+                    started_at: started,
+                    ends_at: started + chrono::Duration::hours(4),
+                },
+                None,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let mock = MockServer::start().await;
+        mount_companion(&mock, "忙里偷闲看到一只小猫").await;
+        let state = with_companion(test_state(pool.clone()), &mock.uri());
+        let out = draw_event_at(
+            &state,
+            session_id,
+            user_id,
+            req("k1", Some(vec![EventKindDto::AnimalEncounter])),
+            Utc::now(),
+            rolls(0.5),
+        )
+        .await
+        .unwrap();
+        assert!(out.event.is_some());
+        let c = calls(&mock).await;
+        let msgs = c[0]["messages"].as_array().unwrap();
+        assert_eq!(
+            msgs.last().unwrap()["content"],
+            json!("（你临时接到一份工作，正在处理。你刚在路上遇到了一只小动物。对方当时不在场，还不知道这件事。你拿起手机，想跟对方说说。）")
+        );
+        assert!(
+            c[0].to_string()
+                .contains("- 正在经历：临时接到工作（约 3 小时后结束）"),
+            "{}",
+            c[0]
+        );
+        let now = eros_engine_store::events::EventRepo { pool: &pool }
+            .current(instance_id, None, Utc::now(), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            now.foreground.map(|e| e.kind),
+            Some(EventKind::AnimalEncounter)
+        );
+        assert_eq!(now.background.map(|e| e.kind), Some(EventKind::TempWork));
+    }
+
     #[sqlx::test(migrations = "../eros-engine-store/migrations")]
     async fn an_incident_during_a_trip_is_told_from_the_trip(pool: PgPool) {
         let user_id = Uuid::new_v4();
@@ -3317,6 +3381,7 @@ mod tests {
             "hit_someone",
             "got_hit",
             "scolded_superior",
+            "irritable",
         ] {
             for kinds in [
                 json!([name]),

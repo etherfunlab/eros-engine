@@ -672,7 +672,6 @@ fn plain_kind_cue(
         Reading => "（你正在看书。）".into(),
         Gaming => "（你正在打游戏。）".into(),
         Unwell => "（你现在有点不舒服。）".into(),
-        Irritable => "（你现在心里很烦躁。）".into(),
         Busy => "（你接下来要忙一阵，这段时间顾不上看手机。）".into(),
         InBattle => "（你接下来要去打一场硬仗，一段时间顾不上手机。）".into(),
         // Told only by a persona who goes dark, and only from rung 2
@@ -767,7 +766,9 @@ fn plain_kind_cue(
 
 /// How a foreground event's cue opens during a background (spec
 /// 2026-10-15-life-events-v2-design.md §3.4) or, for `Period`, during her
-/// period; `None` for a foreground kind.
+/// period, or over a middle-ground event that has stepped back behind it
+/// (spec 2027-01-02-middle-ground-events-and-four-draw-changes-design.md
+/// §5.6); `None` for any other foreground kind.
 fn background_state(kind: EventKind) -> Option<&'static str> {
     use EventKind::*;
     Some(match kind {
@@ -779,6 +780,11 @@ fn background_state(kind: EventKind) -> Option<&'static str> {
         ShortTrip => "你正在短途旅行",
         LongTrip => "你正在长途旅行",
         HometownVisit => "你正在老家",
+        TempWork => "你临时接到一份工作，正在处理",
+        WatchingShow => "你正在看一场演出",
+        WantToGoOut => "你正想出门走走",
+        WantToGoHome => "你正想回家",
+        Breakup => "你刚和交往的人分手了",
         _ => return None,
     })
 }
@@ -1835,7 +1841,6 @@ mod tests {
             (EventKind::Reading, "（你正在看书。）"),
             (EventKind::Gaming, "（你正在打游戏。）"),
             (EventKind::Unwell, "（你现在有点不舒服。）"),
-            (EventKind::Irritable, "（你现在心里很烦躁。）"),
             (EventKind::WantToGoOut, "（你现在很想出门走走。）"),
             (EventKind::WantToGoHome, "（你现在很想回家。）"),
             (EventKind::Period, "（你的月经来了。）"),
@@ -2269,6 +2274,33 @@ mod tests {
                     "{kind:?} {bg:?}"
                 );
             }
+        }
+    }
+
+    /// Spec 2027-01-02-middle-ground-events-and-four-draw-changes-design.md
+    /// §5.6: a middle-ground event that has stepped back opens the cue of
+    /// what is drawn over it.
+    #[test]
+    fn an_incident_over_a_middle_ground_event_opens_with_its_state() {
+        use EventKind::*;
+        for (behind, opening) in [
+            (TempWork, "你临时接到一份工作，正在处理"),
+            (WatchingShow, "你正在看一场演出"),
+            (WantToGoOut, "你正想出门走走"),
+            (WantToGoHome, "你正想回家"),
+            (Breakup, "你刚和交往的人分手了"),
+        ] {
+            let cue = event_cue(
+                Reading,
+                Duration::hours(1),
+                Some(behind),
+                1,
+                &PersonaTraits::default(),
+                None,
+                false,
+                false,
+            );
+            assert!(cue.starts_with(&format!("（{opening}。")), "{cue}");
         }
     }
 

@@ -5193,9 +5193,18 @@ fn picture_kinds<'a>(
     Option<Doing<'a>>,
 ) {
     use eros_engine_core::events::Slot;
-    let mut background = current.background.as_ref().map(|e| e.kind);
+    // A middle-ground event with room behind it gives way to an incident
+    // that is starting (spec 2027-01-02-middle-ground-events-and-four-draw-
+    // changes-design.md §5.2).
+    let gives_way = starting.is_some_and(|(kind, _, _)| current.gives_way_to(kind));
+    let behind = if gives_way {
+        &current.foreground
+    } else {
+        &current.background
+    };
+    let mut background = behind.as_ref().map(|e| e.kind);
     let mut cycle = current.cycle.as_ref().map(|e| e.kind);
-    let mut foreground = current.foreground.as_ref().map(|e| {
+    let mut foreground = current.foreground.as_ref().filter(|_| !gives_way).map(|e| {
         (
             e.kind,
             e.text.as_deref(),
@@ -7147,14 +7156,21 @@ pub(crate) fn run_stream_with(
         // A together action while she is on a vehicle (spec 2026-12-21-
         // together-actions-on-a-vehicle-design.md §4): refused, and free.
         // The rule-outs above come first and keep their own outcomes.
-        let on_vehicle = current
+        // So is one while her work has no room behind it (spec 2027-01-02-
+        // middle-ground-events-and-four-draw-changes-design.md §5.4).
+        let has_background = current.background.is_some();
+        let guarded = current
             .foreground
             .as_ref()
-            .is_some_and(|e| e.kind.is_vehicle());
+            .is_some_and(|e| e.kind.guards_front(has_background));
         let vehicle_refused = !strip_refused
             && !together_refused
             && !world_refused
-            && pde::vehicle_ruled_out(&input.event, current.foreground.as_ref().map(|e| e.kind));
+            && pde::guard_ruled_out(
+                &input.event,
+                current.foreground.as_ref().map(|e| e.kind),
+                has_background,
+            );
         // During her period sex with protection and the water actions are
         // rolled (spec 2026-11-24-period-cycle-design.md §8): refused, and
         // free. The rule-outs above come first and keep their own outcomes. A
@@ -7198,10 +7214,18 @@ pub(crate) fn run_stream_with(
                     tracing::warn!("stream: date read failed: {e}");
                     false
                 });
+        // Nor while her work has no room behind it: the date would end it
+        // (spec 2027-01-02-middle-ground-events-and-four-draw-changes-
+        // design.md §5.5).
+        let work_held = has_background
+            && current
+                .foreground
+                .as_ref()
+                .is_some_and(|e| e.kind == eros_engine_core::events::EventKind::TempWork);
         let date_refused = pde::date_ruled_out(
             &input.event,
             affinity.bond_tier(),
-            offline_now || other_date_on,
+            offline_now || other_date_on || work_held,
         );
         // A proposal or break-up the status does not allow, and any BYOC
         // break-up (spec 2026-11-23-affinity-50-design.md §6.5, §8): refused,
@@ -7967,7 +7991,7 @@ pub(crate) fn run_stream_with(
                 // is recorded beside it and she stays where she is (spec
                 // 2026-12-21-together-actions-on-a-vehicle-design.md §4).
                 let placed = accepted_together(user_msg.action.as_ref(), plan.action_response)
-                    .filter(|_| !on_vehicle);
+                    .filter(|_| !guarded);
                 // A dance that names its style carries the style's words the
                 // same way (spec 2026-11-28-dance-styles-design.md §6).
                 let doing_words = user_msg
@@ -17752,6 +17776,107 @@ data: [DONE]\n\n";
             .is_empty());
         let (context, _) = turn_affinity_row(&pool, umid).await;
         assert_eq!(context["tier_drop"], "chemistry", "{context}");
+    }
+
+    // ── The middle ground (spec 2027-01-02-middle-ground-events-and-four-
+    //    draw-changes-design.md §5) ──────────────────────────────────────
+
+    /// §5.2, §5.4: with no background her work gives way. The hike is
+    /// accepted and takes the front, and the work goes on behind it.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_together_action_over_a_lone_temp_work_lands_in_front(pool: PgPool) {
+        let (frames, mock, umid) = run_together_turn_mock(
+            &pool,
+            eros_engine_core::types::UserAction::HikeTogether,
+            Some("accept"),
+            true,
+            &[ev("temp_work", 60, 180)],
+            false,
+            None,
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        let system = reply_system(&mock.received_requests().await.unwrap());
+        assert!(
+            system.contains("正在经历：临时接到工作（约 3 小时后结束）；和对方一起爬山（刚开始）"),
+            "{system}"
+        );
+        let key = format!("action:{umid}:hiking_together");
+        let hike = events_of_kind(&pool, "hiking_together").await;
+        assert!(hike.iter().any(|(k, ..)| *k == key));
+        let work = events_of_kind(&pool, "temp_work").await;
+        assert!(
+            work[0].3 > chrono::Utc::now() + chrono::Duration::minutes(170),
+            "her work runs on: {work:?}"
+        );
+    }
+
+    /// §5.4, §5.5: on a business trip her work has no room behind it, so a
+    /// together action and a date are refused over a judge that accepts, and
+    /// neither moves a tier.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_temp_work_on_a_business_trip_refuses_a_hike_and_a_date_at_no_cost(pool: PgPool) {
+        let events = [ev("business_trip", 120, 1200), ev("temp_work", 60, 180)];
+        let (frames, mock, umid) = run_together_turn_mock(
+            &pool,
+            eros_engine_core::types::UserAction::HikeTogether,
+            Some("accept"),
+            true,
+            &events,
+            false,
+            None,
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "refuse");
+        assert_eq!(judge_calls(&mock.received_requests().await.unwrap()), 0);
+        assert!(events_of_kind(&pool, "hiking_together").await.is_empty());
+        let (before, after) = turn_tiers(&pool, umid).await;
+        assert_eq!(after, before);
+
+        let (frames, mock, umid) = run_date_turn(
+            &pool,
+            eros_engine_core::types::DateDuration::Short,
+            "",
+            None,
+            &events,
+            "accept",
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "refuse");
+        assert_eq!(judge_calls(&mock.received_requests().await.unwrap()), 0);
+        assert_eq!(activities_for(&pool, umid).await, 0);
+        let (context, _) = turn_affinity_row(&pool, umid).await;
+        assert!(context.get("tier_drop").is_none(), "{context}");
+        // Her work alone has room behind it: the date is the judge's.
+        let (frames, ..) = run_date_turn(
+            &pool,
+            eros_engine_core::types::DateDuration::Short,
+            "",
+            None,
+            &[ev("temp_work", 60, 180)],
+            "accept",
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+    }
+
+    /// §5.1: a show is not guarded. During a trip it is a plain foreground,
+    /// which the accepted hike ends.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_together_action_over_a_show_on_a_trip_ends_the_show(pool: PgPool) {
+        let (frames, ..) = run_together_turn_mock(
+            &pool,
+            eros_engine_core::types::UserAction::HikeTogether,
+            Some("accept"),
+            true,
+            &[ev("short_trip", 120, 1200), ev("watching_show", 30, 120)],
+            false,
+            None,
+        )
+        .await;
+        assert_eq!(action_response_of(&frames), "accept");
+        let show = events_of_kind(&pool, "watching_show").await;
+        assert!(show[0].3 <= chrono::Utc::now(), "{show:?}");
     }
 
     // ── The script of an accepted event (spec 2026-12-29-event-
@@ -29189,6 +29314,43 @@ data: [DONE]\n\n"
         assert_eq!(
             picture_state_of(&background_only, Some((TakingSelfie, None, None)), false).as_deref(),
             Some("短途旅游；刚拍了张自拍")
+        );
+    }
+
+    /// Spec 2027-01-02-middle-ground-events-and-four-draw-changes-design.md
+    /// §5.2: an incident that is starting over a middle-ground event with
+    /// room behind it takes the front, and that event reads as the background.
+    #[test]
+    fn a_starting_incident_sends_a_middle_ground_event_behind_it() {
+        use eros_engine_core::events::EventKind::*;
+        let none = eros_engine_store::events::CurrentEvents::none(chrono::DateTime::UNIX_EPOCH);
+        let work = eros_engine_store::events::CurrentEvents {
+            foreground: Some(live_event(TempWork)),
+            ..none.clone()
+        };
+        let hike = Some((HikingTogether, None, None));
+        assert_eq!(
+            picture_state_of(&work, hike, false).as_deref(),
+            Some("临时接到工作；和对方一起爬山")
+        );
+        assert_eq!(
+            picture_state_of(&work, None, false).as_deref(),
+            Some("临时接到工作")
+        );
+        // A background that is starting brings it to the front.
+        assert_eq!(
+            picture_state_of(&work, Some((BusinessTrip, None, None)), false).as_deref(),
+            Some("出差；临时接到工作")
+        );
+        // No room behind it: the starting incident takes its place.
+        let away = eros_engine_store::events::CurrentEvents {
+            foreground: Some(live_event(WatchingShow)),
+            background: Some(live_event(ShortTrip)),
+            ..none
+        };
+        assert_eq!(
+            picture_state_of(&away, hike, false).as_deref(),
+            Some("短途旅游；和对方一起爬山")
         );
     }
 

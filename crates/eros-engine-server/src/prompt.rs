@@ -1912,7 +1912,6 @@ pub(crate) fn event_label(kind: eros_engine_core::events::EventKind) -> &'static
         Gaming => "在打游戏",
         AwayFromPhone => "没看手机",
         Unwell => "不舒服",
-        Irritable => "烦躁",
         Busy => "正在忙",
         InBattle => "在打一场硬仗",
         Napping => "小睡",
@@ -2305,6 +2304,11 @@ pub(crate) fn events_reply_text(
     music_taste: Option<&str>,
 ) -> Option<String> {
     use eros_engine_core::events::EventKind;
+    // Her work, a show or a wish gives way to an incident that is starting
+    // (spec 2027-01-02-middle-ground-events-and-four-draw-changes-design.md
+    // §5.2).
+    let laid = starting.map(|(kind, _, _)| c.under(kind));
+    let c = laid.as_deref().unwrap_or(c);
     let music = |kind: EventKind| {
         music_taste
             .filter(|_| matches!(kind, EventKind::SingingTogether | EventKind::DiscoTogether))
@@ -3270,6 +3274,7 @@ pub(crate) fn persona_traits(
             .and_then(|v| v.as_bool())
             .unwrap_or(false),
         sentimental: art.get("sentimental").and_then(|v| v.as_bool()) == Some(true),
+        avoidant: persona_avoidant(persona) == Some(true),
         homesick: art.get("homesick").and_then(|v| v.as_bool()),
         sex_addict: setting.sex_addict(art.get("sex_addict").and_then(|v| v.as_bool())),
         setting,
@@ -8291,6 +8296,33 @@ mod tests {
         assert_eq!(events_reply_text(&nothing, None, false, None), None);
     }
 
+    /// Spec 2027-01-02-middle-ground-events-and-four-draw-changes-design.md
+    /// §5.2: her work gives way to the incident this turn starts and reads
+    /// as the background, with its end.
+    #[test]
+    fn a_starting_incident_sends_her_work_behind_it() {
+        use eros_engine_core::events::EventKind;
+        let (work, at) = event_at(EventKind::TempWork, 60, 120);
+        let c = eros_engine_store::events::CurrentEvents {
+            foreground: Some(work),
+            ..eros_engine_store::events::CurrentEvents::none(at)
+        };
+        assert_eq!(
+            events_reply_text(
+                &c,
+                Some((EventKind::HikingTogether, None, None)),
+                false,
+                None
+            )
+            .unwrap(),
+            "临时接到工作（约 2 小时后结束）；和对方一起爬山（刚开始）"
+        );
+        assert_eq!(
+            events_reply_text(&c, None, false, None).unwrap(),
+            "临时接到工作（约 2 小时后结束）"
+        );
+    }
+
     /// Spec 2026-12-04-turn-facts-and-scene-state-design.md §4.2: the event
     /// this turn starts is under way in its slot and has no end to show.
     #[test]
@@ -9652,7 +9684,6 @@ mod tests {
                 "在打游戏",
                 "没看手机",
                 "不舒服",
-                "烦躁",
                 "正在忙",
                 "在打一场硬仗",
                 "小睡",
@@ -9720,7 +9751,8 @@ mod tests {
         p.genome.art_metadata = serde_json::json!({
             "gender": "female", "health": "weak", "prefer_trip": true,
             "prefer_events": ["gaming", "reading"],
-            "is_virgin": true, "homesick": false, "sex_addict": true, "alcoholic": true
+            "is_virgin": true, "homesick": false, "sex_addict": true, "alcoholic": true,
+            "avoidant": true
         });
         assert_eq!(
             persona_traits(&p),
@@ -9731,6 +9763,7 @@ mod tests {
                 prefer_events: vec![EventKind::Gaming, EventKind::Reading],
                 is_virgin: true,
                 sentimental: false,
+                avoidant: true,
                 homesick: Some(false),
                 sex_addict: Some(true),
                 setting: Default::default(),

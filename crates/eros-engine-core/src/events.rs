@@ -127,7 +127,6 @@ pub enum EventKind {
     Gaming,
     AwayFromPhone,
     Unwell,
-    Irritable,
     Busy,
     InBattle,
     Napping,
@@ -454,9 +453,46 @@ pub fn kinds_in(slot: Slot) -> Vec<EventKind> {
         .collect()
 }
 
+/// Where the foreground-slot rows under way sit, as indexes into the list
+/// [`arrange`] was given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Grounds {
+    /// The row that is her foreground.
+    pub front: Option<usize>,
+    /// The middle-ground row that reads as her background.
+    pub behind: Option<usize>,
+}
+
+/// Where a middle-ground event sits (spec 2027-01-02-middle-ground-events-
+/// and-four-draw-changes-design.md §5.2). `foreground` is the kinds of the
+/// foreground-slot rows under way, newest first; `together` is whether a
+/// together row is in its cooldown; `background` is whether a background row
+/// is under way. A guarded event with no room behind it is in front over a
+/// row written beside it; one with room behind it steps back behind whatever
+/// came after it; any other list reads its newest row.
+pub fn arrange(foreground: &[EventKind], together: bool, background: bool) -> Grounds {
+    let newest = (!foreground.is_empty()).then_some(0);
+    let middle = foreground.iter().rposition(|k| k.is_middle());
+    // The newest row that came after it, a second middle-ground one included.
+    let other = (0..foreground.len()).find(|i| Some(*i) != middle);
+    let (front, behind) = match middle {
+        None => (newest, None),
+        Some(m) if foreground[m].guards_front(background) => (Some(m), None),
+        Some(m) if foreground[m].has_room_behind(background) => {
+            if other.is_some() || together {
+                (other, Some(m))
+            } else {
+                (Some(m), None)
+            }
+        }
+        Some(_) => (newest, None),
+    };
+    Grounds { front, behind }
+}
+
 impl EventKind {
     /// Every drawable kind, in draw order.
-    pub const ALL: [EventKind; 92] = [
+    pub const ALL: [EventKind; 91] = [
         EventKind::PoliceEncounter,
         EventKind::AnimalEncounter,
         EventKind::HitStranger,
@@ -492,7 +528,6 @@ impl EventKind {
         EventKind::Gaming,
         EventKind::AwayFromPhone,
         EventKind::Unwell,
-        EventKind::Irritable,
         EventKind::Busy,
         EventKind::InBattle,
         EventKind::Napping,
@@ -667,9 +702,9 @@ impl EventKind {
 
     /// The kinds bad enough that she may ask for sex out of temper within the
     /// hour (spec 2026-12-29-angry-sex-unprotected-ask-and-two-together-
-    /// actions-design.md §5.2): a quarrel, a scolding or a blow, a bad mood,
-    /// an ex, the police.
-    pub const BAD_EVENTS: [EventKind; 18] = [
+    /// actions-design.md §5.2): a quarrel, a scolding or a blow, an ex, the
+    /// police.
+    pub const BAD_EVENTS: [EventKind; 17] = [
         EventKind::WantQuarrel,
         EventKind::WantQuarrelStranger,
         EventKind::WantQuarrelSuperior,
@@ -683,7 +718,6 @@ impl EventKind {
         EventKind::GotHitByStranger,
         EventKind::GotHitBySuperior,
         EventKind::GotHitByClient,
-        EventKind::Irritable,
         EventKind::ExMessage,
         EventKind::ExWantsBack,
         EventKind::Breakup,
@@ -719,6 +753,45 @@ impl EventKind {
     /// Whether the kind is one of [`Self::VEHICLES`].
     pub fn is_vehicle(self) -> bool {
         Self::VEHICLES.contains(&self)
+    }
+
+    /// The middle-ground kinds (spec 2027-01-02-middle-ground-events-and-
+    /// four-draw-changes-design.md §5.1): incidents that are not the whole
+    /// of her attention. One with room behind it gives way to what comes
+    /// after it and goes on as the background; see [`arrange`].
+    pub const MIDDLE: [EventKind; 13] = [
+        EventKind::TempWork,
+        EventKind::OnABoat,
+        EventKind::OnACruise,
+        EventKind::OnABus,
+        EventKind::OnATrain,
+        EventKind::OnAPlane,
+        EventKind::Driving,
+        EventKind::OnATaxi,
+        EventKind::OnACarriage,
+        EventKind::WatchingShow,
+        EventKind::WantToGoOut,
+        EventKind::WantToGoHome,
+        EventKind::Breakup,
+    ];
+
+    /// Whether the kind is one of [`Self::MIDDLE`].
+    pub fn is_middle(self) -> bool {
+        Self::MIDDLE.contains(&self)
+    }
+
+    /// Whether a middle-ground event of this kind gives way: it is not a
+    /// vehicle, which is only drawn on a trip and keeps the front for its
+    /// whole length, and no background is under way (`background`).
+    pub fn has_room_behind(self, background: bool) -> bool {
+        self.is_middle() && !self.is_vehicle() && !background
+    }
+
+    /// Whether an event of this kind in front is guarded by the vehicle rule
+    /// (spec 2026-12-21-together-actions-on-a-vehicle-design.md §4): a
+    /// vehicle, or a `temp_work` with no room behind it.
+    pub fn guards_front(self, background: bool) -> bool {
+        (self == EventKind::TempWork || self.is_vehicle()) && !self.has_room_behind(background)
     }
 
     /// The kinds she wakes from beside the user: once one has ended, her
@@ -763,7 +836,6 @@ impl EventKind {
             EventKind::Gaming => "gaming",
             EventKind::AwayFromPhone => "away_from_phone",
             EventKind::Unwell => "unwell",
-            EventKind::Irritable => "irritable",
             EventKind::Busy => "busy",
             EventKind::InBattle => "in_battle",
             EventKind::Napping => "napping",
@@ -1032,7 +1104,6 @@ impl EventKind {
             | Gaming
             | AwayFromPhone
             | Unwell
-            | Irritable
             | Busy
             | InBattle
             | Napping
@@ -1146,7 +1217,6 @@ impl EventKind {
                 | GotBumped
                 | PoliceEncounter
                 | ExWantsBack
-                | Irritable
                 | WantToQuitJob
                 | Unwell
                 | Sick
@@ -1480,7 +1550,6 @@ fn rule(kind: EventKind) -> Rule {
         Gaming => (2.0, 12, Lasts::Hours(2, 4)),
         AwayFromPhone => (1.0, 48, Lasts::Hours(1, 3)),
         Unwell => (1.0, 24, Lasts::Hours(1, 4)),
-        Irritable => (1.0, 24, Lasts::Hours(2, 4)),
         Busy => (2.0, 12, Lasts::Hours(1, 3)),
         InBattle => (1.0, 48, Lasts::Hours(2, 4)),
         Napping => (2.0, 24, Lasts::Hours(1, 4)),
@@ -3021,6 +3090,10 @@ pub struct PersonaTraits {
     /// (spec 2026-12-27-internet-cafe-weak-health-two-keys-avoidant-focus-
     /// design.md §3); the `emotional` tone reads it too ([`crate::tone::temperament`]).
     pub sentimental: bool,
+    /// `art_metadata.avoidant` is `true`: she draws the two gatherings three
+    /// times as often (spec 2027-01-02-middle-ground-events-and-four-draw-
+    /// changes-design.md §6.1).
+    pub avoidant: bool,
     /// `art_metadata.homesick`: `true`, her home is her base; `false`, she
     /// roams; `None`, no preference. Steers where a trip goes (§5).
     pub homesick: Option<bool>,
@@ -3183,8 +3256,11 @@ fn passes_gate(
 ) -> bool {
     match kind {
         EventKind::Strip | EventKind::Streaking => rung >= DESIRE_MIN_RUNG && romance_compatible,
+        // A virgin has never been in a relationship, so she has no ex: the
+        // card's key, which her first time does not lift (spec 2027-01-02-
+        // middle-ground-events-and-four-draw-changes-design.md §6.2).
         EventKind::ExMessage | EventKind::Breakup | EventKind::ExWantsBack => {
-            rung >= CONFIDE_MIN_RUNG
+            rung >= CONFIDE_MIN_RUNG && !persona.is_virgin
         }
         EventKind::SuddenDesire | EventKind::JustHaveSex => rung >= DESIRE_MIN_RUNG,
         EventKind::HavingSex => persona.sex_addict == Some(true),
@@ -3222,7 +3298,7 @@ fn needs_factor(kind: EventKind, needs: Option<&Needs>) -> f64 {
     };
     match kind {
         ExMessage if n.emotional == NeedLevel::High => 3.0,
-        AnimalEncounter | Irritable | WantQuarrel | WantQuarrelStranger | WantQuarrelSuperior
+        AnimalEncounter | WantQuarrel | WantQuarrelStranger | WantQuarrelSuperior
         | WantQuarrelClient
             if n.emotional == NeedLevel::High =>
         {
@@ -3237,15 +3313,11 @@ fn needs_factor(kind: EventKind, needs: Option<&Needs>) -> f64 {
 
 /// How the craving for what she's hooked on scales a kind within its
 /// category (spec 2026-10-28-outing-indulgence-needs-and-habits-design.md
-/// §5.2): it sends her out and frays her temper. Its own factor, so it
+/// §5.2): it sends her out. Its own factor, so it
 /// multiplies with `needs_factor`. 1 without a rating.
 fn indulgence_factor(kind: EventKind, needs: Option<&Needs>) -> f64 {
     match (kind, needs) {
-        (EventKind::WantToGoOut | EventKind::Irritable, Some(n))
-            if n.indulgence == NeedLevel::High =>
-        {
-            2.0
-        }
+        (EventKind::WantToGoOut, Some(n)) if n.indulgence == NeedLevel::High => 2.0,
         (EventKind::Drinking | EventKind::Smoking | EventKind::SmokingWeed, Some(n))
             if n.indulgence == NeedLevel::High =>
         {
@@ -3296,19 +3368,7 @@ fn follows(prior: EventKind, kind: EventKind) -> bool {
                 Hospitalized | PostSurgery,
                 Reading | Gaming | WatchingTv | ListeningToRadio | ReadingNewspaper
             )
-            | (Period, Irritable | Unwell)
-            | (
-                Breakup
-                    | WantQuarrel
-                    | WantQuarrelStranger
-                    | WantQuarrelSuperior
-                    | WantQuarrelClient
-                    | ScoldedByStranger
-                    | ScoldedBySuperior
-                    | ScoldedByClient
-                    | InBattle,
-                Irritable
-            )
+            | (Period, Unwell)
             | (
                 GotHitByStranger | GotHitBySuperior | GotHitByClient | GotBumped,
                 Unwell
@@ -3565,6 +3625,15 @@ fn employed_factor(kind: EventKind, persona: &PersonaTraits) -> f64 {
     }
 }
 
+/// How `avoidant` scales the two gatherings within their category: three
+/// times as likely for an avoidant persona, and untouched for any other.
+fn avoidant_factor(kind: EventKind, persona: &PersonaTraits) -> f64 {
+    match kind {
+        EventKind::BrosGathering | EventKind::SisGathering if persona.avoidant => PREFERENCE_FACTOR,
+        _ => 1.0,
+    }
+}
+
 /// How `moody` scales the thirteen conflict kinds within their category:
 /// three times or a third as likely.
 fn moody_factor(kind: EventKind, persona: &PersonaTraits) -> f64 {
@@ -3721,6 +3790,14 @@ fn rules_out(background: EventKind, kind: EventKind) -> bool {
     }
 }
 
+/// Whether `background` may start while the middle-ground event `middle` is
+/// under way with room behind it: not when it would have ruled that kind
+/// out, as a stay in hospital rules out her work (spec 2027-01-02-middle-
+/// ground-events-and-four-draw-changes-design.md §5.3).
+pub fn background_fits_over(background: EventKind, middle: EventKind) -> bool {
+    !rules_out(background, middle)
+}
+
 /// An event that already happened (or is under way).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PastEvent {
@@ -3796,13 +3873,23 @@ fn had_sex_since(history: &[PastEvent], since: DateTime<Utc>) -> bool {
 /// `period_scare` only in the days before her next period is due.
 pub fn draw(input: &DrawInput, rolls: Rolls) -> Option<Drawn> {
     let under_way = |e: &&PastEvent| e.ends_at > input.now;
-    if input
+    let behind = input
         .history
         .iter()
         .filter(under_way)
-        .any(|e| e.kind.slot().is_incident())
-    {
-        return None;
+        .any(|e| e.kind.slot() == Slot::Background);
+    // A middle-ground event with room behind it does not stop the draw: what
+    // is drawn takes the front (spec 2027-01-02-middle-ground-events-and-
+    // four-draw-changes-design.md §5.3).
+    let mut over = None;
+    for e in input.history.iter().filter(under_way) {
+        if !e.kind.slot().is_incident() {
+            continue;
+        }
+        if !e.kind.has_room_behind(behind) || over.is_some() {
+            return None;
+        }
+        over = Some(e.kind);
     }
     // A persona with no period has no cycle, whatever rows her instance holds.
     let cycle = if input.persona.period {
@@ -3884,6 +3971,27 @@ pub fn draw(input: &DrawInput, rolls: Rolls) -> Option<Drawn> {
                 .any(|e| during.contains(&e.kind)),
             None => true,
         })
+        // `unwell` follows her health (spec 2027-01-02-middle-ground-events-
+        // and-four-draw-changes-design.md §6.4): day to day for a weak
+        // persona, only while something that leads to it is live for a
+        // normal one, never for a strong one.
+        .filter(|k| {
+            *k != EventKind::Unwell
+                || match health {
+                    Health::Weak => true,
+                    Health::Normal => {
+                        follow_factor(*k, input.history, latest_period.as_ref(), input.now) > 1.0
+                    }
+                    Health::Strong => false,
+                }
+        })
+        // Over a middle-ground event: no second one, and no background that
+        // would have ruled it out.
+        .filter(|k| {
+            over.is_none_or(|m| {
+                !k.is_middle() && !(k.is_background() && !background_fits_over(*k, m))
+            })
+        })
         .collect();
     let categories: Vec<(EventCategory, f64)> = EventCategory::ALL
         .into_iter()
@@ -3914,6 +4022,7 @@ pub fn draw(input: &DrawInput, rolls: Rolls) -> Option<Drawn> {
                 * world_factor(k, input.persona)
                 * employed_factor(k, input.persona)
                 * moody_factor(k, input.persona)
+                * avoidant_factor(k, input.persona)
                 * outdoorsy_factor(k, input.persona)
                 * trait_factor(k, input.persona)
                 * sex_before_period_factor(k, input.history, window)
@@ -4231,7 +4340,7 @@ mod tests {
 
     #[test]
     fn nothing_is_drawn_while_a_foreground_event_is_under_way() {
-        let h = [past(TempWork, 1, 4)];
+        let h = [past(Reading, 1, 4)];
         assert_eq!(pick(&h, &EventKind::ALL, rolls(0.99, 0.5)), None);
         assert_eq!(pick(&h, &EventKind::ALL, rolls(0.0, 0.0)), None);
     }
@@ -4516,12 +4625,12 @@ mod tests {
                 0.2,
                 AnimalEncounter,
             ),
-            // unwell 1 : irritable 1 — 0.6 → 1.2 → irritable.
-            (&[Unwell, Irritable], None, 0.6, Irritable),
-            // 1 : 1 — 0.4 → 0.8 → unwell.
-            (&[Unwell, Irritable], None, 0.4, Unwell),
-            // emotional high: 1 : 2 — 0.4 → 1.2 → irritable.
-            (&[Unwell, Irritable], needs(High), 0.4, Irritable),
+            // got_bumped 1 : want_quarrel 0.25 — 0.9 → 1.125 → want_quarrel.
+            (&[GotBumped, WantQuarrel], None, 0.9, WantQuarrel),
+            // 1 : 0.25 — 0.7 → 0.875 → got_bumped.
+            (&[GotBumped, WantQuarrel], None, 0.7, GotBumped),
+            // emotional high: 1 : 0.5 — 0.7 → 1.05 → want_quarrel.
+            (&[GotBumped, WantQuarrel], needs(High), 0.7, WantQuarrel),
             // temp_work 3 : reading 2 — 0.3 → 1.5 → temp_work.
             (&[TempWork, Reading], None, 0.3, TempWork),
             // working_out 2 : reading 2 — 0.4 → 1.6 → working_out.
@@ -4639,7 +4748,7 @@ mod tests {
         let count = |c| EventKind::ALL.iter().filter(|k| k.category() == c).count();
         assert_eq!(
             EventCategory::ALL.map(count),
-            [53, 31, 4, 4],
+            [53, 30, 4, 4],
             "short, mid, body, trip"
         );
         assert!(!EventCategory::Short.is_background());
@@ -4914,29 +5023,27 @@ mod tests {
     }
 
     #[test]
-    fn irritable_follows_a_period_for_two_days_after() {
-        // Mid, in draw order: reading 2 then irritable 1.
+    fn unwell_follows_a_period_for_two_days_after() {
+        // Mid, in draw order: reading 2 then unwell 1.
         let kind = |rows: CycleRows, history: &[PastEvent], roll: f64| {
             draw_cycle(
                 &female(),
                 rows,
                 history,
-                &[Reading, Irritable],
+                &[Reading, Unwell],
                 3,
                 rolls(0.0, roll),
             )
             .map(|d| d.kind)
         };
-        // Irritable weighs 3 with a live period: it takes the roll from 2/5.
+        // Unwell weighs 3 with a live period: it takes the roll from 2/5.
         let weighs_three = |rows: CycleRows, history: &[PastEvent]| {
-            kind(rows, history, 0.39) == Some(Reading)
-                && kind(rows, history, 0.41) == Some(Irritable)
+            kind(rows, history, 0.39) == Some(Reading) && kind(rows, history, 0.41) == Some(Unwell)
         };
-        // Irritable weighs 1 otherwise: it takes the roll from 2/3.
-        let weighs_one = |rows: CycleRows, history: &[PastEvent]| {
-            kind(rows, history, 0.65) == Some(Reading)
-                && kind(rows, history, 0.68) == Some(Irritable)
-        };
+        // Otherwise nothing leads to it, and a persona of normal health does
+        // not draw it.
+        let weighs_one =
+            |rows: CycleRows, history: &[PastEvent]| kind(rows, history, 0.99) == Some(Reading);
         assert!(weighs_one(CycleRows::default(), &[]));
         // The anchor row under way, a derived period under way, and one
         // that ended 24 hours ago.
@@ -4951,8 +5058,8 @@ mod tests {
         // The multiplier itself: the latest period is one more prior.
         let latest = cycle::latest_period(&cycle_of(on_period()), Health::Normal, now());
         assert_eq!(
-            follow_factor(Irritable, &[], latest.as_ref(), now()),
-            FOLLOW_FACTOR * follow_factor(Irritable, &[], None, now())
+            follow_factor(Unwell, &[], latest.as_ref(), now()),
+            FOLLOW_FACTOR * follow_factor(Unwell, &[], None, now())
         );
     }
 
@@ -5177,7 +5284,7 @@ mod tests {
             assert_eq!(EventKind::parse(s), Some(k));
             assert!(EventKind::ALL.contains(&k), "{k:?}");
         }
-        assert_eq!(EventKind::ALL.len(), 92);
+        assert_eq!(EventKind::ALL.len(), 91);
     }
 
     #[test]
@@ -5186,7 +5293,7 @@ mod tests {
         assert_eq!(EventKind::parse("fell_out"), Some(FellOut));
         assert!(!EventKind::ALL.contains(&TakingSpace));
         assert!(!EventKind::ALL.contains(&FellOut));
-        assert_eq!(EventKind::ALL.len(), 92);
+        assert_eq!(EventKind::ALL.len(), 91);
         assert_eq!(EventKind::SPECIAL.len(), 68);
         for k in EventKind::SPECIAL {
             assert_eq!(serde_json::to_value(k).unwrap(), k.as_str());
@@ -5401,7 +5508,7 @@ mod tests {
     }
 
     #[test]
-    fn twenty_five_kinds_speak_emotionally() {
+    fn twenty_four_kinds_speak_emotionally() {
         let listed = [
             WantQuarrel,
             WantQuarrelStranger,
@@ -5419,7 +5526,6 @@ mod tests {
             GotBumped,
             PoliceEncounter,
             ExWantsBack,
-            Irritable,
             WantToQuitJob,
             Unwell,
             Sick,
@@ -5429,7 +5535,7 @@ mod tests {
             SmokingWeed,
             JustHaveSex,
         ];
-        assert_eq!(listed.len(), 25);
+        assert_eq!(listed.len(), 24);
         for k in EventKind::ALL.into_iter().chain(EventKind::SPECIAL) {
             assert_eq!(k.speaks_emotionally(), listed.contains(&k), "{k:?}");
         }
@@ -5709,10 +5815,7 @@ mod tests {
             (HometownVisit, SisGathering),
             (Hospitalized, Reading),
             (PostSurgery, Gaming),
-            (Period, Irritable),
             (Period, Unwell),
-            (Breakup, Irritable),
-            (InBattle, Irritable),
             (GotBumped, Unwell),
             (WorkingOut, Showering),
             (WorkingOut, Bathing),
@@ -5720,9 +5823,6 @@ mod tests {
             assert!(follows(prior, kind), "{prior:?} -> {kind:?}");
         }
         // Spec 2026-12-04-conflict-events-by-target-design.md §4.3.
-        for k in WANT_QUARREL.into_iter().chain(SCOLDED_BY) {
-            assert!(follows(k, Irritable), "{k:?}");
-        }
         for k in GOT_HIT_BY {
             assert!(follows(k, Unwell), "{k:?}");
         }
@@ -5735,9 +5835,6 @@ mod tests {
         for k in [ScoldedByStranger, HitStranger, HitSuperior, HitClient] {
             assert!(!follows(k, WantToQuitJob), "{k:?}");
             assert!(!follows(k, PonderingLife), "{k:?}");
-        }
-        for k in HIT.into_iter().chain(GOT_HIT_BY) {
-            assert!(!follows(k, Irritable), "{k:?}");
         }
         for k in HIT {
             assert!(!follows(k, Unwell), "{k:?}");
@@ -6250,7 +6347,7 @@ mod tests {
     }
 
     #[test]
-    fn the_urge_to_let_loose_sends_her_out_and_frays_her_temper() {
+    fn the_urge_to_let_loose_sends_her_out() {
         use NeedLevel::{High, Mid};
         let none = PersonaTraits::default();
         // Reading 2 : WantToGoOut 1 — 0.55 → 1.65 → reading; indulgence high
@@ -6263,15 +6360,6 @@ mod tests {
         // 1.5 → reading.
         assert_eq!(at(rated(High, High, Mid), 0.3), Some(WantToGoOut));
         assert_eq!(at(rated(High, Mid, Mid), 0.3), Some(Reading));
-        // Irritable 1 : Busy 2 (ALL order) — 0.4 → 1.2 → busy; ×2: 2 : 2 —
-        // 0.4 → 1.6 → irritable; with emotional high ×4: 4 : 2 — 0.6 → 3.6
-        // → irritable; emotional alone 2 : 2 — 0.6 → 2.4 → busy.
-        let temper = [Irritable, Busy];
-        let at = |n, k| pick_with(&none, n, 3, &[], &temper, rolls(0.0, k));
-        assert_eq!(at(rated(Mid, Mid, Mid), 0.4), Some(Busy));
-        assert_eq!(at(rated(Mid, High, Mid), 0.4), Some(Irritable));
-        assert_eq!(at(rated(Mid, High, High), 0.6), Some(Irritable));
-        assert_eq!(at(rated(Mid, Mid, High), 0.6), Some(Busy));
     }
 
     /// Spec 2026-12-12-worlds-into-premises-eight-premises-card-v1-7-2-and-
@@ -8736,7 +8824,7 @@ mod tests {
             assert_eq!(moody_factor(k, &with(Some(false))), 1.0 / 3.0, "{k:?}");
             assert_eq!(moody_factor(k, &with(None)), 1.0, "{k:?}");
         }
-        for k in [GotBumped, Irritable, Reading] {
+        for k in [GotBumped, Reading] {
             assert_eq!(moody_factor(k, &with(Some(true))), 1.0, "{k:?}");
         }
     }
@@ -8884,20 +8972,19 @@ mod tests {
     }
 
     /// Spec 2026-10-28-outing-indulgence-needs-and-habits-design.md §5.2: a
-    /// high craving doubles the two kinds it sends her to, and only a high one.
+    /// high craving doubles the kind it sends her to, and only a high one.
     #[test]
-    fn a_high_craving_doubles_going_out_and_irritable() {
+    fn a_high_craving_doubles_going_out() {
         let at = |indulgence| Needs {
             social: NeedLevel::Mid,
             emotional: NeedLevel::Mid,
             outing: NeedLevel::Mid,
             indulgence,
         };
-        for k in [WantToGoOut, Irritable] {
-            assert_eq!(indulgence_factor(k, Some(&at(NeedLevel::High))), 2.0);
-            assert_eq!(indulgence_factor(k, Some(&at(NeedLevel::Mid))), 1.0);
-            assert_eq!(indulgence_factor(k, None), 1.0, "{k:?}");
-        }
+        let k = WantToGoOut;
+        assert_eq!(indulgence_factor(k, Some(&at(NeedLevel::High))), 2.0);
+        assert_eq!(indulgence_factor(k, Some(&at(NeedLevel::Mid))), 1.0);
+        assert_eq!(indulgence_factor(k, None), 1.0);
     }
 
     #[test]
@@ -8964,7 +9051,16 @@ mod tests {
         for name in DELETED {
             assert_eq!(EventKind::parse(name), None, "{name}");
         }
-        assert_eq!(EventKind::ALL.len(), 92);
+        assert_eq!(EventKind::ALL.len(), 91);
+    }
+
+    /// Spec 2027-01-02-middle-ground-events-and-four-draw-changes-design.md
+    /// §6.3.
+    #[test]
+    fn irritable_is_no_kind() {
+        assert_eq!(EventKind::parse("irritable"), None);
+        assert_eq!(EventKind::ALL.len(), 91);
+        assert_eq!(EventKind::BAD_EVENTS.len(), 17);
     }
 
     /// Spec 2026-12-04-conflict-events-by-target-design.md §4.2.
@@ -9066,7 +9162,7 @@ mod tests {
             assert!(k.fits(Setting::Modern) && k.fits(Setting::Fantasy), "{k:?}");
         }
         assert_eq!(conflict().count(), 13);
-        assert_eq!(EventKind::ALL.len(), 92);
+        assert_eq!(EventKind::ALL.len(), 91);
     }
 
     /// Spec 2026-11-16-prune-life-events-design.md §4.2.
@@ -11612,7 +11708,7 @@ mod tests {
             assert_eq!(at(cooldown - 1), None, "{k:?} cooling");
             assert_eq!(at(cooldown), Some(k), "{k:?} cooled");
         }
-        assert_eq!(EventKind::ALL.len(), 92);
+        assert_eq!(EventKind::ALL.len(), 91);
         // The two wishes fit every world.
         for s in Setting::ALL {
             assert!(WantToPlayWater.fits(s) && WantToSwim.fits(s), "{s:?}");
@@ -11839,5 +11935,184 @@ mod tests {
         assert_eq!(world_factor(scare, &modern), 1.0);
         assert_eq!(world_factor(EventKind::PeriodScare, &here), 1.0);
         assert_eq!(world_factor(EventKind::HavingSex, &here), 1.0);
+    }
+
+    /// Spec 2027-01-02-middle-ground-events-and-four-draw-changes-design.md
+    /// §5.1.
+    #[test]
+    fn the_middle_ground_is_thirteen_kinds() {
+        let middle: Vec<_> = EventKind::ALL
+            .into_iter()
+            .chain(EventKind::SPECIAL)
+            .filter(|k| k.is_middle())
+            .collect();
+        assert_eq!(middle.len(), 13);
+        for k in [TempWork, WatchingShow, WantToGoOut, WantToGoHome, Breakup] {
+            assert!(
+                k.is_middle() && k.has_room_behind(false) && !k.has_room_behind(true),
+                "{k:?}"
+            );
+        }
+        for v in EventKind::VEHICLES {
+            assert!(v.is_middle() && !v.has_room_behind(false), "{v:?}");
+            assert!(v.guards_front(false) && v.guards_front(true), "{v:?}");
+        }
+        assert!(!AdmiringArt.is_middle());
+        assert!(TempWork.guards_front(true) && !TempWork.guards_front(false));
+        assert!(!WatchingShow.guards_front(true) && !Reading.guards_front(true));
+    }
+
+    /// §5.2.
+    #[test]
+    fn a_middle_ground_event_sits_where_the_table_says() {
+        let g = |front, behind| Grounds { front, behind };
+        assert_eq!(arrange(&[TempWork], false, false), g(Some(0), None));
+        assert_eq!(arrange(&[TempWork], false, true), g(Some(0), None));
+        assert_eq!(
+            arrange(&[Reading, TempWork], false, false),
+            g(Some(0), Some(1))
+        );
+        assert_eq!(arrange(&[TempWork], true, false), g(None, Some(0)));
+        assert_eq!(
+            arrange(&[HavingSexTogether, TempWork], false, true),
+            g(Some(1), None)
+        );
+        assert_eq!(
+            arrange(&[HavingSexTogether, OnAPlane], false, false),
+            g(Some(1), None)
+        );
+        assert_eq!(
+            arrange(&[Reading, WatchingShow], false, true),
+            g(Some(0), None)
+        );
+        assert_eq!(arrange(&[Reading], false, true), g(Some(0), None));
+        assert_eq!(arrange(&[], true, false), g(None, None));
+        // Two middle-ground rows, which no writer leaves: the older one with
+        // room behind it gives way to the newer, and a vehicle stays in front
+        // of whatever is newer.
+        assert_eq!(
+            arrange(&[OnAPlane, TempWork], false, false),
+            g(Some(0), Some(1))
+        );
+        assert_eq!(
+            arrange(&[WatchingShow, TempWork], false, false),
+            g(Some(0), Some(1))
+        );
+        assert_eq!(
+            arrange(&[TempWork, OnAPlane], false, false),
+            g(Some(1), None)
+        );
+        assert!(!background_fits_over(Hospitalized, TempWork));
+        assert!(!background_fits_over(PostSurgery, WatchingShow));
+        assert!(background_fits_over(Hospitalized, WantToGoOut));
+        assert!(background_fits_over(BusinessTrip, TempWork));
+    }
+
+    /// §5.3.
+    #[test]
+    fn the_draw_goes_on_over_a_middle_ground_event_with_room_behind() {
+        let work = [past(TempWork, 1, 4)];
+        let r = rolls(0.0, 0.0);
+        assert_eq!(pick(&work, &[Reading], r), Some(Reading));
+        assert_eq!(pick(&work, &[BusinessTrip], r), Some(BusinessTrip));
+        for k in [
+            WatchingShow,
+            WantToGoOut,
+            WantToGoHome,
+            Breakup,
+            Hospitalized,
+            PostSurgery,
+        ] {
+            assert_eq!(pick(&work, &[k], r), None, "{k:?}");
+        }
+        let split = [past(Breakup, 1, 4)];
+        assert_eq!(pick(&split, &[PonderingLife], r), Some(PonderingLife));
+        assert_eq!(pick(&split, &[Hospitalized], r), Some(Hospitalized));
+        let wish = [past(WantToGoOut, 1, 3)];
+        assert_eq!(pick(&wish, &[Hospitalized], r), Some(Hospitalized));
+        assert_eq!(pick(&wish, &[TempWork], r), None);
+        // No room behind: nothing, as before.
+        let away = [past(BusinessTrip, 2, 24), past(TempWork, 1, 4)];
+        assert_eq!(pick(&away, &[Reading], r), None);
+        let ride = [past(OnAPlane, 1, 4)];
+        assert_eq!(pick(&ride, &[Reading], r), None);
+        // Something in front of it: nothing.
+        let cooling = [past(TempWork, 2, 4), past(HikingTogether, 0, 1)];
+        assert_eq!(pick(&cooling, &[Reading], r), None);
+    }
+
+    #[test]
+    fn her_period_keeps_backgrounds_out_over_a_middle_ground_event() {
+        let work = [past(TempWork, 1, 4)];
+        let at = |allowed: &[EventKind]| {
+            draw_cycle(
+                &female(),
+                cycle_of(on_period()),
+                &work,
+                allowed,
+                3,
+                rolls(0.0, 0.0),
+            )
+            .map(|d| d.kind)
+        };
+        assert_eq!(at(&[BusinessTrip]), None);
+        assert_eq!(at(&[Reading]), Some(Reading));
+    }
+
+    /// Spec 2027-01-02-middle-ground-events-and-four-draw-changes-design.md
+    /// §6.1.
+    #[test]
+    fn an_avoidant_persona_goes_to_gatherings_more() {
+        let avoidant = PersonaTraits {
+            avoidant: true,
+            ..Default::default()
+        };
+        for k in [BrosGathering, SisGathering] {
+            assert_eq!(avoidant_factor(k, &avoidant), PREFERENCE_FACTOR, "{k:?}");
+            assert_eq!(avoidant_factor(k, &PersonaTraits::default()), 1.0, "{k:?}");
+        }
+        assert_eq!(avoidant_factor(Reading, &avoidant), 1.0);
+    }
+
+    /// §6.2: the card's key alone, whatever she has done since.
+    #[test]
+    fn a_virgin_has_no_ex() {
+        let virgin = PersonaTraits {
+            is_virgin: true,
+            ..female()
+        };
+        for k in [ExMessage, Breakup, ExWantsBack] {
+            assert!(!passes_gate(k, 3, &virgin, true), "{k:?}");
+            assert_eq!(
+                pick_ever(&virgin, true, &[k], rolls(0.0, 0.0)),
+                None,
+                "{k:?}"
+            );
+            assert!(passes_gate(k, 2, &female(), false), "{k:?}");
+            assert!(!passes_gate(k, 1, &female(), false), "{k:?}");
+        }
+    }
+
+    /// §6.4.
+    #[test]
+    fn unwell_follows_her_health() {
+        let with = |health| PersonaTraits { health, ..female() };
+        let at = |p: &PersonaTraits, h: &[PastEvent]| {
+            pick_with(p, None, 3, h, &[Unwell], rolls(0.0, 0.0))
+        };
+        let bumped = [past(GotBumped, 2, 1)];
+        let drank = [past(Drinking, 2, 1)];
+        assert_eq!(at(&with(Health::Weak), &[]), Some(Unwell));
+        assert_eq!(at(&with(Health::Normal), &[]), None);
+        assert_eq!(at(&with(Health::Normal), &bumped), Some(Unwell));
+        assert_eq!(at(&with(Health::Normal), &drank), None);
+        assert_eq!(at(&with(Health::Strong), &bumped), None);
+        assert_eq!(at(&with(Health::Strong), &[]), None);
+        // Her period weighs it up too.
+        let on_her_period = |p: &PersonaTraits| {
+            draw_cycle(p, cycle_of(on_period()), &[], &[Unwell], 3, rolls(0.0, 0.0)).map(|d| d.kind)
+        };
+        assert_eq!(on_her_period(&with(Health::Normal)), Some(Unwell));
+        assert_eq!(on_her_period(&with(Health::Strong)), None);
     }
 }

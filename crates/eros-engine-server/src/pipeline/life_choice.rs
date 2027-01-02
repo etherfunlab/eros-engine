@@ -863,6 +863,25 @@ async fn angry_enough(affinity: &Affinity, her: &Her<'_>, wakes: bool) -> Result
 /// [`ANGRY_COOLDOWN_DAYS`], not her period, and what
 /// [`desire_turned_angry`] checks. It reads no status, no warmth, no want and
 /// no card key, and a cold war does not hold it back.
+/// Whether her work holds the front with no room behind it: a `temp_work`
+/// is her foreground and a background is under way. Nothing the pair starts
+/// together may end it, so the asks whose acceptance would place an event
+/// with the user wait (spec 2027-01-02-middle-ground-events-and-four-draw-
+/// changes-design.md §5.5).
+async fn held_at_work(
+    state: &AppState,
+    instance_id: Uuid,
+    now: chrono::DateTime<Utc>,
+) -> Result<bool, AppError> {
+    let current = (EventRepo { pool: &state.pool })
+        .current(instance_id, None, now, None)
+        .await?;
+    Ok(current.background.is_some()
+        && current
+            .foreground
+            .is_some_and(|e| e.kind == EventKind::TempWork))
+}
+
 async fn try_angry(
     state: &AppState,
     session_id: Uuid,
@@ -873,7 +892,7 @@ async fn try_angry(
 ) -> Result<(), AppError> {
     let now = Utc::now();
     let (instance_id, persona) = (her.instance_id, her.persona);
-    if !angry_enough(affinity, her, wakes).await? {
+    if !angry_enough(affinity, her, wakes).await? || held_at_work(state, instance_id, now).await? {
         return Ok(());
     }
     let chat = ChatRepo { pool: &state.pool };
@@ -1188,6 +1207,11 @@ async fn try_romance(
     {
         return Ok(());
     }
+    // Either sleep ask would place an event with the user; `propose` places
+    // none.
+    if kind != LifeChoiceKind::Propose && held_at_work(state, instance_id, now).await? {
+        return Ok(());
+    }
     let wanted = match kind {
         LifeChoiceKind::SleepTogether => her.wants(Want::Bed).await,
         LifeChoiceKind::FallAsleepTogether => {
@@ -1385,7 +1409,9 @@ async fn try_bathe(
         Some((_, scope)) if romance_compatible(scope) => {}
         _ => return Ok(()),
     }
-    if crate::prompt::persona_traits(persona).hygienic == Some(false) {
+    if crate::prompt::persona_traits(persona).hygienic == Some(false)
+        || held_at_work(state, instance_id, now).await?
+    {
         return Ok(());
     }
 
@@ -1473,7 +1499,7 @@ async fn try_step_up(
     affinity: &Affinity,
 ) -> Result<(), AppError> {
     let now = Utc::now();
-    if affinity.relationship.cold_war() {
+    if affinity.relationship.cold_war() || held_at_work(state, instance_id, now).await? {
         return Ok(());
     }
     let Some(bath) = (EventRepo { pool: &state.pool })
@@ -1700,7 +1726,7 @@ async fn try_meal(
     kind: LifeChoiceKind,
 ) -> Result<(), AppError> {
     let now = Utc::now();
-    if affinity.relationship.cold_war() {
+    if affinity.relationship.cold_war() || held_at_work(state, instance_id, now).await? {
         return Ok(());
     }
     let formal = kind == LifeChoiceKind::FormalDinner;
@@ -5998,21 +6024,24 @@ mod tests {
     async fn a_bad_event_can_make_her_ask_out_of_temper(pool: PgPool) {
         let mock = mock_llm(PATIENT, Some(ANGRY_TEXT)).await;
         let state = with_models(test_state(pool.clone()), &mock.uri());
-        use EventKind::{Irritable, PoliceEncounter, Reading};
+        use EventKind::{PoliceEncounter, Reading, WantQuarrel};
         // Ids are the table's key: each case has its own ten thousands.
         for (n, (events, asks)) in [
-            (vec![(UNDER, Irritable, 5)], true),
-            (vec![(UNDER, Irritable, 59)], true),
-            (vec![(UNDER, Irritable, 61)], false),
-            (vec![(NOT_UNDER, Irritable, 5)], false),
+            (vec![(UNDER, WantQuarrel, 5)], true),
+            (vec![(UNDER, WantQuarrel, 59)], true),
+            (vec![(UNDER, WantQuarrel, 61)], false),
+            (vec![(NOT_UNDER, WantQuarrel, 5)], false),
             (vec![(UNDER, Reading, 5)], false),
             // The newest bad event is the one drawn, and a later one that is
             // not bad does not hide it.
             (
-                vec![(UNDER, Irritable, 30), (NOT_UNDER, PoliceEncounter, 5)],
+                vec![(UNDER, WantQuarrel, 30), (NOT_UNDER, PoliceEncounter, 5)],
                 false,
             ),
-            (vec![(UNDER, Irritable, 30), (NOT_UNDER, Reading, 5)], true),
+            (
+                vec![(UNDER, WantQuarrel, 30), (NOT_UNDER, Reading, 5)],
+                true,
+            ),
         ]
         .into_iter()
         .enumerate()
@@ -6285,7 +6314,7 @@ mod tests {
             for _ in 0..2 {
                 s.turn(&state, SEEN).await;
             }
-            s.event_ago(id, EventKind::Irritable, 5).await;
+            s.event_ago(id, EventKind::WantQuarrel, 5).await;
             if woken {
                 s.woken_turn(&state, SEEN).await;
             } else {
@@ -6311,7 +6340,7 @@ mod tests {
         for _ in 0..2 {
             s.turn(&state, SEEN).await;
         }
-        s.event_ago(Uuid::new_v4().as_u128(), EventKind::Irritable, 5)
+        s.event_ago(Uuid::new_v4().as_u128(), EventKind::WantQuarrel, 5)
             .await;
         s.turn(&state, SEEN).await;
         assert_eq!(s.kinds().await, vec![pending("break_up")]);
@@ -6325,7 +6354,7 @@ mod tests {
                 s.turn(&state, SEEN).await;
             }
             if upset {
-                s.event_ago(UNDER, EventKind::Irritable, 5).await;
+                s.event_ago(UNDER, EventKind::WantQuarrel, 5).await;
             }
             s.turn(&state, SEEN).await;
             assert_eq!(
@@ -7528,5 +7557,110 @@ mod tests {
         )
         .await;
         assert_eq!(s.kinds().await, vec![pending("travel_together")]);
+    }
+
+    // ── Her work with no room behind it (spec 2027-01-02-middle-ground-
+    //    events-and-four-draw-changes-design.md §5.5) ────────────────────
+
+    /// On a business trip her work holds the front and nothing the pair
+    /// starts together may end it: the asks that would place an event with
+    /// the user wait. Her work alone gives way, so they are raised.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn her_asks_with_the_user_wait_while_her_work_has_no_room_behind(pool: PgPool) {
+        for (trip, eat) in [(true, false), (false, false), (true, true), (false, true)] {
+            let (s, text, kind) = if eat {
+                (eat_scene(&pool, 12).await, EAT_TEXT, "eat_together")
+            } else {
+                let s = scene_with_lines(&pool, 0.5, 0.5).await;
+                s.record_scopes("full", AffinityScope::chemistry()).await;
+                s.set_status("dating", false).await;
+                (s, SLEEP_TEXT, "sleep_together")
+            };
+            if trip {
+                s.event_under_way_as(EventKind::BusinessTrip, "trip").await;
+            }
+            s.event_under_way_as(EventKind::TempWork, "work").await;
+            let mock = mock_llm(WARM, Some(text)).await;
+            let state = with_models(test_state(pool.clone()), &mock.uri());
+            for _ in 0..3 {
+                s.turn(&state, SEEN).await;
+            }
+            let want = if trip { vec![] } else { vec![pending(kind)] };
+            assert_eq!(s.kinds().await, want, "{kind}, on a trip: {trip}");
+        }
+    }
+
+    /// An ask that places nothing is raised over her guarded work as over
+    /// anything else.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn a_confession_is_raised_over_her_guarded_work(pool: PgPool) {
+        let s = chemistry_led(&pool, "none").await;
+        s.event_under_way_as(EventKind::BusinessTrip, "trip").await;
+        s.event_under_way_as(EventKind::TempWork, "work").await;
+        let mock = mock_llm(WARM, Some(CONFESS_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        for _ in 0..3 {
+            s.turn(&state, SEEN).await;
+        }
+        assert_eq!(s.kinds().await, vec![pending("confess")]);
+    }
+
+    /// §5.4: the event her accepted ask places takes the front and her
+    /// work, alone, goes on behind it.
+    #[sqlx::test(migrations = "../eros-engine-store/migrations")]
+    async fn an_accepted_sleep_ask_leaves_her_work_running_behind_it(pool: PgPool) {
+        use crate::routes::life_choices::{respond_at, LifeChoiceAnswer, LifeChoiceRespondRequest};
+        let mock = mock_llm(WARM, Some(BATHE_TEXT)).await;
+        let state = with_models(test_state(pool.clone()), &mock.uri());
+        let s = bath_scene(&pool).await;
+        s.event_under_way_as(EventKind::TempWork, "work").await;
+        s.seed_romantic(
+            LifeChoiceKind::SleepTogether,
+            "pending",
+            Duration::minutes(40),
+        )
+        .await;
+        let choice: Uuid = sqlx::query_scalar(
+            "SELECT id FROM engine.life_choices WHERE session_id = $1 AND kind = 'sleep_together'",
+        )
+        .bind(s.session_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let answered_at = Utc::now() - Duration::minutes(5);
+        let out = respond_at(
+            &state,
+            s.session_id,
+            choice,
+            s.user_id,
+            LifeChoiceRespondRequest {
+                response: LifeChoiceAnswer::Accept,
+                user_timezone: None,
+                user_country: None,
+                user_region: None,
+                tier: None,
+                prompt_traits: None,
+                memory_scope: None,
+                affinity_scope: None,
+                audit: None,
+                image: None,
+                stream: false,
+            },
+            answered_at,
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.status, "accepted");
+        let now = EventRepo { pool: &pool }
+            .current(s.instance_id, None, Utc::now(), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            now.foreground.map(|e| e.kind),
+            Some(EventKind::HavingSexTogether)
+        );
+        let work = now.background.expect("her work, behind it");
+        assert_eq!(work.kind, EventKind::TempWork);
+        assert!(work.ends_at > Utc::now() + Duration::hours(23), "{work:?}");
     }
 }
