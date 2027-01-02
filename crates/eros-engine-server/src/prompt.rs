@@ -2305,6 +2305,11 @@ pub(crate) fn events_reply_text(
     music_taste: Option<&str>,
 ) -> Option<String> {
     use eros_engine_core::events::EventKind;
+    // Her work, a show or a wish gives way to an incident that is starting
+    // (spec 2027-01-02-middle-ground-events-and-four-draw-changes-design.md
+    // §5.2).
+    let laid = starting.map(|(kind, _, _)| c.under(kind));
+    let c = laid.as_deref().unwrap_or(c);
     let music = |kind: EventKind| {
         music_taste
             .filter(|_| matches!(kind, EventKind::SingingTogether | EventKind::DiscoTogether))
@@ -8289,6 +8294,28 @@ mod tests {
             None
         );
         assert_eq!(events_reply_text(&nothing, None, false, None), None);
+    }
+
+    /// Spec 2027-01-02-middle-ground-events-and-four-draw-changes-design.md
+    /// §5.2: her work gives way to the incident this turn starts and reads
+    /// as the background, with its end.
+    #[test]
+    fn a_starting_incident_sends_her_work_behind_it() {
+        use eros_engine_core::events::EventKind;
+        let (work, at) = event_at(EventKind::TempWork, 60, 120);
+        let c = eros_engine_store::events::CurrentEvents {
+            foreground: Some(work),
+            ..eros_engine_store::events::CurrentEvents::none(at)
+        };
+        assert_eq!(
+            events_reply_text(&c, Some((EventKind::HikingTogether, None, None)), false, None)
+                .unwrap(),
+            "临时接到工作（约 2 小时后结束）；和对方一起爬山（刚开始）"
+        );
+        assert_eq!(
+            events_reply_text(&c, None, false, None).unwrap(),
+            "临时接到工作（约 2 小时后结束）"
+        );
     }
 
     /// Spec 2026-12-04-turn-facts-and-scene-state-design.md §4.2: the event

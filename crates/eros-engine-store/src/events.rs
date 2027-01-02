@@ -92,6 +92,31 @@ impl CurrentEvents {
         }
     }
 
+    /// Whether the foreground goes on behind `starting`, an event that begins
+    /// this moment: `starting` is an incident and the foreground is a
+    /// middle-ground event with room behind it.
+    pub fn gives_way_to(&self, starting: EventKind) -> bool {
+        starting.slot().is_incident()
+            && self
+                .foreground
+                .as_ref()
+                .is_some_and(|f| f.kind.has_room_behind(self.background.is_some()))
+    }
+
+    /// These events with `starting`, an event that begins this moment, laid
+    /// over them: a middle-ground foreground with room behind it is the
+    /// background to an incident that is starting (spec 2027-01-02-middle-
+    /// ground-events-and-four-draw-changes-design.md §5.2). The starting
+    /// event itself is the caller's to place in its slot.
+    pub fn under(&self, starting: EventKind) -> std::borrow::Cow<'_, CurrentEvents> {
+        if !self.gives_way_to(starting) {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let mut laid = self.clone();
+        laid.background = laid.foreground.take();
+        std::borrow::Cow::Owned(laid)
+    }
+
     /// Something she is in the middle of: her foreground, else the together
     /// event in its cooldown.
     pub fn incident(&self) -> Option<&EventRecord> {
