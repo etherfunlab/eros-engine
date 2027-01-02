@@ -8968,11 +8968,10 @@ mod tests {
             outing: NeedLevel::Mid,
             indulgence,
         };
-        for k in [WantToGoOut] {
-            assert_eq!(indulgence_factor(k, Some(&at(NeedLevel::High))), 2.0);
-            assert_eq!(indulgence_factor(k, Some(&at(NeedLevel::Mid))), 1.0);
-            assert_eq!(indulgence_factor(k, None), 1.0, "{k:?}");
-        }
+        let k = WantToGoOut;
+        assert_eq!(indulgence_factor(k, Some(&at(NeedLevel::High))), 2.0);
+        assert_eq!(indulgence_factor(k, Some(&at(NeedLevel::Mid))), 1.0);
+        assert_eq!(indulgence_factor(k, None), 1.0);
     }
 
     #[test]
