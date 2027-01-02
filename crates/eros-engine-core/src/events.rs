@@ -454,6 +454,42 @@ pub fn kinds_in(slot: Slot) -> Vec<EventKind> {
         .collect()
 }
 
+/// Where the foreground-slot rows under way sit, as indexes into the list
+/// [`arrange`] was given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Grounds {
+    /// The row that is her foreground.
+    pub front: Option<usize>,
+    /// The middle-ground row that reads as her background.
+    pub behind: Option<usize>,
+}
+
+/// Where a middle-ground event sits (spec 2027-01-02-middle-ground-events-
+/// and-four-draw-changes-design.md §5.2). `foreground` is the kinds of the
+/// foreground-slot rows under way, newest first; `together` is whether a
+/// together row is in its cooldown; `background` is whether a background row
+/// is under way. A guarded event with no room behind it is in front over a
+/// row written beside it; one with room behind it steps back behind whatever
+/// came after it; any other list reads its newest row.
+pub fn arrange(foreground: &[EventKind], together: bool, background: bool) -> Grounds {
+    let newest = (!foreground.is_empty()).then_some(0);
+    let middle = foreground.iter().rposition(|k| k.is_middle());
+    let other = foreground.iter().position(|k| !k.is_middle());
+    let (front, behind) = match middle {
+        None => (newest, None),
+        Some(m) if foreground[m].guards_front(background) => (Some(m), None),
+        Some(m) if foreground[m].has_room_behind(background) => {
+            if other.is_some() || together {
+                (other, Some(m))
+            } else {
+                (Some(m), None)
+            }
+        }
+        Some(_) => (newest, None),
+    };
+    Grounds { front, behind }
+}
+
 impl EventKind {
     /// Every drawable kind, in draw order.
     pub const ALL: [EventKind; 92] = [
@@ -719,6 +755,44 @@ impl EventKind {
     /// Whether the kind is one of [`Self::VEHICLES`].
     pub fn is_vehicle(self) -> bool {
         Self::VEHICLES.contains(&self)
+    }
+
+    /// The middle-ground kinds (spec 2027-01-02-middle-ground-events-and-
+    /// four-draw-changes-design.md §5.1): incidents that are not the whole
+    /// of her attention. One with room behind it gives way to what comes
+    /// after it and goes on as the background; see [`arrange`].
+    pub const MIDDLE: [EventKind; 12] = [
+        EventKind::TempWork,
+        EventKind::OnABoat,
+        EventKind::OnACruise,
+        EventKind::OnABus,
+        EventKind::OnATrain,
+        EventKind::OnAPlane,
+        EventKind::Driving,
+        EventKind::OnATaxi,
+        EventKind::OnACarriage,
+        EventKind::WatchingShow,
+        EventKind::WantToGoOut,
+        EventKind::WantToGoHome,
+    ];
+
+    /// Whether the kind is one of [`Self::MIDDLE`].
+    pub fn is_middle(self) -> bool {
+        Self::MIDDLE.contains(&self)
+    }
+
+    /// Whether a middle-ground event of this kind gives way: it is not a
+    /// vehicle, which is only drawn on a trip and keeps the front for its
+    /// whole length, and no background is under way (`background`).
+    pub fn has_room_behind(self, background: bool) -> bool {
+        self.is_middle() && !self.is_vehicle() && !background
+    }
+
+    /// Whether an event of this kind in front is guarded by the vehicle rule
+    /// (spec 2026-12-21-together-actions-on-a-vehicle-design.md §4): a
+    /// vehicle, or a `temp_work` with no room behind it.
+    pub fn guards_front(self, background: bool) -> bool {
+        (self == EventKind::TempWork || self.is_vehicle()) && !self.has_room_behind(background)
     }
 
     /// The kinds she wakes from beside the user: once one has ended, her
@@ -3796,13 +3870,23 @@ fn had_sex_since(history: &[PastEvent], since: DateTime<Utc>) -> bool {
 /// `period_scare` only in the days before her next period is due.
 pub fn draw(input: &DrawInput, rolls: Rolls) -> Option<Drawn> {
     let under_way = |e: &&PastEvent| e.ends_at > input.now;
-    if input
+    let behind = input
         .history
         .iter()
         .filter(under_way)
-        .any(|e| e.kind.slot().is_incident())
-    {
-        return None;
+        .any(|e| e.kind.slot() == Slot::Background);
+    // A middle-ground event with room behind it does not stop the draw: what
+    // is drawn takes the front (spec 2027-01-02-middle-ground-events-and-
+    // four-draw-changes-design.md §5.3).
+    let mut over = None;
+    for e in input.history.iter().filter(under_way) {
+        if !e.kind.slot().is_incident() {
+            continue;
+        }
+        if !e.kind.has_room_behind(behind) || over.is_some() {
+            return None;
+        }
+        over = Some(e.kind);
     }
     // A persona with no period has no cycle, whatever rows her instance holds.
     let cycle = if input.persona.period {
@@ -3883,6 +3967,11 @@ pub fn draw(input: &DrawInput, rolls: Rolls) -> Option<Drawn> {
                 .filter(under_way)
                 .any(|e| during.contains(&e.kind)),
             None => true,
+        })
+        // Over a middle-ground event: no second one, and no background that
+        // would have ruled it out.
+        .filter(|k| {
+            over.is_none_or(|m| !k.is_middle() && !(k.is_background() && rules_out(*k, m)))
         })
         .collect();
     let categories: Vec<(EventCategory, f64)> = EventCategory::ALL
@@ -4231,7 +4320,7 @@ mod tests {
 
     #[test]
     fn nothing_is_drawn_while_a_foreground_event_is_under_way() {
-        let h = [past(TempWork, 1, 4)];
+        let h = [past(Reading, 1, 4)];
         assert_eq!(pick(&h, &EventKind::ALL, rolls(0.99, 0.5)), None);
         assert_eq!(pick(&h, &EventKind::ALL, rolls(0.0, 0.0)), None);
     }
@@ -11839,5 +11928,104 @@ mod tests {
         assert_eq!(world_factor(scare, &modern), 1.0);
         assert_eq!(world_factor(EventKind::PeriodScare, &here), 1.0);
         assert_eq!(world_factor(EventKind::HavingSex, &here), 1.0);
+    }
+
+    /// Spec 2027-01-02-middle-ground-events-and-four-draw-changes-design.md
+    /// §5.1.
+    #[test]
+    fn the_middle_ground_is_twelve_kinds() {
+        let middle: Vec<_> = EventKind::ALL
+            .into_iter()
+            .chain(EventKind::SPECIAL)
+            .filter(|k| k.is_middle())
+            .collect();
+        assert_eq!(middle.len(), 12);
+        for k in [TempWork, WatchingShow, WantToGoOut, WantToGoHome] {
+            assert!(
+                k.is_middle() && k.has_room_behind(false) && !k.has_room_behind(true),
+                "{k:?}"
+            );
+        }
+        for v in EventKind::VEHICLES {
+            assert!(v.is_middle() && !v.has_room_behind(false), "{v:?}");
+            assert!(v.guards_front(false) && v.guards_front(true), "{v:?}");
+        }
+        assert!(!AdmiringArt.is_middle());
+        assert!(TempWork.guards_front(true) && !TempWork.guards_front(false));
+        assert!(!WatchingShow.guards_front(true) && !Reading.guards_front(true));
+    }
+
+    /// §5.2.
+    #[test]
+    fn a_middle_ground_event_sits_where_the_table_says() {
+        let g = |front, behind| Grounds { front, behind };
+        assert_eq!(arrange(&[TempWork], false, false), g(Some(0), None));
+        assert_eq!(arrange(&[TempWork], false, true), g(Some(0), None));
+        assert_eq!(
+            arrange(&[Reading, TempWork], false, false),
+            g(Some(0), Some(1))
+        );
+        assert_eq!(arrange(&[TempWork], true, false), g(None, Some(0)));
+        assert_eq!(
+            arrange(&[HavingSexTogether, TempWork], false, true),
+            g(Some(1), None)
+        );
+        assert_eq!(
+            arrange(&[HavingSexTogether, OnAPlane], false, false),
+            g(Some(1), None)
+        );
+        assert_eq!(
+            arrange(&[Reading, WatchingShow], false, true),
+            g(Some(0), None)
+        );
+        assert_eq!(arrange(&[Reading], false, true), g(Some(0), None));
+        assert_eq!(arrange(&[], true, false), g(None, None));
+    }
+
+    /// §5.3.
+    #[test]
+    fn the_draw_goes_on_over_a_middle_ground_event_with_room_behind() {
+        let work = [past(TempWork, 1, 4)];
+        let r = rolls(0.0, 0.0);
+        assert_eq!(pick(&work, &[Reading], r), Some(Reading));
+        assert_eq!(pick(&work, &[BusinessTrip], r), Some(BusinessTrip));
+        for k in [
+            WatchingShow,
+            WantToGoOut,
+            WantToGoHome,
+            Hospitalized,
+            PostSurgery,
+        ] {
+            assert_eq!(pick(&work, &[k], r), None, "{k:?}");
+        }
+        let wish = [past(WantToGoOut, 1, 3)];
+        assert_eq!(pick(&wish, &[Hospitalized], r), Some(Hospitalized));
+        assert_eq!(pick(&wish, &[TempWork], r), None);
+        // No room behind: nothing, as before.
+        let away = [past(BusinessTrip, 2, 24), past(TempWork, 1, 4)];
+        assert_eq!(pick(&away, &[Reading], r), None);
+        let ride = [past(OnAPlane, 1, 4)];
+        assert_eq!(pick(&ride, &[Reading], r), None);
+        // Something in front of it: nothing.
+        let cooling = [past(TempWork, 2, 4), past(HikingTogether, 0, 1)];
+        assert_eq!(pick(&cooling, &[Reading], r), None);
+    }
+
+    #[test]
+    fn her_period_keeps_backgrounds_out_over_a_middle_ground_event() {
+        let work = [past(TempWork, 1, 4)];
+        let at = |allowed: &[EventKind]| {
+            draw_cycle(
+                &female(),
+                cycle_of(on_period()),
+                &work,
+                allowed,
+                3,
+                rolls(0.0, 0.0),
+            )
+            .map(|d| d.kind)
+        };
+        assert_eq!(at(&[BusinessTrip]), None);
+        assert_eq!(at(&[Reading]), Some(Reading));
     }
 }
