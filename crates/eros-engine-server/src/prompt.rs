@@ -3275,6 +3275,7 @@ pub(crate) fn persona_traits(
             .and_then(|v| v.as_bool())
             .unwrap_or(false),
         sentimental: art.get("sentimental").and_then(|v| v.as_bool()) == Some(true),
+        avoidant: persona_avoidant(persona) == Some(true),
         homesick: art.get("homesick").and_then(|v| v.as_bool()),
         sex_addict: setting.sex_addict(art.get("sex_addict").and_then(|v| v.as_bool())),
         setting,
@@ -9747,7 +9748,8 @@ mod tests {
         p.genome.art_metadata = serde_json::json!({
             "gender": "female", "health": "weak", "prefer_trip": true,
             "prefer_events": ["gaming", "reading"],
-            "is_virgin": true, "homesick": false, "sex_addict": true, "alcoholic": true
+            "is_virgin": true, "homesick": false, "sex_addict": true, "alcoholic": true,
+            "avoidant": true
         });
         assert_eq!(
             persona_traits(&p),
@@ -9758,6 +9760,7 @@ mod tests {
                 prefer_events: vec![EventKind::Gaming, EventKind::Reading],
                 is_virgin: true,
                 sentimental: false,
+                avoidant: true,
                 homesick: Some(false),
                 sex_addict: Some(true),
                 setting: Default::default(),

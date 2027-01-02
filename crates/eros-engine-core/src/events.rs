@@ -3096,6 +3096,10 @@ pub struct PersonaTraits {
     /// (spec 2026-12-27-internet-cafe-weak-health-two-keys-avoidant-focus-
     /// design.md §3); the `emotional` tone reads it too ([`crate::tone::temperament`]).
     pub sentimental: bool,
+    /// `art_metadata.avoidant` is `true`: she draws the two gatherings three
+    /// times as often (spec 2027-01-02-middle-ground-events-and-four-draw-
+    /// changes-design.md §6.1).
+    pub avoidant: bool,
     /// `art_metadata.homesick`: `true`, her home is her base; `false`, she
     /// roams; `None`, no preference. Steers where a trip goes (§5).
     pub homesick: Option<bool>,
@@ -3258,8 +3262,11 @@ fn passes_gate(
 ) -> bool {
     match kind {
         EventKind::Strip | EventKind::Streaking => rung >= DESIRE_MIN_RUNG && romance_compatible,
+        // A virgin has never been in a relationship, so she has no ex: the
+        // card's key, which her first time does not lift (spec 2027-01-02-
+        // middle-ground-events-and-four-draw-changes-design.md §6.2).
         EventKind::ExMessage | EventKind::Breakup | EventKind::ExWantsBack => {
-            rung >= CONFIDE_MIN_RUNG
+            rung >= CONFIDE_MIN_RUNG && !persona.is_virgin
         }
         EventKind::SuddenDesire | EventKind::JustHaveSex => rung >= DESIRE_MIN_RUNG,
         EventKind::HavingSex => persona.sex_addict == Some(true),
@@ -3640,6 +3647,17 @@ fn employed_factor(kind: EventKind, persona: &PersonaTraits) -> f64 {
     }
 }
 
+/// How `avoidant` scales the two gatherings within their category: three
+/// times as likely for an avoidant persona, and untouched for any other.
+fn avoidant_factor(kind: EventKind, persona: &PersonaTraits) -> f64 {
+    match kind {
+        EventKind::BrosGathering | EventKind::SisGathering if persona.avoidant => {
+            PREFERENCE_FACTOR
+        }
+        _ => 1.0,
+    }
+}
+
 /// How `moody` scales the thirteen conflict kinds within their category:
 /// three times or a third as likely.
 fn moody_factor(kind: EventKind, persona: &PersonaTraits) -> f64 {
@@ -3969,6 +3987,20 @@ pub fn draw(input: &DrawInput, rolls: Rolls) -> Option<Drawn> {
                 .any(|e| during.contains(&e.kind)),
             None => true,
         })
+        // `unwell` follows her health (spec 2027-01-02-middle-ground-events-
+        // and-four-draw-changes-design.md §6.4): day to day for a weak
+        // persona, only while something that leads to it is live for a
+        // normal one, never for a strong one.
+        .filter(|k| {
+            *k != EventKind::Unwell
+                || match health {
+                    Health::Weak => true,
+                    Health::Normal => {
+                        follow_factor(*k, input.history, latest_period.as_ref(), input.now) > 1.0
+                    }
+                    Health::Strong => false,
+                }
+        })
         // Over a middle-ground event: no second one, and no background that
         // would have ruled it out.
         .filter(|k| {
@@ -4004,6 +4036,7 @@ pub fn draw(input: &DrawInput, rolls: Rolls) -> Option<Drawn> {
                 * world_factor(k, input.persona)
                 * employed_factor(k, input.persona)
                 * moody_factor(k, input.persona)
+                * avoidant_factor(k, input.persona)
                 * outdoorsy_factor(k, input.persona)
                 * trait_factor(k, input.persona)
                 * sex_before_period_factor(k, input.history, window)
@@ -4606,12 +4639,12 @@ mod tests {
                 0.2,
                 AnimalEncounter,
             ),
-            // unwell 1 : irritable 1 — 0.6 → 1.2 → irritable.
-            (&[Unwell, Irritable], None, 0.6, Irritable),
-            // 1 : 1 — 0.4 → 0.8 → unwell.
-            (&[Unwell, Irritable], None, 0.4, Unwell),
-            // emotional high: 1 : 2 — 0.4 → 1.2 → irritable.
-            (&[Unwell, Irritable], needs(High), 0.4, Irritable),
+            // got_bumped 1 : want_quarrel 0.25 — 0.9 → 1.125 → want_quarrel.
+            (&[GotBumped, WantQuarrel], None, 0.9, WantQuarrel),
+            // 1 : 0.25 — 0.7 → 0.875 → got_bumped.
+            (&[GotBumped, WantQuarrel], None, 0.7, GotBumped),
+            // emotional high: 1 : 0.5 — 0.7 → 1.05 → want_quarrel.
+            (&[GotBumped, WantQuarrel], needs(High), 0.7, WantQuarrel),
             // temp_work 3 : reading 2 — 0.3 → 1.5 → temp_work.
             (&[TempWork, Reading], None, 0.3, TempWork),
             // working_out 2 : reading 2 — 0.4 → 1.6 → working_out.
@@ -12032,5 +12065,63 @@ mod tests {
         };
         assert_eq!(at(&[BusinessTrip]), None);
         assert_eq!(at(&[Reading]), Some(Reading));
+    }
+
+    /// Spec 2027-01-02-middle-ground-events-and-four-draw-changes-design.md
+    /// §6.1.
+    #[test]
+    fn an_avoidant_persona_goes_to_gatherings_more() {
+        let avoidant = PersonaTraits {
+            avoidant: true,
+            ..Default::default()
+        };
+        for k in [BrosGathering, SisGathering] {
+            assert_eq!(avoidant_factor(k, &avoidant), PREFERENCE_FACTOR, "{k:?}");
+            assert_eq!(avoidant_factor(k, &PersonaTraits::default()), 1.0, "{k:?}");
+        }
+        assert_eq!(avoidant_factor(Reading, &avoidant), 1.0);
+    }
+
+    /// §6.2: the card's key alone, whatever she has done since.
+    #[test]
+    fn a_virgin_has_no_ex() {
+        let virgin = PersonaTraits {
+            is_virgin: true,
+            ..female()
+        };
+        for k in [ExMessage, Breakup, ExWantsBack] {
+            assert!(!passes_gate(k, 3, &virgin, true), "{k:?}");
+            assert_eq!(
+                pick_ever(&virgin, true, &[k], rolls(0.0, 0.0)),
+                None,
+                "{k:?}"
+            );
+            assert!(passes_gate(k, 2, &female(), false), "{k:?}");
+            assert!(!passes_gate(k, 1, &female(), false), "{k:?}");
+        }
+    }
+
+    /// §6.4.
+    #[test]
+    fn unwell_follows_her_health() {
+        let with = |health| PersonaTraits { health, ..female() };
+        let at = |p: &PersonaTraits, h: &[PastEvent]| {
+            pick_with(p, None, 3, h, &[Unwell], rolls(0.0, 0.0))
+        };
+        let bumped = [past(GotBumped, 2, 1)];
+        let drank = [past(Drinking, 2, 1)];
+        assert_eq!(at(&with(Health::Weak), &[]), Some(Unwell));
+        assert_eq!(at(&with(Health::Normal), &[]), None);
+        assert_eq!(at(&with(Health::Normal), &bumped), Some(Unwell));
+        assert_eq!(at(&with(Health::Normal), &drank), None);
+        assert_eq!(at(&with(Health::Strong), &bumped), None);
+        assert_eq!(at(&with(Health::Strong), &[]), None);
+        // Her period weighs it up too.
+        let on_her_period = |p: &PersonaTraits| {
+            draw_cycle(p, cycle_of(on_period()), &[], &[Unwell], 3, rolls(0.0, 0.0))
+                .map(|d| d.kind)
+        };
+        assert_eq!(on_her_period(&with(Health::Normal)), Some(Unwell));
+        assert_eq!(on_her_period(&with(Health::Strong)), None);
     }
 }
