@@ -57,9 +57,11 @@ Owner's rulings (2027-01-02):
    foreground that comes after it, and pushed to the foreground by a
    background that comes after it.
 5. The middle-ground kinds are `temp_work`, the vehicles, `watching_show`,
-   `want_to_go_out` and `want_to_go_home`. The last three are kinds she
-   stays online through and that are dull as a lone foreground: she can
-   chat during them, so incidents can be laid over them. They take the
+   `want_to_go_out`, `want_to_go_home` and `breakup`. The last four are
+   kinds she stays online through and that are dull as a lone foreground:
+   she can chat during them, so incidents can be laid over them; what
+   happens to her during a `breakup` then carries what she feels. They
+   take the
    first half of the mechanism only: with no background they give way;
    with one they are a plain foreground as today, which a together action,
    a date or an accepted ask of hers ends and over which nothing is drawn.
@@ -118,7 +120,7 @@ Author's calls, open to being overturned:
     steps back behind it like behind any incident.
 20. An accept that places nothing (`confess`, `partner_up`, `propose`,
     `bail_out`) ends what she was doing, as today, but never a `temp_work`,
-    and not one of the three kinds while it has room behind it.
+    and not one of the four kinds while it has room behind it.
 21. Every reader, the picture side included, reads a stepped-back
     middle-ground event as it reads a background today. After the start
     turn of a together action's cooldown the state line is `临时接到工作`
@@ -204,16 +206,16 @@ kinds of `2026-11-16-prune-life-events-design.md` were.
 
 ### 5.1 The kinds, room behind, and the guard
 
-`EventKind::is_middle()` names twelve kinds: `temp_work`, the eight of
-`EventKind::VEHICLES`, `watching_show`, `want_to_go_out` and
-`want_to_go_home`. `EventKind::slot()` is unchanged: each is an incident
+`EventKind::is_middle()` names thirteen kinds: `temp_work`, the eight of
+`EventKind::VEHICLES`, `watching_show`, `want_to_go_out`,
+`want_to_go_home` and `breakup`. `EventKind::slot()` is unchanged: each is an incident
 in the foreground slot, drawn, gated, cooled and timed as today.
 
 | | Has room behind it | Guarded when it has none |
 |---|---|---|
 | `temp_work` | no background under way | yes |
 | a vehicle | never | yes |
-| the other three | no background under way | no |
+| the other four | no background under way | no |
 
 With room behind, a middle-ground event **gives way**. Without, it **holds
 the front**: a guarded one under the vehicle rule, the others as a plain
@@ -289,7 +291,7 @@ A `period_scare` under way still blocks nothing.
 
 **`EventRepo::end_foreground_in_tx`**, called on its own by an accept
 that places nothing: it ends every incident under way at the moment except
-a `temp_work` row, and except a row of the three kinds that has room
+a `temp_work` row, and except a row of the four kinds that has room
 behind it (call 20).
 
 **`EventRepo::insert_preempting*`**: it ends every incident under way at
@@ -338,7 +340,7 @@ Nothing the pair starts together may end it (ruling 7).
 
 With room behind the `temp_work` none of this applies: the date or the
 accepted ask's event takes the front and the `temp_work` goes on behind.
-On a vehicle, and for the three unguarded kinds, a date and her asks are as
+On a vehicle, and for the four unguarded kinds, a date and her asks are as
 today.
 
 ### 5.6 Cue openings
@@ -353,6 +355,7 @@ the same way:
 | `watching_show` | 你正在看一场演出 |
 | `want_to_go_out` | 你正想出门走走 |
 | `want_to_go_home` | 你正想回家 |
+| `breakup` | 你刚和交往的人分手了 |
 
 ### 5.7 What follows without more code
 
@@ -364,7 +367,7 @@ the same way:
   an incident's beats come before the background's, so the beats of
   whatever is in front come first.
 - **`GET …/effects`.** `event` is what is in front and `background_event`
-  what is behind. One of the four kinds with room behind can now be the
+  what is behind. One of the five kinds with room behind can now be the
   `background_event`; its `category` is unchanged.
 - **Virginity, the pregnancy-scare weighting, her needs.** They read rows
   by kind and are unchanged.
@@ -416,8 +419,8 @@ event.
 ## 7. Downstream
 
 - A client that reads `background_event` will see `temp_work`,
-  `watching_show`, `want_to_go_out` or `want_to_go_home` there. No field
-  is added or removed.
+  `watching_show`, `want_to_go_out`, `want_to_go_home` or `breakup`
+  there. No field is added or removed.
 - A caller that names `irritable` in `kinds` must stop before it upgrades.
 
 The web client is told of both by an issue in its own repo; a
@@ -427,7 +430,7 @@ The web client is told of both by an issue in its own repo; a
 
 Part A:
 
-- Core: `is_middle` over every kind, exactly the twelve, `admiring_art`
+- Core: `is_middle` over every kind, exactly the thirteen, `admiring_art`
   not among them. The two
   predicates of §5.1 over each kind with and without a background. The
   arrangement function over each row of the §5.2 table, with X in the

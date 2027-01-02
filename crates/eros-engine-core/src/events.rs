@@ -761,7 +761,7 @@ impl EventKind {
     /// four-draw-changes-design.md §5.1): incidents that are not the whole
     /// of her attention. One with room behind it gives way to what comes
     /// after it and goes on as the background; see [`arrange`].
-    pub const MIDDLE: [EventKind; 12] = [
+    pub const MIDDLE: [EventKind; 13] = [
         EventKind::TempWork,
         EventKind::OnABoat,
         EventKind::OnACruise,
@@ -774,6 +774,7 @@ impl EventKind {
         EventKind::WatchingShow,
         EventKind::WantToGoOut,
         EventKind::WantToGoHome,
+        EventKind::Breakup,
     ];
 
     /// Whether the kind is one of [`Self::MIDDLE`].
@@ -11933,14 +11934,14 @@ mod tests {
     /// Spec 2027-01-02-middle-ground-events-and-four-draw-changes-design.md
     /// §5.1.
     #[test]
-    fn the_middle_ground_is_twelve_kinds() {
+    fn the_middle_ground_is_thirteen_kinds() {
         let middle: Vec<_> = EventKind::ALL
             .into_iter()
             .chain(EventKind::SPECIAL)
             .filter(|k| k.is_middle())
             .collect();
-        assert_eq!(middle.len(), 12);
-        for k in [TempWork, WatchingShow, WantToGoOut, WantToGoHome] {
+        assert_eq!(middle.len(), 13);
+        for k in [TempWork, WatchingShow, WantToGoOut, WantToGoHome, Breakup] {
             assert!(
                 k.is_middle() && k.has_room_behind(false) && !k.has_room_behind(true),
                 "{k:?}"
@@ -11993,11 +11994,15 @@ mod tests {
             WatchingShow,
             WantToGoOut,
             WantToGoHome,
+            Breakup,
             Hospitalized,
             PostSurgery,
         ] {
             assert_eq!(pick(&work, &[k], r), None, "{k:?}");
         }
+        let split = [past(Breakup, 1, 4)];
+        assert_eq!(pick(&split, &[PonderingLife], r), Some(PonderingLife));
+        assert_eq!(pick(&split, &[Hospitalized], r), Some(Hospitalized));
         let wish = [past(WantToGoOut, 1, 3)];
         assert_eq!(pick(&wish, &[Hospitalized], r), Some(Hospitalized));
         assert_eq!(pick(&wish, &[TempWork], r), None);
