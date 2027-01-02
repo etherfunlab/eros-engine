@@ -459,7 +459,7 @@ after it ([the romantic choices](#the-romantic-choices)).
 
 ### Categories
 
-An event is one of 92 drawable kinds. Each kind belongs to a category, and the category sets its
+An event is one of 91 drawable kinds. Each kind belongs to a category, and the category sets its
 shape:
 
 | `category` | shape | lasts | category weight | category cooldown |
@@ -471,7 +471,9 @@ shape:
 
 An **incident** is a foreground event: she is called in to work, an ex texts, she is reading,
 in the shower, not looking at her phone. A **background** is a state that lasts days (a trip,
-an illness) and incidents still happen inside it. `period` and `period_scare` keep their
+an illness) and incidents still happen inside it. Thirteen incident kinds are
+[middle ground](#the-middle-ground): with no background under way, one gives way to what comes
+after it and goes on behind. `period` and `period_scare` keep their
 categories, `body` and `short`, but while they last they are neither: they are
 [her cycle](#her-cycle), which has a slot of its own. What the pair starts doing together has a
 slot of its own too: [a cooldown](#the-cooldown-of-a-together-action), in which nothing is drawn.
@@ -523,17 +525,19 @@ The draw is a pure function of the inputs plus three random numbers (one per sta
 the length).
 
 1. **Eligibility.** A kind is eligible when all of these hold:
-   - the caller's `kinds` allows it ([below](#the-callers-kinds); absent means all 92);
+   - the caller's `kinds` allows it ([below](#the-callers-kinds); absent means all 91);
    - it fits her world ([below](#her-world));
    - for `snowing`, the month on her clock is December, January or February, and her world is
      not `always_raining` ([below](#rain-and-snow));
    - for `thundering`, her newest event is `raining` and it ended no more than an hour ago
      ([below](#rain-and-snow));
-   - it passes its gate (below);
+   - it passes its gate (below); the gate of `unwell` reads her `health`;
    - its own cooldown has elapsed;
    - its category's cooldown has elapsed;
    - for an offline kind, the shared offline cooldown has elapsed (below);
    - the background rules allow it (below);
+   - in a draw over a [middle-ground](#the-middle-ground) event that has room behind it, it is
+     neither a middle-ground kind nor a background that would have ruled that event out;
    - for a kind that needs a background (`got_lost`, `missed_ride`, the commute kinds and the
      vehicles), one of its backgrounds is under way (below).
 2. **Category.** Each category with at least one eligible kind weighs its category weight
@@ -544,7 +548,7 @@ the length).
    ([`is_virgin`](#persona-settings), [`homesick`](#persona-settings),
    [`sex_addict`](#persona-settings), [`hygienic`](#persona-settings),
    [`employed`](#persona-settings), [`moody`](#persona-settings),
-   [`outdoorsy`](#outdoors-or-in), [`reading`, `narcissistic`, `fear_heat`, `sea_activities`,
+   [`avoidant`](#persona-settings), [`outdoorsy`](#outdoors-or-in), [`reading`, `narcissistic`, `fear_heat`, `sea_activities`,
    `water`, `tv`, `radio`, `loves_stealing` and `sentimental`](#persona-settings)) or
    her world's weight ([world rules](#world-rules)). A second roll picks
    one.
@@ -564,6 +568,8 @@ eligible kind drops out of the first stage and the others share its weight.
 
 - While an incident is under way no draw happens at all, not even for a background. A
   `period_scare` under way is not an incident and stops nothing ([her cycle](#her-cycle)).
+  The one exception is a [middle-ground](#the-middle-ground) event that has room behind it and
+  nothing in front of it yet: the draw goes on over it.
 - While [the cooldown of a together action](#the-cooldown-of-a-together-action) runs no draw
   happens at all either.
 - While a background is under way, no second background is drawn. Incidents still are, except
@@ -601,7 +607,95 @@ eligible kind drops out of the first stage and the others share its weight.
 
 The write enforces the same rule atomically: an incident is not written while another incident
 or a cooldown is under way, and a background is not written while any event is. A `period_scare` under way
-counts as neither.
+counts as neither. A [middle-ground](#the-middle-ground) event that has room behind it stops
+neither an incident of another kind nor a background that would not have ruled it out; it stops
+only a second middle-ground event.
+
+### The middle ground
+
+Thirteen incident kinds are **middle ground**: she is in the middle of it, but it is not the
+whole of her attention. They are `temp_work`, the eight [vehicles](#on-the-move), `watching_show`,
+`want_to_go_out`, `want_to_go_home` and `breakup`. They are still incidents: drawn, gated,
+cooled, timed and categorised like any other. Where a middle-ground event sits is derived from
+the rows under way each time they are read; nothing is stored and no row is rewritten.
+
+| Kind | No background under way | A background under way |
+|---|---|---|
+| `temp_work` | has room behind it | holds the front, guarded as [a vehicle](#on-the-move) is |
+| `watching_show`, `want_to_go_out`, `want_to_go_home`, `breakup` | has room behind it | a plain foreground incident |
+| the eight vehicles | holds the front, guarded (they are drawn only on a trip) | holds the front, guarded |
+
+**Giving way.** A middle-ground event with room behind it gives way to what comes after it: the
+newcomer is the foreground, and the middle-ground event goes on behind it until its own
+`ends_at`. What comes after it is a drawn incident, a together event (an incident or
+[a cooldown](#the-cooldown-of-a-together-action)), the event an accepted ask of hers places, or
+a date. Behind, it reads as the background to every reader: the judge's `[近期事件]`, the
+reply's `正在经历`, the composer's and the wardrobe steward's `[此刻状态]`, the scene tasks,
+`background_event` in `GET …/effects`, and the order of the beats of [a script](#the-script-of-an-event).
+When the newcomer ends first, it is the foreground again.
+
+```
+- 正在经历：临时接到工作（约 3 小时后结束）；和对方一起散步（刚开始）
+```
+
+A cooldown is not listed after the turn that starts it, so the line is then `临时接到工作`
+alone, as it is `出差` alone on a business trip. The background that
+[the story director and the world director](#beyond-the-chat) read is a background kind only: a
+middle-ground event that has stepped back is not one. Her asks that read whether a background is
+under way (`travel_together`, `eat_together`, `formal_dinner`) read a middle-ground event that
+has stepped back as one.
+
+**The draw goes on over it.** While a middle-ground event with room behind it is in front and
+nothing has come after it, the draw goes on: incidents and backgrounds are drawn, but no other
+middle-ground kind, and no background that would have ruled it out, which is `hospitalized` and
+`post_surgery` over a `temp_work` or a `watching_show`; the write keeps such a background from
+starting too. A drawn incident takes the front, and its cue opens with the middle-ground
+event's state, as the cue of an incident drawn inside a background does
+([how she tells it](#how-she-tells-it)):
+
+| Kind | Opening of the cue |
+|---|---|
+| `temp_work` | `你临时接到一份工作，正在处理` |
+| `watching_show` | `你正在看一场演出` |
+| `want_to_go_out` | `你正想出门走走` |
+| `want_to_go_home` | `你正想回家` |
+| `breakup` | `你刚和交往的人分手了` |
+
+Once something has taken the front nothing more is drawn, as while any incident is under way. A
+background that starts over it, drawn or placed by an accepted `travel_together`, brings it
+back to the front: with a background behind it, it no longer gives way.
+
+**Holding the front.** With a background under way, a `temp_work` in front is guarded by
+[the vehicle rule](#on-the-move):
+
+- nothing is drawn;
+- a `sex_together` and a `custom_together` go to the judge, and an accepted one is recorded
+  beside it for one second, ending nothing;
+- every other together action is refused before the judge, and no line drops a tier.
+
+A `temp_work` has two more, which a vehicle does not: nothing the pair starts together should
+cut her work off.
+
+- A date invitation is refused before the judge ([activities.md](activities.md#the-gate)); a
+  refused date never drops a tier.
+- She does not raise an ask whose acceptance places an event with the user, until there is room
+  behind her work: `sleep_together` (the one [out of temper](#out-of-temper) included),
+  `fall_asleep_together`, `bathe_together`, `body_wash_together`, `hot_tub_together`,
+  `eat_together` and `formal_dinner`. The asks that place nothing (`confess`, `partner_up`,
+  `propose`, `break_up`, `bail_out`) and `travel_together` are raised on their own conditions.
+
+The other four kinds are plain foreground incidents while a background is under way: a together
+action, a date or an accepted ask ends one, and nothing is drawn over it. A vehicle never steps
+back.
+
+**What ends it.** Nothing that comes after a middle-ground event with room behind it ends it.
+Beyond that:
+
+- an accept that places nothing (`confess`, `partner_up`, `propose`, `bail_out`) ends the
+  incident she is in, but never a `temp_work`, and not one of the other four while it has room
+  behind it;
+- `taken_away` ends a `temp_work` only while a background is under way; with none, the
+  `temp_work` steps back behind it.
 
 ### Cooldowns and caps
 
@@ -628,7 +722,8 @@ weight and never lifts a gate.
 
 | kind | gate |
 |---|---|
-| `ex_message`, `breakup`, `ex_wants_back` | intimacy rung 2 or higher |
+| `ex_message`, `breakup`, `ex_wants_back` | intimacy rung 2 or higher, and the card's `is_virgin` is not `true`: she has never been in a relationship, so she has no ex ([persona settings](#persona-settings)) |
+| `unwell` | `health` is `weak`; with `normal`, a prior that leads to it is live: her period, one of the three kinds of being hit, or `got_bumped` ([follow-on factors](#follow-on-factors)); with `strong`, never |
 | `sudden_desire`, `just_have_sex` | intimacy rung 3 |
 | `masturbating` | the persona's `art_metadata.sex_addict` is `true`, and intimacy rung 3; in `eros_first` an absent `sex_addict` reads as `true` ([world rules](#world-rules)) |
 | `drinking`, `smoking`, `smoking_weed` | the persona's `art_metadata.alcoholic`, `smoking`, `drug` respectively is `true`; in `drinkers` an absent `alcoholic` reads as `true` ([world rules](#world-rules)) |
@@ -665,10 +760,10 @@ authors the persona, sit beside `gender`, `birthday` and `timezone`:
 | key | value | effect |
 |---|---|---|
 | `prefer_events` | array of `mid` kinds | each listed kind weighs 3 times as much within `mid` |
-| `health` | `"weak"`, `"normal"` (default), `"strong"` | the `body` category weighs 2 times, 1 time, half as much; her period lasts 5, 3, 1 days ([her cycle](#her-cycle)). With `weak`, `unwell` weighs 3 times after smoking, drinking, weed or something done together with `fkk` ([follow-on factors](#follow-on-factors)) |
+| `health` | `"weak"`, `"normal"` (default), `"strong"` | the `body` category weighs 2 times, 1 time, half as much; her period lasts 5, 3, 1 days ([her cycle](#her-cycle)). `unwell` follows it: a `weak` persona draws it day to day, a `normal` one only while her period, a blow or a bump is [live](#follow-on-factors), a `strong` one never ([gates](#gates)). With `weak`, `unwell` weighs 3 times after smoking, drinking, weed or something done together with `fkk` ([follow-on factors](#follow-on-factors)) |
 | `prefer_trip` | `true`, `false` (default) | the `trip` category weighs 3 times as much |
 | `homesick` | `true`, `false`, absent (default) | within `trip`: `true` weighs `hometown_visit` 3 times and `short_trip` / `long_trip` a third; `false` weighs `hometown_visit` a third; `business_trip` is work and untouched either way |
-| `is_virgin` | `true`, `false` (default) | while she is a virgin, `having_sex` weighs a fifth within `mid` and `just_have_sex` a fifth within `short`. With `true` on the card she is never answered in the `erotic` tone below chemistry tier 4 ([when she wants you](#when-she-wants-you)), and she turns down a `sex_together` asked without protection two times in three before the judge, unless `risky` is `love` ([the passion group](#the-passion-group)) |
+| `is_virgin` | `true`, `false` (default) | while she is a virgin, `having_sex` weighs a fifth within `mid` and `just_have_sex` a fifth within `short`. `true` on the card also means she has never been in a relationship: she never draws `ex_message`, `breakup` or `ex_wants_back` ([gates](#gates)). With `true` on the card she is never answered in the `erotic` tone below chemistry tier 4 ([when she wants you](#when-she-wants-you)), and she turns down a `sex_together` asked without protection two times in three before the judge, unless `risky` is `love` ([the passion group](#the-passion-group)) |
 | `sex_addict` | `true`, `false`, absent (default) | within `short`: `true` weighs `sudden_desire`, `strip`, `streaking` and `just_have_sex` 3 times, `false` a third; their gates hold either way. Only `true` lets her draw `having_sex` and `masturbating`. `true` also gives her everyday turns a 1 in 8 chance of the `erotic` tone ([when she wants you](#when-she-wants-you)). In `eros_first` an absent key reads as `true` ([world rules](#world-rules)) |
 | `hygienic` | `true`, `false`, absent (default) | within `short`: `true` weighs `showering`, `bathing`, `want_hot_spring` and `want_sauna` 3 times, `false` a third; `false` also keeps her from asking for [a bath together](#a-bath-together). In `outbreak` an absent key reads as `true` ([world rules](#world-rules)) |
 | `employed` | `"free"`, `"part_time"` (default), `"full_time"` | how much of her day is work: `temp_work`, `business_trip` and the eight kinds that name someone above her or a client ([conflict](#conflict-by-target)) weigh a third, 1 time, 3 times within their categories; a `free` persona never draws `want_to_quit_job`; any other value reads as `part_time`. `full_time` also makes her career-minded: with `tones.focused` above 0, a turn that may draw a tone, off work and with no incident under way, is `focused` 1 time in 8, or 1 in 4 when `avoidant` is `true` too ([at work](#at-work)) |
@@ -688,7 +783,7 @@ authors the persona, sit beside `gender`, `birthday` and `timezone`:
 | `gaming` | `"nintendo"`, `"microsoft"`, `"sony"`, `"arcade"`, `"retro"`, `"none"`, absent (default); any other value reads as absent | within `mid`: one of the five platforms weighs `gaming` 3 times; `none` never draws it, whatever the request's `kinds` or her `prefer_events` say ([gates](#gates)). It is also the key an `internet_cafe_together` rolls on before the judge: a platform reads as `love`, `none` as `dislike` ([what she loves and dislikes](#what-she-loves-and-dislikes)). Each value adds a sentence to her reply prompt. The event's cue names no platform, and it is drawn only in a world that has it ([her world](#her-world)) |
 | `love_animal` | `"dog"`, `"cat"`, `"cow"`, `"sheep"`, `"chicken"`, `"bird"`, `"penguin"`, `"monkey"`, `"human"`, `"none"`, `"scare"`, absent (default); any other value reads as absent | within `short`: one of the first eight weighs `animal_encounter` 3 times, and `bird` weighs `bird_encounter` 3 times too; `human`, `none` and `scare` move no weight. No value gates either event: a persona who fears animals still meets one. Each value adds a sentence to her reply prompt; neither cue names an animal |
 | `carsick` | `true`, `false`, absent (default) | no event's weight reads it. `true` closes the cue of `on_a_bus`, `on_a_taxi` and `on_a_carriage` with one more sentence ([on the move](#on-the-move)) and adds a sentence to her reply prompt |
-| `avoidant` | `true`, `false`, absent (default); a value that is not a boolean reads as absent | her attachment: `true` avoidant, `false` anxious, absent secure. No event reads it. It sets how many judged turns her `confess`, `partner_up` and `propose` count and how many end a cold war ([her attachment](#her-attachment)), and `true` makes the `focused` tone likelier off work ([at work](#at-work)); `true` and `false` each add a sentence to her reply prompt |
+| `avoidant` | `true`, `false`, absent (default); a value that is not a boolean reads as absent | her attachment: `true` avoidant, `false` anxious, absent secure. Within `mid`: `true` weighs `bros_gathering` and `sis_gathering` 3 times each, `false` and absent leave them alone ([shopping and gatherings](#shopping-and-gatherings)). It sets how many judged turns her `confess`, `partner_up` and `propose` count and how many end a cold war ([her attachment](#her-attachment)), and `true` makes the `focused` tone likelier off work ([at work](#at-work)); `true` and `false` each add a sentence to her reply prompt |
 | `underwear` | `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | no event reads it. With `love` or `dislike` it is the key an `ask_wear` of `underwear` or `lingerie` rolls before the judge ([what she loves and dislikes](#what-she-loves-and-dislikes)); each adds a sentence to her reply prompt, and the [wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in) reads it. In `no_underwear` the world refuses both asks before the roll, and neither the steward nor her reply prompt reads the key ([world rules](#world-rules)) |
 | `fighting`, `camping` | each `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | no event reads them. With `love` or `dislike`, `fighting` is the key a `fight_together` or `spar_together` rolls on before the judge, in place of `risky`; `camping` is the key of `camp_together` ([what she loves and dislikes](#what-she-loves-and-dislikes)). `love` and `dislike` each add a sentence to her reply prompt |
 | `decorum` | `"love"`, `"neutral"` (default), `"dislike"`; any other value reads as `neutral` | no event's draw reads it. `love` keeps her dressed while `doing_makeup` is under way, where any other value has her half undone ([doing her makeup, changing clothes](#doing-her-makeup-changing-clothes)); `love` and `dislike` each add a sentence to her reply prompt, and the wardrobe steward reads them |
@@ -714,7 +809,8 @@ them ends it, with no write anywhere: the next draw reads the row. A `sex_togeth
 inside a date places no row and leaves it as it was. The key reaches no prompt; what she is like is written into her
 persona by its author, as every other persona fact. `sex_addict` reaches no prompt either. The
 `erotic` tone reads the card's `is_virgin` itself, not this derived reading ([when she wants
-you](#when-she-wants-you)).
+you](#when-she-wants-you)), and so does the gate of the three kinds about an ex: her first time
+with the user gives her no ex.
 
 `hygienic`, `employed`, `outdoorsy` and `moody` reach no prompt and are not habits: they do not move `indulgence`.
 `hygienic` and `moody` are factors of their own, so they multiply with a needs factor on the same kind. `employed`
@@ -806,8 +902,7 @@ touches the first stage, and does not shorten a cooldown.
 | `short_trip`, `long_trip`, `hometown_visit`, `traveling_together` | `on_the_road`, `admiring_scenery`, `taking_selfie` |
 | `hometown_visit` | `bros_gathering`, `sis_gathering` |
 | `hospitalized`, `post_surgery` | `reading`, `gaming`, `watching_tv`, `listening_to_radio`, `reading_newspaper` |
-| her period, the `period` row or one [her cycle](#her-cycle) derives | `irritable`, `unwell` |
-| `breakup`, `want_quarrel`, `want_quarrel_stranger`, `want_quarrel_superior`, `want_quarrel_client`, `scolded_by_stranger`, `scolded_by_superior`, `scolded_by_client`, `in_battle` | `irritable` |
+| her period, the `period` row or one [her cycle](#her-cycle) derives | `unwell` |
 | `got_hit_by_stranger`, `got_hit_by_superior`, `got_hit_by_client`, `got_bumped` | `unwell` |
 | `working_out` | `showering`, `bathing` |
 | `ex_message`, `breakup` | `ex_wants_back` |
@@ -830,7 +925,9 @@ when one of these is under way or ended within the same 48 hours: `smoking`, `dr
 `smoking_weed`, `smoking_together`, `drinking_together`, `smoking_weed_together`, or a together event
 whose ask carried `fkk`, for any pair. An accepted `sex_together` does not count, nor does a streak or
 an action of the naturism group, which take no `fkk`. The factor multiplies with the table's: her period and
-a night of drinking make it 9 times.
+a night of drinking make it 9 times. It holds for a `weak` persona only: for one of `normal`
+health these neither weigh `unwell` nor let her draw it, which only the two rows of the table
+that lead to `unwell` do ([gates](#gates)).
 
 One kind is weighed down rather than ruled out while what leads to it has never happened:
 `pregnancy_scare` weighs a fifth while the instance has no `having_sex`, `just_have_sex` or
@@ -846,7 +943,7 @@ policy, rules a kind out without the engine losing it.
 
 | `kinds` | kinds that may be drawn |
 |---|---|
-| absent or `null` | all 92 |
+| absent or `null` | all 91 |
 | `[]` | none: the response is `{"event": null, "message": null}` |
 | `["reading", "want_quarrel"]` | the listed ones |
 | `{"allow": […], "disallow": […]}` | what `allow` allows, minus what `disallow` lists |
@@ -904,6 +1001,8 @@ added around it. Three cue variants:
   `（你正在外地出差。你刚在路上遇到了一只小动物。对方当时不在场，还不知道这件事。你拿起手机，想跟对方说说。）`. During her period it opens with
   `你正在经期`, after the background's state when there is one:
   `（你正在外地出差。你正在经期。你刚在路上遇到了一只小动物。对方当时不在场，还不知道这件事。你拿起手机，想跟对方说说。）`.
+  An incident drawn over a [middle-ground](#the-middle-ground) event that has stepped back opens with that event's state the same way:
+  `（你临时接到一份工作，正在处理。你刚在路上遇到了一只小动物。对方当时不在场，还不知道这件事。你拿起手机，想跟对方说说。）`.
 - **The user was not there.** Twenty-six incident kinds close their cue, after the kind's own
   sentence, with `对方当时不在场，还不知道这件事。`, and twenty-three of them then with
   `你拿起手机，想跟对方说说。`, so that she tells the user about something that happened to her
@@ -924,8 +1023,8 @@ added around it. Three cue variants:
   `sudden_desire` included.
 
 **In the emotional tone.** While the deployment has
-[`tones.emotional`](model-config.md#tones--chat-tones-chat-task-only) above 0, twenty-five kinds
-are told in the `emotional` tone: the thirteen conflict kinds (`want_quarrel`, `want_quarrel_stranger`, `want_quarrel_superior`, `want_quarrel_client`, `scolded_by_stranger`, `scolded_by_superior`, `scolded_by_client`, `hit_stranger`, `hit_superior`, `hit_client`, `got_hit_by_stranger`, `got_hit_by_superior`, `got_hit_by_client`), `got_bumped`, `police_encounter`, `ex_wants_back`, `irritable`, `want_to_quit_job`, `unwell`, `sick`, `period`, `sudden_desire`, `drinking`, `smoking_weed` and `just_have_sex`. Their request is then the emotional system prompt
+[`tones.emotional`](model-config.md#tones--chat-tones-chat-task-only) above 0, twenty-four kinds
+are told in the `emotional` tone: the thirteen conflict kinds (`want_quarrel`, `want_quarrel_stranger`, `want_quarrel_superior`, `want_quarrel_client`, `scolded_by_stranger`, `scolded_by_superior`, `scolded_by_client`, `hit_stranger`, `hit_superior`, `hit_client`, `got_hit_by_stranger`, `got_hit_by_superior`, `got_hit_by_client`), `got_bumped`, `police_encounter`, `ex_wants_back`, `want_to_quit_job`, `unwell`, `sick`, `period`, `sudden_desire`, `drinking`, `smoking_weed` and `just_have_sex`. Their request is then the emotional system prompt
 and the cue alone: no history window, no memory recall, no `[user_profile]` (so no views) and no
 affinity conclusions; `[relationship_memories]` holds the relationship's three latest episodes, and `[now]`
 keeps the events under way. The message's row carries `metadata.tone = "emotional"`. Every
@@ -960,7 +1059,8 @@ Then:
 
 The events under way at a moment are the background and the incident whose
 `started_at <= moment < ends_at`, and her period or a late period ([her cycle](#her-cycle)).
-They reach four readers in the chat, and the tone draw
+A [middle-ground](#the-middle-ground) event that has stepped back reads as the background in
+each place below. They reach four readers in the chat, and the tone draw
 ([below](#at-work)); with the world system
 on, the story and world directors read them too ([Beyond the chat](#beyond-the-chat)).
 None of the readers below hears of [a cooldown](#the-cooldown-of-a-together-action) but on the turn
@@ -1027,7 +1127,9 @@ that starts it.
   for any pair, but a persona whose `decorum` is `love` stays dressed for her makeup
   ([doing her makeup, changing clothes](#doing-her-makeup-changing-clothes)).
 - **The caller** gets them from `GET …/effects`: `event` is the incident under way,
-  `background_event` the background, and `cycle_event` her period or a late period. An offline
+  `background_event` the background, or a [middle-ground](#the-middle-ground) event that has
+  stepped back (`temp_work`, `watching_show`, `want_to_go_out`, `want_to_go_home` or `breakup`),
+  and `cycle_event` her period or a late period. An offline
   kind under way is reported as `event` like any incident, with `"offline": true`; how a client
   shows it is its call. During [a cooldown](#the-cooldown-of-a-together-action) `event` is `null`.
 
@@ -1073,7 +1175,8 @@ wardrobe steward, the scene tasks, group chat, voice and the world directors rea
 
 **The next beat** is spoken when the caller asks: `POST …/open` with
 [`occasion: "event_beat"`](api-reference.md#post-v2compsessionsession_idopen). The incident's beats
-go before the background's. `beats_left` on the event object says how many are left. Beats still
+go before the background's; a [middle-ground](#the-middle-ground) event that has stepped back
+keeps its script, and its beats go where a background's do. `beats_left` on the event object says how many are left. Beats still
 unspoken when the event ends, early or on time, are never spoken.
 
 Archiving the relationship removes the scripts of her events; the events run on without them.
@@ -1084,7 +1187,9 @@ While the deployment has [`tones.focused`](model-config.md#tones--chat-tones-cha
 above 0, some turns are answered in the `focused` tone: like someone with work in hand. Here, and
 in the two tones below, a cooldown counts as an incident under way of its kind. She is
 at work when the incident under way is `temp_work`, or when the background is `business_trip`
-and no incident is under way. Both kinds are bound to a world ([her world](#her-world)) and
+and no incident is under way. A `temp_work` that has stepped back
+([the middle ground](#the-middle-ground)) has something in front of it, so she is not at work
+then, as on a business trip with an incident. Both kinds are bound to a world ([her world](#her-world)) and
 neither is offline, so only a persona whose world has one of them is ever at work.
 
 | the turn | chance it is `focused` |
@@ -1389,8 +1494,9 @@ Her period reads `月经中`; a late period under way is its label alone, `月�
 
 - no `trip` or `body` kind is drawn, nor `period_scare` or `pregnancy_scare`
   ([above](#one-incident-and-one-background-at-a-time));
-- `irritable` and `unwell` weigh 3 times while it lasts and for 48 hours after
-  ([follow-on factors](#follow-on-factors));
+- `unwell` weighs 3 times while it lasts and for 48 hours after
+  ([follow-on factors](#follow-on-factors)); for a persona of `normal` health this is one of the
+  times she can draw `unwell` at all ([gates](#gates));
 - an incident drawn during it is told from inside it ([how she tells it](#how-she-tells-it));
 - the user's `sex_together` with protection, and every together action that happens in water (`swim_together`, `scuba_dive_together`, `surf_together`, `windsurf_together`,
   `hot_spring_together`, `shower_together`, `bath_together`,
@@ -1459,6 +1565,7 @@ Five kinds give her an afternoon of her own and, for a close relationship, somet
 
 The female gate reads `art_metadata.gender`, as `pregnancy_scare`'s does. No needs factor
 touches them, and the three `mid` kinds join `prefer_events`' vocabulary like any `mid` kind.
+A persona whose `avoidant` is `true` weighs each gathering 3 times ([persona settings](#persona-settings)).
 All five are ruled out during `hospitalized` and `post_surgery`: she is not out and about.
 `saw_bag`, `saw_clothes` and `out_shopping` fit only the worlds that have them ([her world](#her-world)).
 
@@ -1509,7 +1616,8 @@ show, which vehicle. When the request carries `image` and the deployment configu
 composer, a `taking_selfie` message carries the selfie: her words come first and the composer
 draws from them (see [api-reference](api-reference.md#post-v2compsessionsession_idevents));
 otherwise it is words only. `taking_selfie` is drawn in hospital; the other four need her out
-and about.
+and about. `watching_show` is a [middle-ground](#the-middle-ground) kind: with no background
+under way, what comes after it takes the front and the show goes on behind.
 
 ### Dance styles
 
@@ -1954,8 +2062,9 @@ pair's naturism actions included. `smoke_together`, `smoke_weed_together`, `drin
 `hotpot_together`, `treat_meal`, `treat_milk_tea`, `ask_treat_meal`, `ask_treat_milk_tea`,
 `cook_together`, `bbq_together` and `seafood_together` take the habit roll (below). A refusal places nothing and drops the lines
 [the table below gives](#what-a-refusal-costs); an action her
-world rules out, one her period refuses (below), or one the vehicle she rides rules out
-([on the move](#on-the-move)), drops no line. Her own `bathe_together` ask
+world rules out, one her period refuses (below), or one the vehicle she rides or a `temp_work`
+that holds the front rules out ([on the move](#on-the-move),
+[the middle ground](#the-middle-ground)), drops no line. Her own `bathe_together` ask
 ([a bath together](#a-bath-together)) reads the events these actions place: the
 `having_sex_together` of an accepted `sex_together` is what raises it, and a kind in water
 started after that sex is a wash, after which she does not ask. Its cooldown reads none of them. The cooldowns of her
@@ -2042,7 +2151,8 @@ minutes but `asleep_together`, 1 to 4 hours:
 | `internet_cafe_together` | `at_internet_cafe_together` | 和对方一起在网吧上网 | general | |
 
 Starting one ends an incident and a cooldown under way and leaves a background going, as the bath
-she asks for does. The event is keyed on the user's message, so a re-driven turn places it once.
+she asks for does; a [middle-ground](#the-middle-ground) event with room behind it is not ended
+and goes on behind. The event is keyed on the user's message, so a re-driven turn places it once.
 While a date of hers is on, nothing is placed: the date's `on_a_date` stays as it is and the date
 goes on. She does not tell the event, since her reply to the action already does; none is offline,
 so she still answers during `asleep_together`, and none of the sixty-one kinds is drawn. Each fits
@@ -2373,7 +2483,7 @@ refused action, one tier less what goodwill and the bond take off
 A line in tier 1 drops into tier −1, and one in its bottom tier (bond −3, chemistry −2) to its
 floor. The gate's refusal of a `sex_together`, a `body_wash_together` or a `hot_tub_together` costs what the
 judge's would. A refusal her world, her
-period or the vehicle she is riding ruled drops nothing. On the affinity event row, `context.tier_drop` is `bond`,
+period, the vehicle she is riding or a `temp_work` that holds the front ruled drops nothing. On the affinity event row, `context.tier_drop` is `bond`,
 `chemistry`, or `both` for a two-line drop.
 
 Every refusal of an action other than `tip` and `break_up`, whoever made it and whether or not it
@@ -2827,8 +2937,8 @@ sexual meaning and are not ended this way, whoever asked for them.
 - **What does not.** A tier that time decay alone carried down; the turn that placed the event,
   and an earlier turn whose write lands late; a turn inside a date and a date's settlement; a drop on the bond line
   alone; a move between chemistry tier 1 and tier −1, which share a label (a fall on into tier −2
-  counts); the refusal itself when her world, her period or the vehicle she rides
-  ruled it, which drops no tier (its verdict can still lower the line, as above). A shower, a bath, or a
+  counts); the refusal itself when her world, her period, the vehicle she rides or a `temp_work` that
+  holds the front ruled it, which drops no tier (its verdict can still lower the line, as above). A shower, a bath, or a
   general, thrill or outdoor together event, a hot spring, a streak or a swim, is not ended this way.
 - **The effect.** The event or the cooldown of one of these kinds ends there: its
   `ends_at` becomes the time of the write. A background and a cycle row keep running. Nothing is
@@ -2848,7 +2958,7 @@ picture, and all but `want_to_quit_job` and `streaking` fit every world ([below]
 | kind | label | category | weight | cooldown | lasts | gate | cue |
 |---|---|---|---|---|---|---|---|
 | `bird_encounter` | 遇到一只鸟 | `short` | 2 | 12 h | 30 min | none | `（你刚看到一只鸟停在不远处。）` |
-| `ex_wants_back` | 前任来求复合 | `short` | 0.5 | 30 days | 1 h | intimacy rung 2 | `（你的前任刚来找你，说想复合。）` |
+| `ex_wants_back` | 前任来求复合 | `short` | 0.5 | 30 days | 1 h | intimacy rung 2, and the card's `is_virgin` is not `true` | `（你的前任刚来找你，说想复合。）` |
 | `want_to_quit_job` | 想辞职 | `short` | 1 | 7 days | 1 h | `employed` is not `"free"` | `（你刚冒出想辞职的念头。）` |
 | `pondering_life` | 在思考人生 | `short` | 2 | 48 h | 1 h | none | `（你刚一个人发呆，在想人生的事。）` |
 | `streaking` | 刚裸奔了一圈 | `short` | 0.5 | 30 days | 30 min | intimacy rung 3, a romance-compatible pair | `（你刚一时兴起，脱光了跑了一圈。）` |
@@ -2891,7 +3001,7 @@ Thirteen told incidents say who the other side is: the user (only `want_quarrel`
 
 The cue states the fact and the details are hers: what was said, why she is angry, what the blow was over. A quarrel with the user has no intimacy gate and no effect of its own on affinity or the cold war: her message opens it, and the user's replies are judged like any other turn.
 
-Wanting to quarrel makes `irritable` and `pondering_life` likelier, being told off makes `irritable` likelier, and being told off by someone above her or a client makes `want_to_quit_job` likelier too; being hit makes `unwell` likelier ([follow-on factors](#follow-on-factors)). In hospital or after surgery `want_quarrel_stranger`, `scolded_by_stranger` and the six kinds of hitting and being hit are ruled out ([above](#one-incident-and-one-background-at-a-time)).
+Wanting to quarrel makes `pondering_life` likelier, and being told off by someone above her or a client makes `want_to_quit_job` likelier; being hit makes `unwell` likelier, and is what lets a persona of `normal` health draw it ([follow-on factors](#follow-on-factors)). In hospital or after surgery `want_quarrel_stranger`, `scolded_by_stranger` and the six kinds of hitting and being hit are ruled out ([above](#one-incident-and-one-background-at-a-time)).
 
 Three persona keys weigh them ([persona settings](#persona-settings)): `employed` the eight kinds that name someone above her or a client, `outdoorsy` the outdoor and indoor ones by their place ([outdoors or in](#outdoors-or-in)), and `moody` all thirteen. A family's kinds split its weight, which adds up to 1 for wanting to quarrel and for being told off and to ½ for hitting and for being hit. `employed` and `outdoorsy` reach only some of a family's targets, so a persona that sets them has the family weigh more or less than that. With `outdoorsy` neutral and `moody` unset:
 
@@ -3129,6 +3239,11 @@ and never replaces the ride. Two are left to the judge, who knows where she is: 
 she stays on the vehicle, which is still what her reply and her picture read, while her history
 holds the act (her first time, the weighting of a `pregnancy_scare`, what the act does to her
 needs). `on_the_way` and `on_the_road` name no vehicle and are interrupted as any other incident is.
+
+The eight are [middle-ground](#the-middle-ground) kinds that never step back: they are drawn only
+on a trip, and a ride that outlasts its trip keeps the front and this rule. With a background
+under way the same rule guards a `temp_work` in front, which also holds back a date and some of
+her asks ([the middle ground](#the-middle-ground)).
 
 They take the place of `on_the_road` for a `modern` persona: the first six together weigh what
 `on_the_road` weighed on a leisure trip, and five sixths of it on a business trip, and the taxi
@@ -3658,8 +3773,10 @@ Two told incidents put her `outing` need into her day:
 
 She is not offline and keeps replying. There is no gate, and both are drawn inside every
 background, hospital included, where the cue opens with the background as every incident's
-does: `（你正在住院。你现在很想出门走走。）`. Both join `prefer_events`' vocabulary like any
-`mid` kind. A high `outing` weighs `want_to_go_out` 3 times and a low one `want_to_go_home`;
+does: `（你正在住院。你现在很想出门走走。）`. Both are [middle-ground](#the-middle-ground)
+kinds: with no background under way, what comes after one takes the front and the wish stays
+behind it, so a walk the user asks for then does not cut `want_to_go_out` off. Both join
+`prefer_events`' vocabulary like any `mid` kind. A high `outing` weighs `want_to_go_out` 3 times and a low one `want_to_go_home`;
 a high `indulgence` weighs `want_to_go_out` twice ([below](#1-needs-weight-the-kind-pick)).
 When it starts, `want_to_go_out` raises `outing` and `want_to_go_home` lowers it
 ([events move her state](#2-events-move-her-state)).
@@ -3737,16 +3854,15 @@ steers which kind comes up, never whether a category does. The factors, from
 | need level | kinds | factor |
 |---|---|---|
 | `emotional` is `high` | `ex_message` | ×3 |
-| `emotional` is `high` | `animal_encounter`, `irritable`, `want_quarrel`, `want_quarrel_stranger`, `want_quarrel_superior`, `want_quarrel_client` | ×2 |
+| `emotional` is `high` | `animal_encounter`, `want_quarrel`, `want_quarrel_stranger`, `want_quarrel_superior`, `want_quarrel_client` | ×2 |
 | `outing` is `high` | `want_to_go_out` | ×3 |
 | `outing` is `high` | `want_to_see_sea` | ×2 |
 | `outing` is `low` | `want_to_go_home` | ×3 |
-| `indulgence` is `high` | `want_to_go_out`, `irritable` | ×2 |
+| `indulgence` is `high` | `want_to_go_out` | ×2 |
 | `indulgence` is `high` | `drinking`, `smoking`, `smoking_weed` | ×3 |
 
 The `indulgence` rows are a factor of their own and multiply with the rows above: `outing` and
-`indulgence` both `high` weigh `want_to_go_out` ×6, and `indulgence` and `emotional` both
-`high` weigh `irritable` ×4. `social` and the six feelings weight nothing. The factors apply only when the
+`indulgence` both `high` weigh `want_to_go_out` ×6. `social` and the six feelings weight nothing. The factors apply only when the
 deployment runs the judge and the persona has a stored state, folded to the moment of the call;
 otherwise every factor is 1. A factor is not a gate: a kind weighted ×3 still has to be
 eligible.
@@ -3762,7 +3878,6 @@ folds in every event of the instance that started after the stored state, each a
 |---|---|
 | `want_quarrel`, `want_quarrel_stranger`, `want_quarrel_superior`, `want_quarrel_client`, `scolded_by_stranger`, `scolded_by_superior`, `scolded_by_client` | `irritability` +0.20, `dejection` +0.10 |
 | `got_hit_by_stranger`, `got_hit_by_superior`, `got_hit_by_client` | `irritability` +0.20, `dejection` +0.10, `fear` +0.15 |
-| `irritable` | `irritability` +0.25 |
 | `ex_message`, `ex_wants_back` | `anxiety` +0.12, `emotional` +0.15 |
 | `unwell`, `sick`, `hospitalized`, `post_surgery` | `dejection` +0.12, `emotional` +0.15 |
 | `period_scare`, `pregnancy_scare` | `fear` +0.25, `anxiety` +0.20 |
@@ -3863,6 +3978,12 @@ following, the streak with the exceptions it names:
 
 The triggers are engine math over committed state; no judge is asked whether she should ask.
 
+**Her work.** While a background is under way and a `temp_work` is in front, the seven asks
+whose acceptance places an event with the user wait ([the middle ground](#the-middle-ground)):
+`sleep_together`, `fall_asleep_together`, `bathe_together`, `body_wash_together`,
+`hot_tub_together`, `eat_together` and `formal_dinner`. Nothing is recorded as settled and no
+cooldown starts; the other six kinds are checked as usual.
+
 **What she wants.** Six kinds also wait for her state ([needs](#needs)): she asks for the thing
 when she wants it. Each condition is checked after the kind's other conditions and before the
 runway:
@@ -3928,7 +4049,8 @@ resolution request's own scopes.
 While a choice is pending and unexpired, the events route draws nothing for the persona. An
 incident or a cooldown that was already running when she asked keeps running until the answer; an accept
 that places an event, an accepted `confess`, `partner_up`, `propose` or `bail_out`, and a declined
-`bail_out`, which places `taken_away`, cap it.
+`bail_out`, which places `taken_away`, cap it, but for a
+[middle-ground](#the-middle-ground) event, which follows its own rules.
 
 **Delivery.** The notification rides the per-turn affinity delta fetch,
 [`GET /bff/v1/comp/affinity/{session_id}/event`](api-reference.md#get-bffv1compaffinitysession_idevent).
@@ -4179,7 +4301,9 @@ gap. The stage cues are in
 | `fall_asleep_together` | an `asleep_together` of one to four hours starts now, returned as `event`, as the user's accepted `fall_asleep_together` does; she keeps replying, and an incident under way ends | chemistry drops one tier |
 
 An accept costs nothing, `break_up`'s aside, and leaves a background running; only `sleep_together` and
-`fall_asleep_together` return an `event`. An ignore and a lapse cost nothing, whatever the kind.
+`fall_asleep_together` return an `event`. "An incident under way ends" in the table leaves out a
+[middle-ground](#the-middle-ground) event with room behind it, and an accepted `confess`,
+`partner_up` or `propose` never ends a `temp_work`. An ignore and a lapse cost nothing, whatever the kind.
 A status move is written with a `relationship` event in the same transaction
 ([affinity-model.md](affinity-model.md#relationship-status)). A decline's drop is the landing
 rule of a refused action applied to the lines named, in the same transaction as the resolution,
@@ -4238,6 +4362,7 @@ and needs all of:
 - no such ask of hers in the last 3 days, in any session of the persona, whatever became of it;
 - her period not under way, no cooldown of a kind in water running and no `having_sex_together`
   under way;
+- no `temp_work` holding the front ([the middle ground](#the-middle-ground));
 - the clear runway and the right session every ask needs ([when she asks](#when-she-asks)).
 
 It reads no status, no tier but the chance's and the woken cause's, no warmth, no want and no card
@@ -4252,7 +4377,7 @@ that.
 
 The kinds: `want_quarrel`, `want_quarrel_stranger`, `want_quarrel_superior`, `want_quarrel_client`,
 `scolded_by_stranger`, `scolded_by_superior`, `scolded_by_client`, `hit_stranger`, `hit_superior`,
-`hit_client`, `got_hit_by_stranger`, `got_hit_by_superior`, `got_hit_by_client`, `irritable`,
+`hit_client`, `got_hit_by_stranger`, `got_hit_by_superior`, `got_hit_by_client`,
 `ex_message`, `ex_wants_back`, `breakup` and `police_encounter`. A bad event in the hour is the cause
 drawn, whatever else holds. Without her state (no PDE judge, or a failed read) the feelings are no
 cause; the other two need none.
@@ -4341,7 +4466,8 @@ before the everyday meal's ([a meal or a formal dinner](#a-meal-or-a-formal-dinn
 judged 1:1 text turn, over the same committed, time-decayed state and the same clear runway and
 right session, and never while a cold war is on. It needs bond tier 3 or more and the 3 newest
 judged turns warm, and no background may be under way; her period is no background
-([her cycle](#her-cycle)). It also waits until she wants out: `outing` reads `high`, and no
+([her cycle](#her-cycle)), and a [middle-ground](#the-middle-ground) event that has stepped
+back is one. It also waits until she wants out: `outing` reads `high`, and no
 negative feeling does ([what she wants](#when-she-asks)). `want_to_go_out` raises `outing`
 ([events move her state](#2-events-move-her-state)), and the trip a yes places brings it down.
 An accepted or ignored `travel_together`
@@ -4363,7 +4489,8 @@ no tier gap, the same 24-hour window and the same `life_choice` field on the aff
 
 **The trip.** `traveling_together` (和对方一起旅行) is a non-drawable background in the `trip`
 category, lasting 48 to 72 hours, drawn uniformly in whole hours when the user accepts. Starting
-it ends an incident under way. She does not tell it as an event, since her reply to the yes
+it ends an incident under way; a [middle-ground](#the-middle-ground) event with room behind it
+is not ended, and the trip brings it back to the front. She does not tell it as an event, since her reply to the yes
 already does, and she keeps replying throughout: it is not offline. `正在经历` and the judge read
 it like any background. While it lasts no second background and no kind that can take her offline
 is drawn, `on_the_road`, `admiring_scenery` and `taking_selfie` follow it as they follow her
@@ -4424,7 +4551,9 @@ still holds `sleep_together` back ([the romantic choices](#the-romantic-choices)
 rides a vehicle, an accepted `sex_together` writes a `having_sex_together` of one second beside
 the ride ([on the move](#on-the-move)); it counts as sex together, its window read from its own
 `ends_at`. The ride is then her foreground, so she does not ask on it; once the ride is over she
-can, while the window holds. A trip under way does not hold the bath back. She has one ask
+can, while the window holds. The second beside a `temp_work` that holds the front counts the
+same way, and she does not ask while her work still holds it
+([the middle ground](#the-middle-ground)). A trip under way does not hold the bath back. She has one ask
 pending at a time, so when a romantic kind qualifies on the same turn it goes first and its
 pending ask closes the runway.
 
@@ -4448,7 +4577,8 @@ her replies at resolution use the resolution request's own scopes.
 `shower_together` and `bath_together` place. Either is
 [a cooldown](#the-cooldown-of-a-together-action) of 30 minutes from the accept: no event is drawn
 while it runs, and her reply to the yes reads it as starting. Starting it ends an incident and a
-cooldown under way; a background under way goes on. She does not tell it as an event, since her
+cooldown under way; a background under way goes on, and a
+[middle-ground](#the-middle-ground) event with room behind it steps back. She does not tell it as an event, since her
 reply to the yes already does, and she is with the user: it is not offline. It is instance-scoped
 like every event.
 
@@ -4513,7 +4643,8 @@ in a bath.
 | lapse | stays `pending`, reads as expired | none | nothing | none |
 
 An accept places the event whether or not the shower or the bath still runs: starting it ends an
-incident and a cooldown under way, and a background goes on. From there it is the event the user's own action
+incident and a cooldown under way, a background goes on, and a
+[middle-ground](#the-middle-ground) event with room behind it steps back. From there it is the event the user's own action
 places: in water, ended by a chemistry drop, and out of her world story.
 
 Her reply to a yes is one of the moments the `erotic` tone is drawn for
@@ -4562,7 +4693,8 @@ starts the meal at 02:00.
 
 **What holds her back.** Neither is asked while a together event is under way or a cooldown runs
 (the pair is already doing something), nor while a background other than `traveling_together` is under way
-(she is away, ill or apart). Her period holds back neither, and nor does a trip together.
+(she is away, ill or apart); a [middle-ground](#the-middle-ground) event that has stepped back
+reads as a background here, and a `temp_work` that holds the front holds both back too. Her period holds back neither, and nor does a trip together.
 `eat_together` is also not asked when the two of them started a meal together in the last 4 hours:
 an `eating_together`, `formal_dinner_together`, `eating_hotpot_together`, `barbecuing_together`,
 `eating_seafood_together` or `cooking_together`, in any session of the persona, whoever's ask
@@ -4601,7 +4733,8 @@ a give. The event it places moves her state as the meal's kind does
 (和对方一起吃正式大餐) is placed by her invitation alone, never by an action. Both are
 [cooldowns](#the-cooldown-of-a-together-action) of 30 minutes in the general group, fit
 every world and are not in water. Starting either ends an incident and a cooldown under way; a
-background under way goes on. She does not tell it as an event, since her reply to the yes already
+background under way goes on, and a [middle-ground](#the-middle-ground) event with room behind
+it steps back. She does not tell it as an event, since her reply to the yes already
 does, and she keeps replying: it is not offline. Neither can be drawn or named in
 `kinds`. The engine writes no clothing for the formal dinner: with the
 [wardrobe steward](model-config.md#taskspde_wardrobe--the-wardrobe-steward-opt-in) on, the steward
@@ -4650,8 +4783,8 @@ on the cue
 
 | path | choice status | cost | what happens | her words |
 |---|---|---|---|---|
-| accept | `accepted` | none | her foreground event ends; no event is placed | a generated reply on `（对方答应保释你，你被放出来了。）` |
-| decline | `declined` | none | a `taken_away` of twelve hours starts at the answer, ending her foreground event; the choice's `event_id` points at it, and it is returned as `event` | a generated reply on `（对方没有保释你。你被带走了，要关上十二个小时，这段时间你联系不上对方。）` |
+| accept | `accepted` | none | her foreground event ends, but for a `temp_work` and a [middle-ground](#the-middle-ground) event with room behind it; no event is placed | a generated reply on `（对方答应保释你，你被放出来了。）` |
+| decline | `declined` | none | a `taken_away` of twelve hours starts at the answer, ending her foreground event, while a [middle-ground](#the-middle-ground) event with room behind it steps back behind it; the choice's `event_id` points at it, and it is returned as `event` | a generated reply on `（对方没有保释你。你被带走了，要关上十二个小时，这段时间你联系不上对方。）` |
 | ignore | `ignored` | none | nothing: she is not taken away | none of its own: the turn runs as any other |
 | lapse | stays `pending`, reads as expired | none | nothing | none |
 
@@ -4707,7 +4840,7 @@ choice's session with the two wordings in
 | `[近期事件]` | not rendered: there is no judge to read it |
 | Offline kinds | silence turns as with the judge, since the check runs before it: the ghosting switch and the action and forced-image exemptions apply |
 | The life choices and the cold war | the triggers read the affinity evaluator's judged turns and patience levels, not the PDE judge. With no state, every condition on what she wants counts as met: `eat_together`, `formal_dinner`, `travel_together`, `sleep_together`, `fall_asleep_together` and `bathe_together` are asked on their other conditions, the card's clock, her bedtime and sex together included ([what she wants](#when-she-asks)); her offer to step the bath up reads no state and is asked as with the judge. An ask [out of temper](#out-of-temper) has two causes left, a bad event and being woken. The user's `propose` and `break_up` keep their status gate, and past it they are accepted |
-| Together actions | what comes before the judge still settles, in this order: the rules (the passion gate, the gate of a body wash and a hot tub, a machine's toilet, her world, [a vehicle she is on](#on-the-move)), her period, the habit roll, the taste roll and the goodwill roll; an action they leave open is accepted, an incompatible pair's other naturism actions included |
+| Together actions | what comes before the judge still settles, in this order: the rules (the passion gate, the gate of a body wash and a hot tub, a machine's toilet, her world, [a vehicle she is on](#on-the-move) or a `temp_work` that holds the front), her period, the habit roll, the taste roll and the goodwill roll; an action they leave open is accepted, an incompatible pair's other naturism actions included |
 | Goodwill | its rolls run before the judge, so they act as with it: an action, an offline text turn and a text turn that may go unanswered are rolled as usual, and it sets the chance of her offer to step the bath up ([goodwill](affinity-model.md#goodwill)) |
 | Fame | read and rolled with goodwill as with the judge. Every action past the rules and the rolls is stored as accepted, and each stored answer moves fame as usual, so fame falls only by the refusals of rules and rolls ([fame](affinity-model.md#fame)) |
 | A `give` | her world still refuses a weapon it does not have (`gun` in `no_firearms`, `knife` and `gun` in `atlantis`), and the habit roll, the taste roll and the goodwill roll still run, in that order; a give they leave open is accepted |
@@ -4732,7 +4865,8 @@ choice's session with the two wordings in
 - `crates/eros-engine-core/src/pde.rs`: `refuses_give` and `UNUSED_SUBSTANCE_ACCEPT`, the give
   roll; `period_refuses` and `PERIOD_ACCEPT`, the roll during her period; `cycle_lift`, what her cycle
   does to the goodwill roll on a `sex_together`; `together_ruled_out`,
-  the passion gate, the gate of a body wash and a hot tub, and a machine's toilet; `world_ruled_out`, what her world refuses, and
+  the passion gate, the gate of a body wash and a hot tub, and a machine's toilet; `guard_ruled_out`,
+  the together actions a vehicle or a `temp_work` that holds the front refuses; `world_ruled_out`, what her world refuses, and
   `naturism_taste`, `naturism` as her world reads it; `romance_ruled_out`, the gate of `strip`, of the
   passion attribute and of an `ask_wear` of `lingerie` or `sexy_pajamas`.
 - `crates/eros-engine-core/src/goodwill.rs`: `action_roll`, the roll on an action, on goodwill and fame,
@@ -4753,7 +4887,10 @@ choice's session with the two wordings in
   `Worlds::lives_off_the_land` (the nature class's effects),
   `Worlds` (the one to five worlds of a card: `from_card`, and how several combine) and
   `Setting::is_premise`, `lucky_factor`,
-  `just_rained` (thunder's gate), `is_offline` and `is_told`, `slot`, `draw`, `lookback`; the
+  `just_rained` (thunder's gate), `is_offline` and `is_told`, `slot`, `draw`, `lookback`;
+  `EventKind::MIDDLE`, `has_room_behind`, `guards_front`, `arrange` and `background_fits_over`
+  (the middle ground: the kinds, whether one gives way or is guarded, where it sits, which
+  backgrounds may start over it); `passes_gate` (the gates) and `avoidant_factor`; the
   together-action properties `together_group`, `is_wet`, `clothed_counterpart` and
   `undressed_by_fkk`, `dressing_undress` (the half undress of `doing_makeup` and
   `changing_clothes`), and the
@@ -4775,7 +4912,8 @@ choice's session with the two wordings in
 - `crates/eros-engine-server/src/routes/life_choices.rs`: the resolution endpoint.
 - `crates/eros-engine-server/src/routes/bff/affinity.rs`: the `life_choice` field on the delta.
 - `crates/eros-engine-server/src/pipeline/proactive.rs`: the event message and the choice's
-  messages, their cues and their write (`kind_cue`, `find_cue`, `carsick_cue`); `her_picture`,
+  messages, their cues and their write (`kind_cue`, `find_cue`, `carsick_cue`); `background_state`,
+  the opening a background or a middle-ground event that has stepped back gives a cue; `her_picture`,
   her picture on an event message and on an accepted bath or step up from it.
 - `crates/eros-engine-server/src/pipeline/life_choice.rs`: the cold war, the triggers and her
   ask (`try_bail` and `arrested` for the arrest), the ignore conversion, the growth scale of a
@@ -4784,7 +4922,8 @@ choice's session with the two wordings in
   `sleep_settled` and `romantic_kind`, which of her sleep asks are open and which one she makes;
   `try_angry`, `angry_enough` and `angry_chance`, her ask out of temper, its causes and its chance;
   `try_step_up` and `step_up_of`, her offer to step it up and the kind each bath leads to;
-  `fixed_draw`, the draw a cause or a bath fixes by its id.
+  `fixed_draw`, the draw a cause or a bath fixes by its id; `held_at_work`, the asks a
+  `temp_work` that holds the front keeps back.
 - `crates/eros-engine-core/src/relationship.rs`: the statuses, `settle`, `leading_line`, the
   cold-war streak rules and `sleep_ask_is_sex`; `status_ask_streak`, `propose_hits` and
   `cold_war_end_streak`, the counts `avoidant` sets.
@@ -4809,7 +4948,8 @@ choice's session with the two wordings in
   her night makes of the message (`sleep::arrival`), the turn's own inputs and the write
   (`apply_turn`, `accepted_now`, `QUICK_REPLY_SECONDS`, `HOT_CONVERSATION_MESSAGES`), the
   `[需求]` and `[近期事件]` lines
-  (`build_pde_ctx`), the offline branch ahead of the judge, the give roll's refusal
+  (`build_pde_ctx`), the offline branch ahead of the judge, the refusal of a date while a
+  `temp_work` holds the front, the give roll's refusal
   (`apply_forced_refusal`), `body_state_frame`.
 - `crates/eros-engine-server/src/pipeline/signal.rs` and
   `crates/eros-engine-store/src/chat.rs::label_needs`: the label call after the reply and the
@@ -4831,7 +4971,8 @@ choice's session with the two wordings in
   `changes_at`.
 - `crates/eros-engine-server/src/pipeline/voice.rs`: the bootstrap's needs.
 - `crates/eros-engine-store/src/events.rs::EventRepo`: `insert`, `insert_preempting_in_tx`,
-  `by_key`, `recent`, `current`, `backgrounds_at`, `unexplained_offline`,
+  `end_foreground_in_tx`, `place_together_in_tx`, `by_key`, `recent`, `current`
+  (`CurrentEvents::under` lays an event that starts this turn over them), `backgrounds_at`, `unexplained_offline`,
   `unreturned_separation`, `unresolved_scare`; `started_between` and `incidents_between`, the
   events a fold takes in and the incidents that keep her up.
 - `crates/eros-engine-store/src/story.rs::StoryRepo`: `life_events`, `life_choices`, and
