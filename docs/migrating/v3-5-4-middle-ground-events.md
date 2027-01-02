@@ -80,7 +80,7 @@ A deployment whose personas are mostly of `normal` health sees `unwell` far less
 `eros-engine-store`:
 
 - `BESIDE_A_VEHICLE` is `BESIDE_A_GUARDED_EVENT`.
-- `CurrentEvents::background` can hold a row of a middle-ground kind. New: `CurrentEvents::gives_way_to` and `under`.
+- `CurrentEvents::background` can hold a row of a middle-ground kind; `CurrentEvents::lasting_background` returns it only when it is a background kind. New: `CurrentEvents::gives_way_to` and `under`.
 
 ## Rollback
 

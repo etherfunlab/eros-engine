@@ -642,8 +642,7 @@ A cooldown is not listed after the turn that starts it, so the line is then `临
 alone, as it is `出差` alone on a business trip. The background that
 [the story director and the world director](#beyond-the-chat) read is a background kind only: a
 middle-ground event that has stepped back is not one. Her asks that read whether a background is
-under way (`travel_together`, `eat_together`, `formal_dinner`) read a middle-ground event that
-has stepped back as one.
+under way (`travel_together`, `eat_together`, `formal_dinner`) read a background kind only, too.
 
 **The draw goes on over it.** While a middle-ground event with room behind it is in front and
 nothing has come after it, the draw goes on: incidents and backgrounds are drawn, but no other
@@ -4466,8 +4465,8 @@ before the everyday meal's ([a meal or a formal dinner](#a-meal-or-a-formal-dinn
 judged 1:1 text turn, over the same committed, time-decayed state and the same clear runway and
 right session, and never while a cold war is on. It needs bond tier 3 or more and the 3 newest
 judged turns warm, and no background may be under way; her period is no background
-([her cycle](#her-cycle)), and a [middle-ground](#the-middle-ground) event that has stepped
-back is one. It also waits until she wants out: `outing` reads `high`, and no
+([her cycle](#her-cycle)), nor is a [middle-ground](#the-middle-ground) event that has stepped
+back. It also waits until she wants out: `outing` reads `high`, and no
 negative feeling does ([what she wants](#when-she-asks)). `want_to_go_out` raises `outing`
 ([events move her state](#2-events-move-her-state)), and the trip a yes places brings it down.
 An accepted or ignored `travel_together`
@@ -4694,7 +4693,7 @@ starts the meal at 02:00.
 **What holds her back.** Neither is asked while a together event is under way or a cooldown runs
 (the pair is already doing something), nor while a background other than `traveling_together` is under way
 (she is away, ill or apart); a [middle-ground](#the-middle-ground) event that has stepped back
-reads as a background here, and a `temp_work` that holds the front holds both back too. Her period holds back neither, and nor does a trip together.
+is no background here, while a `temp_work` that holds the front holds both back. Her period holds back neither, and nor does a trip together.
 `eat_together` is also not asked when the two of them started a meal together in the last 4 hours:
 an `eating_together`, `formal_dinner_together`, `eating_hotpot_together`, `barbecuing_together`,
 `eating_seafood_together` or `cooking_together`, in any session of the persona, whoever's ask
