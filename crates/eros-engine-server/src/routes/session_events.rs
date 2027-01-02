@@ -104,7 +104,6 @@ pub enum EventKindDto {
     Gaming,
     AwayFromPhone,
     Unwell,
-    Irritable,
     Busy,
     InBattle,
     Napping,
@@ -282,7 +281,6 @@ impl From<EventKindDto> for EventKind {
             EventKindDto::Gaming => EventKind::Gaming,
             EventKindDto::AwayFromPhone => EventKind::AwayFromPhone,
             EventKindDto::Unwell => EventKind::Unwell,
-            EventKindDto::Irritable => EventKind::Irritable,
             EventKindDto::Busy => EventKind::Busy,
             EventKindDto::InBattle => EventKind::InBattle,
             EventKindDto::Napping => EventKind::Napping,
@@ -449,7 +447,6 @@ impl From<EventKind> for EventKindDto {
             EventKind::Gaming => EventKindDto::Gaming,
             EventKind::AwayFromPhone => EventKindDto::AwayFromPhone,
             EventKind::Unwell => EventKindDto::Unwell,
-            EventKind::Irritable => EventKindDto::Irritable,
             EventKind::Busy => EventKindDto::Busy,
             EventKind::InBattle => EventKindDto::InBattle,
             EventKind::Napping => EventKindDto::Napping,
@@ -2418,8 +2415,7 @@ mod tests {
             json!("（你临时接到一份工作，正在处理。你刚在路上遇到了一只小动物。对方当时不在场，还不知道这件事。你拿起手机，想跟对方说说。）")
         );
         assert!(
-            c[0]
-                .to_string()
+            c[0].to_string()
                 .contains("- 正在经历：临时接到工作（约 3 小时后结束）"),
             "{}",
             c[0]
@@ -3385,6 +3381,7 @@ mod tests {
             "hit_someone",
             "got_hit",
             "scolded_superior",
+            "irritable",
         ] {
             for kinds in [
                 json!([name]),

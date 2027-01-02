@@ -672,7 +672,6 @@ fn plain_kind_cue(
         Reading => "（你正在看书。）".into(),
         Gaming => "（你正在打游戏。）".into(),
         Unwell => "（你现在有点不舒服。）".into(),
-        Irritable => "（你现在心里很烦躁。）".into(),
         Busy => "（你接下来要忙一阵，这段时间顾不上看手机。）".into(),
         InBattle => "（你接下来要去打一场硬仗，一段时间顾不上手机。）".into(),
         // Told only by a persona who goes dark, and only from rung 2
@@ -1842,7 +1841,6 @@ mod tests {
             (EventKind::Reading, "（你正在看书。）"),
             (EventKind::Gaming, "（你正在打游戏。）"),
             (EventKind::Unwell, "（你现在有点不舒服。）"),
-            (EventKind::Irritable, "（你现在心里很烦躁。）"),
             (EventKind::WantToGoOut, "（你现在很想出门走走。）"),
             (EventKind::WantToGoHome, "（你现在很想回家。）"),
             (EventKind::Period, "（你的月经来了。）"),

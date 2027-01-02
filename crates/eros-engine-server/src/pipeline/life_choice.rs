@@ -6024,21 +6024,24 @@ mod tests {
     async fn a_bad_event_can_make_her_ask_out_of_temper(pool: PgPool) {
         let mock = mock_llm(PATIENT, Some(ANGRY_TEXT)).await;
         let state = with_models(test_state(pool.clone()), &mock.uri());
-        use EventKind::{Irritable, PoliceEncounter, Reading};
+        use EventKind::{PoliceEncounter, Reading, WantQuarrel};
         // Ids are the table's key: each case has its own ten thousands.
         for (n, (events, asks)) in [
-            (vec![(UNDER, Irritable, 5)], true),
-            (vec![(UNDER, Irritable, 59)], true),
-            (vec![(UNDER, Irritable, 61)], false),
-            (vec![(NOT_UNDER, Irritable, 5)], false),
+            (vec![(UNDER, WantQuarrel, 5)], true),
+            (vec![(UNDER, WantQuarrel, 59)], true),
+            (vec![(UNDER, WantQuarrel, 61)], false),
+            (vec![(NOT_UNDER, WantQuarrel, 5)], false),
             (vec![(UNDER, Reading, 5)], false),
             // The newest bad event is the one drawn, and a later one that is
             // not bad does not hide it.
             (
-                vec![(UNDER, Irritable, 30), (NOT_UNDER, PoliceEncounter, 5)],
+                vec![(UNDER, WantQuarrel, 30), (NOT_UNDER, PoliceEncounter, 5)],
                 false,
             ),
-            (vec![(UNDER, Irritable, 30), (NOT_UNDER, Reading, 5)], true),
+            (
+                vec![(UNDER, WantQuarrel, 30), (NOT_UNDER, Reading, 5)],
+                true,
+            ),
         ]
         .into_iter()
         .enumerate()
@@ -6311,7 +6314,7 @@ mod tests {
             for _ in 0..2 {
                 s.turn(&state, SEEN).await;
             }
-            s.event_ago(id, EventKind::Irritable, 5).await;
+            s.event_ago(id, EventKind::WantQuarrel, 5).await;
             if woken {
                 s.woken_turn(&state, SEEN).await;
             } else {
@@ -6337,7 +6340,7 @@ mod tests {
         for _ in 0..2 {
             s.turn(&state, SEEN).await;
         }
-        s.event_ago(Uuid::new_v4().as_u128(), EventKind::Irritable, 5)
+        s.event_ago(Uuid::new_v4().as_u128(), EventKind::WantQuarrel, 5)
             .await;
         s.turn(&state, SEEN).await;
         assert_eq!(s.kinds().await, vec![pending("break_up")]);
@@ -6351,7 +6354,7 @@ mod tests {
                 s.turn(&state, SEEN).await;
             }
             if upset {
-                s.event_ago(UNDER, EventKind::Irritable, 5).await;
+                s.event_ago(UNDER, EventKind::WantQuarrel, 5).await;
             }
             s.turn(&state, SEEN).await;
             assert_eq!(

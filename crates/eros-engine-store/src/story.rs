@@ -1641,7 +1641,7 @@ mod tests {
         seed_event(&pool, inst, Some(a), "k3", "ex_message", st, en, Some(ex)).await;
         let gone = seed_told(&pool, s, "烦死了").await;
         let (st, en) = ended(40);
-        seed_event(&pool, inst, Some(s), "k4", "irritable", st, en, Some(gone)).await;
+        seed_event(&pool, inst, Some(s), "k4", "unwell", st, en, Some(gone)).await;
         sqlx::query("DELETE FROM engine.chat_messages WHERE id = $1")
             .bind(gone)
             .execute(&pool)
@@ -1673,7 +1673,7 @@ mod tests {
                 ("animal_encounter", Some("我遇到一只猫")),
                 ("napping", None),
                 ("ex_message", None),
-                ("irritable", None),
+                ("unwell", None),
             ]
         );
     }

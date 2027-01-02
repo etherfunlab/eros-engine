@@ -594,7 +594,6 @@ pub fn event_deltas(kind: EventKind) -> Vec<Delta> {
         GotHitByStranger | GotHitBySuperior | GotHitByClient => {
             &[(Irritability, 0.20), (Dejection, 0.10), (Fear, 0.15)]
         }
-        Irritable => &[(Irritability, 0.25)],
         ExMessage | ExWantsBack => &[(Anxiety, 0.12), (Emotional, 0.15)],
         Unwell | Sick | Hospitalized | PostSurgery => &[(Dejection, 0.12), (Emotional, 0.15)],
         PeriodScare | PregnancyScare => &[(Fear, 0.25), (Anxiety, 0.20)],
@@ -1525,7 +1524,6 @@ mod tests {
                 event_deltas(GotHitByStranger),
                 [(Irritability, 0.20), (Dejection, 0.10), (Fear, 0.15)]
             );
-            assert_eq!(event_deltas(Irritable), [(Irritability, 0.25)]);
             for kind in [ExMessage, ExWantsBack] {
                 assert_eq!(event_deltas(kind), [(Anxiety, 0.12), (Emotional, 0.15)]);
             }

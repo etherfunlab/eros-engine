@@ -581,7 +581,8 @@ impl EventRepo<'_> {
             e.kind,
             EventKind::HavingSexTogether | EventKind::CustomTogether
         ) {
-            Self::insert_pointing_in_tx(tx, e, e.started_at + BESIDE_A_GUARDED_EVENT, message_id).await?
+            Self::insert_pointing_in_tx(tx, e, e.started_at + BESIDE_A_GUARDED_EVENT, message_id)
+                .await?
         } else {
             return Ok(None);
         };
@@ -1380,7 +1381,7 @@ mod tests {
         let (_, instance, session) = instance_and_session(&pool).await;
         let (_, other_instance, other_session) = instance_and_session(&pool).await;
         for (key, kind, i, s, started) in [
-            ("a", "irritable", instance, session, "2026-10-01T09:00:00Z"),
+            ("a", "reading", instance, session, "2026-10-01T09:00:00Z"),
             ("b", "ex_message", instance, session, "2026-10-01T09:30:00Z"),
             ("c", "got_lost", instance, session, "2026-10-01T10:00:00Z"),
             ("d", "sick", instance, session, "2026-10-01T10:00:01Z"),
@@ -4952,7 +4953,14 @@ mod tests {
         // An offline incident over her work: she is napping.
         let (_, i, s) = instance_and_session(&pool).await;
         laid(&pool, (i, s), TempWork, MORNING.0, MORNING.1).await;
-        laid(&pool, (i, s), Napping, "2026-10-01T10:00:00Z", "2026-10-01T11:00:00Z").await;
+        laid(
+            &pool,
+            (i, s),
+            Napping,
+            "2026-10-01T10:00:00Z",
+            "2026-10-01T11:00:00Z",
+        )
+        .await;
         assert_eq!(
             at(&pool, i, "2026-10-01T09:30:00Z").await,
             (Some(TempWork), None, None),
@@ -4969,8 +4977,22 @@ mod tests {
         );
         // The incident outlives the work behind it.
         let (_, i, s) = instance_and_session(&pool).await;
-        laid(&pool, (i, s), TempWork, "2026-10-01T09:00:00Z", "2026-10-01T10:30:00Z").await;
-        laid(&pool, (i, s), Reading, "2026-10-01T10:00:00Z", "2026-10-01T12:00:00Z").await;
+        laid(
+            &pool,
+            (i, s),
+            TempWork,
+            "2026-10-01T09:00:00Z",
+            "2026-10-01T10:30:00Z",
+        )
+        .await;
+        laid(
+            &pool,
+            (i, s),
+            Reading,
+            "2026-10-01T10:00:00Z",
+            "2026-10-01T12:00:00Z",
+        )
+        .await;
         assert_eq!(
             at(&pool, i, "2026-10-01T11:00:00Z").await,
             (Some(Reading), None, None)
@@ -4978,7 +5000,14 @@ mod tests {
         // A together row in its cooldown.
         let (_, i, s) = instance_and_session(&pool).await;
         laid(&pool, (i, s), TempWork, MORNING.0, MORNING.1).await;
-        laid(&pool, (i, s), HikingTogether, "2026-10-01T10:00:00Z", "2026-10-01T10:30:00Z").await;
+        laid(
+            &pool,
+            (i, s),
+            HikingTogether,
+            "2026-10-01T10:00:00Z",
+            "2026-10-01T10:30:00Z",
+        )
+        .await;
         assert_eq!(
             at(&pool, i, "2026-10-01T10:10:00Z").await,
             (None, Some(HikingTogether), Some(TempWork))
@@ -4990,7 +5019,14 @@ mod tests {
         // A background that came after it brings it to the front.
         let (_, i, s) = instance_and_session(&pool).await;
         laid(&pool, (i, s), TempWork, MORNING.0, MORNING.1).await;
-        laid(&pool, (i, s), BusinessTrip, "2026-10-01T09:30:00Z", "2026-10-02T09:30:00Z").await;
+        laid(
+            &pool,
+            (i, s),
+            BusinessTrip,
+            "2026-10-01T09:30:00Z",
+            "2026-10-02T09:30:00Z",
+        )
+        .await;
         assert_eq!(
             at(&pool, i, "2026-10-01T10:00:00Z").await,
             (Some(TempWork), None, Some(BusinessTrip))

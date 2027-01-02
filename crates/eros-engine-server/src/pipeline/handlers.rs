@@ -8508,7 +8508,7 @@ mod tests {
         for (key, kind, started) in [
             // At the snapshot's own instant: already in it.
             ("a", "got_hit_by_stranger", "2026-10-01T00:00:00Z"),
-            ("b", "irritable", "2026-10-01T00:10:00Z"),
+            ("b", "want_quarrel", "2026-10-01T00:10:00Z"),
             // After the read: not yet.
             ("c", "period_scare", "2026-10-01T00:30:00Z"),
             // A kind that moves nothing.

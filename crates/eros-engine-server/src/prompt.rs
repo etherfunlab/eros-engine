@@ -1912,7 +1912,6 @@ pub(crate) fn event_label(kind: eros_engine_core::events::EventKind) -> &'static
         Gaming => "在打游戏",
         AwayFromPhone => "没看手机",
         Unwell => "不舒服",
-        Irritable => "烦躁",
         Busy => "正在忙",
         InBattle => "在打一场硬仗",
         Napping => "小睡",
@@ -8309,8 +8308,13 @@ mod tests {
             ..eros_engine_store::events::CurrentEvents::none(at)
         };
         assert_eq!(
-            events_reply_text(&c, Some((EventKind::HikingTogether, None, None)), false, None)
-                .unwrap(),
+            events_reply_text(
+                &c,
+                Some((EventKind::HikingTogether, None, None)),
+                false,
+                None
+            )
+            .unwrap(),
             "临时接到工作（约 2 小时后结束）；和对方一起爬山（刚开始）"
         );
         assert_eq!(
@@ -9680,7 +9684,6 @@ mod tests {
                 "在打游戏",
                 "没看手机",
                 "不舒服",
-                "烦躁",
                 "正在忙",
                 "在打一场硬仗",
                 "小睡",
